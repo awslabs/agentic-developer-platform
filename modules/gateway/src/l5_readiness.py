@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from l5_services.api.bindings import view_binding
 from l5_services.configuration_readiness import assess_readiness
 from l5_services.models.binding import Binding
-from l5_services.security_registration import current_registration
+from l5_services.security_registration import current_model, current_registration
 from sqlalchemy import and_, func, select
 
 from src.auth.aws_connection_authority import verified_connection_evidence
@@ -177,7 +177,12 @@ async def project_readiness(db, configuration, version, service_id, profile):
     if not active:
         gaps.append("execution_delegation")
     if service_id == "security":
-        if "code_review" in required and not any(current_registration(binding) is not None for binding in valid):
+        if (
+            "code_review" in required
+            and not any(current_registration(binding) is not None for binding in valid)
+            or "threat_model" in required
+            and not any(current_model(binding) is not None for binding in valid)
+        ):
             gaps.append("native_unqualified")
         try:
             _, configured_gaps, _ = assess_readiness(

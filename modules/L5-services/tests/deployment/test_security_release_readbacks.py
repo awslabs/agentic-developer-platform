@@ -376,7 +376,7 @@ def test_context_reader_assembles_read_only_driver_and_restores_credentials(monk
     from context_live import LiveContextDriver
 
     scope = {"tenant_id": "tenant-one", "product_id": "product-one", "project_id": "project-one"}
-    selection = {"assessment_plan": {"source_readback": [{"token_env": "SOURCE_TOKEN"}]}}
+    selection = {"assessment_plan": {}}
     fields = ("publication_token_env", "context_token_env", "agent_read_token_env",
               "visibility_token_env", "audit_token_env", "foreign_product_token_env",
               "revoked_token_env")
@@ -384,9 +384,9 @@ def test_context_reader_assembles_read_only_driver_and_restores_credentials(monk
         selection[field] = "CONTEXT_TOKEN_" + str(index)
     case = {"scope": scope, "context_reuse": selection, "api_url": "https://api.example.invalid",
             "api_token_env": "API_TOKEN"}
-    credentials = {name: "fictional-" + name for name in ("API_TOKEN", "SOURCE_TOKEN", *[selection[field] for field in fields])}
+    credentials = {name: "fictional-" + name for name in ("API_TOKEN", *[selection[field] for field in fields])}
     if fault == "missing_token":
-        credentials.pop("SOURCE_TOKEN")
+        credentials.pop(selection["publication_token_env"])
     calls = []
 
     class FakeClient:
@@ -606,7 +606,8 @@ def test_trigger_readback_requires_duplicate_receipt_and_native_result(trigger_r
             jobs.append(event_job)
         return reader.read_trigger(case, {"EVENT_TOKEN": "fictional-event-token"},
             lambda path: records[path], lambda run, provider: native[run["run_id"]],
-            lambda source, entry: SOURCE_CONTENT, client_factory=client_factory,
+            lambda run: [{"source_ref": source, "content": SOURCE_CONTENT}
+                         for source in run["input"]["sources"]], client_factory=client_factory,
             inventory=lambda run, provider: jobs)
 
     if fault == "accepted":
@@ -635,7 +636,8 @@ def test_post_selector_readback_requires_two_current_product_and_provider_jobs(r
         return records[path]
 
     observed = reader.assess_case(case, read_api, lambda run, provider: native[run["run_id"]],
-                                  lambda source, entry: SOURCE_CONTENT)
+                                  lambda run: [{"source_ref": source, "content": SOURCE_CONTENT}
+                                               for source in run["input"]["sources"]])
     assert {item["capability"] for item in observed} == {"code_review", "threat_model"}
     assert all(item["sources"] for item in observed)
     assert all(item["native_finding_ids"] == [finding["native_id"] for finding in native[item["run_id"]]["findings"]] for item in observed)
@@ -661,7 +663,7 @@ def test_post_selector_readback_rejects_unverified_sources_and_rubrics(readbacks
     elif fault == "changed_snapshot":
         records[base + "/runs/code_review-run"]["admission"]["source_snapshots"][0]["content"]["sha256"] = "0" * 64
     elif fault == "missing_source":
-        plan["source_readback"] = []
+        content = None
     elif fault == "wrong_source_type":
         plan["input"]["sources"][0]["record_type"] = "document"
     else:
@@ -681,51 +683,60 @@ def test_post_selector_readback_rejects_unverified_sources_and_rubrics(readbacks
             review_path.write_text(json.dumps(rubric))
     with pytest.raises((ValueError, AssertionError, OSError)):
         reader.assess_case(case, lambda path: records[path], lambda run, provider: native[run["run_id"]],
-                           lambda source, entry: content)
+                           lambda run: ([{"source_ref": source, "content": content}
+                                         for source in run["input"]["sources"]] if content is not None else []))
 
 
-@pytest.mark.parametrize("fault", ["accepted", "unpinned_url", "revision_suffix", "oversize", "foreign_ref"])
-def test_source_transport_is_revision_pinned_bounded_and_credential_scoped(fault):
-    source = {"record_revision": "revision-example"}
-    entry = {"source_ref": source, "url": "https://example.invalid/revision-example",
-             "max_bytes": len(SOURCE_CONTENT), "token_env": "SOURCE_TOKEN"}
-    if fault == "unpinned_url":
-        entry["url"] = "https://example.invalid/other"
-    if fault == "revision_suffix":
-        entry["url"] = "https://example.invalid/revision-example-foreign"
-    if fault == "foreign_ref":
-        entry["source_ref"] = {"record_revision": "foreign"}
+@pytest.mark.parametrize("fault", ["accepted", "wrong_revision", "foreign_snapshot", "oversize",
+                                   "missing", "bad_etag"])
+def test_source_transport_uses_pinned_product_api_and_current_authorization(fault):
+    source = {"tenant_id": "tenant-example", "project_id": "project-example",
+              "source_connection_id": "source-example", "record_type": "document",
+              "record_id": "architecture-example", "record_revision": "revision-example"}
+    scope = {"tenant_id": source["tenant_id"], "product_id": "product-example",
+             "project_id": source["project_id"]}
+    inventory = json.dumps({"source_ref": source, "files": []}).encode()
+    def artifact(content):
+        return {"sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
+    snapshot = {"snapshot_id": "snapshot-example", "source_ref": source,
+                "content": artifact(SOURCE_CONTENT), "file_manifest": artifact(inventory)}
+    run = {"run_id": "run-example", "scope": scope, "input": {"sources": [source]},
+           "admission": {"source_snapshots": [snapshot]}}
+    manifest = {"run_id": run["run_id"], "scope": scope, "sources": [source],
+                "source_snapshot_ids": [snapshot["snapshot_id"]]}
+    if fault == "wrong_revision":
+        manifest["sources"] = [{**source, "record_revision": "another-revision"}]
+    if fault == "foreign_snapshot":
+        snapshot["source_ref"] = {**source, "tenant_id": "other"}
     if fault == "oversize":
-        entry["max_bytes"] = len(SOURCE_CONTENT) - 1
+        snapshot["content"]["bytes"] = len(SOURCE_CONTENT) - 1
+    base = "/v1/products/product-example/projects/project-example/services/security/runs/run-example"
+    calls = []
 
-    class SourceClient:
-        def __init__(self, **kwargs):
-            assert kwargs == {"follow_redirects": False, "timeout": 20}
+    def respond(request):
+        calls.append(request.url.path)
+        assert request.headers["Authorization"] == "Bearer fictional-product-token"
+        if request.url.path == base + "/source-manifest":
+            return httpx.Response(200, json=manifest)
+        if request.url.path == base + "/source-snapshots/snapshot-example":
+            return httpx.Response(200, json=snapshot)
+        if request.url.path.endswith("/manifest"):
+            return httpx.Response(200, content=inventory, headers={"ETag": f'"{artifact(inventory)["sha256"]}"'})
+        if fault == "missing":
+            return httpx.Response(404)
+        return httpx.Response(200, content=SOURCE_CONTENT, headers={"ETag": (
+            '"invalid"' if fault == "bad_etag" else f'"{artifact(SOURCE_CONTENT)["sha256"]}"')})
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            pass
-
-        def stream(self, method, url, *, headers):
-            assert (method, url) == ("GET", entry["url"])
-            assert headers == {"Authorization": "Bearer fictional-source-token"}
-            return self
-
-        def raise_for_status(self):
-            pass
-
-        def iter_bytes(self):
-            yield SOURCE_CONTENT
-
-    if fault == "accepted":
-        assert reader.source_bytes(source, entry, {"SOURCE_TOKEN": "fictional-source-token"},
-                                   client_factory=SourceClient) == SOURCE_CONTENT
-    else:
-        with pytest.raises(ValueError):
-            reader.source_bytes(source, entry, {"SOURCE_TOKEN": "fictional-source-token"},
-                                client_factory=SourceClient)
+    with httpx.Client(transport=httpx.MockTransport(respond), base_url="https://example.invalid",
+                      headers={"Authorization": "Bearer fictional-product-token"}) as client:
+        if fault == "accepted":
+            assert reader.product_sources(run, client) == [{"source_ref": source, "content": SOURCE_CONTENT}]
+            assert calls == [base + "/source-manifest", base + "/source-snapshots/snapshot-example",
+                             base + "/source-snapshots/snapshot-example/manifest",
+                             base + "/source-snapshots/snapshot-example/content"]
+        else:
+            with pytest.raises((ValueError, httpx.HTTPStatusError)):
+                reader.product_sources(run, client)
 
 
 @pytest.mark.parametrize("fault", ["accepted", "prepared_only", "duplicate", "foreign_run",
@@ -733,9 +744,10 @@ def test_source_transport_is_revision_pinned_bounded_and_credential_scoped(fault
                                    "foreign_owner", "owned_present", "linked_missing"])
 def test_post_selector_cleanup_requires_native_owned_and_linked_readback(tmp_path, fault):
     journal_file = tmp_path / "cleanup.jsonl"
-    selection = {"journal_file": str(journal_file), "native_read_url": "https://example.invalid/native",
-                 "native_token_env": "NATIVE_TOKEN", "owned": ["owned-resource"], "linked": ["linked-resource"]}
-    case = {"recovery": selection}
+    selection = {"journal_file": str(journal_file), "owned_binding_id": "owned-binding", "owned": ["owned-resource"], "linked": ["linked-resource"]}
+    case = {"recovery": selection, "api_url": "https://example.invalid", "api_token_env": "API_TOKEN",
+            "scope": {"tenant_id": "tenant-example", "product_id": "product-example", "project_id": "project-example"},
+            "selected": {"configuration_id": "configuration-example"}}
     journal = reader.AttemptJournal(journal_file)
     for status in ("prepared", "acknowledged") if fault != "prepared_only" else ("prepared",):
         journal.append({"attempt_id": "cleanup", "run_id": (
@@ -760,7 +772,8 @@ def test_post_selector_cleanup_requires_native_owned_and_linked_readback(tmp_pat
 
     class NativeClient:
         def __init__(self, **kwargs):
-            assert kwargs == {"timeout": 20, "follow_redirects": False}
+            assert kwargs == {"base_url": case["api_url"], "timeout": 20, "follow_redirects": False,
+                              "headers": {"Authorization": "Bearer fictional-token"}}
 
         def __enter__(self):
             return self
@@ -769,18 +782,25 @@ def test_post_selector_cleanup_requires_native_owned_and_linked_readback(tmp_pat
             pass
 
         def get(self, url, *, headers):
-            assert url == selection["native_read_url"]
-            assert headers == {"Authorization": "Bearer fictional-token"}
+            assert url in {"/v1/products/product-example/projects/project-example/services/security/runs/selected-run/"
+                           "native-readback/spaces/owned-binding",
+                           "/v1/products/product-example/projects/project-example/services/security/bindings/owned-binding"}
+            self.path = url
             return self
 
         def raise_for_status(self):
             pass
 
         def json(self):
+            if self.path.endswith("/bindings/owned-binding"):
+                return {"binding_id": "owned-binding", "scope": case["scope"],
+                        "configuration_id": "configuration-example", "ownership": "adp_created",
+                        "native_resource_ref": {"record_id": "owned-resource"}, "revision": 2,
+                        "state": "cleaned"}
             return packet
 
     if fault == "accepted":
-        observed = reader.read_cleanup(case, {"NATIVE_TOKEN": "fictional-token"}, tmp_path,
+        observed = reader.read_cleanup(case, {"API_TOKEN": "fictional-token"}, tmp_path,
                                        "456", "2", client_factory=NativeClient)
         assert observed["run_id"] == "selected-run"
         assert observed["owned_absent"] == observed["linked_retained"] == 1
@@ -790,11 +810,11 @@ def test_post_selector_cleanup_requires_native_owned_and_linked_readback(tmp_pat
         assert retained.stat().st_mode & 0o077 == 0
         assert "owned-resource" not in json.dumps(observed)
         with pytest.raises(FileExistsError):
-            reader.read_cleanup(case, {"NATIVE_TOKEN": "fictional-token"}, tmp_path,
+            reader.read_cleanup(case, {"API_TOKEN": "fictional-token"}, tmp_path,
                                 "456", "2", client_factory=NativeClient)
     else:
         with pytest.raises((ValueError, AssertionError)):
-            reader.read_cleanup(case, {"NATIVE_TOKEN": "fictional-token"}, tmp_path,
+            reader.read_cleanup(case, {"API_TOKEN": "fictional-token"}, tmp_path,
                                 "456", "2", client_factory=NativeClient)
 
 
@@ -880,25 +900,27 @@ def test_post_selector_readback_refuses_incomplete_or_foreign_observations(readb
         native["code_review-run"]["native_job_ref"] = {"record_id": "other"}
     with pytest.raises((ValueError, AssertionError)):
         reader.assess_case(case, lambda path: records[path], lambda run, provider: native[run["run_id"]],
-                           lambda source, entry: SOURCE_CONTENT)
+                           lambda run: [{"source_ref": source, "content": SOURCE_CONTENT}
+                                        for source in run["input"]["sources"]])
 
 
-def test_native_reader_uses_the_selected_broker_connection(monkeypatch):
-    from types import SimpleNamespace
-
+def test_native_reader_uses_the_selected_broker_connection():
     calls = []
-
-    def invoke(command, **kwargs):
-        calls.append((command, json.loads(kwargs["input"])))
-        return SimpleNamespace(stdout=json.dumps({"status": "COMPLETED", "native_job_ref": {"record_id": "one"}}))
-
-    monkeypatch.setattr(reader.subprocess, "run", invoke)
     provider = {"label": "selected-provider", "account_id": "123456789012",
                 "role_arn": "arn:aws:iam::123456789012:role/selected", "region": "us-east-1"}
-    assert reader.native_job({"native_job_ref": {"record_id": "one"}}, provider)["status"] == "COMPLETED"
-    assert calls[0][0][:7] == ["adp-cred", "assume", "--service", "aws", "--label", "selected-provider", "--exec"]
-    assert calls[0][1]["provider"] == {key: provider[key] for key in ("account_id", "role_arn", "region")}
-    assert calls[0][1]["action"] == "job"
+    run = {"run_id": "run-example", "scope": {"product_id": "product-example",
+            "project_id": "project-example"}, "admission": {"provider_identity": {
+                key: provider[key] for key in ("account_id", "role_arn", "region")}}}
+    def read_api(path):
+        calls.append(path)
+        return {"status": "COMPLETED", "native_job_ref": {"record_id": "one"}}
+
+    assert reader.native_job(run, provider, read_api)["status"] == "COMPLETED"
+    assert reader.native_inventory(run, provider, read_api)["status"] == "COMPLETED"
+    assert calls == ["/v1/products/product-example/projects/project-example/services/security/"
+                     "runs/run-example/native-readback/" + action for action in ("job", "inventory")]
+    with pytest.raises(ValueError, match="identity"):
+        reader.native_job(run, {**provider, "role_arn": "foreign"}, read_api)
 
 
 @pytest.mark.parametrize("fault", ["accepted", "changed_code", "paused_mapping", "wrong_role",
@@ -940,91 +962,100 @@ def test_installed_readback_checks_digest_and_current_selected_role(tmp_path, mo
             reader.installed_status(tmp_path, environment)
 
 
-@pytest.mark.parametrize("fault", ["accepted", "shared_token", "foreign_run", "changed_source",
+@pytest.mark.parametrize("fault", ["accepted", "missing_product_token", "foreign_run", "changed_source",
                                      "duplicate_job", "wrong_receipt", "missing_restart", "missing_attempt",
-                                     "changed_journal", "missing_snapshot", "foreign_snapshot",
-                                     "late_snapshot", "missing_repair"])
-def test_post_selector_recovery_rereads_durable_worker_and_publication(tmp_path, fault):
+                                     "changed_journal", "missing_snapshot", "foreign_snapshot", "late_snapshot",
+                                     "no_progress", "missing_product", "missing_publication", "revision_changed"])
+def test_post_selector_recovery_rereads_product_and_native_evidence(tmp_path, monkeypatch, fault):
     import httpx
+    import recovery_live
     from evidence import AttemptJournal
 
     scope = {"tenant_id": "tenant-example", "product_id": "product-example", "project_id": "project-example"}
     source = [{"record_revision": "pinned-revision"}]
     selected_input = {"sources": source, "binding_id": "binding-example", "capability": "threat_model"}
-    reference = {"agent_space_id": "space-example", "threat_model_id": "model-example",
-                 "threat_model_job_id": "job-example"}
+    reference = {"record_id": "job-example"}
     journal = AttemptJournal(tmp_path / "recovery.jsonl")
-    for operation, status, work_id, attempt_id in (
-            ("fault_arm", "acknowledged", "receipt-example", "fault_arm"),
-            ("submit", "accepted", "work-example", "attempt-example"),
-            ("worker_restart", "acknowledged", "receipt-example", "worker_restart"),
-            ("cleanup", "acknowledged", "run-example", "cleanup")):
+    for operation, work_id, attempt_id in (("fault_arm", "receipt-example", "fault_arm"),
+                                           ("submit", "work-example", "attempt-example"),
+                                           ("worker_restart", "receipt-example", "worker_restart"),
+                                           ("cleanup", "run-example", "cleanup")):
         if fault == "missing_restart" and operation == "worker_restart":
             continue
         journal.append({"attempt_id": attempt_id, "run_id": "run-example", "operation": operation,
-                        "status": status, "work_id": work_id, "observed_at": "2026-01-01T00:00:00Z"})
+                        "status": "acknowledged" if operation != "submit" else "accepted", "work_id": work_id,
+                        "observed_at": "2026-01-01T00:00:00Z"})
     case = {"scope": scope, "provider": {"label": "fictional"}, "max_attempts": 3,
+            "api_url": "https://product.invalid", "api_token_env": "PRODUCT_TOKEN",
             "selected": {"sources": source, "binding_id": "binding-example"},
             "recovery": {"scope": scope, "sources": source, "binding_id": "binding-example",
-                         "input": selected_input, "receipt": "receipt-example", "max_attempts": 3,
-                         "exclusive_agent_space": True, "journal_file": str(journal.path),
-                         "worker_read_url": "https://worker.invalid/read", "worker_token_env": "WORKER_TOKEN",
-                         "publication_read_url": "https://publication.invalid/read",
-                         "publication_token_env": "PUBLICATION_TOKEN"}}
-    credentials = {"WORKER_TOKEN": "worker-token", "PUBLICATION_TOKEN": "publication-token"}
-    if fault == "shared_token":
-        credentials["PUBLICATION_TOKEN"] = credentials["WORKER_TOKEN"]
-    worker = {"receipt": "receipt-example", "run": {"run_id": "run-example", "scope": scope,
-              "input": selected_input, "admission": {"source_snapshots": ["pinned-snapshot"]},
-              "state": "succeeded", "provider_state": "completed",
-              "work": {"completed_at": "2026-01-01T00:00:00Z"},
-              "attempts": [{"attempt_id": "attempt-example", "operation": "submit"}],
-              "native_job_ref": reference}, "repair": {"trigger": "minute-rule", "operator_command": False,
-                                                     "re_enqueued": True}}
-    publication = {"run_id": "run-example", "publication": {"state": "published", "attempts": 2,
-                   "publication_id": "publication-example", "schema_version": "1.0",
-                   "result_id": "result-example", "result_version": 1,
+                         "input": selected_input, "receipt": "receipt-example-01", "max_attempts": 3,
+                         "exclusive_agent_space": True, "journal_file": str(journal.path)}}
+    credentials = {} if fault == "missing_product_token" else {"PRODUCT_TOKEN": "product-token"}
+    run = {"run_id": "run-example", "scope": scope, "input": selected_input,
+           "admission": {"source_snapshots": ["pinned-snapshot"]},
+           "state": "succeeded", "provider_state": "completed", "native_job_ref": reference}
+    work = {"work_id": "work-example", "completed_at": "2026-01-01T00:02:00Z",
+            "last_enqueued_at": "2026-01-01T00:01:00Z", "attempts": 2}
+    attempt = {"attempt_id": "attempt-example", "operation": "submit", "status": "accepted",
+               "first_work_id": "work-example", "started_at": "2026-01-01T00:00:00Z",
+               "native_job_ref": reference}
+    publication = {"state": "published", "attempts": 2, "publication_id": "publication-example",
+                   "schema_version": "1.0", "result_id": "result-example", "result_version": 1,
                    "receipt": {"receipt_id": "native-receipt", "contribution_id": "publication-example",
-                               "admitted_schema": "1.0"}}}
-    prior_run = copy.deepcopy(worker["run"])
-    prior_run.update(state="running", provider_state="submitted", native_job_ref=None,
-                     work={"completed_at": None})
-    prior_publication = copy.deepcopy(publication["publication"])
-    prior_publication.update(state="retry_wait", attempts=1, receipt=None)
-    snapshot = {"receipt": "receipt-example", "run": prior_run, "publication": prior_publication,
+                               "admitted_schema": "1.0", "consumer_revision": "revision-example"}}
+    before = {**run, "state": "running", "provider_state": "submitted", "native_job_ref": None,
+              "work": {**work, "completed_at": None, "attempts": 1,
+                       "last_enqueued_at": work["last_enqueued_at"] if fault == "no_progress" else
+                                           "2026-01-01T00:00:00Z"},
+              "attempts": [{"attempt_id": "attempt-example", "operation": "submit", "native_job_ref": None}]}
+    prior = {**publication, "state": "retry_wait", "attempts": 1, "receipt": None}
+    snapshot = {"receipt": "receipt-example-01", "run": before, "publication": prior,
                 "observed_at": "2026-01-01T00:00:00Z"}
     if fault == "foreign_snapshot":
-        snapshot["run"]["run_id"] = "other-run"
+        snapshot["run"]["run_id"] = "foreign-run"
     elif fault == "late_snapshot":
         snapshot["observed_at"] = "2027-01-01T00:00:00Z"
-    elif fault == "missing_repair":
-        worker.pop("repair")
+    snapshot_path = tmp_path / "recovery.jsonl.fault.json"
     if fault != "missing_snapshot":
-        snapshot_path = tmp_path / "recovery.jsonl.fault.json"
         snapshot_path.write_text(json.dumps(snapshot))
         snapshot_path.chmod(0o600)
-    if fault == "foreign_run":
-        worker["run"]["run_id"] = "foreign-run"
-    elif fault == "changed_source":
-        worker["run"]["input"] = {**selected_input, "sources": [{"record_revision": "other-revision"}]}
+    if fault == "changed_source":
+        run["input"] = {**selected_input, "sources": [{"record_revision": "other-revision"}]}
     elif fault == "wrong_receipt":
-        publication["publication"]["receipt"]["contribution_id"] = "other-publication"
+        publication["receipt"]["contribution_id"] = "another-publication"
     elif fault == "missing_attempt":
-        worker["run"]["attempts"] = []
+        attempt = None
+    if fault == "missing_publication":
+        publication = None
+    monkeypatch.setattr(recovery_live, "product_sources", lambda observed, client: [
+        {"source_ref": item, "content": b"pinned source"} for item in observed["input"]["sources"]])
     calls = []
+    base = "/v1/products/product-example/projects/project-example/services/security"
 
     def handle(request):
-        calls.append((request.url.host, request.headers["Authorization"]))
-        return httpx.Response(200, json=worker if request.url.host == "worker.invalid" else publication)
-
-    transport = httpx.MockTransport(handle)
+        calls.append((request.url.path, request.headers["Authorization"]))
+        if fault == "missing_product" and request.url.path.endswith("/runs/run-example"):
+            return httpx.Response(404, json={"detail": {"code": "not_found"}})
+        if request.url.path.endswith("/receipts/receipt-example-01"):
+            return httpx.Response(200, json={"run_id": "foreign-run" if fault == "foreign_run" else "run-example"})
+        if request.url.path.endswith("/recovery-state"):
+            durable_run = {**run, "revision": 4} if fault == "revision_changed" else run
+            return httpx.Response(200, json={"run": durable_run, "attempts": [attempt] if attempt else [],
+                                             "work": [work], "publications": [publication] if publication else []})
+        if request.url.path.endswith("/publications/publication-example"):
+            return httpx.Response(200, json={"publication_id": "publication-example", "result_id": "result-example",
+                                             "state": "published", "receipt_id": "native-receipt",
+                                             "consumer_revision": "revision-example"})
+        return httpx.Response(200, json=run)
 
     def client_factory(**kwargs):
-        assert kwargs == {"timeout": 20, "follow_redirects": False}
-        return httpx.Client(transport=transport, **kwargs)
+        assert kwargs == {"base_url": case["api_url"], "timeout": 20, "follow_redirects": False,
+                          "headers": {"Authorization": "Bearer product-token"}}
+        return httpx.Client(transport=httpx.MockTransport(handle), **kwargs)
 
-    def inventory(run, provider):
-        assert run == worker["run"] and provider is case["provider"]
+    def inventory(actual, provider):
+        assert actual["run_id"] == "run-example" and provider is case["provider"]
         if fault == "changed_journal":
             journal.append({"attempt_id": "late", "operation": "submit", "status": "accepted",
                             "work_id": "work-example", "observed_at": "2026-01-01T00:00:00Z"})
@@ -1034,10 +1065,13 @@ def test_post_selector_recovery_rereads_durable_worker_and_publication(tmp_path,
         observed = reader.read_recovery(case, credentials, client_factory=client_factory, inventory=inventory)
         assert observed["run_id"] == "run-example" and observed["attempts"] == 1
         assert observed["journal_sha256"] == hashlib.sha256(journal.path.read_bytes()).hexdigest()
-        assert calls == [("worker.invalid", "Bearer worker-token"),
-                         ("publication.invalid", "Bearer publication-token")]
+        assert [path for path, _ in calls] == [base + "/runs/receipts/receipt-example-01",
+                                             base + "/runs/run-example", base + "/runs/run-example/recovery-state",
+                                             base + "/runs/run-example/recovery-state",
+                                             base + "/publications/publication-example"]
+        assert {auth for _, auth in calls} == {"Bearer product-token"}
         assert observed["transition_sha256"] == hashlib.sha256(snapshot_path.read_bytes()).hexdigest()
-        assert "worker-token" not in json.dumps(observed)
+        assert "product-token" not in json.dumps(observed)
     else:
-        with pytest.raises((ValueError, AssertionError, OSError)):
+        with pytest.raises((ValueError, AssertionError, OSError, httpx.HTTPStatusError)):
             reader.read_recovery(case, credentials, client_factory=client_factory, inventory=inventory)

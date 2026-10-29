@@ -250,6 +250,12 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
         raise AuthorityRevoked("broker session credentials unavailable") from error
     loop = asyncio.get_running_loop()
 
+    async def verify_current():
+        if has_sources:
+            await verify_source_receipts(run, claim, sources, service_id)
+        if service_id == "security" or not has_sources:
+            await verify_broker()
+
     class NativeClient:
         def __init__(self, client):
             self.client = client
@@ -262,13 +268,14 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
             def guarded(*args, **kwargs):
                 if datetime.now(UTC) >= deadline:
                     raise AuthorityRevoked("broker session expired")
-                verification = asyncio.run_coroutine_threadsafe(
-                    verify_source_receipts(run, claim, sources, service_id) if has_sources else verify_broker(), loop)
+                verification = asyncio.run_coroutine_threadsafe(verify_current(), loop)
                 try:
-                    verification.result(timeout=12)
+                    verification.result(timeout=35 if service_id == "security" else 12)
                 except Exception as error:
                     verification.cancel()
                     raise AuthorityRevoked("current Product work unavailable") from error
+                if datetime.now(UTC) >= deadline:
+                    raise AuthorityRevoked("broker session expired")
                 return method(*args, **kwargs)
 
             return guarded

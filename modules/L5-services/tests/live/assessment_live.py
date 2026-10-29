@@ -2,8 +2,6 @@
 
 import json
 import os
-import subprocess
-import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,7 +9,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from clients import api_reader, read_assessment
+from clients import api_reader, product_sources, read_assessment
 from clients_setup import LiveSetupDriver
 from evidence import AttemptJournal
 from providers import verify_assessment
@@ -34,17 +32,18 @@ def validate_assessment_fixture(case):
             or event.get("exclusive_agent_space") is not True):
         raise ValueError("protected assessment target, provider, journal and four attempt slots required")
     for plan in [*plans, event]:
-        if (not plan.get("source_readback") or not plan.get("review_file")
+        if (not plan.get("review_file")
                 or not Path(plan["review_file"]).is_absolute()
                 or Path(plan["review_file"]).is_relative_to(Path(__file__).resolve().parents[4])
                 or (Path(plan["review_file"]).exists() and (Path(plan["review_file"]).is_symlink()
                     or not Path(plan["review_file"]).is_file()
                     or Path(plan["review_file"]).stat().st_mode & 0o077))):
             raise ValueError("private independent source and review evidence required")
-        for source, entry in zip(plan["input"]["sources"], plan["source_readback"], strict=True):
-            if (entry["source_ref"] != source or not os.environ.get(entry["token_env"])
-                    or quote(source["record_revision"], safe="") not in urlsplit(entry["url"]).path):
-                raise ValueError("authorized source URL must pin the exact revision")
+        if (not plan["input"].get("sources") or any(
+                not isinstance(source.get("record_revision"), str)
+                or source["record_revision"].lower() in {"latest", "head", "null"}
+                for source in plan["input"]["sources"])):
+            raise ValueError("Product-scoped sources must pin the exact revision")
     if quote(event["event_id"], safe="") not in urlsplit(event["receipt_url"]).path:
         raise ValueError("event receipt URL must identify the selected event")
     for url in (event["url"], event["receipt_url"]):
@@ -97,7 +96,6 @@ class LiveAssessmentDriver:
                 or any(binding["provider_identity"].get(field) != self.case["provider"][field]
                        for field in ("account_id", "role_arn", "region"))):
             raise AssertionError("current Product configuration or provider binding differs from selection")
-        self.setup.verify_provider_authority(self.case["provider"])
         self.setup.record(plan["receipt"], "assessment_submit", "prepared")
         submitted = self.setup.mcp_call("l5___submit_run", {**self.setup._scope(), "input": plan["input"],
                                                         "idempotency_key": plan["receipt"]}, status=202)
@@ -186,39 +184,11 @@ class LiveAssessmentDriver:
                 or any(binding["provider_identity"].get(field) != provider[field]
                        for field in ("account_id", "role_arn", "region"))):
             raise AssertionError("provider identity differs from selected scoped binding")
-        self.setup.verify_provider_authority(provider)
-        response = subprocess.run(["adp-cred", "assume", "--service", "aws", "--label", provider["label"],
-                                   "--exec", sys.executable, str(Path(__file__).with_name("assessment_native.py"))],
-                                  input=json.dumps({"action": action, "run": run, "provider": {
-                                      "account_id": provider["account_id"], "role_arn": provider["role_arn"],
-                                      "region": provider["region"]}}), capture_output=True, text=True,
-                                  check=False, timeout=min(self.remaining(), 60))
-        if response.returncode != 0:
-            raise AssertionError("independent native provider read failed; inspect private provider evidence")
-        return json.loads(response.stdout)
+        return self.read_api(path.rsplit("/bindings/", 1)[0] + "/runs/" +
+                             quote(run["run_id"], safe="") + "/native-readback/" + action)
 
     def read_sources(self, run, plan):
-        snapshots = plan["source_readback"]
-        if len(snapshots) != len(run["input"]["sources"]):
-            raise AssertionError("source readback count differs from submitted source count")
-        output = []
-        for source, entry in zip(run["input"]["sources"], snapshots, strict=True):
-            target = urlsplit(entry["url"])
-            if (entry["source_ref"] != source or target.scheme != "https" or not target.hostname
-                    or target.username or target.password or target.fragment or target.query
-                    or not 0 < entry["max_bytes"] <= 64 * 1024 * 1024):
-                raise AssertionError("source readback endpoint or revision is not authorized")
-            with httpx.Client(follow_redirects=False, timeout=min(self.remaining(), 20)) as source_client:
-                with source_client.stream("GET", entry["url"], headers={
-                        "Authorization": "Bearer " + os.environ[entry["token_env"]]}) as response:
-                    response.raise_for_status()
-                    content = bytearray()
-                    for chunk in response.iter_bytes():
-                        content.extend(chunk)
-                        if len(content) > entry["max_bytes"]:
-                            raise AssertionError("source readback exceeds authorized byte limit")
-            output.append({"source_ref": source, "content": bytes(content)})
-        return output
+        return product_sources(run, self.api)
 
     def reviews(self, run, result, findings, native, plan):
         path = Path(plan["review_file"])

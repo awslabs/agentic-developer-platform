@@ -29,7 +29,7 @@ def recovery():
     publication_after = {**publication_before, "state": "published", "attempts": 2,
                          "receipt": {"receipt_id": "receipt-example", "contribution_id": "publication-example",
                                      "admitted_schema": "1.0"}}
-    repair = {"trigger": "minute-rule", "operator_command": False, "re_enqueued": True, "max_attempts": 3}
+    repair = {"trigger": "minute-rule", "operator_command": False, "work_progressed": True, "max_attempts": 3}
     return before, after, recorded, [{"native_job_ref": native_job_ref}], publication_before, publication_after, repair
 
 
@@ -96,7 +96,7 @@ def test_owned_fixtures_removed_linked_resources_retained():
     (lambda before, after, recorded, jobs, prior, later, repair: jobs.append(jobs[0]), "another native job"),
     (lambda before, after, recorded, jobs, prior, later, repair: after.update(attempts=[]), "retained attempt"),
     (lambda before, after, recorded, jobs, prior, later, repair: repair.update(operator_command=True),
-     "automatic recovery"),
+     "durable recovery"),
     (lambda before, after, recorded, jobs, prior, later, repair: later.update(state="retry_wait"),
      "publication remains"),
     (lambda before, after, recorded, jobs, prior, later, repair: later.update(receipt=None),

@@ -32,9 +32,13 @@ describe('Transform run and result evidence', () => {
     vi.mocked(readTransformPatch).mockResolvedValue('--- original\n+++ candidate\n');
   });
   it('uses current qualification instead of saved readiness and rechecks after configuration edits', async () => {
+    vi.mocked(listTransformBindings).mockImplementationOnce(() => new Promise(resolve => {
+      setTimeout(() => resolve({ items: [binding] } as never), 50);
+    }));
     const saved = { ...configuration, value: { ...configuration.value, state: 'needs_input', gaps: ['executor_unqualified'] } };
     const { rerender } = render(<TransformRunsResults {...props} configuration={saved} />);
-    await userEvent.selectOptions(await screen.findByLabelText('Ready Transform binding'), 'binding-one');
+    await screen.findByRole('option', { name: 'binding-one' });
+    await userEvent.selectOptions(screen.getByLabelText('Ready Transform binding'), 'binding-one');
     expect(await screen.findByText(/Current configuration readiness: ready/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start Transform run' })).toBeEnabled();
     vi.mocked(checkTransformConfiguration).mockResolvedValue({ ready: false, gaps: ['executor_qualification_stale'] });

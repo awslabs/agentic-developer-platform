@@ -41,7 +41,7 @@ from l5_services.models.setup import SetupWork
 from l5_services.profile_handoff import link_configuration
 from l5_services.publication.client import WellArchitectedConsumerClient
 from l5_services.run_access import RunStore
-from l5_services.security_registration import current_registration
+from l5_services.security_registration import current_model, current_registration
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -665,12 +665,15 @@ class GatewayConfigurationBackend:
         except HTTPException:
             raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from None
         registration = None
-        if run_input["capability"] == "code_review":
+        if run_input["capability"] in {"code_review", "threat_model"}:
             identity = binding.provider_identity or {}
             native = binding.native_resource_ref or {}
             registration = current_registration(binding)
+            model = current_model(binding) if run_input["capability"] == "threat_model" else None
             if (
                 registration is None
+                or run_input["capability"] == "threat_model"
+                and model is None
                 or identity.get("account_id") != (credential.scopes or {}).get("account_id")
                 or identity.get("role_arn") != (credential.scopes or {}).get("role_arn")
                 or identity.get("region") != "us-east-1"
@@ -754,7 +757,12 @@ class GatewayConfigurationBackend:
             "max_bytes": 6 * 1024 * 1024,
             "max_files": 1000,
             **(
-                {"native_space_ref": binding.native_resource_ref, "provider_identity": binding.provider_identity, "source_registration": registration}
+                {
+                    "native_space_ref": binding.native_resource_ref,
+                    "provider_identity": binding.provider_identity,
+                    "source_registration": registration,
+                    **({"native_model_ref": model} if model else {}),
+                }
                 if registration is not None
                 else {}
             ),
@@ -1477,6 +1485,21 @@ class GatewayConfigurationBackend:
         from src.products.l5_retained_sources import snapshot_response
 
         return await snapshot_response(self, product_id, project_id, service_id, run_id, snapshot_id, part)
+
+    async def native_security_readback(self, product_id, project_id, run_id, action, *, owned_binding_id=None):
+        from src.products.l5_security_readback import read_native
+
+        return await read_native(self, product_id, project_id, run_id, action, owned_binding_id=owned_binding_id)
+
+    async def security_recovery_state(self, product_id, project_id, run_id):
+        from src.products.l5_security_readback import read_recovery_state
+
+        return await read_recovery_state(self, product_id, project_id, run_id)
+
+    async def security_submission_receipt(self, product_id, project_id, receipt_id):
+        from src.products.l5_security_readback import read_submission_receipt
+
+        return await read_submission_receipt(self, product_id, project_id, receipt_id)
 
     async def list_runs(self, product_id, project_id, service_id, cursor=None):
         store = await self.run_store(product_id, project_id, service_id)

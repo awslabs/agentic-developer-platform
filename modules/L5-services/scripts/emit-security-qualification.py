@@ -928,7 +928,8 @@ def verified_native_coverage(readback, native, context, digest, environment):
 
 
 def emit(environment):
-    context = release_identity(environment)
+    identity = release_identity(environment)
+    context = identity.copy()
     if context["service"] != "security":
         raise ValueError("Security evidence cannot qualify another service")
     rollup = rollup_module()
@@ -938,7 +939,7 @@ def emit(environment):
     native = validate_native(raw, context, environment, fixture)
     target = None
     if context["contract_digest"] is not None and native["gateway_revision"] is not None:
-        selected = authorize_engine(environment, context, target=True)
+        selected = authorize_engine(environment, identity, target=True)
         if (selected is None or selected["account_id"] != environment["L5_MUTATION_ROLE_ARN"].split(":")[4]
                 or selected["region"] != environment["AWS_REGION"]):
             raise ValueError("Engine target differs from independently read deployed account and region")
@@ -1003,9 +1004,25 @@ def emit(environment):
     return report
 
 
+def preflight(environment):
+    context = release_identity(environment)
+    if context["service"] != "security":
+        raise ValueError("Security evidence cannot qualify another service")
+    selected_fixture(environment, context)
+    directory = Path(environment["PRIVATE_EVIDENCE_DIR"])
+    if (not directory.is_absolute() or directory.is_symlink()
+            or directory.resolve(strict=True).is_relative_to(Path(__file__).resolve().parents[3])
+            or not directory.is_dir() or directory.stat().st_mode & 0o077):
+        raise ValueError("Security readback directory must be private and outside the checkout")
+
+
 if __name__ == "__main__":
     if os.environ.get("L5_QUALIFICATION_PREFLIGHT") == "1":
-        raise SystemExit("Security release cannot start until all independent criterion readers are connected")
+        try:
+            preflight(os.environ)
+        except (KeyError, TypeError, ValueError, OSError):
+            raise SystemExit("Security qualification preflight unavailable") from None
+        raise SystemExit(0)
     try:
         result = emit(os.environ)
     except (KeyError, TypeError, ValueError, OSError):

@@ -374,6 +374,7 @@ def schemas():
         optional=("positive", "negative", "deployment_ref", "deployed_sha"))
     definitions["Admission"] = obj({"scope": ref("Scope"), "profile_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "delegation_id": ref("Id"), "delegation_version": ref("Version"), "binding_generation": ref("Version"), "actor_id": ref("Id"), "configuration_hash": ref("Hash"), "adapter_revision": ref("Revision"), "limits": ref("Limits"), "visibility": ref("Visibility"), "classification": enum("public", "internal", "confidential", "restricted"), "event_id": ref("Id"), "causal_origin": ref("Id"), "admitted_at": ref("Instant"), "expires_at": ref("Instant"), "exclusions": array(text(1024))}, optional=("event_id",))
     definitions["Admission"]["properties"].update({"native_space_ref": ref("RecordRef"),
+                                                    "native_model_ref": ref("RecordRef"),
                                                      "provider_identity": ref("ProviderIdentity")})
     definitions["Admission"]["properties"]["monitoring_policy"] = ref("EffectiveMonitoringPolicy")
     definitions["Admission"]["required"].append("monitoring_policy")

@@ -272,7 +272,7 @@ def _validate_target(run_input, verified):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
     if verified.get("connection_ref") != verified.get("binding_connection_ref"):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
-    if run_input.get("capability") == "code_review":
+    if run_input.get("capability") in {"code_review", "threat_model"}:
         space = verified.get("native_space_ref") or {}
         identity = verified.get("provider_identity") or {}
         registration = verified.get("source_registration") or {}
@@ -283,6 +283,15 @@ def _validate_target(run_input, verified):
                                            or verified.get("event_source_ref") is not None)
                 or kind == "manual" and verified.get("event_source_ref") is not None):
             raise HTTPException(404, detail={"code": "not_found"})
+        if run_input["capability"] == "threat_model":
+            model = verified.get("native_model_ref") or {}
+            if (kind not in {"manual", "document_revision", "schedule"}
+                    or run_input["sources"][0].get("record_type") != "document"
+                    or model.get("record_type") != "threat_model" or not model.get("record_id")
+                    or not model.get("record_revision")
+                    or any(model.get(field) != space.get(field) or not model.get(field)
+                           for field in ("tenant_id", "project_id", "source_connection_id"))):
+                raise HTTPException(409, detail={"code": "native_model_unavailable"})
         if (space.get("tenant_id") != scope.get("tenant_id")
                 or space.get("project_id") != scope.get("project_id")
                 or space.get("source_connection_id") != verified["connection_ref"]["source_connection_id"]
@@ -478,12 +487,15 @@ async def admit_run(
         admission["transform_test_policy"] = verified["transform_test_policy"]
         if run_input["transform_input"]["goal"]["kind"] == "dependency_upgrade":
             admission["transform_artifact_hashes"] = verified.get("transform_artifact_hashes")
-    elif run_input.get("capability") == "code_review":
+    elif service_id == "security":
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]
-        admission["source_registration"] = verified["source_registration"]
-        admission["event_kind"] = verified["trigger"]["kind"]
-        admission["event_source_ref"] = verified.get("event_source_ref")
+        if run_input["capability"] == "code_review":
+            admission["source_registration"] = verified["source_registration"]
+            admission["event_kind"] = verified["trigger"]["kind"]
+            admission["event_source_ref"] = verified.get("event_source_ref")
+        else:
+            admission["native_model_ref"] = verified["native_model_ref"]
     admission.update(admitted_at=now.isoformat().replace("+00:00", "Z"),
                      expires_at=deadline.isoformat().replace("+00:00", "Z"), source_snapshots=snapshots)
     if verified.get("event_id") is not None:

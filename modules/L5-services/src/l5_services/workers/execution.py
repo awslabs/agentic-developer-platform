@@ -53,11 +53,12 @@ class ExecutionService:
                  transform_adapter=None, transform_context_client=None, transform_insights_client=None,
                  well_architected_adapter=None, well_architected_verifier=None,
                  well_architected_context_client=None, well_architected_insights_client=None,
-                 well_architected_preflight=None, service_id=None):
+                 security_threat_adapter=None, well_architected_preflight=None, service_id=None):
         self.service_id = service_id
         self.sessions = sessions
         self.source_client = source_client
         self.adapter = adapter
+        self.security_threat_adapter = security_threat_adapter
         self.publish = publish
         self.authorize = authorize
         self.archive_store = archive_store
@@ -80,6 +81,35 @@ class ExecutionService:
         self.well_architected_verifier = well_architected_verifier
         self.well_architected_context_client = well_architected_context_client
         self.well_architected_insights_client = well_architected_insights_client
+
+    def _adapter_for(self, run):
+        if run.service_id == "security" and run.input.get("capability") == "threat_model":
+            if self.security_threat_adapter is None:
+                raise AuthorityRevoked("installed threat model adapter unavailable")
+            return self.security_threat_adapter
+        return self.adapter
+
+    async def _submit_security_threat(self, run, claim, attempt, provider_session, adapter):
+        from sqlalchemy import text
+
+        from l5_services.work_store import current_work_fence
+
+        space_id = run.admission["native_space_ref"]["record_id"]
+        model_id = run.admission["native_model_ref"]["record_id"]
+        if not all(isinstance(value, str) and value for value in (space_id, model_id)):
+            raise AuthorityRevoked("selected threat model unavailable")
+        async with self.sessions() as session:
+            connection = await session.connection()
+            if connection.dialect.name == "postgresql":
+                await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:space), hashtext(:model))"),
+                                      {"space": space_id, "model": model_id})
+            elif connection.dialect.name == "sqlite":
+                await session.execute(text("BEGIN IMMEDIATE"))
+            else:
+                raise RuntimeError("database cannot serialize threat-model submissions")
+            if not await current_work_fence(self.sessions, claim, now=self.clock()):
+                raise AuthorityRevoked("Security provider lease changed")
+            return await adapter.submit(run, run.manifest, attempt, provider_session)
 
     async def _collect_billing_page(self, run, claim, now):
         from l5_services.adapters.finops.billing import normalize_pages
@@ -447,7 +477,7 @@ class ExecutionService:
                 if claim.kind in {"submit", "reconcile"} and not finops_native_reconcile:
                     adapter = (self.transform_adapter if run.service_id == "transform" else
                                self.finops_adapter if run.service_id == "finops" else
-                               self.well_architected_adapter if run.service_id == "well_architected" else self.adapter)
+                               self.well_architected_adapter if run.service_id == "well_architected" else self._adapter_for(run))
                     if not created and not attempt.can_reconcile:
                         return {"state": run.state if finops_late else "outcome_unknown",
                                 "provider_state": "unknown",
@@ -465,12 +495,17 @@ class ExecutionService:
                                     "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
                     else:
                         provider_session = await self._authorize(run, claim, "submit" if created else "reconcile")
-                        if run.service_id in {"transform", "well_architected"} and not await current_work_fence(
+                        if (run.service_id in {"transform", "well_architected"}
+                                or run.service_id == "security" and run.input.get("capability") == "threat_model") and not await current_work_fence(
                                 self.sessions, claim, now=self.clock()):
                             raise AuthorityRevoked("Transform provider lease changed")
                     try:
                         if created:
-                            outcome = await adapter.submit(run, run.manifest, attempt, provider_session)
+                            if run.service_id == "security" and run.input.get("capability") == "threat_model":
+                                outcome = await self._submit_security_threat(
+                                    run, claim, attempt, provider_session, adapter)
+                            else:
+                                outcome = await adapter.submit(run, run.manifest, attempt, provider_session)
                         else:
                             outcome = await adapter.reconcile_submit(run, attempt, provider_session)
                     except SourceIntegrityError:
@@ -567,7 +602,7 @@ class ExecutionService:
                     try:
                         provider_session = await self._authorize(run, claim, "observe")
                         adapter = (self.finops_adapter if run.service_id == "finops" else
-                                   self.well_architected_adapter if run.service_id == "well_architected" else self.adapter)
+                                   self.well_architected_adapter if run.service_id == "well_architected" else self._adapter_for(run))
                         outcome = await adapter.observe(run, claim.native_job_ref, claim, provider_session)
                     except AuthorityRevoked:
                         if run.service_id == "well_architected":
@@ -653,7 +688,7 @@ class ExecutionService:
                     provider_session = await self._authorize(run, claim, "collect")
                     adapter = (self.transform_adapter if run.service_id == "transform" else
                                self.finops_adapter if run.service_id == "finops" else
-                               self.well_architected_adapter if run.service_id == "well_architected" else self.adapter)
+                               self.well_architected_adapter if run.service_id == "well_architected" else self._adapter_for(run))
                     outcome = await adapter.collect(run, claim.native_job_ref, claim, provider_session)
                     if run.service_id == "finops":
                         answer = outcome.result or {}
@@ -1149,7 +1184,7 @@ class ExecutionService:
                 return {"state": "expired" if reason == "expired" else "outcome_unknown",
                         "provider_state": "unknown"}
             provider_session = await self._authorize(run, claim, "reconcile")
-            outcome = await self.adapter.reconcile_submit(run, attempt, provider_session)
+            outcome = await self._adapter_for(run).reconcile_submit(run, attempt, provider_session)
             if outcome.classification == "definitive_failure":
                 return {"state": reason, "provider_state": "not_started"}
             native = outcome.native_job_ref
@@ -1162,18 +1197,18 @@ class ExecutionService:
                     "provider_state": "running", "native_job_ref": native,
                     "attempt_id": attempt.attempt_id, "attempt_status": "accepted",
                     "next_kind": "cancel", "due_at": now}
-        if not callable(getattr(self.adapter, "cancel", None)):
+        if not callable(getattr(self._adapter_for(run), "cancel", None)):
             return {"state": "expired" if reason == "expired" else "outcome_unknown",
                     "provider_state": run.provider_state}
         if claim.kind == "cancel" and claim.fence > 1:
             provider_session = await self._authorize(run, claim, "observe")
-            outcome = await self.adapter.observe(run, claim.native_job_ref, claim, provider_session)
+            outcome = await self._adapter_for(run).observe(run, claim.native_job_ref, claim, provider_session)
             if outcome.observation is None:
                 return {"state": "expired" if reason == "expired" else "outcome_unknown",
                         "provider_state": "unknown"}
         else:
             provider_session = await self._authorize(run, claim, "cancel")
-            outcome = await self.adapter.cancel(run, claim.native_job_ref, claim, provider_session)
+            outcome = await self._adapter_for(run).cancel(run, claim.native_job_ref, claim, provider_session)
         if (outcome.observation is not None
                 and outcome.observation.get("native_job_ref") != claim.native_job_ref):
             raise ValueError("cancellation does not match pinned job")

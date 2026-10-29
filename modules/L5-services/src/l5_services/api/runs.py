@@ -129,6 +129,41 @@ def create_runs_router(backend_dependency):
             raise HTTPException(404, detail={"code": "not_found"})
         return await backend.source_snapshot(product_id, project_id, service_id, run_id, snapshot_id, part)
 
+    @router.get("/runs/{run_id}/native-readback/{action}", operation_id="readSecurityNativeJob")
+    async def native_readback(product_id: str, project_id: str, service_id: str, run_id: str,
+                              action: str, response: Response, backend=Depends(backend_dependency)):
+        if service_id != "security" or action not in {"job", "inventory"}:
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.native_security_readback(product_id, project_id, run_id, action)
+
+    @router.get("/runs/{run_id}/native-readback/spaces/{owned_binding_id}",
+                operation_id="readSecurityOwnedSpaceCleanup")
+    async def native_spaces_readback(product_id: str, project_id: str, service_id: str, run_id: str,
+                                     owned_binding_id: str, response: Response,
+                                     backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.native_security_readback(product_id, project_id, run_id, "spaces",
+                                                     owned_binding_id=owned_binding_id)
+
+    @router.get("/runs/receipts/{receipt_id}", operation_id="readSecuritySubmissionReceipt")
+    async def submission_receipt(product_id: str, project_id: str, service_id: str, receipt_id: str,
+                                 response: Response, backend=Depends(backend_dependency)):
+        if service_id != "security" or re.fullmatch(r"[A-Za-z0-9_-]{16,128}", receipt_id) is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.security_submission_receipt(product_id, project_id, receipt_id)
+
+    @router.get("/runs/{run_id}/recovery-state", operation_id="readSecurityRecoveryState")
+    async def recovery_state(product_id: str, project_id: str, service_id: str, run_id: str,
+                             response: Response, backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.security_recovery_state(product_id, project_id, run_id)
+
     @router.post("/runs/{run_id}/cancel", operation_id="cancelRun", status_code=202)
     async def cancel_run(
         product_id: str, project_id: str, service_id: str, run_id: str, body: dict, response: Response,

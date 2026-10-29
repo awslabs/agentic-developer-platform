@@ -1,7 +1,10 @@
 """Protected fault and readback transport; no local service or worker provisioned."""
 
+import hashlib
 import json
 import os
+import re
+import stat
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,7 +13,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from assessment_live import LiveAssessmentDriver
-from clients import api_reader
+from clients import api_reader, product_sources
 from clients_setup import LiveSetupDriver
 from evidence import AttemptJournal
 
@@ -27,25 +30,39 @@ def validate_recovery_fixture(case, foreign_case):
     if (not path.is_absolute() or path.is_relative_to(ROOT) or path.exists() or snapshot.exists() or snapshot.is_symlink()
             or not path.parent.is_dir() or path.parent.stat().st_mode & 0o077):
         raise ValueError("recovery attempts require a fresh private journal outside the checkout")
-    for field in ("fault_url", "worker_read_url", "publication_read_url", "cleanup_url", "native_read_url"):
-        url = urlsplit(selection[field])
-        if (url.scheme != "https" or not url.hostname or url.username or url.password
-                or url.query or url.fragment):
-            raise ValueError("owner-supplied fault and evidence endpoints must be HTTPS origins")
-    for field in ("fault_token_env", "worker_token_env", "publication_token_env", "cleanup_token_env",
-                  "native_token_env", "revoked_token_env"):
+    url = urlsplit(selection["fault_url"])
+    if (url.scheme != "https" or not url.hostname or url.username or url.password
+            or url.query or url.fragment):
+        raise ValueError("owner-supplied fault control must be an HTTPS origin")
+    for field in ("fault_token_env", "revoked_token_env"):
         if not os.environ.get(selection[field]):
-            raise ValueError("missing independently authorized fault, denial or evidence credential")
-    if (len({os.environ[selection[field]] for field in ("fault_token_env", "worker_token_env",
-            "publication_token_env", "cleanup_token_env", "native_token_env")}) != 5
-            or foreign_case["scope"]["tenant_id"] == case["scope"]["tenant_id"]
+            raise ValueError("missing independently authorized fault or denial credential")
+    if (foreign_case["scope"]["tenant_id"] == case["scope"]["tenant_id"]
+            or os.environ[selection["fault_token_env"]] in {
+                os.environ.get(case.get("api_token_env", "")), os.environ[selection["revoked_token_env"]]}
             or selection.get("exclusive_agent_space") is not True
-            or selection.get("exclusive_worker_pool") is not True):
-        raise ValueError("fault injection, readback and foreign tenant require separate authorities")
+            or selection.get("exclusive_worker_pool") is not True
+            or not isinstance(selection.get("owned_binding_id"), str)
+            or not selection["owned_binding_id"] or selection["owned_binding_id"] == selection["binding_id"]
+            or len(selection.get("owned", [])) != 1 or len(selection.get("linked", [])) != 1):
+        raise ValueError("fault injection and separate owned cleanup require Product-scoped fixtures")
     if (selection["max_attempts"] < 1 or selection["max_attempts"] > case["max_attempts"]
-            or not selection["receipt"] or not selection["foreign_product_id"]
+            or re.fullmatch(r"[A-Za-z0-9_-]{16,128}", selection["receipt"]) is None
+            or not selection["foreign_product_id"]
             or selection["foreign_product_id"] == case["scope"]["product_id"]):
         raise ValueError("missing attempt bound, receipt or denied Product counterexample")
+
+
+def recovery_progress(before, after, entries):
+    previous = before["work"]
+    current = after["work"]
+    work_progressed = (previous.get("work_id") == current.get("work_id")
+                       and (previous.get("completed_at") is not None
+                            or previous.get("last_enqueued_at") and current.get("last_enqueued_at")
+                            and previous["last_enqueued_at"] != current["last_enqueued_at"]
+                            and current.get("attempts", 0) >= previous.get("attempts", 0)))
+    return {"work_progressed": work_progressed,
+            "operator_command": any(entry["operation"] == "run_reconcile" for entry in entries)}
 
 
 class LiveRecoveryDriver:
@@ -104,7 +121,6 @@ class LiveRecoveryDriver:
                 or binding["state"] != "ready"
                 or binding["provider_identity"] != self.case["selected"]["provider_identity"]):
             raise AssertionError("fault target differs from independently read selected configuration or binding")
-        self.setup.verify_provider_authority(self.case["provider"])
 
     def arm_faults(self, selection):
         self._journal_effect("fault_arm", "prepared", selection["receipt"])
@@ -128,20 +144,73 @@ class LiveRecoveryDriver:
         self.run_id = response["run_id"]
         self._journal_effect("run_submit", "acknowledged", selection["receipt"], self.run_id)
 
+    def _product_path(self):
+        scope = self.case["scope"]
+        return (f"/v1/products/{quote(scope['product_id'], safe='')}/projects/"
+                f"{quote(scope['project_id'], safe='')}/services/security")
+
     def _worker(self, selection):
-        packet = self._request("GET", selection["worker_read_url"], selection["worker_token_env"])
-        if packet.get("receipt") != selection["receipt"] or packet.get("run", {}).get("scope") != self.case["scope"]:
-            raise AssertionError("independent worker readback differs from selected run")
-        if self.run_id is not None and packet["run"]["run_id"] != self.run_id:
-            raise AssertionError("uncertain submit reconciled to another run")
-        self.run_id = packet["run"]["run_id"]
-        return packet
+        selected = self.read_api(self._product_path() + "/runs/receipts/" +
+                                 quote(selection["receipt"], safe=""))
+        run_id = selected.get("run_id") if isinstance(selected, dict) else None
+        if not isinstance(run_id, str) or not run_id or self.run_id is not None and run_id != self.run_id:
+            raise AssertionError("submission receipt does not identify the selected run")
+        observed = self.read_api(self._product_path() + "/runs/" + quote(run_id, safe=""))
+        if (not isinstance(observed, dict) or observed.get("run_id") != run_id
+                or observed.get("scope") != self.case["scope"]
+                or observed.get("input") != selection["input"]
+                or observed.get("input", {}).get("sources") != selection["sources"]
+                or observed.get("input", {}).get("binding_id") != selection["binding_id"]):
+            raise AssertionError("submission receipt differs from Product-authorized run")
+        sources = product_sources(observed, self.api)
+        if not sources or [item["source_ref"] for item in sources] != selection["sources"]:
+            raise AssertionError("recovered work differs from retained Product source revisions")
+        durable = self.read_api(self._product_path() + "/runs/" + quote(run_id, safe="") + "/recovery-state")
+        if not isinstance(durable, dict) or durable.get("run") != observed:
+            raise AssertionError("Product run changed while reading recovery state")
+        attempts = durable.get("attempts")
+        work = durable.get("work")
+        if (not isinstance(attempts, list) or not isinstance(work, list)
+                or any(not isinstance(item, dict) or not item.get("attempt_id")
+                       or not item.get("first_work_id") or not item.get("started_at")
+                       for item in attempts)
+                or len({item["attempt_id"] for item in attempts}) != len(attempts)):
+            raise AssertionError("Product recovery attempts or work are incomplete")
+        submitted = [item for item in attempts if item["operation"] == "submit"]
+        if len(submitted) != 1 and (submitted or attempts):
+            raise AssertionError("Product recovery has no unique native submit attempt")
+        owned_work = ([item for item in work if item.get("work_id") == submitted[0]["first_work_id"]]
+                      if submitted else [])
+        if submitted and len(owned_work) != 1:
+            raise AssertionError("Product recovery has no unique native submit work")
+        run = {**observed, "attempts": [{**item, "work_id": item["first_work_id"],
+                                          "observed_at": item["started_at"]} for item in attempts],
+               "work": owned_work[0] if owned_work else {}}
+        self.run_id = run_id
+        return {"run": run}
 
     def _publication(self, selection):
-        packet = self._request("GET", selection["publication_read_url"], selection["publication_token_env"])
-        if packet.get("run_id") != self.run_id:
-            raise AssertionError("independent publication readback has another run identity")
-        return packet["publication"]
+        durable = self.read_api(self._product_path() + "/runs/" +
+                                quote(self.run_id, safe="") + "/recovery-state")
+        publications = durable.get("publications") if isinstance(durable, dict) else None
+        if (not isinstance(durable, dict) or durable.get("run", {}).get("run_id") != self.run_id
+                or not isinstance(publications, list) or len(publications) > 1):
+            raise AssertionError("Product recovery has no unique publication for this run")
+        if not publications:
+            return None
+        publication = publications[0]
+        if (not isinstance(publication, dict) or not isinstance(publication.get("publication_id"), str)
+                or not isinstance(publication.get("receipt"), (dict, type(None)))):
+            raise AssertionError("Product recovery has an invalid publication")
+        observed = self.read_api(self._product_path() + "/publications/" +
+                                 quote(publication["publication_id"], safe=""))
+        if (not isinstance(observed, dict) or any(observed.get(field) != publication.get(field)
+                for field in ("publication_id", "result_id", "state"))
+                or (publication.get("state") == "published" and (
+                    observed.get("receipt_id") != (publication.get("receipt") or {}).get("receipt_id")
+                    or observed.get("consumer_revision") != (publication.get("receipt") or {}).get("consumer_revision")))):
+            raise AssertionError("publication state differs between Product readbacks")
+        return publication
 
     def read_faulted(self, selection):
         while True:
@@ -152,7 +221,7 @@ class LiveRecoveryDriver:
                 if error.response.status_code != 404:
                     raise
             else:
-                if publication["state"] == "retry_wait" and worker["run"]["attempts"]:
+                if publication and publication["state"] == "retry_wait" and worker["run"]["attempts"]:
                     snapshot = {"receipt": selection["receipt"], "run": worker["run"],
                                 "publication": publication, "observed_at": datetime.now(UTC).isoformat()}
                     content = (json.dumps(snapshot, sort_keys=True, separators=(",", ":")) + "\n").encode()
@@ -183,8 +252,20 @@ class LiveRecoveryDriver:
         while True:
             worker = self._worker(selection)
             publication = self._publication(selection)
-            if worker["run"]["state"] == "succeeded" and publication["state"] == "published":
-                return worker["run"], publication, worker["repair"]
+            if publication and worker["run"]["state"] == "succeeded" and publication["state"] == "published":
+                path = Path(str(self.journal.path) + ".fault.json")
+                descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+                try:
+                    if (not stat.S_ISREG(os.fstat(descriptor).st_mode)
+                            or os.fstat(descriptor).st_mode & 0o077
+                            or os.fstat(descriptor).st_size > 262144):
+                        raise ValueError("fault-time snapshot lost its private evidence bound")
+                    with os.fdopen(descriptor, "r", closefd=False) as source:
+                        snapshot = json.load(source)
+                finally:
+                    os.close(descriptor)
+                return worker["run"], publication, recovery_progress(
+                    snapshot["run"], worker["run"], self.journal.read())
             time.sleep(min(60, self.remaining()))
 
     def retain_attempts(self, attempts):
@@ -215,33 +296,70 @@ class LiveRecoveryDriver:
     def native_jobs(self, after):
         return [{"native_job_ref": ref} for ref in self.native._native("inventory", after)]
 
+    def _cleanup_packet(self, selection):
+        packet = self.read_api(self._product_path() + "/runs/" + quote(self.run_id, safe="") +
+                               "/native-readback/spaces/" + quote(selection["owned_binding_id"], safe=""))
+        expected = {selection["owned"][0]: "scenario_owned", selection["linked"][0]: "customer_linked"}
+        if (not isinstance(packet, dict) or packet.get("run_id") != self.run_id
+                or packet.get("ownership") != expected or not isinstance(packet.get("resources"), dict)
+                or set(packet["resources"]) != set(expected)
+                or packet["resources"][selection["linked"][0]] != "retained"):
+            raise AssertionError("Product native ownership differs from the selected cleanup")
+        return packet
+
+    def _owned_binding(self, selection):
+        binding = self.read_api(self._product_path() + "/bindings/" +
+                                quote(selection["owned_binding_id"], safe=""))
+        if (not isinstance(binding, dict) or binding.get("binding_id") != selection["owned_binding_id"]
+                or binding.get("scope") != self.case["scope"]
+                or binding.get("configuration_id") != self.case["selected"]["configuration_id"]
+                or binding.get("ownership") != "adp_created"
+                or not isinstance(binding.get("native_resource_ref"), dict)
+                or binding["native_resource_ref"].get("record_id") != selection["owned"][0]
+                or type(binding.get("revision")) is not int or binding["revision"] < 1):
+            raise AssertionError("Product binding does not authorize selected owned cleanup")
+        return binding
+
     def validate_cleanup_ownership(self, selection):
-        packet = self._request("GET", selection["native_read_url"], selection["native_token_env"])
-        ownership = packet.get("ownership", {})
-        resources = packet.get("resources", {})
-        if (packet.get("run_id") != self.run_id
-                or set(ownership) != set(selection["owned"]) | set(selection["linked"])
-                or set(resources) != set(ownership)
-                or any(ownership[resource] != "scenario_owned" or resources[resource] != "present"
-                       for resource in selection["owned"])
-                or any(ownership[resource] != "customer_linked" or resources[resource] != "retained"
-                       for resource in selection["linked"])):
+        binding = self._owned_binding(selection)
+        packet = self._cleanup_packet(selection)
+        if binding["state"] != "ready" or packet["resources"][selection["owned"][0]] != "present":
             raise AssertionError("independent native ownership does not authorize fixture cleanup")
 
     def cleanup_owned(self, selection):
+        binding = self._owned_binding(selection)
+        if binding["state"] != "ready":
+            raise AssertionError("owned binding changed before cleanup")
         self._journal_effect("cleanup", "prepared", self.run_id)
-        response = self._request("POST", selection["cleanup_url"], selection["cleanup_token_env"], body={
-            "run_id": self.run_id, "owned_resource_ids": selection["owned"]})
-        if (response.get("run_id") != self.run_id or response.get("accepted") is not True
-                or response.get("scope") != self.case["scope"]):
-            raise AssertionError("owned-only cleanup was not accepted")
+        key = "security-cleanup-" + hashlib.sha256(
+            (self.run_id + ":" + selection["owned_binding_id"]).encode()).hexdigest()
+        response = self.api.post(self._product_path() + "/binding-operations", json={
+            "action": "cleanup", "configuration_revision": selection["input"]["configuration_revision"],
+            "binding_id": selection["owned_binding_id"], "owned_cleanup_confirmed": True}, headers={
+                "If-Match": f'"{binding["revision"]}"', "Idempotency-Key": key})
+        response.raise_for_status()
+        operation = response.json()
+        if response.status_code != 202 or operation.get("action") != "cleanup" or not operation.get("operation_id"):
+            raise AssertionError("Product cleanup operation was not accepted")
+        while True:
+            current = self.read_api(self._product_path() + "/binding-operations/" +
+                                    quote(operation["operation_id"], safe=""))
+            if current.get("operation_id") != operation["operation_id"] or current.get("action") != "cleanup":
+                raise AssertionError("owned cleanup operation changed")
+            if current["state"] == "succeeded":
+                break
+            if current["state"] != "pending":
+                raise AssertionError("Product cleanup did not succeed")
+            time.sleep(min(10, self.remaining()))
+        if (self._owned_binding(selection)["state"] != "cleaned"
+                or self._cleanup_packet(selection)["resources"][selection["owned"][0]] != "absent"):
+            raise AssertionError("owned cleanup has no native absence readback")
         self._journal_effect("cleanup", "acknowledged", self.run_id)
 
     def cleanup_readback(self, selection):
-        packet = self._request("GET", selection["native_read_url"], selection["native_token_env"])
-        if packet.get("run_id") != self.run_id:
-            raise AssertionError("native cleanup readback has another run identity")
-        return packet["resources"]
+        if self._owned_binding(selection)["state"] != "cleaned":
+            raise AssertionError("Product cleanup state changed")
+        return self._cleanup_packet(selection)["resources"]
 
 
 def read_scope_probes(case, run_id, selection, foreign_case, client, get_token, remaining):

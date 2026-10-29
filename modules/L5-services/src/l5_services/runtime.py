@@ -4,6 +4,7 @@ import os
 
 from l5_services.adapters.security.binding import SecurityBindingAdapter
 from l5_services.adapters.security.code_review import CodeReviewAdapter
+from l5_services.adapters.security.threat_model import ThreatModelAdapter
 from l5_services.runtime_support import run_provider_session, setup_provider_session, verify_source_receipts
 from l5_services.runtime_support import (
     ArchiveStore as _ArchiveStore,
@@ -31,7 +32,7 @@ def factory():
     if (not all(callable(getattr(transport, name, None)) for name in ("post", "request", "stream"))
             or not callable(sessions)
             or not all(callable(getattr(archive, name, None)) for name in ("put_archive", "get_archive"))
-            or not callable(publish)):
+            or not callable(publish) or not callable(_provider_session) or not callable(_ScopedSources)):
         raise RuntimeError("installed Security worker dependencies unavailable")
 
     async def authorize_setup(intent, claim):
@@ -40,13 +41,32 @@ def factory():
         return verified, SecurityBindingAdapter(client, identity)
 
     async def authorize(run, claim, operation):
-        if run.service_id != "security" or run.input.get("capability") != "code_review":
+        if run.service_id != "security" or run.input.get("capability") not in {"code_review", "threat_model"}:
             raise AuthorityRevoked("installed Security worker does not own this capability")
         if operation == "materialize":
             await verify_source_receipts(run, claim, _ScopedSources(transport), "security")
             return None
-        return await run_provider_session(run, claim, transport, _ScopedSources(transport),
-                                          _provider_session, service_id="security", allowed_clients={"securityagent", "s3"})
+        scoped = await run_provider_session(run, claim, transport, _ScopedSources(transport),
+                                            _provider_session, service_id="security",
+                                            allowed_clients={"securityagent", "s3"} if run.input["capability"] == "code_review"
+                                            else {"securityagent"})
+        if run.input["capability"] == "code_review":
+            return scoped
+        admission = run.admission
+        space, model = admission.get("native_space_ref"), admission.get("native_model_ref")
+        if (not isinstance(space, dict) or not isinstance(model, dict)
+                or space.get("record_type") != "security_space" or model.get("record_type") != "threat_model"
+                or not space.get("record_id") or not model.get("record_id")
+                or any(model.get(field) != space.get(field) or not model.get(field)
+                       for field in ("tenant_id", "project_id", "source_connection_id"))
+                or (space.get("tenant_id"), space.get("project_id")) != (run.tenant_id, run.project_id)):
+            raise AuthorityRevoked("persistent threat model not bound to Product scope")
+        return {"client": scoped.client("securityagent"), "native_space_ref": space,
+                "native_model_ref": model, "binding_id": run.binding_id,
+                "tenant_id": run.tenant_id, "project_id": run.project_id, "claim": claim}
 
-    return ExecutionService(sessions, _ScopedSources(transport), CodeReviewAdapter(archive),
-                            publish, authorize, archive_store=archive, binding_authorize=authorize_setup, service_id="security")
+
+    sources = _ScopedSources(transport)
+    return ExecutionService(sessions, sources, CodeReviewAdapter(archive),
+                            publish, authorize, archive_store=archive, binding_authorize=authorize_setup,
+                            security_threat_adapter=ThreatModelAdapter(sources), service_id="security")

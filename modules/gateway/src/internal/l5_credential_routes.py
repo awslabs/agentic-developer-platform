@@ -22,7 +22,7 @@ from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.run import Run
 from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
 from l5_services.models.work import Work
-from l5_services.security_registration import current_registration
+from l5_services.security_registration import current_model, current_registration
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -93,11 +93,62 @@ def _aware(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
+def _security_space_arn(identity: dict, reference: dict) -> str:
+    account_id = identity.get("account_id") if isinstance(identity, dict) else None
+    region = identity.get("region") if isinstance(identity, dict) else None
+    space_id = reference.get("record_id") if isinstance(reference, dict) else None
+    if (
+        not isinstance(account_id, str)
+        or not re.fullmatch(r"[0-9]{12}", account_id)
+        or region != "us-east-1"
+        or not isinstance(reference, dict)
+        or reference.get("record_type") != "security_space"
+        or not isinstance(space_id, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]+", space_id)
+    ):
+        raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+    return f"arn:aws:securityagent:{region}:{account_id}:agent-space/{space_id}"
+
+
+def _security_setup_policy(
+    account_id: str, region: str, expires_at: datetime, intent: SetupIntent, operation: BindingOperation, reference: dict | None, owned: bool
+) -> str:
+    condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
+    statements = []
+    global_actions = ["securityagent:ListAgentSpaces"] if operation.action in {"create", "cleanup"} else []
+    if operation.action == "create" and reference is None:
+        global_actions.insert(0, "securityagent:CreateAgentSpace")
+    if global_actions:
+        statements.append(
+            {
+                "Effect": "Allow",
+                "Action": global_actions,
+                "Resource": "*",
+                "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": region}},
+            }
+        )
+    if reference is None:
+        if operation.action != "create":
+            raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+        resource = f"arn:aws:securityagent:{region}:{account_id}:agent-space/*"
+        scoped_condition = {**condition, "StringEquals": {"aws:ResourceTag/adp-setup-operation": intent.operation_id}}
+        actions = ["securityagent:BatchGetAgentSpaces"]
+    else:
+        resource = _security_space_arn({"account_id": account_id, "region": region}, reference)
+        scoped_condition = condition
+        actions = ["securityagent:BatchGetAgentSpaces"]
+        if owned and operation.action in {"check", "update", "resume"}:
+            actions.extend(["securityagent:CreateThreatModel", "securityagent:ListThreatModels", "securityagent:BatchGetThreatModels"])
+        if owned and operation.action == "cleanup":
+            actions.append("securityagent:DeleteAgentSpace")
+    statements.append({"Effect": "Allow", "Action": actions, "Resource": resource, "Condition": scoped_condition})
+    return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
+
+
 def _security_session_policy(binding: Binding, registration: dict, expires_at: datetime) -> str:
     identity = binding.provider_identity or {}
-    account_id = identity.get("account_id")
-    region = identity.get("region")
-    if not isinstance(account_id, str) or not re.fullmatch(r"[0-9]{12}", account_id) or region != "us-east-1" or not registration:
+    resource = _security_space_arn(identity, binding.native_resource_ref)
+    if not registration:
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
     policy = {
@@ -119,7 +170,7 @@ def _security_session_policy(binding: Binding, registration: dict, expires_at: d
                     "securityagent:BatchGetFindings",
                     "securityagent:StopCodeReviewJob",
                 ],
-                "Resource": f"arn:aws:securityagent:{region}:{account_id}:*",
+                "Resource": resource,
                 "Condition": condition,
             },
             {
@@ -131,6 +182,38 @@ def _security_session_policy(binding: Binding, registration: dict, expires_at: d
         ],
     }
     return json.dumps(policy, separators=(",", ":"))
+
+
+def _threat_model_session_policy(binding: Binding, expires_at: datetime) -> str:
+    identity = binding.provider_identity or {}
+    resource = _security_space_arn(identity, binding.native_resource_ref)
+    return json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": [
+                        "securityagent:BatchGetThreatModels",
+                        "securityagent:AddArtifact",
+                        "securityagent:UpdateThreatModel",
+                        "securityagent:StartThreatModelJob",
+                        "securityagent:ListArtifacts",
+                        "securityagent:ListThreatModelJobs",
+                        "securityagent:BatchGetThreatModelJobs",
+                        "securityagent:ListThreatModelJobTasks",
+                        "securityagent:BatchGetThreatModelJobTasks",
+                        "securityagent:ListThreats",
+                        "securityagent:BatchGetThreats",
+                        "securityagent:StopThreatModelJob",
+                    ],
+                    "Resource": resource,
+                    "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
+                }
+            ],
+        },
+        separators=(",", ":"),
+    )
 
 
 def _wa_session_policy(binding: Binding, run: Run, expires_at: datetime) -> str:
@@ -261,11 +344,11 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
     intent = await db.get(SetupIntent, (grant.tenant_id, work.operation_id), populate_existing=True)
     operation = await db.get(BindingOperation, (grant.tenant_id, work.operation_id), populate_existing=True)
     service_id = service_for_worker(grant.service_id)
-    capability = {
-        "security": "code_review",
-        "finops": "cost_inquiry",
-        "well_architected": "architecture_review",
-    }.get(service_id)
+    capabilities = {
+        "security": {"code_review", "threat_model"},
+        "finops": {"cost_inquiry"},
+        "well_architected": {"architecture_review"},
+    }.get(service_id, set())
     if (
         intent is None
         or service_id not in {"security", "finops", "well_architected"}
@@ -290,7 +373,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         or _aware(grant.expires_at) <= now
         or body.connection_ref.model_dump() not in (grant.sources or [])
         or "credential:session" not in (grant.operations or [])
-        or capability not in (grant.capabilities or [])
+        or not capabilities.intersection(grant.capabilities or [])
     ):
         raise denied
     config = await db.get(Configuration, (grant.tenant_id, intent.configuration_id), populate_existing=True)
@@ -311,7 +394,8 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         or view_configuration(config, version)["scope"] != intent.scope
     ):
         raise denied
-    if operation.action not in {"create", "link"}:
+    binding = None
+    if service_id == "security" and operation.binding_id is not None or service_id != "security" and operation.action not in {"create", "link"}:
         binding = await db.get(Binding, (grant.tenant_id, operation.binding_id), populate_existing=True)
         if (
             binding is None
@@ -320,7 +404,9 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
             or binding.configuration_id != config.configuration_id
             or binding.scope != intent.scope
             or binding.connection_ref != connection
-            or binding.state in {"cleaned", "cleanup_pending"}
+            or binding.state == "cleaned"
+            or binding.state == "cleanup_pending"
+            and (service_id != "security" or operation.action != "cleanup")
         ):
             raise denied
     credential = await db.get(UserCredential, grant.credential_id, populate_existing=True)
@@ -341,25 +427,53 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
     ):
         raise denied
     expires_at = min(_aware(grant.expires_at), _aware(work.lease_until))
-    policy = json.dumps(
-        {
-            "Version": "2012-10-17",
-            "Statement": [
-                {
-                    "Effect": "Allow",
-                    "Action": [
-                        "securityagent:CreateAgentSpace",
-                        "securityagent:ListAgentSpaces",
-                        "securityagent:BatchGetAgentSpaces",
-                        "securityagent:DeleteAgentSpace",
-                    ],
-                    "Resource": f"arn:aws:securityagent:{region}:{account_id}:*",
-                    "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
-                }
-            ],
-        },
-        separators=(",", ":"),
-    )
+    if service_id == "security":
+        if binding is not None and any((binding.provider_identity or {}).get(field) != identity.get(field) for field in ("account_id", "role_arn")):
+            raise denied
+        reference = (
+            binding.native_resource_ref
+            if binding is not None
+            else intent.request.get("native_resource_ref")
+            if operation.action == "link"
+            else operation.native_resource_ref
+            if operation.action == "create" and operation.native_resource_ref
+            else None
+        )
+        if reference is None and operation.action == "create" and operation.native_candidate_id:
+            reference = {
+                "tenant_id": grant.tenant_id,
+                "project_id": grant.project_id,
+                "source_connection_id": credential.id,
+                "record_type": "security_space",
+                "record_id": operation.native_candidate_id,
+            }
+        if reference is not None and (
+            not isinstance(reference, dict)
+            or (reference.get("tenant_id"), reference.get("project_id"), reference.get("source_connection_id"))
+            != (grant.tenant_id, grant.project_id, credential.id)
+        ):
+            raise denied
+        receipt = (binding.creation_receipt or {}) if binding is not None else {}
+        owned = (
+            binding is not None
+            and binding.ownership == "adp_created"
+            and receipt.get("native_resource_ref") == binding.native_resource_ref
+            and receipt.get("provider_identity") == binding.provider_identity
+            and receipt.get("operation_id")
+            and receipt.get("intent_hash")
+        )
+        if (
+            operation.action == "create"
+            and binding is not None
+            and (not owned or receipt.get("operation_id") != intent.operation_id)
+            or operation.action == "link"
+            and binding is not None
+            and reference != intent.request.get("native_resource_ref")
+            or operation.action == "cleanup"
+            and (not owned or intent.owned_resource_receipt != binding.creation_receipt)
+        ):
+            raise denied
+        policy = _security_setup_policy(account_id, region, expires_at, intent, operation, reference, bool(owned))
     verified = {
         "configuration_id": config.configuration_id,
         "configuration_revision": revision,
@@ -500,6 +614,20 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         if readiness != "ready" or gaps:
             raise denied
     selected = body.connection_ref.model_dump()
+    if run.service_id == "security":
+        registration = current_registration(binding)
+        model = current_model(binding) if run.input.get("capability") == "threat_model" else None
+        if (
+            registration is None
+            or run.admission.get("native_space_ref") != binding.native_resource_ref
+            or run.admission.get("provider_identity") != binding.provider_identity
+            or run.input.get("capability") == "code_review"
+            and run.admission.get("source_registration") != registration
+            or run.input.get("capability") == "threat_model"
+            and (model is None or run.admission.get("native_model_ref") != model)
+            or run.input.get("capability") not in {"code_review", "threat_model"}
+        ):
+            raise denied
     if run.service_id == "finops":
         readback = binding_readback(binding)
         if (
@@ -511,18 +639,6 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             or run.admission.get("provider_identity") != binding.provider_identity
         ):
             raise denied
-    registration = current_registration(binding) if run.service_id == "security" and run.input.get("capability") == "code_review" else None
-    if (
-        run.service_id == "security"
-        and run.input.get("capability") == "code_review"
-        and (
-            registration is None
-            or run.admission.get("native_space_ref") != binding.native_resource_ref
-            or run.admission.get("provider_identity") != binding.provider_identity
-            or run.admission.get("source_registration") != registration
-        )
-    ):
-        raise denied
     if selected["record_type"] == "credential":
         if not body.lease_owner or body.lease_owner != work.lease_owner or body.lease_fence != work.fence:
             raise denied
@@ -540,18 +656,18 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             selected["source_connection_id"] != grant.credential_id
             or selected["record_id"] != grant.credential_id
             or (run.service_id == "security" and (attempt is None or attempt.status not in {"prepared", "accepted", "outcome_unknown"}))
-            or (
-                run.service_id != "security"
-                and (
-                    credential is None
-                    or credential.aws_verified_version_id != selected["record_revision"]
-                    or not isinstance(binding.provider_identity, dict)
-                    or run.admission.get("provider_identity") != binding.provider_identity
-                    or any(binding.provider_identity.get(field) != (credential.scopes or {}).get(field) for field in ("account_id", "role_arn"))
-                )
-            )
+            or credential is None
+            or credential.aws_verified_version_id != selected["record_revision"]
+            or not isinstance(binding.provider_identity, dict)
+            or run.admission.get("provider_identity") != binding.provider_identity
+            or any(binding.provider_identity.get(field) != (credential.scopes or {}).get(field) for field in ("account_id", "role_arn"))
         ):
             raise denied
+        if run.service_id == "security":
+            try:
+                verified_connection_evidence(credential)
+            except HTTPException:
+                raise denied from None
     else:
         snapshots = run.admission.get("source_snapshots") or []
         if not any(snapshot.get("source_ref") == selected for snapshot in snapshots):
@@ -636,6 +752,8 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     policy = (
         _security_session_policy(binding, registration, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "code_review"
+        else _threat_model_session_policy(binding, expires_at)
+        if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "threat_model"
         else _wa_session_policy(binding, run, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "well_architected"
         else _finops_session_policy(version.settings.get("finops") or {}, binding.provider_identity["account_id"], expires_at)

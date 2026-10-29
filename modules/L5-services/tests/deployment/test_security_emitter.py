@@ -166,7 +166,7 @@ def test_current_product_and_provider_assessment_reaches_emitter(private_qualifi
     review_path.write_text(json.dumps(rubric))
     observed = reader.assess_case(case, product_rows.__getitem__,
                                   lambda run, provider: provider_jobs[run["run_id"]],
-                                  lambda selected_source, entry: SOURCE_CONTENT)
+                                  lambda run: [{"source_ref": source, "content": SOURCE_CONTENT} for source in run["input"]["sources"]])
     assert observed[0]["native_finding_ids"] == ["native-finding"]
     fixture_path = Path(environment["PRIVATE_FIXTURE"])
     fixture = json.loads(fixture_path.read_text())
@@ -682,7 +682,7 @@ def test_delivery_target_comes_only_from_engine_and_selected_gateway(private_qua
         selected["region"] = "us-west-2"
 
     def target_reader(observed_environment, context, *, target=False):
-        assert observed_environment is environment and context["contract_digest"] == DIGEST and target
+        assert observed_environment is environment and context == emitter.release_identity(environment) and target
         if fault == "unavailable":
             raise ValueError("Gateway authority unavailable")
         return selected
@@ -1218,12 +1218,124 @@ def test_native_partial_readback_rejects_missing_wrong_source_or_tampered_receip
     assert not (Path(environment["RUNNER_TEMP"]) / "l5-security-qualification/qualification.json").exists()
 
 
-def test_preflight_never_starts_a_release_before_all_readers_are_integrated(tmp_path):
-    result = subprocess.run([sys.executable, str(SCRIPT)], env={**os.environ, "L5_QUALIFICATION_PREFLIGHT": "1",
-                          "RUNNER_TEMP": str(tmp_path)}, capture_output=True, text=True)
-    assert result.returncode != 0
-    assert "cannot start" in result.stderr
-    assert not list(tmp_path.iterdir())
+@pytest.mark.parametrize("fault", ["accepted", "missing_fixture", "wrong_revision", "public_fixture",
+                                     "public_evidence", "foreign_service"])
+def test_preflight_checks_selected_release_without_native_effects(private_qualification, fault):
+    environment, _, _ = private_qualification
+    if fault == "missing_fixture":
+        environment["PRIVATE_FIXTURE"] = str(Path(environment["RUNNER_TEMP"]) / "missing.json")
+    elif fault == "wrong_revision":
+        environment["REVIEWED_SOURCE_SHA"] = "f" * 40
+    elif fault == "public_fixture":
+        Path(environment["PRIVATE_FIXTURE"]).chmod(0o644)
+    elif fault == "public_evidence":
+        Path(environment["PRIVATE_EVIDENCE_DIR"]).chmod(0o755)
+    elif fault == "foreign_service":
+        environment["L5_SERVICE"] = "devops"
+    result = subprocess.run([sys.executable, str(SCRIPT)],
+                            env={**os.environ, **environment, "L5_QUALIFICATION_PREFLIGHT": "1"},
+                            capture_output=True, text=True)
+    assert (result.returncode == 0) is (fault == "accepted")
+    if fault != "accepted":
+        assert "Security qualification preflight unavailable" in result.stderr
+    assert not list(Path(environment["RUNNER_TEMP"]).iterdir())
+
+
+def test_native_emitter_feeds_strict_publication_without_upgrading_outcomes(private_qualification):
+    environment, _, _ = private_qualification
+    report = emitter.emit(environment)
+    publication_script = SCRIPT.with_name("publish-release-reports.py")
+    publication_spec = importlib.util.spec_from_file_location("security_publication_contract", publication_script)
+    publication = importlib.util.module_from_spec(publication_spec)
+    publication_spec.loader.exec_module(publication)
+    qualification = Path(environment["RUNNER_TEMP"]) / "l5-security-qualification/qualification.json"
+    raw, digest = publication.private_json(qualification)
+    assert raw == report
+    normalized = publication.normalized_report(raw, emitter.release_identity(environment), digest)
+    check = next(row for row in normalized["live_checks"] if row["id"] == "real-threat-model")
+    assert check["outcome"] == "passed" and check["evidence_verified"] is True
+    assert check["evidence_ref"].startswith("sha256:" + digest)
+    assert "native_observation" not in normalized
+    assert normalized["unresolved"] and not publication.complete(normalized)
+
+
+@pytest.mark.parametrize("fault", ["missing_product_run", "missing_native_job", "fabricated_native_finding"])
+def test_absent_or_fabricated_assessment_cannot_reach_publication(private_qualification, readbacks,
+                                                                    monkeypatch, fault):
+    environment, readback_path, _ = private_qualification
+    case, product_rows, native_jobs = readbacks
+    readback_path.unlink()
+    base = "/v1/products/product-example/projects/project-example/services/security"
+    if fault == "missing_product_run":
+        product_rows.pop(base + "/runs/code_review-run")
+    elif fault == "missing_native_job":
+        native_jobs.pop("threat_model-run")
+    else:
+        native_jobs["code_review-run"]["findings"] = [{
+            "native_id": "fabricated-finding", "claim": "fictional invented claim"}]
+    with pytest.raises((ValueError, KeyError)):
+        reader.assess_case(case, product_rows.__getitem__,
+                           lambda run, provider: native_jobs[run["run_id"]],
+                           lambda run: [{"source_ref": source, "content": SOURCE_CONTENT}
+                                        for source in run["input"]["sources"]])
+    assert not readback_path.exists()
+    with pytest.raises((ValueError, OSError)):
+        emitter.emit(environment)
+    publication_script = SCRIPT.with_name("publish-release-reports.py")
+    publication_spec = importlib.util.spec_from_file_location("security_publication_contract", publication_script)
+    publication = importlib.util.module_from_spec(publication_spec)
+    publication_spec.loader.exec_module(publication)
+    monkeypatch.setattr(publication, "installed_revision", lambda *args: pytest.fail("unobserved native work"))
+    with pytest.raises((ValueError, OSError)):
+        publication.main(environment)
+    assert not (Path(environment["RUNNER_TEMP"]) / "l5-published-reports").exists()
+
+
+def test_partial_native_observation_stages_diagnostics_but_not_delivery(private_qualification, monkeypatch):
+    environment, _, _ = private_qualification
+    emitter.emit(environment)
+    publication_script = SCRIPT.with_name("publish-release-reports.py")
+    publication_spec = importlib.util.spec_from_file_location("security_publication_contract", publication_script)
+    publication = importlib.util.module_from_spec(publication_spec)
+    publication_spec.loader.exec_module(publication)
+    monkeypatch.setattr(publication, "installed_revision", lambda *args: pytest.fail("incomplete native work"))
+    with pytest.raises(ValueError, match="incomplete"):
+        publication.main(environment)
+    stage = Path(environment["RUNNER_TEMP"]) / "l5-published-reports"
+    metadata = json.loads((stage / "l5-security-qualification/qualification.json").read_text())
+    assert metadata["unresolved"] and "native_observation" not in metadata
+    assert not (stage / "delivery-evidence").exists()
+
+
+@pytest.mark.parametrize("fault", ["wrong_source", "wrong_definition", "wrong_run",
+                                     "wrong_check_revision", "incompatible_schema", "invalid_checks"])
+def test_strict_publisher_rejects_rehashed_foreign_or_incompatible_security_report(
+        private_qualification, monkeypatch, fault):
+    environment, _, _ = private_qualification
+    emitter.emit(environment)
+    qualification = Path(environment["RUNNER_TEMP"]) / "l5-security-qualification/qualification.json"
+    report = json.loads(qualification.read_text())
+    if fault == "wrong_source":
+        report["source_revision"] = "f" * 40
+    elif fault == "wrong_definition":
+        report["definition_revision"] = "f" * 40
+    elif fault == "wrong_run":
+        report["run_attempt"] = "3"
+    elif fault == "wrong_check_revision":
+        report["live_checks"][0]["source_revision"] = "f" * 40
+    elif fault == "incompatible_schema":
+        report["schema_version"] = 2
+    else:
+        report["live_checks"] = {"outcome": "passed", "evidence_verified": True}
+    qualification.write_text(json.dumps(report))
+    publication_script = SCRIPT.with_name("publish-release-reports.py")
+    publication_spec = importlib.util.spec_from_file_location("security_publication_contract", publication_script)
+    publication = importlib.util.module_from_spec(publication_spec)
+    publication_spec.loader.exec_module(publication)
+    monkeypatch.setattr(publication, "installed_revision", lambda *args: pytest.fail("invalid native evaluation"))
+    with pytest.raises(ValueError):
+        publication.main(environment)
+    assert not (Path(environment["RUNNER_TEMP"]) / "l5-published-reports").exists()
 
 
 @pytest.mark.parametrize("fault", ["accepted", "missing", "foreign_run", "foreign_scope", "invalid_attempts",
@@ -1524,3 +1636,161 @@ def test_schema_compatibility_needs_serving_migration_and_native_consumer_receip
     assert any(item["name"] == "schema-compatible" and item["evidence_verified"] is (fault == "accepted")
                for item in delivery["required_checks"])
     assert "native-readbacks:required-scenarios-not-evaluated" in report["unresolved"]
+
+@pytest.mark.parametrize("fault", ["accepted", "wrong_source", "fabricated_cleanup",
+                                   "wrong_recovery_revision", "absent_native_job"])
+def test_source_bound_product_cleanup_flows_into_native_emitter(private_qualification, readbacks, tmp_path, fault):
+    import httpx
+
+    environment, path, native = private_qualification
+    case, product_rows, provider_jobs = readbacks
+    scope = case["scope"]
+    base = f"/v1/products/{scope['product_id']}/projects/{scope['project_id']}/services/security"
+    for plan in case["assessments"]:
+        plan["input"]["binding_id"] = plan["binding_id"]
+    if fault == "wrong_source":
+        case["assessments"][0]["input"]["sources"] = [{
+            **case["assessments"][0]["input"]["sources"][0], "record_revision": "foreign-revision"}]
+    if fault == "wrong_source":
+        with pytest.raises(ValueError):
+            reader.assess_case(case, product_rows.__getitem__,
+                               lambda run, provider: provider_jobs[run["run_id"]],
+                               lambda run: [{"source_ref": item, "content": SOURCE_CONTENT}
+                                            for item in run["input"]["sources"]])
+        return
+    assessed = reader.assess_case(case, product_rows.__getitem__,
+                                  lambda run, provider: provider_jobs[run["run_id"]],
+                                  lambda run: [{"source_ref": item, "content": SOURCE_CONTENT}
+                                               for item in run["input"]["sources"]])
+    selected_plan = case["assessments"][1]
+    source = selected_plan["input"]["sources"][0]
+    input_record = {**selected_plan["input"], "capability": "threat_model", "configuration_revision": 1}
+    run_id = "recovery-run"
+    now = datetime.now(UTC)
+    fault_time = (now - timedelta(seconds=3)).isoformat()
+    restart_time = (now - timedelta(seconds=2)).isoformat()
+    inventory = json.dumps({"source_ref": source, "files": []}).encode()
+    def artifact(content):
+        return {"sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
+    source_snapshot = {"snapshot_id": "snapshot-example", "source_ref": source,
+                       "content": artifact(SOURCE_CONTENT), "file_manifest": artifact(inventory)}
+    reference = {"record_id": "fictional-recovery-job"}
+    run = {"run_id": run_id, "scope": scope, "input": input_record,
+           "admission": {"source_snapshots": [source_snapshot]}, "state": "succeeded",
+           "provider_state": "completed", "native_job_ref": reference}
+    work = {"work_id": "work-example", "attempts": 2, "completed_at": now.isoformat(),
+            "last_enqueued_at": restart_time}
+    attempt = {"attempt_id": "attempt-example", "operation": "submit", "status": "accepted",
+               "first_work_id": "work-example", "started_at": fault_time, "native_job_ref": reference}
+    publication = {"publication_id": "publication-example", "state": "published", "attempts": 2,
+                   "result_id": "result-example", "result_version": 1, "schema_version": "1.0",
+                   "receipt": {"receipt_id": "native-receipt", "contribution_id": "publication-example",
+                               "admitted_schema": "1.0", "consumer_revision": "revision-example"}}
+    before = {**run, "state": "running", "provider_state": "submitted", "native_job_ref": None,
+              "work": {**work, "completed_at": None, "attempts": 1, "last_enqueued_at": fault_time},
+              "attempts": [{"attempt_id": "attempt-example", "operation": "submit", "native_job_ref": None}]}
+    prior = {**publication, "state": "retry_wait", "attempts": 1, "receipt": None}
+    journal_path = tmp_path / "owned-cleanup.jsonl"
+    journal = reader.AttemptJournal(journal_path)
+    for operation, status, work_id, observed_at in (
+            ("fault_arm", "acknowledged", "receipt-example", fault_time),
+            ("submit", "accepted", "work-example", fault_time),
+            ("worker_restart", "acknowledged", "receipt-example", restart_time),
+            ("cleanup", "prepared", run_id, now.isoformat()),
+            ("cleanup", "acknowledged", run_id, now.isoformat())):
+        journal.append({"attempt_id": "attempt-example" if operation == "submit" else operation,
+                        "run_id": run_id, "operation": operation, "status": status,
+                        "work_id": work_id, "observed_at": observed_at})
+    snapshot_path = Path(str(journal_path) + ".fault.json")
+    snapshot_path.write_text(json.dumps({"receipt": "receipt-example", "run": before,
+                                         "publication": prior, "observed_at": fault_time}))
+    snapshot_path.chmod(0o600)
+    case.update(api_url="https://product.invalid", api_token_env="PRODUCT_TOKEN", max_attempts=3,
+                selected={"configuration_id": "configuration-example",
+                          "sources": [source], "binding_id": selected_plan["binding_id"]},
+                recovery={"journal_file": str(journal_path), "owned_binding_id": "owned-binding",
+                          "scope": scope, "input": input_record, "sources": [source],
+                          "binding_id": selected_plan["binding_id"], "receipt": "receipt-example",
+                          "exclusive_agent_space": True, "max_attempts": 3,
+                          "owned": ["owned"], "linked": ["linked"]})
+    packet = {"run_id": "recovery-run", "ownership": {"owned": "scenario_owned", "linked": "customer_linked"},
+              "resources": {"owned": "absent", "linked": "retained"}}
+    if fault == "fabricated_cleanup":
+        packet["ownership"]["owned"] = "customer_linked"
+    def product(request):
+        assert request.headers["Authorization"] == "Bearer fictional-product-token"
+        if request.url.path == base + "/bindings/owned-binding":
+            return httpx.Response(200, json={"binding_id": "owned-binding", "scope": scope,
+                "configuration_id": "configuration-example", "ownership": "adp_created",
+                "native_resource_ref": {"record_id": "owned"}, "revision": 2, "state": "cleaned"})
+        path = request.url.path
+        source_path = base + "/runs/" + run_id
+        if path == source_path + "/native-readback/spaces/owned-binding":
+            return httpx.Response(200, json=packet)
+        if path == source_path + "/source-manifest":
+            manifest_source = ({**source, "record_revision": "foreign-revision"}
+                               if fault == "wrong_recovery_revision" else source)
+            return httpx.Response(200, json={"run_id": run_id, "scope": scope,
+                                             "sources": [manifest_source],
+                                             "source_snapshot_ids": ["snapshot-example"]})
+        if path == source_path + "/source-snapshots/snapshot-example":
+            return httpx.Response(200, json=source_snapshot)
+        if path == source_path + "/source-snapshots/snapshot-example/manifest":
+            return httpx.Response(200, content=inventory, headers={"ETag": '"' + artifact(inventory)["sha256"] + '"'})
+        if path == source_path + "/source-snapshots/snapshot-example/content":
+            return httpx.Response(200, content=SOURCE_CONTENT,
+                                  headers={"ETag": '"' + artifact(SOURCE_CONTENT)["sha256"] + '"'})
+        if path == base + "/runs/receipts/receipt-example":
+            return httpx.Response(200, json={"run_id": run_id})
+        if path == source_path:
+            return httpx.Response(200, json=run)
+        if path == source_path + "/recovery-state":
+            return httpx.Response(200, json={"run": run, "work": [work], "attempts": [attempt],
+                                             "publications": [publication]})
+        if path == base + "/publications/publication-example":
+            return httpx.Response(200, json={"publication_id": publication["publication_id"],
+                "result_id": publication["result_id"], "state": publication["state"],
+                "receipt_id": "native-receipt", "consumer_revision": "revision-example"})
+        raise AssertionError("unexpected Product readback path")
+    cleanup_file = path.parent / "security-cleanup-456-2.json"
+    cleanup_file.unlink()
+    def client_factory(**kwargs):
+        return httpx.Client(transport=httpx.MockTransport(product), **kwargs)
+    if fault == "fabricated_cleanup":
+        with pytest.raises(AssertionError):
+            reader.read_cleanup(case, {"PRODUCT_TOKEN": "fictional-product-token"}, path.parent,
+                                "456", "2", client_factory=client_factory)
+        assert not cleanup_file.exists()
+        return
+    observed = reader.read_cleanup(case, {"PRODUCT_TOKEN": "fictional-product-token"}, path.parent,
+                                   "456", "2", client_factory=client_factory)
+    if fault in {"wrong_recovery_revision", "absent_native_job"}:
+        with pytest.raises((ValueError, AssertionError)):
+            reader.read_recovery(case, {"PRODUCT_TOKEN": "fictional-product-token"},
+                                 client_factory=client_factory,
+                                 inventory=lambda run, provider: [] if fault == "absent_native_job" else [reference])
+        return
+    recovered = reader.read_recovery(case, {"PRODUCT_TOKEN": "fictional-product-token"},
+                                     client_factory=client_factory, inventory=lambda run, provider: [reference])
+    fixture_path = Path(environment["PRIVATE_FIXTURE"])
+    fixture = json.loads(fixture_path.read_text())
+    fixture["cases"][0].update(scope=scope, provider=case["provider"], assessments=case["assessments"],
+        selected={"sources": [source], "binding_id": selected_plan["binding_id"]},
+        recovery={"scope": scope, "sources": [source], "input": input_record,
+                  "binding_id": selected_plan["binding_id"], "owned": ["owned"],
+                  "linked": ["linked"], "journal_file": str(journal_path),
+                  "receipt": "receipt-example", "max_attempts": 3})
+    fixture_path.write_text(json.dumps(fixture))
+    environment["L5_FIXTURE_DIGEST"] = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
+    native["fixture_digest"] = environment["L5_FIXTURE_DIGEST"]
+    native["products"][0].update(scope=scope, assessments=assessed)
+    native["recovery"] = recovered
+    native["cleanup"] = observed
+    native["observed_at"] = datetime.now(UTC).isoformat()
+    retain_selector_receipts(environment, native)
+    path.write_text(json.dumps(native))
+    report = emitter.emit(environment)
+    assert next(check for check in report["live_checks"] if check["id"] == "source-pinning")["outcome"] == "passed"
+    assert report["native_observation"]["recovery_transition"] is True
+    assert {"durable-recovery", "owned-cleanup"} <= {
+        check["id"] for check in report["live_checks"] if check["outcome"] == "passed"}

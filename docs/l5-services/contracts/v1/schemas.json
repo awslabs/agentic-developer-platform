@@ -7657,6 +7657,9 @@
         "native_space_ref": {
           "$ref": "#/$defs/RecordRef"
         },
+        "native_model_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
         "provider_identity": {
           "$ref": "#/$defs/ProviderIdentity"
         },

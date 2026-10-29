@@ -96,7 +96,24 @@ async def readiness(monkeypatch):
             scope=SCOPE,
             connection_ref=CONNECTION,
             connection_key="b" * 64,
-            readiness=[],
+            provider_identity={
+                "account_id": "000000000000",
+                "role_arn": "arn:aws:iam::000000000000:role/Example",
+                "region": "us-east-1",
+            },
+            native_resource_ref={**CONNECTION, "record_type": "security_space", "record_id": "example-space"},
+            readiness=[
+                {
+                    "kind": "code_review_source_registration",
+                    "observed_at": datetime.now(UTC).isoformat(),
+                    "registration": {"service_role": "arn:aws:iam::000000000000:role/Example", "bucket": "example-security-source"},
+                },
+                {
+                    "kind": "threat_model",
+                    "observed_at": datetime.now(UTC).isoformat(),
+                    "native_model_ref": {**CONNECTION, "record_type": "threat_model", "record_id": "example-model"},
+                },
+            ],
             gaps=[],
         )
         grant = CredentialServiceDelegation(
@@ -146,6 +163,28 @@ async def test_current_binding_and_delegation_clear_draft_time_gap(readiness):
     checked = await readiness.backend.check(PRODUCT, PROJECT, "security")
     assert checked == {"ready": True, "gaps": [], "provider_contacted": False}
     assert readiness.version.state == "needs_input" and readiness.version.gaps == ["execution_delegation"]
+    readiness.publisher.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["missing_registration", "missing_model", "stale_registration", "stale_model", "foreign_model"])
+async def test_threat_model_readiness_requires_current_scoped_native_readbacks(readiness, change):
+    recorded = [dict(item) for item in readiness.binding.readiness]
+    if change == "missing_registration":
+        recorded = recorded[1:]
+    elif change == "missing_model":
+        recorded = recorded[:1]
+    elif change == "stale_registration":
+        recorded[0]["observed_at"] = (datetime.now(UTC) - timedelta(minutes=16)).isoformat()
+    elif change == "stale_model":
+        recorded[1]["observed_at"] = (datetime.now(UTC) - timedelta(minutes=16)).isoformat()
+    else:
+        recorded[1]["native_model_ref"] = {**recorded[1]["native_model_ref"], "project_id": "foreign-project"}
+    readiness.binding.readiness = recorded
+    await readiness.db.commit()
+
+    checked = await readiness.backend.check(PRODUCT, PROJECT, "security")
+    assert checked == {"ready": False, "gaps": ["native_unqualified"], "provider_contacted": False}
     readiness.publisher.assert_not_awaited()
 
 
@@ -295,6 +334,7 @@ async def test_service_link_history_must_prove_every_intervening_revision(readin
 
 @pytest.mark.asyncio
 async def test_repository_revision_must_match_current_product_observation(readiness):
+    readiness.binding.readiness = []
     current_sha, stale_sha = "a" * 40, "b" * 40
     repository = {**DOCUMENT, "record_type": "repository", "record_id": "example-repository", "record_revision": stale_sha}
     settings = readiness.version.settings

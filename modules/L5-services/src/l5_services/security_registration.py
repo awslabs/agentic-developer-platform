@@ -28,9 +28,15 @@ def observed_registration(resources, account_id):
 
 
 def current_registration(binding, *, now=None):
-    if binding.state != "ready" or binding.gaps or len(binding.readiness or []) != 1:
+    if (binding.state != "ready" or binding.gaps or not isinstance(binding.readiness, list)
+            or not 1 <= len(binding.readiness) <= 2):
         return None
     recorded = binding.readiness[0]
+    if (len(binding.readiness) == 2 and (
+            not isinstance(binding.readiness[1], dict)
+            or binding.readiness[1].get("kind") not in {
+                "threat_model", "threat_model_outcome_unknown", "threat_model_selection_required"})):
+        return None
     if not isinstance(recorded, dict) or recorded.get("kind") != "code_review_source_registration":
         return None
     registration = recorded.get("registration")
@@ -48,3 +54,25 @@ def current_registration(binding, *, now=None):
     if observed_at.tzinfo is None or not observed_at <= now < observed_at + timedelta(minutes=15):
         return None
     return registration
+
+
+def current_model(binding, *, now=None):
+    if current_registration(binding, now=now) is None or len(binding.readiness) != 2:
+        return None
+    model = binding.readiness[1]
+    reference = model.get("native_model_ref") or {}
+    space = binding.native_resource_ref or {}
+    if (model.get("kind") != "threat_model" or not isinstance(reference, dict)
+            or reference.get("record_type") != "threat_model"
+            or not all(reference.get(field) == space.get(field) and reference.get(field)
+                       for field in ("tenant_id", "project_id", "source_connection_id"))
+            or not reference.get("record_id") or not reference.get("record_revision")):
+        return None
+    try:
+        observed_at = datetime.fromisoformat(model["observed_at"].replace("Z", "+00:00"))
+    except (KeyError, AttributeError, TypeError, ValueError):
+        return None
+    now = now or datetime.now(UTC)
+    if observed_at.tzinfo is None or not observed_at <= now < observed_at + timedelta(minutes=15):
+        return None
+    return reference

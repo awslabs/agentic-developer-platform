@@ -322,6 +322,15 @@ class BindingStore:
         expected = {"action", "configuration_revision", "binding_id"}
         if action == "cleanup":
             expected.add("owned_cleanup_confirmed")
+        if self.service_id == "security" and action == "check" and "native_model_ref" in request:
+            expected.add("native_model_ref")
+            selected = request["native_model_ref"]
+            if (not isinstance(selected, dict)
+                    or set(selected) != {"tenant_id", "project_id", "source_connection_id",
+                                         "record_type", "record_id", "record_revision"}
+                    or any(not isinstance(value, str) or not value for value in selected.values())
+                    or selected["record_type"] != "threat_model"):
+                raise HTTPException(422, detail={"code": "validation_error"})
         if (action not in {"check", "update", "suspend", "resume", "unlink", "cleanup"}
                 or set(request) != expected or (action == "cleanup" and request["owned_cleanup_confirmed"] is not True)
                 or not isinstance(request.get("binding_id"), str) or not request["binding_id"]):
@@ -857,7 +866,11 @@ class BindingStore:
                     and await active_generation(self.session, self.tenant_id, binding_id=binding.binding_id)):
                 raise ValueError("native_generation_active")
             if action in {"check", "update", "resume"}:
-                native = await provider.read(binding.native_resource_ref, verified)
+                if self.service_id == "security":
+                    native = await provider.read(binding.native_resource_ref, verified, binding=binding,
+                                                 selected_model=intent.request.get("native_model_ref"))
+                else:
+                    native = await provider.read(binding.native_resource_ref, verified)
                 if (native.get("native_resource_ref") != binding.native_resource_ref
                         or any(native.get("provider_identity", {}).get(field) != verified[field]
                                for field in ("account_id", "role_arn", "region"))):

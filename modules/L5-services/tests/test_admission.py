@@ -133,6 +133,16 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                                        "record_id": "connection-a", "record_revision": "1"},
             "trigger": {"trigger_id": "manual-a", "kind": "manual", "enabled": True,
                         "capability": "threat_model", "binding_id": "binding-a", "source_refs": [source]},
+            "native_space_ref": {"tenant_id": "tenant-a", "project_id": "project-a",
+                                 "source_connection_id": "connection-a", "record_type": "security_space",
+                                 "record_id": "space-a", "record_revision": "2026-01-01T00:00:00+00:00"},
+            "native_model_ref": {"tenant_id": "tenant-a", "project_id": "project-a",
+                                 "source_connection_id": "connection-a", "record_type": "threat_model",
+                                 "record_id": "model-a", "record_revision": "2026-01-01T00:00:00+00:00"},
+            "provider_identity": {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
+                                  "region": "us-east-1"},
+            "source_registration": {"service_role": "arn:aws:iam::123456789012:role/SourceReader",
+                                    "bucket": "example-source-staging"},
             "configuration_hash": "f" * 64, "adapter_revision": "adapter-v1",
             "limits": {"deadline_seconds": 3600, "max_provider_attempts": 1, "max_polls": 20,
                        "concurrency": 1, "max_cost": "1.00", "currency": "USD",
@@ -154,6 +164,8 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
         inputs.update(service_id="finops", capability="cost_inquiry", question="What was spent in December?",
                       query={"start": "2025-12-01", "end": "2026-01-01", "metric": "UnblendedCost",
                              "granularity": "MONTHLY", "group_by": ["SERVICE"], "currency": "USD"})
+        for field in ("native_space_ref", "native_model_ref", "provider_identity", "source_registration"):
+            verified.pop(field)
         verified.update(service_id="finops", native_qualified=True,
                         provider_identity={"account_id": "000000000000",
                                            "role_arn": "arn:aws:iam::000000000000:role/finops-example",

@@ -16901,6 +16901,9 @@
             "native_space_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "native_model_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
             "provider_identity": {
               "$ref": "#/$defs/ProviderIdentity"
             },
@@ -19220,6 +19223,9 @@
             "native_space_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "native_model_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
             "provider_identity": {
               "$ref": "#/$defs/ProviderIdentity"
             },
@@ -21512,6 +21518,9 @@
               "maxItems": 100
             },
             "native_space_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "native_model_ref": {
               "$ref": "#/$defs/RecordRef"
             },
             "provider_identity": {
@@ -23834,6 +23843,9 @@
             "native_space_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "native_model_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
             "provider_identity": {
               "$ref": "#/$defs/ProviderIdentity"
             },
@@ -26154,6 +26166,9 @@
             "native_space_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "native_model_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
             "provider_identity": {
               "$ref": "#/$defs/ProviderIdentity"
             },
@@ -28472,6 +28487,9 @@
               "maxItems": 100
             },
             "native_space_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "native_model_ref": {
               "$ref": "#/$defs/RecordRef"
             },
             "provider_identity": {
@@ -32009,6 +32027,9 @@
             "native_space_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "native_model_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
             "provider_identity": {
               "$ref": "#/$defs/ProviderIdentity"
             },
@@ -33946,6 +33967,9 @@
               "maxItems": 100
             },
             "native_space_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "native_model_ref": {
               "$ref": "#/$defs/RecordRef"
             },
             "provider_identity": {

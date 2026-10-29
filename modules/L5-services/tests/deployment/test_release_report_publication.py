@@ -27,6 +27,10 @@ SCRIPTS = ROOT / "modules/L5-services/scripts"
 SPEC = importlib.util.spec_from_file_location("publish_release_reports", SCRIPTS / "publish-release-reports.py")
 publisher = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(publisher)
+SIGNED_SPEC = importlib.util.spec_from_file_location(
+    "signed_release_publisher", ROOT / "modules/gateway/scripts/publish-deployment-evidence.py")
+signed_publisher = importlib.util.module_from_spec(SIGNED_SPEC)
+SIGNED_SPEC.loader.exec_module(signed_publisher)
 NOW = datetime.now(UTC)
 TARGET = {"connection_id": "selected", "account_id": workers.ACCOUNT, "region": "us-east-1",
           "resource_kind": "eks-namespace", "resource_id": "example-cluster/example-namespace"}
@@ -172,12 +176,64 @@ def test_inputs_and_staging_refuse_symlinks_and_existing_outputs(tmp_path):
 
 def test_workflow_uploads_only_staged_files_from_this_attempt():
     workflow = yaml.safe_load((ROOT / ".github/workflows/l5-services-release.yml").read_text())
+    assert workflow["env"]["ADP_DELIVERY_EVIDENCE_STORE"] == "s3-oidc-v1"
     for job in ("qualify-security", "qualify-selected"):
         steps = workflow["jobs"][job]["steps"]
-        uploads = [step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@")]
-        assert len(uploads) == 2
-        for upload in uploads:
-            assert "steps.reports.outputs." in upload["if"]
-            assert upload["with"]["path"].startswith("${{ runner.temp }}/l5-published-reports/")
-            assert "*" not in upload["with"]["path"]
-            assert upload["with"]["path"].endswith(".json")
+        assert not any(step.get("uses", "").startswith("actions/upload-artifact@") for step in steps)
+        metadata = next(step for step in steps if step.get("name") == "Publish qualification metadata")
+        assert metadata["uses"] == "./.github/actions/upload-ci-evidence-s3"
+        assert metadata["if"] == "always() && steps.reports.outputs.qualification == 'staged'"
+        assert metadata["with"]["path"].startswith("${{ runner.temp }}/l5-published-reports/")
+        assert "*" not in metadata["with"]["path"]
+        assert metadata["with"]["path"].endswith("/qualification.json")
+        assert metadata["with"]["if-no-files-found"] == "error"
+        assert metadata["with"]["retention-days"] == 14
+        assert not metadata.get("continue-on-error")
+        delivery = next(step for step in steps if step.get("name") == "Publish verified delivery contract")
+        uploads = [step for step in steps if step.get("uses") == "./.github/actions/upload-ci-evidence-s3"
+                   or "publish-deployment-evidence.py" in step.get("run", "")]
+        assert uploads == [metadata, delivery]
+        assert delivery["if"] == "always() && steps.reports.outputs.delivery == 'staged'"
+        assert "uses" not in delivery and not delivery.get("continue-on-error")
+        assert delivery["env"] == {"ADP_WORKFLOW_REVISION": "${{ github.workflow_sha }}",
+                                   "ENVIRONMENT": "${{ inputs.environment }}"}
+        assert 'export ACCOUNT_ID="$(cut -d: -f5 <<< "$L5_MUTATION_ROLE_ARN")"' in delivery["run"]
+        assert "python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence" in delivery["run"]
+        assert '"$RUNNER_TEMP/l5-published-reports/delivery-evidence/delivery-evidence.json"' in delivery["run"]
+        assert "*" not in delivery["run"]
+
+
+@pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
+def test_delivery_receipt_uses_shared_signed_s3_publisher(environment, tmp_path, service):
+    environment.update(L5_SERVICE=service, ACCOUNT_ID=TARGET["account_id"],
+                       ENVIRONMENT="dev", ADP_WORKFLOW_REVISION=DEFINITION)
+    identity = context.release_identity(environment)
+    report = publisher.normalized_report(native_report(identity), identity, "d" * 64)
+    document = publisher.delivery_evidence(report, identity, TARGET, SOURCE, NOW)
+    path = tmp_path / "delivery-evidence.json"
+    publisher.write_new(path, document)
+    stored = {}
+    audiences = []
+
+    def aws(arguments):
+        if arguments == ["sts", "get-caller-identity"]:
+            return {"Account": TARGET["account_id"]}
+        assert arguments[:2] == ["s3api", "put-object"]
+        assert arguments[arguments.index("--expected-bucket-owner") + 1] == TARGET["account_id"]
+        assert arguments[arguments.index("--if-none-match") + 1] == "*"
+        stored["envelope"] = json.loads(Path(arguments[arguments.index("--body") + 1]).read_bytes())
+        return {"VersionId": "signed-version"}
+
+    def request_token(audience):
+        audiences.append(audience)
+        return "synthetic-signature"
+
+    receipt = signed_publisher.publish(environment, path, "delivery", "delivery-evidence",
+        aws=aws, request_token=request_token)
+    assert receipt["version_id"] == "signed-version"
+    assert stored["envelope"]["transport"] == "s3-oidc-v1"
+    assert stored["envelope"]["signature"] == "synthetic-signature"
+    payload = base64.b64decode(stored["envelope"]["payload"], validate=True)
+    assert audiences == [signed_publisher.audience(payload)]
+    assert WorkflowDeliveryEvidence.model_validate_json(payload).model_dump(mode="json") == document
+    assert "PRIVATE-" not in payload.decode()

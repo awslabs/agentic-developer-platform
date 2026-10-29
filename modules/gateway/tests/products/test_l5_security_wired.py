@@ -3,10 +3,13 @@
 import asyncio
 import io
 import json
+import subprocess
+import sys
 import zipfile
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from types import SimpleNamespace
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import httpx
@@ -27,7 +30,7 @@ from l5_services.models.run import Run
 from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
 from l5_services.models.work import Work
 from l5_services.product_client import ProductClient
-from l5_services.security_registration import current_registration
+from l5_services.security_registration import current_model, current_registration
 from l5_services.source_manifest import materialize_inputs
 from l5_services.workers.execution import AuthorityRevoked, load_service
 from l5_services.workers.relay import repair_once
@@ -47,6 +50,26 @@ from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegatio
 from tests.products.test_i01 import HEADERS, REQUEST
 
 
+def _archive_runtime(tmp_path):
+    module_root = Path(__file__).resolve().parents[4] / "modules/L5-services"
+    wheel_output = subprocess.run(
+        [str(module_root / "scripts/build-package.sh"), str(tmp_path / "package")], check=True, capture_output=True, text=True
+    )
+    wheel = Path(wheel_output.stdout.strip().splitlines()[-1])
+    workers_zip = tmp_path / "workers.zip"
+    subprocess.run([str(module_root / "scripts/build-workers.sh"), str(wheel), str(workers_zip)], check=True, capture_output=True, text=True)
+    with zipfile.ZipFile(workers_zip) as installed:
+        factory_source = installed.read("l5_services/runtime.py")
+        assert {
+            "l5_services/adapters/security/code_review.py",
+            "l5_services/adapters/security/threat_model.py",
+            "l5_services/workers/execution.py",
+        } <= set(installed.namelist())
+    archive_runtime = ModuleType("l5_services.archive_runtime")
+    exec(compile(factory_source, str(workers_zip) + "/l5_services/runtime.py", "exec"), archive_runtime.__dict__)
+    return archive_runtime
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "provider_boundary",
@@ -62,9 +85,15 @@ from tests.products.test_i01 import HEADERS, REQUEST
         "revoked_after_session",
         "expired_after_session",
         "stale_after_session",
+        "binding_revoked_after_session",
+        "credential_stale",
+        "threat_model",
+        "threat_model_binding_revoked",
     ],
 )
-async def test_mounted_security_code_review_admission(test_client, test_engine, db_session, app, source_member, monkeypatch, provider_boundary):
+async def test_mounted_security_code_review_admission(
+    test_client, test_engine, db_session, app, source_member, monkeypatch, provider_boundary, tmp_path
+):
     async with test_engine.begin() as connection:
         await connection.run_sync(L5Base.metadata.create_all)
     created = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
@@ -74,6 +103,7 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
     tenant_id, owner_id = source_member.org_id, source_member.user_id
     now = datetime.now(UTC)
     source_sha = "a" * 40
+    is_threat = provider_boundary.startswith("threat_model")
     mapping = ChannelTenantMap(org_id=tenant_id, provider="github", provider_scope_id="example-team", installation_id="17", ownership_disputed=False)
     credential = UserCredential(
         org_id=tenant_id,
@@ -96,8 +126,8 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         "tenant_id": tenant_id,
         "project_id": project_id,
         "source_connection_id": mapping.id,
-        "record_type": "repository_commit",
-        "record_id": "repo-one",
+        "record_type": "document" if is_threat else "repository_commit",
+        "record_id": "repo-one:ARCHITECTURE.md" if is_threat else "repo-one",
         "record_revision": source_sha,
     }
     draft_source = {**source, "record_type": "repository", "record_revision": "discovery-v1"} if provider_boundary == "draft_selection" else source
@@ -113,11 +143,11 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         ProductSourceBinding(
             tenant_id=tenant_id,
             project_id=project_id,
-            kind="repository",
+            kind="document" if is_threat else "repository",
             provider="github",
             installation_id=mapping.id,
             namespace="example-team",
-            native_id="repo-one",
+            native_id=source["record_id"],
             desired={"source_revision": source_sha},
             observed={"source_revision": source_sha},
             status="healthy",
@@ -157,14 +187,14 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         "trigger_id": "manual-review",
         "kind": "manual",
         "enabled": True,
-        "capability": "code_review",
+        "capability": "threat_model" if is_threat else "code_review",
         "binding_id": "security-space",
         "source_refs": [draft_source],
     }
     settings = {
         "service_id": "security",
         "enabled": True,
-        "capabilities": ["code_review"],
+        "capabilities": [trigger["capability"]],
         "connection_ref": connection_ref,
         "source_refs": [draft_source],
         "profile_ref": source,
@@ -196,6 +226,8 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
                 "agentSpaces": [
                     {
                         "agentSpaceId": "space-one",
+                        "name": "adp-setup-one",
+                        "description": "ADP setup " + "f" * 64,
                         "createdAt": now,
                         "awsResources": {
                             "iamRoles": ["arn:aws:iam::123456789012:role/SourceReader"],
@@ -205,7 +237,91 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
                 ]
             }
 
-    readback = await SecurityBindingAdapter(Native(), identity).read(native_ref, identity)
+        def list_threat_models(self, **kwargs):
+            return {"threatModelSummaries": [{"title": model["title"], "threatModelId": model_id} for model_id, model in self.models.items()]}
+
+        def create_threat_model(self, **kwargs):
+            self.models["model-one"] = {
+                "title": kwargs["title"],
+                "description": kwargs["description"],
+                "agentSpaceId": kwargs["agentSpaceId"],
+                "serviceRole": kwargs["serviceRole"],
+                "threatModelId": "model-one",
+                "createdAt": now,
+            }
+            return {"threatModelId": "model-one"}
+
+        def batch_get_threat_models(self, **kwargs):
+            return {
+                "threatModels": [{**self.models[model_id], "assets": {"documents": self.documents.copy()}} for model_id in kwargs["threatModelIds"]]
+            }
+
+        def add_artifact(self, **kwargs):
+            assert kwargs["agentSpaceId"] == "space-one" and kwargs["artifactType"] == "MD"
+            self.document_bytes = kwargs["artifactContent"]
+            return {"artifactId": "artifact-one"}
+
+        def update_threat_model(self, **kwargs):
+            assert kwargs["threatModelId"] == "model-one"
+            self.documents = kwargs["assets"]["documents"]
+
+        def start_threat_model_job(self, **kwargs):
+            assert kwargs == {"agentSpaceId": "space-one", "threatModelId": "model-one"}
+            self.starts += 1
+            return {"threatModelJobId": "job-one"}
+
+        def batch_get_threat_model_jobs(self, **kwargs):
+            assert kwargs["threatModelJobIds"] == ["job-one"]
+            return {
+                "threatModelJobs": [
+                    {
+                        "agentSpaceId": "space-one",
+                        "threatModelId": "model-one",
+                        "threatModelJobId": "job-one",
+                        "documents": self.documents,
+                        "status": "COMPLETED",
+                        "createdAt": now,
+                    }
+                ]
+            }
+
+        def list_threat_model_job_tasks(self, **kwargs):
+            return {
+                "threatModelJobTaskSummaries": [
+                    {
+                        "taskId": "task-one",
+                        "agentSpaceId": "space-one",
+                        "threatModelId": "model-one",
+                        "threatModelJobId": "job-one",
+                        "executionStatus": "COMPLETED",
+                        "updatedAt": now,
+                    }
+                ]
+            }
+
+        def list_threats(self, **kwargs):
+            return {
+                "threats": [
+                    {
+                        "threatId": "threat-one",
+                        "threatJobId": "job-one",
+                        "title": "Check access",
+                        "statement": "Document access",
+                        "severity": "HIGH",
+                        "recommendation": "Restrict readers",
+                        "evidence": [{"path": "ARCHITECTURE.md"}],
+                    }
+                ]
+            }
+
+        def batch_get_threats(self, **kwargs):
+            return {"threats": self.list_threats()["threats"]}
+
+    native = Native()
+    native.models = {}
+    native.documents = []
+    native.starts = 0
+    readback = await SecurityBindingAdapter(native, identity).read(native_ref, identity)
     binding = Binding(
         tenant_id=tenant_id,
         binding_id="security-space",
@@ -217,7 +333,10 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         revision=1,
         generation=2,
         state=readback["state"],
-        ownership="managed",
+        ownership="adp_created" if is_threat else "managed",
+        creation_receipt={"operation_id": "setup-one", "intent_hash": "f" * 64, "native_resource_ref": native_ref, "provider_identity": identity}
+        if is_threat
+        else None,
         connection_ref=connection_ref,
         connection_key="c" * 64,
         native_resource_ref=native_ref,
@@ -226,6 +345,10 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         readiness=readback["readiness"],
         gaps=readback["gaps"],
     )
+    if is_threat:
+        readback = await SecurityBindingAdapter(native, identity).read(native_ref, identity, binding=binding)
+        binding.readiness = readback["readiness"]
+        assert current_model(binding)["record_id"] == "model-one"
     template = CredentialServiceDelegation(
         tenant_id=tenant_id,
         credential_id=credential.id,
@@ -235,7 +358,7 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         created_by=owner_id,
         operations=["product:read", "source:pin", "source:read", "credential:session"],
         sources=[{**connection_ref, "record_type": "credential"}, source],
-        capabilities=["code_review"],
+        capabilities=[trigger["capability"]],
         visibility="only_me",
         revision=1,
         binding_generation=2,
@@ -249,22 +372,29 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
 
     monkeypatch.setattr("src.products.source_routes.assert_installation_owned_by", owned)
     monkeypatch.setattr("src.product_onboarding.source_discovery.assert_installation_owned_by", owned)
-    source_file = b"def checked(): return True\n"
+    source_file = b"# Architecture\n\nPrivate system overview.\n" if is_threat else b"def checked(): return True\n"
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as output:
         output.writestr("src/main.py", source_file)
-    source_bytes = archive.getvalue()
+    source_bytes = source_file if is_threat else archive.getvalue()
     listing = json.dumps(
         {
             "source_ref": source,
             "exclusions": [],
-            "files": [{"source_ref": source, "path": "src/main.py", "sha256": sha256(source_file).hexdigest(), "bytes": len(source_file)}],
+            "files": [
+                {
+                    "source_ref": source,
+                    "path": "ARCHITECTURE.md" if is_threat else "src/main.py",
+                    "sha256": sha256(source_file).hexdigest(),
+                    "bytes": len(source_file),
+                }
+            ],
         }
     ).encode()
     content = ArtifactRef(
         artifact_id="products/source-snapshots/offline-content",
         version="v1",
-        media_type="application/zip",
+        media_type="text/markdown" if is_threat else "application/zip",
         bytes=len(source_bytes),
         sha256=sha256(source_bytes).hexdigest(),
     )
@@ -297,7 +427,7 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         "service_id": "security",
         "configuration_revision": 1,
         "binding_id": "security-space",
-        "capability": "code_review",
+        "capability": trigger["capability"],
         "sources": [source],
     }
     run = await backend.submit(product_id, project_id, "security", run_input, "review-once")
@@ -310,7 +440,10 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         receipt = await independent.get(RunReceipt, (tenant_id, product_id, project_id, "security", owner_id, "submit", "review-once"))
         preparation = await independent.get(AdmissionPreparation, (tenant_id, product_id, project_id, "security", owner_id, "submit", "review-once"))
         assert work is not None and snapshot is not None and receipt is not None and preparation is not None
-        assert durable.admission["source_registration"]["bucket"] == "example-source-staging"
+        if is_threat:
+            assert durable.admission["native_model_ref"] == current_model(binding)
+        else:
+            assert durable.admission["source_registration"]["bucket"] == "example-source-staging"
         assert durable.admission["source_snapshots"][0]["snapshot_id"] == snapshot.id
         child = await independent.get(CredentialServiceDelegation, durable.admission["delegation_id"])
         assert child.parent_delegation_id == template.id and child.operation_id is None
@@ -403,6 +536,175 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
     assert datetime.fromisoformat(delivered.json()["expires_at"].replace("Z", "+00:00")) <= lease_end
     assert assumed.call_args.kwargs["session_duration_seconds"] == 900
     policy = json.loads(assumed.call_args.kwargs["session_policy"])
+    if is_threat:
+        assert len(policy["Statement"]) == 1
+        assert "securityagent:StartThreatModelJob" in policy["Statement"][0]["Action"]
+        assert "securityagent:CreateCodeReview" not in policy["Statement"][0]["Action"]
+        assert "securityagent:CreateThreatModel" not in policy["Statement"][0]["Action"]
+        assert policy["Statement"][0]["Resource"] == "arn:aws:securityagent:us-east-1:123456789012:agent-space/space-one"
+        source_client = ProductClient(test_client, child.id)
+        source_request = {
+            "delegation_id": child.id,
+            "delegation_revision": child.revision,
+            "operation_id": run.run_id,
+            "attempt_id": work.work_id,
+            "lease_fence": work.fence,
+            "lease_owner": work.lease_owner,
+        }
+        assert await source_client.read_source(product_id, project_id, snapshot.id, source_request) == run.admission["source_snapshots"][0]
+        assert await source_client.read_source_manifest(product_id, project_id, snapshot.id, source_request) == listing
+        assert b"".join([chunk async for chunk in source_client.stream_source(product_id, project_id, snapshot.id, source_request)]) == source_bytes
+        binding.readiness = binding.readiness[:1]
+        await db_session.commit()
+        revoked = await test_client.post("/internal/v1/l5/credential-session", json=credential_request.model_dump())
+        assert revoked.status_code == 409 and assumed.call_count == 1
+        binding.readiness = readback["readiness"]
+        work.lease_until = datetime.now(UTC) - timedelta(seconds=1)
+        await db_session.execute(delete(WorkerAttempt).where(WorkerAttempt.attempt_id == "offline-attempt"))
+        await db_session.commit()
+        delivery = [{"schema_version": "1.0", "work_id": work.work_id, "generation": work.generation}]
+
+        async def publish(envelope, delay):
+            delivery.append(envelope)
+
+        archive_runtime = _archive_runtime(tmp_path)
+        monkeypatch.setitem(sys.modules, archive_runtime.__name__, archive_runtime)
+        monkeypatch.setenv("L5_WORKER_FACTORY", archive_runtime.__name__ + ":factory")
+        monkeypatch.setenv("L5_SERVICE_ID", "security")
+        monkeypatch.setattr(archive_runtime, "_gateway_transport", lambda: test_client)
+        monkeypatch.setattr(archive_runtime, "_sessions", lambda: backend.sessions)
+        monkeypatch.setattr(
+            archive_runtime, "_archive_store", lambda: SimpleNamespace(put_archive=lambda *args: None, get_archive=lambda *args: None)
+        )
+        monkeypatch.setattr(archive_runtime, "_queue_publisher", lambda: publish)
+        monkeypatch.setattr(
+            archive_runtime,
+            "_provider_session",
+            lambda receipt, region: SimpleNamespace(client=lambda service, region_name: native if service == "securityagent" else None),
+        )
+        worker = load_service()
+        clock = {"now": datetime.now(UTC)}
+        worker.clock = lambda: clock["now"]
+        worker.security_threat_adapter.clock = lambda: clock["now"]
+        if provider_boundary == "threat_model_binding_revoked":
+            current_loop = asyncio.get_running_loop()
+            original_model_read = native.batch_get_threat_models
+
+            async def revoke_binding():
+                async with backend.sessions() as independent:
+                    current = await independent.get(Binding, (tenant_id, binding.binding_id))
+                    current.readiness = []
+                    await independent.commit()
+
+            def revoke_after_read(**kwargs):
+                result = original_model_read(**kwargs)
+                asyncio.run_coroutine_threadsafe(revoke_binding(), current_loop).result(timeout=10)
+                return result
+
+            native.batch_get_threat_models = revoke_after_read
+            assert await worker.execute(delivery[0])
+            assert await worker.execute(delivery[1])
+            async with backend.sessions() as independent:
+                retained = await independent.get(Run, (tenant_id, run.run_id))
+                results = (await independent.scalars(select(AssessmentResult).where(AssessmentResult.run_id == run.run_id))).all()
+                attempts = (await independent.scalars(select(WorkerAttempt).where(WorkerAttempt.run_id == run.run_id))).all()
+            assert retained.state == "blocked" and retained.native_job_ref is None
+            assert len(attempts) == 1 and attempts[0].status == "prepared"
+            assert not results and not hasattr(native, "document_bytes") and native.starts == 0
+            assert not await worker.execute(delivery[1])
+            return
+        for step in range(4):
+            assert await worker.execute(delivery[step])
+            if step == 1:
+                clock["now"] += timedelta(minutes=10)
+        async with backend.sessions() as independent:
+            completed = await independent.get(Run, (tenant_id, run.run_id))
+            results = (await independent.scalars(select(AssessmentResult).where(AssessmentResult.run_id == run.run_id))).all()
+        assert completed.state == "succeeded" and native.starts == 1
+        assert native.document_bytes == source_bytes
+        assert results[0].payload["findings"][0]["source_refs"] == [source]
+        assert not await worker.execute(delivery[1]) and native.starts == 1
+        model_setup = SetupIntent(
+            tenant_id=tenant_id,
+            operation_id="model-check-operation",
+            product_id=product_id,
+            project_id=project_id,
+            service_id="security",
+            actor_id=owner_id,
+            idempotency_key="model-check-key",
+            configuration_id=configuration.configuration_id,
+            scope=scope,
+            request={"action": "check", "configuration_revision": 1, "binding_id": binding.binding_id},
+            binding_generation=binding.generation,
+            authorization={
+                "actor_id": owner_id,
+                "delegation_id": template.id,
+                "delegation_revision": template.revision,
+                "authorized_at": now.isoformat(),
+            },
+            intent_hash="",
+        )
+        model_setup.intent_hash = _intent_hash(model_setup)
+        model_work = SetupWork(
+            tenant_id=tenant_id,
+            work_id="model-check-work",
+            operation_id=model_setup.operation_id,
+            generation=1,
+            due_at=now,
+            lease_owner="model-check-worker",
+            fence=1,
+            lease_until=datetime.now(UTC) + timedelta(seconds=45),
+        )
+        db_session.add_all(
+            [
+                model_setup,
+                model_work,
+                BindingOperation(
+                    tenant_id=tenant_id,
+                    operation_id=model_setup.operation_id,
+                    binding_id=binding.binding_id,
+                    action="check",
+                    state="accepted",
+                    revision=1,
+                    gaps=[],
+                    attempts=0,
+                ),
+            ]
+        )
+        await db_session.commit()
+        model_request = credential_request.model_copy(
+            update={
+                "delegation_id": template.id,
+                "delegation_revision": template.revision,
+                "operation_id": model_setup.operation_id,
+                "attempt_id": model_work.work_id,
+                "lease_owner": model_work.lease_owner,
+                "lease_fence": model_work.fence,
+            }
+        )
+        model_session = await test_client.post("/internal/v1/l5/credential-session", json=model_request.model_dump())
+        assert model_session.status_code == 200, model_session.text
+        model_policy = json.loads(assumed.call_args.kwargs["session_policy"])["Statement"]
+        assert len(model_policy) == 1
+        assert model_policy[0]["Resource"] == "arn:aws:securityagent:us-east-1:123456789012:agent-space/space-one"
+        assert {"securityagent:CreateThreatModel", "securityagent:ListThreatModels", "securityagent:BatchGetThreatModels"} <= set(
+            model_policy[0]["Action"]
+        )
+        assert "securityagent:CreateAgentSpace" not in model_policy[0]["Action"]
+        original_capabilities = template.capabilities
+        assumed_count = assumed.call_count
+        for capabilities in (["cost_inquiry"], ["architecture_review"], []):
+            template.capabilities = capabilities
+            await db_session.commit()
+            denied_setup = await test_client.post("/internal/v1/l5/credential-session", json=model_request.model_dump())
+            assert denied_setup.status_code == 409, denied_setup.text
+            assert assumed.call_count == assumed_count
+        template.capabilities = original_capabilities
+        await db_session.commit()
+        restored_setup = await test_client.post("/internal/v1/l5/credential-session", json=model_request.model_dump())
+        assert restored_setup.status_code == 200, restored_setup.text
+        return
+    assert policy["Statement"][0]["Resource"] == "arn:aws:securityagent:us-east-1:123456789012:agent-space/space-one"
     assert policy["Statement"][1]["Resource"] == "arn:aws:s3:::example-source-staging/security-agent/source/*"
     assert all(statement["Condition"]["DateLessThan"]["aws:CurrentTime"] == lease_end.isoformat() for statement in policy["Statement"])
     replay = await backend.submit(product_id, project_id, "security", run_input, "review-once")
@@ -526,6 +828,9 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
             if provider_boundary == "revoked_after_session":
                 parent = await independent.get(CredentialServiceDelegation, template.id)
                 parent.revoked_at = datetime.now(UTC)
+            elif provider_boundary == "binding_revoked_after_session":
+                selected_binding = await independent.get(Binding, (tenant_id, binding.binding_id))
+                selected_binding.readiness = []
             else:
                 claimed = await independent.scalar(select(Work).where(Work.run_id == run.run_id, Work.kind == "submit"))
                 if provider_boundary == "expired_after_session":
@@ -541,7 +846,7 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
 
         def batch_get_agent_spaces(self, **kwargs):
             assert kwargs["agentSpaceIds"] == ["space-one"]
-            if provider_boundary in {"revoked_after_session", "expired_after_session", "stale_after_session"}:
+            if provider_boundary in {"revoked_after_session", "expired_after_session", "stale_after_session", "binding_revoked_after_session"}:
                 asyncio.run_coroutine_threadsafe(change_authority_after_session(), test_loop).result(timeout=10)
             return {
                 "agentSpaces": [
@@ -632,13 +937,16 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
             return test_client.stream(*args, **kwargs)
 
     transport = TakeoverTransport()
-    monkeypatch.setenv("L5_WORKER_FACTORY", "l5_services.runtime:factory")
-    monkeypatch.setattr(runtime, "_gateway_transport", lambda: transport)
-    monkeypatch.setattr(runtime, "_sessions", lambda: backend.sessions)
-    monkeypatch.setattr(runtime, "_archive_store", lambda: archive_store)
-    monkeypatch.setattr(runtime, "_queue_publisher", lambda: publish)
+    selected_runtime = _archive_runtime(tmp_path) if provider_boundary == "accepted" else runtime
+    if selected_runtime is not runtime:
+        monkeypatch.setitem(sys.modules, selected_runtime.__name__, selected_runtime)
+    monkeypatch.setenv("L5_WORKER_FACTORY", selected_runtime.__name__ + ":factory")
+    monkeypatch.setattr(selected_runtime, "_gateway_transport", lambda: transport)
+    monkeypatch.setattr(selected_runtime, "_sessions", lambda: backend.sessions)
+    monkeypatch.setattr(selected_runtime, "_archive_store", lambda: archive_store)
+    monkeypatch.setattr(selected_runtime, "_queue_publisher", lambda: publish)
     monkeypatch.setattr(
-        runtime,
+        selected_runtime,
         "_provider_session",
         lambda credentials, region: SimpleNamespace(client=lambda service, region_name: {"securityagent": native, "s3": staging}[service]),
     )
@@ -659,6 +967,8 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
             child.product_id = "foreign-product"
         elif provider_boundary == "foreign_connection":
             binding.connection_ref = {**binding.connection_ref, "record_id": "foreign-connection"}
+        elif provider_boundary == "credential_stale":
+            credential.aws_verified_version_id = "replaced-version"
         elif provider_boundary == "expired_grant":
             child.expires_at = datetime.now(UTC) - timedelta(seconds=1)
         elif provider_boundary in {"expired_lease", "stale_fence"}:
@@ -680,7 +990,11 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
                 assert retained.state == "queued" and owed.completed_at is None
             else:
                 assert retained.state == "blocked" and retained.provider_state == "unknown"
-        expected_sessions = issued_before_submit + int(provider_boundary in {"revoked_after_session", "expired_after_session", "stale_after_session"})
+        expected_sessions = issued_before_submit + (
+            2
+            if provider_boundary in {"revoked_after_session", "expired_after_session", "stale_after_session", "binding_revoked_after_session"}
+            else 0
+        )
         assert assumed.call_count == expected_sessions and native.effects == [] and staging.content is None
         return
     assert await worker.execute(submit_message)
@@ -797,6 +1111,77 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         assert setup_session.status_code == 200, setup_session.text
         assert setup_session.json()["setup_verified"]["connection_ref"] == connection_ref
         assert template.operation_id is None and template.attempt_id is None
+        check_policy = json.loads(assumed.call_args.kwargs["session_policy"])["Statement"]
+        assert len(check_policy) == 1
+        assert check_policy[0]["Resource"] == "arn:aws:securityagent:us-east-1:123456789012:agent-space/space-one"
+        assert "securityagent:CreateAgentSpace" not in check_policy[0]["Action"]
+        if provider_boundary == "accepted":
+            create_setup = SetupIntent(
+                tenant_id=tenant_id,
+                operation_id="create-operation",
+                product_id=product_id,
+                project_id=project_id,
+                service_id="security",
+                actor_id=owner_id,
+                idempotency_key="create-key",
+                configuration_id=configuration.configuration_id,
+                scope=scope,
+                request={"action": "create", "configuration_revision": 1},
+                binding_generation=template.binding_generation,
+                authorization={
+                    "actor_id": owner_id,
+                    "delegation_id": template.id,
+                    "delegation_revision": template.revision,
+                    "authorized_at": now.isoformat(),
+                },
+                intent_hash="",
+            )
+            create_setup.intent_hash = _intent_hash(create_setup)
+            create_work = SetupWork(
+                tenant_id=tenant_id,
+                work_id="create-work",
+                operation_id=create_setup.operation_id,
+                generation=1,
+                due_at=now,
+                lease_owner="create-worker",
+                fence=1,
+                lease_until=datetime.now(UTC) + timedelta(seconds=45),
+            )
+            db_session.add_all(
+                [
+                    create_setup,
+                    create_work,
+                    BindingOperation(
+                        tenant_id=tenant_id,
+                        operation_id=create_setup.operation_id,
+                        action="create",
+                        state="accepted",
+                        revision=1,
+                        gaps=[],
+                        attempts=0,
+                    ),
+                ]
+            )
+            await db_session.commit()
+            create_request = setup_request.model_copy(
+                update={
+                    "operation_id": create_setup.operation_id,
+                    "attempt_id": create_work.work_id,
+                    "lease_owner": create_work.lease_owner,
+                    "lease_fence": create_work.fence,
+                }
+            )
+            create_session = await test_client.post("/internal/v1/l5/credential-session", json=create_request.model_dump())
+            assert create_session.status_code == 200, create_session.text
+            create_policy = json.loads(assumed.call_args.kwargs["session_policy"])["Statement"]
+            assert create_policy[0]["Resource"] == "*"
+            assert create_policy[0]["Condition"]["StringEquals"] == {"aws:RequestedRegion": "us-east-1"}
+            assert create_policy[1]["Resource"] == "arn:aws:securityagent:us-east-1:123456789012:agent-space/*"
+            assert create_policy[1]["Condition"]["StringEquals"] == {"aws:ResourceTag/adp-setup-operation": create_setup.operation_id}
+            assert all(
+                item["Condition"]["DateLessThan"]["aws:CurrentTime"] == create_work.lease_until.replace(tzinfo=UTC).isoformat()
+                for item in create_policy
+            )
         setup_claim = SimpleNamespace(
             operation_id=setup.operation_id, work_id=setup_work.work_id, owner=setup_work.lease_owner, fence=setup_work.fence
         )

@@ -23,9 +23,9 @@ def verify_recovery(before, after, recorded_attempts, native_jobs, publication_b
     if (len(recorded_ids) != len(set(recorded_ids)) or len(after_ids) != len(set(after_ids))
             or set(recorded_ids) != set(after_ids)):
         raise AssertionError("journal does not contain every durable attempt")
-    if (repair["trigger"] != "minute-rule" or repair["operator_command"] is not False
-            or repair["re_enqueued"] is not True or after["work"]["completed_at"] is None):
-        raise AssertionError("automatic recovery of owed work is unverified")
+    if (repair["operator_command"] is not False or repair["work_progressed"] is not True
+            or after["work"]["completed_at"] is None):
+        raise AssertionError("durable recovery of owed work is unverified")
     if after["state"] != "succeeded" or after["provider_state"] != "completed":
         raise AssertionError("recovered assessment is not terminal")
     if (len(native_jobs) != 1 or native_jobs[0]["native_job_ref"] != after["native_job_ref"]

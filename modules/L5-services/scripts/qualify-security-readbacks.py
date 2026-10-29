@@ -21,13 +21,13 @@ import httpx
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests/live"))
 from cleanup import verify_owned_cleanup, verify_scope_denials
 from continuation import verify_recovery
-from clients import api_reader, read_assessment, verify_setup
+from clients import api_reader, product_sources, read_assessment, verify_setup
 from evidence import FIELDS, AttemptJournal
 from fixtures import load_live_fixture
 from l5_services.publication.contributions import contribution_pages
 from l5_services.selector_receipts import read_selector_receipts
 from providers import verify_assessment
-from recovery_live import read_scope_probes
+from recovery_live import LiveRecoveryDriver, read_scope_probes, recovery_progress
 
 
 def gateway_deployment(environment):
@@ -338,7 +338,6 @@ def read_context(case, foreign, limits, credentials):
     required.update(selected[field] for field in (
         "publication_token_env", "context_token_env", "agent_read_token_env", "visibility_token_env",
         "audit_token_env", "foreign_product_token_env", "revoked_token_env"))
-    required.update(entry["token_env"] for entry in selected["assessment_plan"]["source_readback"])
     previous = os.environ.copy()
     try:
         os.environ.update({name: credentials[name] for name in required})
@@ -361,26 +360,6 @@ def read_context(case, foreign, limits, credentials):
     finally:
         os.environ.clear()
         os.environ.update(previous)
-
-
-def source_bytes(source, entry, credentials, *, client_factory=httpx.Client):
-    url = urlsplit(entry["url"])
-    limit = entry["max_bytes"]
-    if (entry["source_ref"] != source or url.scheme != "https" or not url.hostname
-            or url.username or url.password or url.query or url.fragment
-            or quote(source["record_revision"], safe="") not in url.path.split("/")
-            or type(limit) is not int or not 0 < limit <= 64 * 1024 * 1024):
-        raise ValueError("selected source readback does not pin the authorized revision")
-    with (client_factory(follow_redirects=False, timeout=20) as client,
-          client.stream("GET", entry["url"], headers={
-              "Authorization": "Bearer " + credentials[entry["token_env"]]}) as response):
-        response.raise_for_status()
-        content = bytearray()
-        for chunk in response.iter_bytes():
-            content.extend(chunk)
-            if len(content) > limit:
-                raise ValueError("selected source readback exceeds its authorized byte limit")
-    return bytes(content)
 
 
 def read_review(plan, run, result, native):
@@ -414,7 +393,7 @@ def read_review(plan, run, result, native):
     return rubric["reviews"], hashlib.sha256(content).hexdigest()
 
 
-def assess_case(case, read_api, read_native, read_source):
+def assess_case(case, read_api, read_native, read_sources):
     scope = case["scope"]
     base = (f"/v1/products/{quote(scope['product_id'], safe='')}/projects/"
             f"{quote(scope['project_id'], safe='')}/services/security")
@@ -488,11 +467,7 @@ def assess_case(case, read_api, read_native, read_source):
                        or finding.get("claim") != native_findings[finding["native_id"]]
                        or finding.get("native_job_ref") != run["native_job_ref"] for finding in findings)):
             raise ValueError("Product result differs from native provider result")
-        entries = plan["source_readback"]
-        if len(entries) != len(sources):
-            raise ValueError("selected source readback count differs from Product sources")
-        fetched = [{"source_ref": source, "content": read_source(source, source_entry)}
-                   for source, source_entry in zip(sources, entries, strict=True)]
+        fetched = read_sources(run)
         reviews, rubric_digest = read_review(plan, run, result, native)
         verified = verify_assessment(run, result, findings, native, fetched, reviews)
         observed.append({"run_id": run_id, "result_id": result["result_id"],
@@ -507,7 +482,7 @@ def assess_case(case, read_api, read_native, read_source):
     return observed
 
 
-def read_trigger(case, credentials, read_api, read_native, read_source, *,
+def read_trigger(case, credentials, read_api, read_native, read_sources, *,
                  client_factory=httpx.Client, inventory=None):
     event = case["trigger_event"]
     scope = case["scope"]
@@ -682,17 +657,15 @@ def read_trigger(case, credentials, read_api, read_native, read_source, *,
             or result.get("native_job_ref") != run.get("native_job_ref")
             or result.get("coverage") != "complete"):
         raise ValueError("event Product result differs from scoped native job")
-    selected_sources = event["source_readback"]
-    if len(selected_sources) != len(sources):
-        raise ValueError("selected event source readback is incomplete")
-    fetched = [{"source_ref": source, "content": read_source(source, source_entry)}
-               for source, source_entry in zip(sources, selected_sources, strict=True)]
+    fetched = read_sources(run)
     reviews, rubric_sha256 = read_review(event, run, result, native)
     verified = verify_assessment(run, result, findings, native, fetched, reviews)
     source_sha256 = [hashlib.sha256(item["content"]).hexdigest() for item in fetched]
     if source_sha256 != [snapshot["content"]["sha256"] for snapshot in snapshots]:
         raise ValueError("event source bytes differ from admitted snapshots")
-    current_jobs = (inventory or native_inventory)(run, case["provider"])
+    if inventory is None:
+        raise ValueError("Product-authorized native inventory reader unavailable")
+    current_jobs = inventory(run, case["provider"])
     if not isinstance(current_jobs, list) or any(not isinstance(job, dict) for job in current_jobs):
         raise ValueError("event provider inventory is missing")
     prior = {json.dumps(job, sort_keys=True) for job in baseline["jobs"]}
@@ -725,34 +698,36 @@ def read_trigger(case, credentials, read_api, read_native, read_source, *,
             "observed_at": datetime.now(UTC).isoformat()}
 
 
-def native_job(run, provider):
-    command = ["adp-cred", "assume", "--service", "aws", "--label", provider["label"],
-               "--exec", sys.executable, str(Path(__file__).resolve().parents[1] / "tests/live/assessment_native.py")]
-    response = subprocess.run(command, input=json.dumps({"action": "job", "run": run,
-                              "provider": {key: provider[key] for key in ("account_id", "role_arn", "region")}}),
-                              capture_output=True, text=True, timeout=60, check=True)
-    return json.loads(response.stdout)
+def native_job(run, provider, read_api):
+    scope = run["scope"]
+    base = (f"/v1/products/{quote(scope['product_id'], safe='')}/projects/"
+            f"{quote(scope['project_id'], safe='')}/services/security/runs/"
+            f"{quote(run['run_id'], safe='')}")
+    if any(run["admission"]["provider_identity"].get(key) != provider[key]
+           for key in ("account_id", "role_arn", "region")):
+        raise ValueError("selected native provider identity changed")
+    return read_api(base + "/native-readback/job")
 
 
-def native_inventory(run, provider):
-    command = ["adp-cred", "assume", "--service", "aws", "--label", provider["label"],
-               "--exec", sys.executable, str(Path(__file__).resolve().parents[1] / "tests/live/assessment_native.py")]
-    response = subprocess.run(command, input=json.dumps({"action": "inventory", "run": run,
-                              "provider": {key: provider[key] for key in ("account_id", "role_arn", "region")}}),
-                              capture_output=True, text=True, timeout=60, check=True)
-    return json.loads(response.stdout)
+def native_inventory(run, provider, read_api):
+    scope = run["scope"]
+    if any(run["admission"]["provider_identity"].get(key) != provider[key]
+           for key in ("account_id", "role_arn", "region")):
+        raise ValueError("selected native provider identity changed")
+    return read_api(f"/v1/products/{quote(scope['product_id'], safe='')}/projects/"
+                    f"{quote(scope['project_id'], safe='')}/services/security/runs/"
+                    f"{quote(run['run_id'], safe='')}/native-readback/inventory")
 
 
-def read_recovery(case, credentials, *, client_factory=httpx.Client, inventory=native_inventory):
+def read_recovery(case, credentials, *, client_factory=httpx.Client, inventory=None):
     selection = case["recovery"]
     if (selection.get("scope") != case["scope"] or selection.get("sources") != case["selected"]["sources"]
             or selection.get("binding_id") != case["selected"]["binding_id"]
             or selection.get("exclusive_agent_space") is not True
             or not 1 <= selection["max_attempts"] <= case["max_attempts"]):
         raise ValueError("recovery selection differs from the selected scope or attempt bound")
-    tokens = [credentials.get(selection[key]) for key in ("worker_token_env", "publication_token_env")]
-    if not all(tokens) or tokens[0] == tokens[1]:
-        raise ValueError("worker and publication need distinct read authority")
+    if not credentials.get(case["api_token_env"]):
+        raise ValueError("Product recovery read authority is unavailable")
     journal_path = Path(selection["journal_file"])
     if journal_path.stat().st_size > 262144:
         raise ValueError("recovery journal exceeds private readback bound")
@@ -767,30 +742,36 @@ def read_recovery(case, credentials, *, client_factory=httpx.Client, inventory=n
             or len({entry["attempt_id"] for entry in retained}) != len(retained)):
         raise ValueError("recovery journal does not retain bounded distinct worker attempts")
 
-    def read(url, token):
-        with client_factory(timeout=20, follow_redirects=False) as client:
-            response = client.get(url, headers={"Authorization": "Bearer " + token})
-            response.raise_for_status()
-            return response.json()
-
-    worker = read(selection["worker_read_url"], tokens[0])
-    run = worker.get("run", {})
+    with client_factory(base_url=case["api_url"], timeout=20, follow_redirects=False,
+                        headers={"Authorization": "Bearer " + credentials[case["api_token_env"]]}) as client:
+        driver = object.__new__(LiveRecoveryDriver)
+        driver.case = case
+        driver.api = client
+        driver.read_api = api_reader(client)
+        driver.run_id = None
+        try:
+            run = driver._worker(selection)["run"]
+            publication = driver._publication(selection)
+        except AssertionError as error:
+            raise ValueError("Product recovery differs from the selected receipt or source") from error
+        if inventory is None:
+            current_inventory = native_inventory(run, case["provider"], driver.read_api)
+        else:
+            current_inventory = inventory(run, case["provider"])
     run_id = run.get("run_id")
-    if (worker.get("receipt") != selection["receipt"] or not isinstance(run_id, str) or not run_id
-            or run.get("scope") != case["scope"] or run.get("input") != selection["input"]
+    if (run.get("scope") != case["scope"] or run.get("input") != selection["input"]
             or run.get("state") != "succeeded" or run.get("provider_state") != "completed"
             or not run.get("work", {}).get("completed_at")
-            or not isinstance(run.get("attempts"), list)
-            or len(run["attempts"]) != len(retained)
+            or len(run.get("attempts", [])) != len(retained)
             or {attempt.get("attempt_id") for attempt in run["attempts"]} != {
                 entry["attempt_id"] for entry in retained}
             or any(entry["run_id"] != run_id or not entry["work_id"] for entry in retained)
             or any(entry["work_id"] != run_id for entry in entries if entry["operation"] == "cleanup")):
-        raise ValueError("recovered worker differs from selected durable attempts")
-    publication_packet = read(selection["publication_read_url"], tokens[1])
-    publication = publication_packet.get("publication", {})
+        raise ValueError("recovered Product run differs from selected durable attempts")
+    if not isinstance(publication, dict):
+        raise ValueError("Product recovery has no publication")
     receipt = publication.get("receipt")
-    if (publication_packet.get("run_id") != run_id or publication.get("state") != "published"
+    if (publication.get("state") != "published"
             or not isinstance(receipt, dict) or not receipt.get("receipt_id")
             or not publication.get("result_id") or not publication.get("result_version")
             or not isinstance(publication.get("publication_id"), str) or not publication["publication_id"]
@@ -799,7 +780,7 @@ def read_recovery(case, credentials, *, client_factory=httpx.Client, inventory=n
             or type(publication.get("attempts")) is not int or publication["attempts"] < 2):
         raise ValueError("recovered publication lacks a matching native receipt")
     reference = run.get("native_job_ref")
-    if (not isinstance(reference, dict) or inventory(run, case["provider"]) != [reference]
+    if (not isinstance(reference, dict) or current_inventory != [reference]
             or any(attempt.get("native_job_ref") not in (None, reference) for attempt in run["attempts"])
             or any(entry["native_job_id"] not in (None, reference.get("record_id"))
                    for entry in retained)):
@@ -839,11 +820,10 @@ def read_recovery(case, credentials, *, client_factory=httpx.Client, inventory=n
     if (captured.utcoffset() is None or restarted.utcoffset() is None
             or not captured <= restarted <= datetime.now(UTC)):
         raise ValueError("fault-time snapshot does not precede the worker restart")
-    if not isinstance(worker.get("repair"), dict):
-        raise ValueError("automatic repair needs independent worker readback")
     result = verify_recovery(snapshot["run"], run, retained,
                              [{"native_job_ref": reference}], snapshot["publication"], publication,
-                             {**worker["repair"], "max_attempts": selection["max_attempts"]})
+                             {**recovery_progress(snapshot["run"], run, entries),
+                              "max_attempts": selection["max_attempts"]})
     if (result["run_id"] != run_id or result["native_job_ref"] != reference
             or result["publication_id"] != publication["publication_id"]
             or result["attempts"] != len(retained)):
@@ -865,11 +845,13 @@ def read_cleanup(case, credentials, directory, run_id, run_attempt, *, client_fa
                    or entry["run_id"] != entry["work_id"] for entry in entries)
             or not selection["owned"] or set(selection["owned"]) & set(selection["linked"])):
         raise ValueError("owned cleanup has no single acknowledged attempt")
-    with client_factory(timeout=20, follow_redirects=False) as client:
-        response = client.get(selection["native_read_url"], headers={
-            "Authorization": "Bearer " + credentials[selection["native_token_env"]]})
-        response.raise_for_status()
-        packet = response.json()
+    with client_factory(base_url=case["api_url"], timeout=20, follow_redirects=False,
+                        headers={"Authorization": "Bearer " + credentials[case["api_token_env"]]}) as client:
+        driver = object.__new__(LiveRecoveryDriver)
+        driver.case, driver.run_id, driver.read_api = case, entries[0]["work_id"], api_reader(client)
+        packet = driver._cleanup_packet(selection)
+        if driver._owned_binding(selection).get("state") != "cleaned":
+            raise ValueError("Product cleanup operation is not complete")
     expected_ownership = {**{resource: "scenario_owned" for resource in selection["owned"]},
                           **{resource: "customer_linked" for resource in selection["linked"]}}
     if (not isinstance(packet, dict) or packet.get("run_id") != entries[0]["work_id"]
@@ -983,10 +965,12 @@ def main(environment):
                           headers={"Authorization": "Bearer " + credentials[case["api_token_env"]]}) as client:
             read_api = api_reader(client)
             records.append({"scope": case["scope"], "assessments": assess_case(
-                case, read_api, native_job,
-                lambda source, entry: source_bytes(source, entry, credentials))})
-            triggers.append(read_trigger(case, credentials, read_api, native_job,
-                lambda source, entry: source_bytes(source, entry, credentials)))
+                case, read_api, lambda run, provider: native_job(run, provider, read_api),
+                lambda run: product_sources(run, client))})
+            triggers.append(read_trigger(case, credentials, read_api,
+                lambda run, provider: native_job(run, provider, read_api),
+                lambda run: product_sources(run, client),
+                inventory=lambda run, provider: native_inventory(run, provider, read_api)))
     cleanup = read_cleanup(fixture["cases"][0], credentials, directory,
                            environment["GITHUB_RUN_ID"], environment["GITHUB_RUN_ATTEMPT"])
     scope_denials = read_scope_denials(fixture["cases"][0], fixture["cases"][1], cleanup, credentials)

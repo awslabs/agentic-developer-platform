@@ -24,6 +24,8 @@ from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_credential_routes import (
     L5WorkPermit,
     _security_session_policy,
+    _security_setup_policy,
+    _threat_model_session_policy,
     active_grant,
     get_l5_work_authorizer,
     verify_assumed_session,
@@ -539,7 +541,10 @@ async def setup_broker(test_client, db_session, app, source_member, monkeypatch)
         binding_generation=4,
         expires_at=datetime.now(UTC) + timedelta(seconds=45),
         session_policy=_security_session_policy(
-            SimpleNamespace(provider_identity={"account_id": "123456789012", "region": "us-east-1"}),
+            SimpleNamespace(
+                provider_identity={"account_id": "123456789012", "region": "us-east-1"},
+                native_resource_ref={"record_type": "security_space", "record_id": "space-one"},
+            ),
             {"bucket": "example-source-staging"},
             datetime.now(UTC) + timedelta(seconds=45),
         ),
@@ -585,6 +590,59 @@ async def setup_broker(test_client, db_session, app, source_member, monkeypatch)
     )
     monkeypatch.setattr("src.internal.l5_credential_routes.verify_assumed_session", identity)
     return grant, credential, request_body, permit, authorize, assumed, identity
+
+
+def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creation():
+    expires_at = datetime.now(UTC) + timedelta(minutes=1)
+    identity = {"account_id": "123456789012", "region": "us-east-1"}
+    space = {"record_type": "security_space", "record_id": "space-one"}
+    binding = SimpleNamespace(provider_identity=identity, native_resource_ref=space)
+    exact = "arn:aws:securityagent:us-east-1:123456789012:agent-space/space-one"
+    for policy in (
+        _security_session_policy(binding, {"bucket": "example-source-staging"}, expires_at),
+        _threat_model_session_policy(binding, expires_at),
+    ):
+        assert json.loads(policy)["Statement"][0]["Resource"] == exact
+    assert "securityagent:StartThreatModelJob" in json.loads(_threat_model_session_policy(binding, expires_at))["Statement"][0]["Action"]
+    for invalid in ("space*", "../other", "space/other"):
+        binding.native_resource_ref = {**space, "record_id": invalid}
+        with pytest.raises(HTTPException) as denied:
+            _security_session_policy(binding, {"bucket": "example-source-staging"}, expires_at)
+        assert denied.value.status_code == 409
+        with pytest.raises(HTTPException):
+            _threat_model_session_policy(binding, expires_at)
+
+    intent = SimpleNamespace(operation_id="setup-one")
+    action = SimpleNamespace(action="create")
+    create = json.loads(_security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, None, False))["Statement"]
+    assert create[0]["Resource"] == "*"
+    assert set(create[0]["Action"]) == {"securityagent:CreateAgentSpace", "securityagent:ListAgentSpaces"}
+    assert create[0]["Condition"]["StringEquals"] == {"aws:RequestedRegion": "us-east-1"}
+    assert create[1]["Resource"] == "arn:aws:securityagent:us-east-1:123456789012:agent-space/*"
+    assert create[1]["Action"] == ["securityagent:BatchGetAgentSpaces"]
+    assert create[1]["Condition"]["StringEquals"] == {"aws:ResourceTag/adp-setup-operation": "setup-one"}
+    assert all(item["Condition"]["DateLessThan"]["aws:CurrentTime"] == expires_at.isoformat() for item in create)
+    reconciled = json.loads(_security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, space, False))["Statement"]
+    assert reconciled[0]["Action"] == ["securityagent:ListAgentSpaces"]
+    assert reconciled[1]["Resource"] == exact and "StringEquals" not in reconciled[1]["Condition"]
+    action.action = "check"
+    check = json.loads(_security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, space, True))["Statement"]
+    assert len(check) == 1 and check[0]["Resource"] == exact
+    assert "securityagent:CreateThreatModel" in check[0]["Action"]
+    assert "securityagent:ListThreatModels" in check[0]["Action"]
+    assert "securityagent:BatchGetThreatModels" in check[0]["Action"]
+    assert "securityagent:CreateAgentSpace" not in check[0]["Action"]
+    action.action = "cleanup"
+    cleanup = json.loads(_security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, space, True))["Statement"]
+    assert cleanup[0]["Action"] == ["securityagent:ListAgentSpaces"]
+    assert cleanup[1]["Resource"] == exact and cleanup[1]["Action"] == ["securityagent:BatchGetAgentSpaces", "securityagent:DeleteAgentSpace"]
+    action.action = "link"
+    with pytest.raises(HTTPException) as missing:
+        _security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, None, False)
+    assert missing.value.status_code == 409
+    with pytest.raises(HTTPException) as wildcard:
+        _security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, {**space, "record_id": "space*"}, False)
+    assert wildcard.value.status_code == 409
 
 
 @pytest.mark.asyncio
