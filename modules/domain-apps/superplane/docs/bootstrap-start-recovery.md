@@ -40,6 +40,24 @@ enrollment, source/pod, expiry, journal, cleanup and human-authorization checks
 remain required; the Gateway proof schema is unchanged. The existing full-original
 receipt path remains available without this optional context.
 
+For the pinned bootstrap diagnostic source whose environment ConfigMap changed
+after the source stopped, the collector also supports `historical_environment`.
+Supply the genuine original receipt and current locked Installer, plus the
+retained `snapshot` and ordered `maintenance` entries containing each saved
+`plan` and completed `receipt`. The maintained fingerprint file authenticates
+these exact private documents and the original protected owner proof; no raw
+configuration is committed. This option cannot be combined with
+`historical_archives`.
+
+The qualifier proves the original ConfigMap UID, resource version and data from
+the retained snapshot, positively observes its original audit read, and rejects
+mutation through the source terminal event. Later mutations must match the
+reviewed maintenance sequence. It separately verifies the current configuration,
+paused runtime, rollout, schema and real owner lock, then repeats protected and
+current checks after collection. Historical observations are recorded under
+`source_audit.historical_environment`; they do not pretend the current ConfigMap
+still contains the original data. Missing evidence or unexplained drift refuses.
+
 Only this verified archived-history context permits a stopped source acquired
 within the preceding 30 days. Ordinary planning and full-original collection retain
 their 24-hour window. The original acquisition time is unchanged. The owner checks
