@@ -616,15 +616,18 @@ class BootstrapGrantBackend:
             )
 
     def verify_revoked(self, plan, progress):
+        from concurrent.futures import ThreadPoolExecutor
+
         self.clients.verify(recovery=True)
         retained = progress.get("retain_workspace") is True
         self.registrar_removed = True
-        for spec in plan["grants"]:
+
+        def check(spec):
             status = progress.get(spec["key"])
             if not status:
-                continue
+                return
             if spec.get("lifetime") == "resource":
-                continue
+                return
             if spec.get("lifetime") == "workspace" and retained:
                 observed = self.observe(spec)
                 if observed != status.get("identity"):
@@ -632,9 +635,9 @@ class BootstrapGrantBackend:
                         "retained workspace grant immutable identity changed"
                     )
                 self.verify(spec, observed)
-                continue
+                return
             if status.get("phase") == "adopted":
-                continue
+                return
             # Kube deletion already had an immediate positive absence read before
             # deleting the parent registrar entry. On success, independently read
             # again through the surviving, bounded supervisor.
@@ -643,6 +646,24 @@ class BootstrapGrantBackend:
                     raise BootstrapRefused("temporary bootstrap authority remains")
             if status.get("phase") != "revoked":
                 raise BootstrapRefused("temporary grant revocation is unverified")
+
+        # Keep the fence, journal and any namespace-state handling on the owner.
+        # Other grant checks only read providers; registrar removal is already
+        # fixed above, so all Kubernetes reads use the surviving supervisor.
+        independent = []
+        for spec in plan["grants"]:
+            if spec.get("lifetime") == "resource" or not progress.get(spec["key"]):
+                continue
+            if spec["key"] == "workspace-namespace":
+                check(spec)
+            else:
+                independent.append(spec)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            reads = [executor.submit(check, spec) for spec in independent]
+            for read in reads:
+                read.result()
+        # All independent reads join, including on failure, before inventories
+        # or the caller's journal publication can proceed.
         # An EKS group must not be reachable through some other access entry.
         temporary_groups = {
             g
@@ -668,7 +689,17 @@ class BootstrapGrantBackend:
                 raise BootstrapRefused("temporary bootstrap group remains reachable")
         if retained:
             self._verify_cleanup_unmapped(plan)
-            self.verify_supervisor_permissions()
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                reads = []
+
+                def submit(check, *args):
+                    reads.append(executor.submit(check, *args))
+
+                # This method keeps its EKS policy inventory on the owner and
+                # delegates only independent supervisor permission reads.
+                self.verify_supervisor_permissions(submit=submit)
+                for read in reads:
+                    read.result()
 
     def _aws_inventory(self, service, action, *args):
         if service != "eks":
