@@ -239,6 +239,31 @@ def request_body(*, claims_update=None, release=None, connection=None, operation
     }
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write_consent", [False, True])
+async def test_tool_identity_lookup_preserves_consent_scopes_and_site_authorization(authority, write_consent):
+    client, db, credential, binding, _ = authority
+    consent_scopes = list(atlassian_mcp_routes.WRITE_SCOPES if write_consent else atlassian_mcp_routes.SCOPES)
+    credential.scopes = {"oauth_scopes": consent_scopes}
+    binding.credential_digest = credential_digest(credential)
+    binding.observed_scopes = ["read:me", "read:account", "read:jira:agent-interface", "search:jira:agent-interface"]
+    binding.observed_resources = [{"site_id": "site-1", "scopes": ["read:jira:agent-interface", "search:jira:agent-interface"]}]
+    await db.commit()
+
+    admitted = client.post("/internal/v1/tool-adapters/authorize", json=request_body())
+    assert admitted.status_code == 200, admitted.text
+    # Identity indexes the saved OAuth grant by its original requested scopes.
+    # The narrower scopes returned for this Jira site identify a different grant.
+    assert admitted.json()["context"]["scopes"] == consent_scopes
+    assert admitted.json()["context"]["site_id"] == "site-1"
+
+    binding.observed_resources = [{"site_id": "site-1", "scopes": ["search:jira:agent-interface"]}]
+    await db.commit()
+    refused = client.post("/internal/v1/tool-adapters/authorize", json=request_body())
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["error"] == "connection_changed"
+
+
 def write_request_body(operation):
     body = request_body(operation=operation)
     envelope = json.loads(base64.urlsafe_b64decode(body["signed_assertion"] + "=="))
@@ -2141,7 +2166,7 @@ async def test_jira_reconciliation_requires_signed_original_generation_and_curre
     granted = send()
     assert granted.status_code == 200, granted.text
     assert granted.json()["purpose"] == "reconcile"
-    assert granted.json()["context"]["scopes"] == ["read:jira:agent-interface"]
+    assert granted.json()["context"]["scopes"] == credential.scopes["oauth_scopes"]
     assert granted.json()["binding"]["release"]["backend_generation"] == 1
     for denied in (
         send(arguments={"cloudId": "site-2", "issueIdOrKey": "ISSUE-42"}),

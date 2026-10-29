@@ -328,7 +328,7 @@ async def authorize_reconciliation(body: ReconcileAuthorization, request: Reques
             "connection_id": credential.id,
             "binding_revision": current.revision,
             "site_id": site,
-            "scopes": ["read:jira:agent-interface"],
+            "scopes": credential.scopes["oauth_scopes"],
         },
         "issued_at_ms": issued,
         "expires_at_ms": min(issued + 5000, body.deadline_at_ms),
@@ -567,6 +567,10 @@ async def authorize_tool(
         )
     )
     await db.commit()
+    # Site and operation permissions were independently checked above. Identity
+    # finds the saved grant using the original consent scope set; substituting
+    # site scopes starts a different OAuth flow instead of retrieving that grant.
+    identity_scopes = credential.scopes["oauth_scopes"] if body.connector == "atlassian" else site_scopes
     return {
         "schema_version": "1.0",
         "admission_id": admission_id,
@@ -581,7 +585,7 @@ async def authorize_tool(
             "connection_id": credential.id,
             "binding_revision": revision,
             "site_id": site,
-            "scopes": site_scopes,
+            "scopes": identity_scopes,
             **({"legacy": legacy} if legacy is not None else {}),
         },
         "issued_at_ms": issued,
