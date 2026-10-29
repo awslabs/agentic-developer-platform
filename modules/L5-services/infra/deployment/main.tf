@@ -20,11 +20,20 @@ locals {
   transform_cluster_grants = var.transform_cluster_name == "" ? [] : [
     { Effect = "Allow", Action = ["eks:DescribeCluster"], Resource = ["${local.arn}:eks:${local.regional}:cluster/${var.transform_cluster_name}"] }
   ]
+  transform_artifact_bucket = "${local.arn}:s3:::${local.prefix}-transform-${var.aws_account_id}"
+  transform_worker_condition = {
+    ArnEquals = { "aws:PrincipalArn" = "${local.arn}:iam::${var.aws_account_id}:role/${local.prefix}-transform-worker" }
+  }
+  transform_artifact_grants = var.transform_cluster_name == "" ? [] : [
+    { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObjectVersion"], Resource = ["${local.transform_artifact_bucket}/l5/transform/artifacts/*"], Condition = local.transform_worker_condition },
+    { Effect = "Allow", Action = ["s3:GetObject"], Resource = ["${local.transform_artifact_bucket}/l5/transform/artifacts/*/checkpoints/*"], Condition = local.transform_worker_condition },
+    { Effect = "Allow", Action = ["s3:ListBucket"], Resource = [local.transform_artifact_bucket], Condition = merge(local.transform_worker_condition, { StringLike = { "s3:prefix" = "l5/transform/artifacts/*/checkpoints/*" } }) }
+  ]
   transport = "${local.arn}:iam::${var.aws_account_id}:policy/${local.prefix}-transport"
   vpc       = "${local.arn}:ec2:${local.regional}:vpc/${var.vpc_id}"
   groups    = [for id in var.platform_security_group_ids : "${local.arn}:ec2:${local.regional}:security-group/${id}"]
   worker_grants = concat([
-    { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = local.logs },
+    { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = [for arn in local.logs : arn if endswith(arn, ":*")] },
     { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility", "sqs:SendMessage"], Resource = local.queues },
     { Effect = "Allow", Action = ["rds-db:connect"], Resource = [var.rds_connect_arn] },
     { Effect = "Allow", Action = ["execute-api:Invoke"], Resource = [var.gateway_api_arn] },
@@ -32,7 +41,7 @@ locals {
     { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"], Resource = [for s in local.services : "${local.arn}:s3:::${var.artifact_bucket}/l5/${s}/work/*"] },
     { Effect = "Allow", Action = local.network, Resource = ["*"] },
     { Effect = "Deny", Action = local.network, Resource = ["*"], Condition = { ArnEquals = { "lambda:SourceFunctionArn" = local.lambdas } } }
-  ], local.transform_cluster_grants)
+  ], local.transform_cluster_grants, local.transform_artifact_grants)
 }
 
 resource "aws_iam_policy" "worker_boundary" {

@@ -117,6 +117,11 @@ run "bounded_release_authority" {
   }
 
   assert {
+    condition     = length(local.transform_artifact_grants) == 0
+    error_message = "Unselected Transform infrastructure must not grant access to an executor artifact bucket."
+  }
+
+  assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_policy.deployment.policy).Statement :
       !anytrue([for a in s.Action : contains(concat(local.iam_actions, local.lambda_calls), a)]) || s.Resource != "*"
@@ -153,6 +158,26 @@ run "selected_transform_cluster_discovery" {
   assert {
     condition     = !anytrue([for action in local.api_actions : startswith(action, "eks:") && action != "eks:DescribeCluster"])
     error_message = "Discovery cannot create access entries, grant cluster policies or modify the cluster."
+  }
+
+  assert {
+    condition = alltrue([
+      for grant in local.transform_artifact_grants :
+      grant.Condition.ArnEquals["aws:PrincipalArn"] == "arn:aws:iam::000000000000:role/adp-dev-l5-transform-worker"
+      ]) && one([for grant in local.transform_artifact_grants : grant.Resource if contains(grant.Action, "s3:GetObjectVersion")]) == [
+      "arn:aws:s3:::adp-dev-l5-transform-000000000000/l5/transform/artifacts/*"
+      ] && one([for grant in local.transform_artifact_grants : grant.Resource if contains(grant.Action, "s3:GetObject")]) == [
+      "arn:aws:s3:::adp-dev-l5-transform-000000000000/l5/transform/artifacts/*/checkpoints/*"
+    ] && one([for grant in local.transform_artifact_grants : grant.Condition.StringLike["s3:prefix"] if contains(grant.Action, "s3:ListBucket")]) == "l5/transform/artifacts/*/checkpoints/*"
+    error_message = "Only the selected Transform worker may read versioned artifacts and discover its retained checkpoints."
+  }
+
+  assert {
+    condition = alltrue([
+      for grant in local.worker_grants : alltrue([for resource in grant.Resource : endswith(resource, ":*")])
+      if contains(grant.Action, "logs:PutLogEvents")
+    ])
+    error_message = "Worker log writes need the selected function stream paths only, keeping the ceiling within IAM's size limit."
   }
 
   assert {

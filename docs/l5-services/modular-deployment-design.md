@@ -102,6 +102,15 @@ role and worker boundary through the existing protected identity process before
 installation, then bind that exact job role in the flow's delivery contract.
 This refactor does not broaden the gateway deployment role or its ceiling.
 
+Selecting `transform_cluster_name` also admits the Transform worker's separate
+executor archive in the operator-owned worker ceiling. The bucket is
+`adp-<environment>-l5-transform-<account>`; only the exact Transform worker role
+can write/read versioned `l5/transform/artifacts/` objects and discover/read
+retained checkpoint paths. The service bootstrap must still install the matching
+identity policy. Other service roles, unrelated paths and object deletion remain
+outside that grant. Apply the reviewed ceiling before enabling Transform; an
+inline worker policy cannot override a missing boundary permission.
+
 1. PR CI validates all independent roots and reusable modules without AWS, runs
    mock plans and exercises runtime/deployment tests.
 2. The release workflow publishes the shared wheel/archive once with immutable
