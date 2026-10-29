@@ -16,7 +16,8 @@ from src.shared.domain_bootstrap_acquisition import journal_identity as acquisit
 from src.shared.domain_bootstrap_boundary import validate_attempt_extension
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import journal_identity, match_revoked
-from src.shared.domain_bootstrap_recovery import IDENTITY, record_id, validate
+from src.shared.domain_bootstrap_evidence import chain
+from src.shared.domain_bootstrap_recovery import validate
 from src.shared.domain_bootstrap_retained import KIND as RETAINED_KIND
 from src.shared.domain_bootstrap_revoked import KINDS as REVOKED_KINDS
 from src.shared.domain_bootstrap_revoked import NAMESPACE_KIND, retained_identity
@@ -148,12 +149,14 @@ async def cleanup_snapshot(binding, operation, *, complete=False):
 
 def read_evidence(identity):
     table, _ = tables()
-    key = record_id(identity)
-    item = aws_client("dynamodb").get_item(TableName=table, Key={"record_id": {"S": key}}, ConsistentRead=True).get("Item")
-    require(item is not None and set(item) == {"record_id", "document", "revision"})
-    value = validate(json.loads(item["document"]["S"]))
-    require(item["revision"]["S"] == digest(value) and value["record_id"] == key and all(value[k] == identity[k] for k in IDENTITY))
-    return value
+    client = aws_client("dynamodb")
+
+    def read_item(key):
+        return client.get_item(TableName=table, Key={"record_id": {"S": key}}, ConsistentRead=True).get("Item")
+
+    records = chain(read_item, identity, validate_history=lambda value: validate(value, require_fresh=False))
+    require(records)
+    return validate(records[-1])
 
 
 async def registrar_snapshot(binding, operation, source_key, source_fence, *, complete=True, retained_namespace=False, acquisition=False):

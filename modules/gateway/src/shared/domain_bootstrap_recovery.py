@@ -8,20 +8,16 @@ from src.shared.domain_bootstrap_acquisition import extension_boundary, validate
 from src.shared.domain_bootstrap_boundary import qualified_source, validate_attempt_extension
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import validate_denial
+from src.shared.domain_bootstrap_evidence import IDENTITY as IDENTITY
+from src.shared.domain_bootstrap_evidence import framing, record_id
 from src.shared.domain_bootstrap_retained import KIND as RETAINED_KIND
 from src.shared.domain_bootstrap_retained import validate_retained
 from src.shared.domain_bootstrap_revoked import KINDS as REVOKED_KINDS
 from src.shared.domain_bootstrap_revoked import NAMESPACE_KIND, validate_revoked
-from src.shared.domain_provider_contract import digest
-
-IDENTITY = ("org_id", "workspace_id", "operation_id", "plan_digest", "source_key", "source_fence")
 
 
-def record_id(value):
-    return "sppr1:bootstrap:" + digest({key: value[key] for key in IDENTITY})
-
-
-def validate(value):
+def validate(value, *, require_fresh=True):
+    framing(value, require_fresh=require_fresh)
     source = qualified_source(value.get("source_image", ""))
     checked = datetime.fromisoformat(value["checked_at"])
     expiry = datetime.fromisoformat(value["expires_at"])
@@ -31,7 +27,9 @@ def validate(value):
         or value.get("record_id") != record_id(value)
         or checked.tzinfo is None
         or expiry.tzinfo is None
-        or not checked <= datetime.now(UTC) < expiry <= checked + timedelta(hours=1)
+        or not checked <= datetime.now(UTC)
+        or not checked < expiry <= checked + timedelta(hours=1)
+        or (require_fresh and not datetime.now(UTC) < expiry)
         or source is None
         or value.get("source_revision") != source["revision"]
         or value.get("source_hashes") != source["hashes"]
