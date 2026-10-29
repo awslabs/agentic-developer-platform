@@ -56,10 +56,12 @@ def verify_install_permissions(
         submit(require, "get", resource, scope, name)
         submit(require, "patch", resource, scope, name)
 
-    # Require explicit, exact-role bind/escalate authorization for this temporary
-    # worker. Ordinary SSAR allows may come from additive EKS access policies;
-    # they are not proof of the RBAC rule-resolution fallback Kubernetes uses
-    # for no-escalation checks. Never infer bind authority from those allows.
+    # Exact-role bind covers the roleRef, and named escalate covers named updates.
+    # Collection Role/ClusterRole CREATE has no authorization request name, so
+    # this named SSAR does not prove create-time escalation. compile_grants also
+    # gives the installer the intended controller rules in their original scopes
+    # for Kubernetes' RBAC no-escalation fallback. Ordinary SSAR allows may come
+    # from additive EKS policies and cannot substitute for those held RBAC rules.
     for resource, scope, name in [
         ("roles.rbac.authorization.k8s.io", namespace, role),
         ("clusterroles.rbac.authorization.k8s.io", None, cluster_role),
