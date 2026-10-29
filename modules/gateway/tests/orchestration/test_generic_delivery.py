@@ -350,6 +350,7 @@ async def test_failed_workflow_reconciliation_releases_only_its_target(session, 
 @pytest.mark.parametrize("environment_input", [True, False])
 @pytest.mark.parametrize("repo,component,workflow,check", PRODUCTS)
 @pytest.mark.parametrize("retry", [False, True])
+@pytest.mark.parametrize("run_revision", ["definition", "source", "descendant"])
 async def test_generic_runtime_produces_completion_receipt(
     session,  # noqa: F811
     session_factory,  # noqa: F811
@@ -360,9 +361,11 @@ async def test_generic_runtime_produces_completion_receipt(
     check,
     environment_input,
     retry,
+    run_revision,
 ):
     from src.orchestration import operations_runtime_evidence as runtime
     from src.orchestration.deployment_manifest import PhysicalTarget, TargetEvidence
+    from src.orchestration.deployment_workflow_provider import WorkflowDefinition, WorkflowProvider
     from src.orchestration.dispatch_pass import attempt_run_id
     from src.orchestration.generic_delivery_dispatch import reserve_dispatch, settle_dispatch
     from src.orchestration.models import OrchestrationFlow
@@ -403,6 +406,8 @@ async def test_generic_runtime_produces_completion_receipt(
     invocation = attempt_run_id(node.id, 1)
     context = context_for(component, workflow, delivery, invocation)
     pins = {"source_revision": "a" * 40, "definition_revision": "b" * 40, "default_branch": "main"}
+    workflow_revision = {"definition": pins["definition_revision"], "source": pins["source_revision"], "descendant": "c" * 40}[run_revision]
+    context = context.model_copy(update={"workflow_revision": workflow_revision})
     release_record = {
         "target": release.target,
         "connection_id": delivery.connection_id,
@@ -472,7 +477,17 @@ async def test_generic_runtime_produces_completion_receipt(
     binding = SimpleNamespace(repo=repo, org_id=ORG, provider_repository_id=123, installation_id=42)
     issued = SimpleNamespace(node_id=node.id, plan_version=1, workflow_allowlist={workflow}, delivery_contract=delivery)
     protected = {"invocation_id": {"S": invocation}, "persona": {"S": "operations"}, **{key: {"S": value} for key, value in pins.items()}}
-    raw_run = {"id": 42, "run_attempt": 1, "path": context.workflow_path, "event": "workflow_dispatch"}
+    raw_run = {
+        "id": 42,
+        "run_attempt": 1,
+        "path": context.workflow_path,
+        "event": "workflow_dispatch",
+        "head_sha": workflow_revision,
+        "repository": {"id": binding.provider_repository_id},
+        "display_title": "ADP deployment " + invocation,
+        "status": "completed",
+        "conclusion": "success",
+    }
     context_id = await record_correlated_workflow(
         session, execution=protected, binding=binding, issued=issued, raw_run=raw_run, context=context, artifact_id=99, digest="f" * 64
     )
@@ -494,7 +509,21 @@ async def test_generic_runtime_produces_completion_receipt(
     monkeypatch.setattr(runtime, "load_in_force_policy", AsyncMock(return_value=SimpleNamespace(refusal=None, plan_version=1, policy=policy)))
     artifact = evidence_for(component, delivery, context)
     provider = SimpleNamespace(
-        definition=AsyncMock(return_value=object()),
+        # A non-dispatch definition read starts at the artifact source, exactly
+        # as WorkflowProvider.definition(for_dispatch=False) does in production.
+        definition=AsyncMock(
+            return_value=WorkflowDefinition(
+                approved_revision=pins["definition_revision"],
+                source_revision=pins["source_revision"],
+                blob_sha="d" * 40,
+                defaults={},
+                dispatchable=True,
+                dispatch_ref="",
+                dispatch_revision=pins["source_revision"],
+            )
+        ),
+        contains=AsyncMock(),
+        workflow_content_matches=AsyncMock(return_value=True),
         observe=AsyncMock(
             return_value=(
                 SimpleNamespace(
@@ -511,6 +540,12 @@ async def test_generic_runtime_produces_completion_receipt(
         ),
         release=AsyncMock(return_value=(artifact, "f" * 64, "github/actions/runs/42/artifacts/88")),
     )
+    # Exercise the real run/context identity checks. A permissive observe mock
+    # hid valid approved-definition runs being compared to the artifact source.
+    observer = WorkflowProvider()
+    observer.request = AsyncMock(side_effect=lambda *_args, **_kwargs: SimpleNamespace(json=lambda: raw_run))
+    observer.context = AsyncMock(side_effect=lambda *_args: (provider.observe.return_value[0].context, 99, "f" * 64))
+    provider.observe.side_effect = observer.observe
     targets = SimpleNamespace(resolve=AsyncMock(return_value=SimpleNamespace(physical=physical)))
     monkeypatch.setattr("src.orchestration.generic_delivery_dispatch.DeploymentTargetResolver", lambda: targets)
     flow = await session.get(OrchestrationFlow, node.flow_id)
@@ -523,7 +558,7 @@ async def test_generic_runtime_produces_completion_receipt(
         binding=binding,
         execution=protected,
     )
-    reservation = await reserve_dispatch(session, **arguments, dispatch_revision="b" * 40)
+    reservation = await reserve_dispatch(session, **arguments, dispatch_revision=workflow_revision)
     await session.commit()
     # A crash after preparing a dispatch cannot publish another deployment.
     with pytest.raises(CycleBlockedError, match="delivery_dispatch_reconciliation_required"):
@@ -542,7 +577,7 @@ async def test_generic_runtime_produces_completion_receipt(
             **raw_run,
             "status": "completed",
             "conclusion": "failure",
-            "head_sha": "b" * 40,
+            "head_sha": workflow_revision,
             "head_branch": "main",
             "display_title": "ADP deployment " + invocation,
             "repository": {"id": 123},
@@ -578,6 +613,16 @@ async def test_generic_runtime_produces_completion_receipt(
         targets=targets,
         manifest_loader=lambda: pytest.fail("generic delivery must not load the engine product manifest"),
     )
+    if run_revision != "definition":
+        provider.workflow_content_matches.return_value = False
+        with pytest.raises(CycleBlockedError, match="operations_runtime_definition_changed"):
+            await runtime.verify_operations_runtime(session_factory, **kwargs)
+        provider.workflow_content_matches.return_value = True
+        provider.contains.side_effect = CycleBlockedError("deployment_revision_not_descendant")
+        with pytest.raises(CycleBlockedError, match="deployment_revision_not_descendant"):
+            await runtime.verify_operations_runtime(session_factory, **kwargs)
+        provider.contains.side_effect = None
+        assert provider.release.await_count == 0
     await record_runtime_validation(
         session_factory, binding=binding, issued=issued, code="delivery_dispatch_reconciliation_required", stage="dispatch", invocation_id=invocation
     )
@@ -616,6 +661,13 @@ async def test_generic_runtime_produces_completion_receipt(
     assert receipt.schema_version == 2 and receipt.components[0].component == component
     assert receipt.components[0].checks[0].id == check
     assert provider.observe.await_args.kwargs["inputs"] == delivery.inputs
+    assert provider.observe.await_args.kwargs["definition"].dispatch_revision == workflow_revision
+    if run_revision != "definition":
+        provider.contains.assert_awaited_with(binding, pins["source_revision"], workflow_revision)
+        assert provider.workflow_content_matches.await_args.args[2:] == (pins["definition_revision"], workflow_revision)
+    else:
+        provider.contains.assert_not_awaited()
+        provider.workflow_content_matches.assert_not_awaited()
     checks = await current_validation_checks(session, org_id=ORG, executions={node.id: row})
     assert all(item.status == "passed" for item in checks[row.id])
     result, reason = await observed_operations_evidence(
