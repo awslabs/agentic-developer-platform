@@ -23,8 +23,9 @@ def test_staged_qualification_works_without_repository_paths(tmp_path):
     image = "qualified@sha256:9fd2a13be7c5e147fe00cf5433fcd792ab751d27cd5ce86206c1d9bc326212bb"
     source = module.qualified_source(image)
     assert source["revision"] == "61fcfc098e6e110411402342fcfc3a3531130d21"
-    assert len(source["hashes"]) == 19
+    assert len(source["hashes"]) == 24
     assert source["cleanup_acquisition_prefix"] is True
+    assert source["precomponent_permission_refusal"] is True
     assert module.qualified_source("qualified@sha256:" + "a" * 64) is None
     contract.write_text(contract.read_text() + " ")
     with pytest.raises(ValueError, match="manifest changed"):

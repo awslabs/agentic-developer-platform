@@ -1,8 +1,8 @@
 """Owner evidence after native revocation of a pre-namespace registrar prefix."""
 
-from datetime import datetime, timezone
 import importlib.util
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .bootstrap_denial import verify_absence
@@ -63,7 +63,7 @@ def expired(descriptor, value):
     require(
         value.get("original_authority_expired") is True
         and value.get("issued_sessions_expired") is True
-        and datetime.now(timezone.utc)
+        and datetime.now(UTC)
         >= datetime.fromisoformat(value["earliest_owner_evidence_at"])
         and all(
             value[k] == descriptor[k]
@@ -71,6 +71,32 @@ def expired(descriptor, value):
         )
     )
     require(descriptor.get("settled_bootstrap") == value.get("settled_bootstrap"))
+
+
+def permission_failures(enrollment, evidence, source, journals, session):
+    """Fresh attributed log evidence is required only for the qualified marker."""
+    marked = [j for j in journals if "prerequisite_inventory" in j]
+    if not marked:
+        return
+    from .bootstrap_permission_failure import collect as collect_failure
+
+    contract = acquisition_contract()
+    for identity in marked:
+        contract.validate_source_prefix(source, identity)
+    evidence["precomponent_failures"] = {
+        identity["generation"]: collect_failure(
+            session,
+            evidence=evidence,
+            identity=identity,
+            source=source,
+            management_cluster=enrollment["management_cluster"],
+            management_region=enrollment.get(
+                "management_region", enrollment["authority"]["region"]
+            ),
+        )
+        for identity in marked
+    }
+    contract.validate_precomponent_failures(source, evidence, journals)
 
 
 def collect_revoked(
@@ -109,6 +135,13 @@ def collect_revoked(
         if retained_namespace
         else schema.KIND,
         revoked_bootstrap=before["revoked_bootstrap"],
+    )
+    permission_failures(
+        enrollment,
+        evidence,
+        source_contract().qualified_source(evidence["source_image"]),
+        evidence["revoked_bootstrap"]["journals"],
+        session,
     )
     if "attempt_extension" in descriptor:
         require(acquisition)
@@ -197,6 +230,13 @@ def qualify_cleanup(
         schema.validate_source_prefix(
             source_contract().qualified_source(evidence["source_image"]), identity
         )
+        permission_failures(
+            enrollment,
+            evidence,
+            source_contract().qualified_source(evidence["source_image"]),
+            [identity],
+            session,
+        )
     require(
         all(
             identity[k] == descriptor[k]
@@ -206,6 +246,24 @@ def qualify_cleanup(
     require(before == read_snapshot() and expiry == read_expiry())
     return {
         **identity,
+        **(
+            {
+                "precomponent_failures": evidence["precomponent_failures"],
+                "precomponent_source": {
+                    k: evidence[k]
+                    for k in (
+                        "source_image",
+                        "source_revision",
+                        "source_hashes",
+                        "source_pod_name",
+                        "source_pod_uid",
+                        "source_audit",
+                    )
+                },
+            }
+            if "prerequisite_inventory" in identity
+            else {}
+        ),
         "evidence_kind": schema.KIND,
         "original_authority_expired": True,
         "issued_sessions_expired": True,
