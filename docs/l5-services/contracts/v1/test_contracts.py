@@ -72,6 +72,16 @@ class ReviewContractChecks(unittest.TestCase):
         errors = list(validator.iter_errors(value))
         self.assertEqual(not errors, expected, [error.message for error in errors])
 
+    def test_finops_trigger_does_not_weaken_source_only_service_contracts(self):
+        trigger = {"trigger_id": "inquiry-example", "kind": "manual", "enabled": True,
+                   "capability": "cost_inquiry", "binding_id": "binding-example", "source_refs": []}
+        self.valid("FinopsConfigurationInput", {"service_id": "finops", "finops": {
+            "agent_mode": "adopt", "native_agent_ref": "agent-example", "native_agent_display_name": "Example Agent"},
+            "triggers": [trigger]})
+        self.valid("FinopsTrigger", {**trigger, "capability": "code_review"}, False)
+        self.valid("FinopsTrigger", {key: value for key, value in trigger.items() if key != "binding_id"}, False)
+        self.valid("Trigger", {**trigger, "capability": "code_review", "debounce_seconds": 0}, False)
+
     def test_submit_run_service_variants_remain_disjoint(self):
         examples = json.loads((ROOT / "examples.json").read_text())
         runs = [example["value"] for example in examples

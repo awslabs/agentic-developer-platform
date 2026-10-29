@@ -476,7 +476,7 @@ export const retrySecurityPublication = (productId: string, projectId: string, p
 
 export type FinOpsConfiguration = Omit<SecurityConfiguration, 'settings'> & {
   settings: { service_id: 'finops'; enabled: boolean; finops: {
-    agent_mode?: 'create' | 'adopt'; native_agent_ref?: string;
+    agent_mode?: 'create' | 'adopt'; native_agent_ref?: string; native_agent_display_name?: string;
   }; [key: string]: unknown };
 };
 export type FinOpsBinding = SecurityBinding;
@@ -504,7 +504,7 @@ export interface FinOpsResult {
   attribution_evidence: FinOpsArtifact[];
   publication_id?: string;
   native: { status: 'answered' | 'refused' | 'failed' | 'outcome_unknown' | 'unavailable';
-    conversation_id: string | null; turn_id: string | null; answer_artifact: FinOpsArtifact | null;
+    conversation_id: string | null; turn_id: string | null; turn_locator?: string; answer_artifact: FinOpsArtifact | null;
     observed_at: string | null; measure: FinOpsMeasure };
   oracle: { collection_id: string; query_hash: string; observed_at: string | null;
     measure: FinOpsMeasure; pages: FinOpsArtifact[] };
@@ -542,6 +542,9 @@ export const listFinOpsResults = (productId: string, projectId: string, cursor?:
   apiClient.get<{ items: FinOpsResult[]; next_cursor?: string }>(`${finOpsPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const getFinOpsResult = (productId: string, projectId: string, resultId: string) =>
   apiClient.requestWithEtag<FinOpsResult>(`${finOpsPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`);
+export const getFinOpsNativeAnswer = (productId: string, projectId: string, resultId: string, revision: number) =>
+  apiClient.get<{ result_id: string; run_id: string; revision: number; artifact: FinOpsArtifact; text: string }>(
+    `${finOpsPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/native-answer?revision=${revision}`);
 export const getFinOpsPublication = (productId: string, projectId: string, publicationId: string) =>
   apiClient.get<SecurityPublication>(`${finOpsPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}`);
 export const listWellArchitectedRuns = (productId: string, projectId: string) => apiClient.get<{ items: SecurityRun[] }>(`${wellArchitectedPath(productId, projectId)}/runs`);

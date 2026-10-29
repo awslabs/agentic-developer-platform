@@ -2,10 +2,13 @@
 
 import importlib.util
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from l5_services.adapters.finops.console_executor import ConsoleFinOpsExecutor
 
 ROOT = Path(__file__).resolve().parents[4]
 SPEC = importlib.util.spec_from_file_location("deploy_infra", ROOT / "modules/L5-services/scripts/deploy-infra.py")
@@ -70,6 +73,50 @@ def test_campaign_plans_all_selected_roots_before_any_apply(campaign):
     assert "executor_surface" not in json.loads((args.receipt_dir / "security" / "inputs.tfvars.json").read_text())
 
 
+def test_finops_release_does_not_mutate_gateway_permissions(campaign):
+    _, config, _, _ = campaign
+    config["services"]["finops"]["worker_environment"] = {"L5_ARCHIVE_BUCKET": "example-finops-answers"}
+    values = deploy.variables(config, "finops", {})
+    assert "gateway_role_name" not in values
+    assert values["worker_environment"]["L5_ARCHIVE_BUCKET"] == "example-finops-answers"
+    assert "l5_worker_artifact_bucket" not in values
+    root = ROOT / "modules/L5-services/infra/finops"
+    assert not (root / "answer-read.tf").exists()
+    assert "aws_iam_role_policy_attachment" not in "\n".join(path.read_text() for path in root.glob("*.tf"))
+
+
+async def test_deployed_finops_surface_supports_read_only_native_adoption(campaign):
+    args, config, _, _ = campaign
+    surface = {**SURFACE, "data_role_selector": "[data-role]"}
+    config["services"]["finops"]["executor_surface"] = json.dumps(surface)
+    args.config.write_text(json.dumps(config))
+    deploy.deploy(args)
+    values = json.loads((args.receipt_dir / "finops" / "inputs.tfvars.json").read_text())
+    deployed_surface = json.loads(values["executor_surface"])
+    assert deployed_surface == surface and "billing_view_selector" not in deployed_surface
+    reference = {"record_type": "finops_agent", "record_id": "agent-example"}
+    identity = {"account_id": "000000000000", "role_arn": "arn:aws:iam::000000000000:role/Example",
+                "region": "us-east-1"}
+    authority = {"work_kind": "setup", "operation_id": "setup-example", "attempt_id": "attempt-example",
+                 "lease_fence": 1, "provider_identity": identity, "native_resource_ref": reference,
+                 "setup_verified": {"finops": {"native_agent_display_name": "Product-selected Agent"}}}
+    native = {"state": "ready", "native_agent_display_name": "Product-selected Agent",
+              "data_role_ref": "arn:aws:iam::000000000000:role/ExampleData"}
+    page = SimpleNamespace(read_agent=AsyncMock(return_value=native))
+
+    @asynccontextmanager
+    async def session(verified, selected_surface):
+        assert verified == authority and selected_surface == surface
+        yield page
+
+    evidence = AsyncMock()
+    executor = ConsoleFinOpsExecutor(SimpleNamespace(session=session), AsyncMock(return_value=authority), evidence, deployed_surface)
+    result = await executor.read_agent(native_job_ref=reference, authority=authority)
+    assert result == {**native, "native_resource_ref": reference, "provider_identity": identity}
+    page.read_agent.assert_awaited_once_with("agent-example", "Product-selected Agent")
+    assert evidence.mock_calls == []
+
+
 def test_invalid_final_service_inputs_prevent_all_terraform(campaign):
     args, config, calls, _ = campaign
     config["services"]["finops"]["worker_environment"]["L5_WORK_QUEUE_URL"] = "foreign"
@@ -107,7 +154,11 @@ def test_grouped_installation_requires_finops_image_coordinate(campaign):
     json.dumps({**SURFACE, "agent_identity_selector": ""}, sort_keys=True),
     json.dumps({**SURFACE, "surface_revision": 1}, sort_keys=True),
     json.dumps({**SURFACE, "unreviewed_selector": "[data-extra]"}, sort_keys=True),
-], ids=["missing", "empty", "invalid-json", "array", "revision-only", "empty-selector", "numeric-revision", "extra-selector"])
+    json.dumps({**SURFACE, "data_role_selector": ""}),
+    json.dumps({**SURFACE, "data_role_selector": None}),
+    json.dumps({**SURFACE, "data_role_selector": 1}),
+], ids=["missing", "empty", "invalid-json", "array", "revision-only", "empty-selector", "numeric-revision", "extra-selector",
+        "empty-data-role", "null-data-role", "numeric-data-role"])
 def test_finops_rejects_unqualified_surface_before_grouped_mutation(campaign, value):
     args, config, calls, _ = campaign
     config["services"]["finops"]["executor_surface"] = value

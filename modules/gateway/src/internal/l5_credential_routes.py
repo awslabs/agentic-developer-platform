@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import boto3
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from l5_services.adapters.finops.binding import binding_readback
 from l5_services.api.bindings import _intent_hash, view_binding
 from l5_services.api.configuration import view as view_configuration
 from l5_services.configuration_readiness import assess_readiness
@@ -183,6 +184,62 @@ def _wa_session_policy(binding: Binding, run: Run, expires_at: datetime) -> str:
     )
 
 
+def _finops_session_policy(selection: dict, account_id: str, expires_at: datetime, *, setup=False) -> str:
+    billing = selection.get("billing_scope") or {}
+    view = billing.get("view_ref")
+    role = selection.get("data_role_ref")
+    if (
+        not isinstance(view, str)
+        or not re.fullmatch(rf"arn:aws:billing::{account_id}:billingview/[A-Za-z0-9_-]+", view)
+        or not isinstance(role, str)
+        or not re.fullmatch(rf"arn:aws:iam::{account_id}:role/[A-Za-z0-9_+=,.@/-]+", role)
+    ):
+        raise HTTPException(409, detail={"code": "billing_scope_unverified"})
+    condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
+    statements = [
+        {
+            "Effect": "Allow",
+            "Action": [
+                f"finops-agent:{action}"
+                for action in (
+                    "GetAgentSpace",
+                    "ListAgentSpaces",
+                    "ListConnections",
+                    "GetConnection",
+                    "ListIntegrations",
+                    "CreateOneTimeLoginSession",
+                )
+            ],
+            "Resource": "*",
+            "Condition": condition,
+        },
+        {
+            "Effect": "Allow",
+            "Action": ["billing:GetBillingView"] if setup else ["ce:GetCostAndUsage", "billing:GetBillingViewData"],
+            "Resource": view,
+            "Condition": condition,
+        },
+        {
+            "Effect": "Allow",
+            "Action": ["iam:GetRole", "iam:ListRolePolicies", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:SimulatePrincipalPolicy"]
+            if setup
+            else ["iam:GetRole"],
+            "Resource": role,
+            "Condition": condition,
+        },
+    ]
+    if setup:
+        statements.append(
+            {
+                "Effect": "Allow",
+                "Action": ["iam:GetPolicy", "iam:GetPolicyVersion"],
+                "Resource": [f"arn:aws:iam::{account_id}:policy/*", "arn:aws:iam::aws:policy/*"],
+                "Condition": condition,
+            }
+        )
+    return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
+
+
 async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegation, body: CredentialSessionRequest) -> L5WorkPermit:
     await db.refresh(grant)
     now = utcnow()
@@ -204,10 +261,17 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
     intent = await db.get(SetupIntent, (grant.tenant_id, work.operation_id), populate_existing=True)
     operation = await db.get(BindingOperation, (grant.tenant_id, work.operation_id), populate_existing=True)
     service_id = service_for_worker(grant.service_id)
+    capability = {
+        "security": "code_review",
+        "finops": "cost_inquiry",
+        "well_architected": "architecture_review",
+    }.get(service_id)
     if (
         intent is None
-        or service_id not in {"security", "well_architected"}
+        or service_id not in {"security", "finops", "well_architected"}
         or intent.service_id != service_id
+        or grant.revision != body.delegation_revision
+        or (service_id == "finops" and intent.request.get("action") != "link")
         or intent.binding_generation != grant.binding_generation
         or operation is None
         or operation.state not in {"accepted", "running", "outcome_unknown", "waiting"}
@@ -226,7 +290,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         or _aware(grant.expires_at) <= now
         or body.connection_ref.model_dump() not in (grant.sources or [])
         or "credential:session" not in (grant.operations or [])
-        or ("architecture_review" if service_id == "well_architected" else "code_review") not in (grant.capabilities or [])
+        or capability not in (grant.capabilities or [])
     ):
         raise denied
     config = await db.get(Configuration, (grant.tenant_id, intent.configuration_id), populate_existing=True)
@@ -306,7 +370,20 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         "region": region,
         "authorization": intent.authorization,
     }
-    if service_id == "well_architected":
+    if service_id == "finops":
+        selection = version.settings.get("finops") or {}
+        reference = intent.request.get("native_resource_ref") or {}
+        if (
+            selection.get("agent_mode") != "adopt"
+            or reference.get("record_type") != "finops_agent"
+            or reference.get("record_id") != selection.get("native_agent_ref")
+            or any(reference.get(field) != intent.scope.get(field) for field in ("tenant_id", "project_id"))
+            or reference.get("source_connection_id") != connection["source_connection_id"]
+        ):
+            raise denied
+        verified["finops"] = selection
+        policy = _finops_session_policy(selection, account_id, expires_at, setup=True)
+    elif service_id == "well_architected":
         from src.l5_backend_well_architected import setup_policy
 
         policy = setup_policy(version.settings, account_id, expires_at)
@@ -415,12 +492,25 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         raise denied
     if version.state != "ready" or version.gaps:
         try:
-            readiness, gaps, _ = assess_readiness(version.settings, config.configuration_id, [view_binding(binding)], delegation_active=True)
+            readiness, gaps, _ = assess_readiness(
+                version.settings, config.configuration_id, [view_binding(binding)], delegation_active=True, service_id=run.service_id
+            )
         except ValueError:
             raise denied from None
         if readiness != "ready" or gaps:
             raise denied
     selected = body.connection_ref.model_dump()
+    if run.service_id == "finops":
+        readback = binding_readback(binding)
+        if (
+            readback is None
+            or readback.get("configuration_revision") != run.configuration_revision
+            or run.admission.get("native_agent_ref") != binding.native_resource_ref
+            or run.admission.get("billing_scope") != readback["billing_scope"]
+            or run.admission.get("native_agent_display_name") != readback["native_agent_display_name"]
+            or run.admission.get("provider_identity") != binding.provider_identity
+        ):
+            raise denied
     registration = current_registration(binding) if run.service_id == "security" and run.input.get("capability") == "code_review" else None
     if (
         run.service_id == "security"
@@ -548,6 +638,8 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "code_review"
         else _wa_session_policy(binding, run, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "well_architected"
+        else _finops_session_policy(version.settings.get("finops") or {}, binding.provider_identity["account_id"], expires_at)
+        if selected["record_type"] == "credential" and run.service_id == "finops"
         else None
     )
     return L5WorkPermit(

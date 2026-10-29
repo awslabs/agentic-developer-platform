@@ -763,6 +763,20 @@ async def test_scoped_setup_creates_fenced_native_authority(installed_wa, db_ses
         lease_fence=work.fence,
         connection_ref=ConnectionRef.model_validate({**state.binding.connection_ref, "record_type": "credential"}),
     )
+    for capabilities in ([], ["code_review"], ["cost_inquiry"]):
+        state.template.capabilities = capabilities
+        await db_session.commit()
+        with pytest.raises(HTTPException) as denied:
+            await get_l5_work_authorizer(db_session)(state.template, request)
+        assert denied.value.status_code == 409
+        assert denied.value.detail == {"code": "stale_delegation_or_attempt"}
+    state.template.capabilities = ["architecture_review"]
+    await db_session.commit()
+    stale_request = request.model_copy(update={"delegation_revision": state.template.revision + 1})
+    with pytest.raises(HTTPException) as denied:
+        await get_l5_work_authorizer(db_session)(state.template, stale_request)
+    assert denied.value.status_code == 409
+    assert denied.value.detail == {"code": "stale_delegation_or_attempt"}
     permit = await get_l5_work_authorizer(db_session)(state.template, request)
     policy = json.loads(permit.session_policy)
     assert "wellarchitected:CreateAgentProfile" in json.dumps(policy)

@@ -314,6 +314,10 @@
               ],
               "minLength": 1
             },
+            "turn_locator": {
+              "type": "string",
+              "minLength": 1
+            },
             "answer_artifact": {
               "anyOf": [
                 {

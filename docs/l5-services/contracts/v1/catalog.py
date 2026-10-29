@@ -577,7 +577,17 @@ def schemas():
     definitions["McpError"] = obj({"http_status": {"type": "integer", "minimum": 400, "maximum": 599}, "error": ref("Error")})
     definitions["ArtifactAccess"] = obj({"artifact": ref("ArtifactRef"), "download_path": {**text(1024), "pattern": "^/v1/"}, "expires_at": ref("Instant")})
     definitions["ProviderIdentity"] = obj({"account_id": {"type": "string", "pattern": "^[0-9]{12}$"}, "role_arn": {**text(2048), "pattern": "^arn:aws:iam::[0-9]{12}:role/"}, "region": text(64), "verified_at": ref("Instant")})
-    definitions["Binding"]["properties"]["provider_identity"] = ref("ProviderIdentity")
+    definitions["FinopsProviderIdentity"] = obj({
+        "account_id": {"type": "string", "pattern": "^[0-9]{12}$"},
+        "role_arn": {**text(2048), "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"},
+        "region": {**text(64), "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"},
+    })
+    definitions["Binding"]["properties"].update({
+        "provider_identity": {"anyOf": [ref("ProviderIdentity"), ref("FinopsProviderIdentity")]},
+        "native_agent_display_name": text(256),
+        "native_configuration_revision": ref("Version"),
+        "billing_scope": ref("FinopsBillingScope"),
+    })
     definitions["Service"] = obj({"service_id": ref("ServiceId"), "availability": enum("available", "unavailable"), "capabilities": array(ref("SharedCapability"), 4), "contract_version": {"const": "1.0"}, "reason": text(1000)}, optional=("reason",))
     definitions["Service"]["allOf"] = [
         {"if": {"properties": {"service_id": {"const": "devops"}}},
@@ -605,14 +615,25 @@ def schemas():
     definitions.update({name: definition for name, definition in finops.items() if name != "RecordRef"})
     definitions["FinopsSettings"] = obj({
         "agent_mode": enum("create", "adopt"), "native_agent_ref": ref("Id"),
+        "native_agent_display_name": text(256),
         "data_role_ref": ref("Id"),
         "billing_scope": obj({"account_ids": {**array({"type": "string", "pattern": "^[0-9]{12}$"}), "minItems": 1, "uniqueItems": True},
                               "view_ref": text(2048)}),
-    }, optional=("agent_mode", "native_agent_ref", "data_role_ref", "billing_scope"))
+    }, optional=("agent_mode", "native_agent_ref", "native_agent_display_name", "data_role_ref", "billing_scope"))
+    definitions["FinopsTrigger"] = {
+        **definitions["Trigger"],
+        "properties": {**definitions["Trigger"]["properties"], "capability": {"const": "cost_inquiry"}},
+        "required": [field for field in definitions["Trigger"]["required"] if field != "debounce_seconds"],
+        "allOf": [
+            {"if": {"properties": {"enabled": {"const": True}}}, "then": {"required": ["capability", "binding_id"]}},
+            definitions["Trigger"]["allOf"][1],
+        ],
+    }
     definitions["FinopsConfigurationInput"] = obj({
         **{name: value for name, value in definitions["LegacyConfigurationInput"]["properties"].items()
            if name not in {"devops", "well_architected", "service_id", "capabilities"}},
         "service_id": {"const": "finops"}, "finops": ref("FinopsSettings"),
+        "triggers": array(ref("FinopsTrigger"), 20),
         "capabilities": {**array({"const": "cost_inquiry"}, 1), "uniqueItems": True},
     }, optional=tuple(name for name in definitions["LegacyConfigurationInput"]["properties"]
                       if name not in {"devops", "well_architected", "service_id", "capabilities"}) + ("capabilities",))
@@ -635,8 +656,9 @@ def schemas():
         **{name: value for name, value in definitions["Admission"]["properties"].items()
            if name in definitions["Admission"]["required"] or name == "event_id"},
         "service_id": {"const": "finops"}, "native_agent_ref": ref("FinopsAgentRef"),
+        "native_agent_display_name": text(256), "provider_identity": ref("FinopsProviderIdentity"),
         "billing_scope": ref("FinopsBillingScope"),
-    }, optional=("event_id",))
+    }, optional=("event_id", "native_agent_display_name", "provider_identity"))
     definitions["LegacyAdmission"] = definitions.pop("Admission")
     definitions["LegacyAdmission"]["allOf"].append(
         {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "finops"}}}})

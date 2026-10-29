@@ -83,7 +83,7 @@ def variables(config, service, artifact):
             decoded = None
         if (not isinstance(decoded, dict)
                 or not FINOPS_SURFACE_FIELDS <= set(decoded)
-                or set(decoded) - FINOPS_SURFACE_FIELDS - {"agent_label"}
+                or set(decoded) - FINOPS_SURFACE_FIELDS - {"agent_label", "data_role_selector"}
                 or any(not isinstance(value, str) or not value for value in decoded.values())):
             raise ValueError("FinOps executor surface must match the selected private console contract")
     values.update(common)

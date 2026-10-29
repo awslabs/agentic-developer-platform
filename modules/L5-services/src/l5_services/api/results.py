@@ -68,6 +68,17 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return result
 
+    @router.get("/results/{result_id}/native-answer", operation_id="getFinOpsNativeAnswer")
+    async def native_answer(product_id: str, project_id: str, service_id: str, result_id: str,
+                            response: Response, revision: int = Query(..., ge=1),
+                            backend=Depends(backend_dependency)):
+        if service_id != "finops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
+        answer = await store.finops_answer(result_id, revision)
+        response.headers["Cache-Control"] = "no-store"
+        return answer
+
     @router.post("/results/{result_id}/design-usage", operation_id="useWellArchitectedResult")
     async def use_well_architected_result(product_id: str, project_id: str, service_id: str,
                                           result_id: str, body: dict, response: Response,

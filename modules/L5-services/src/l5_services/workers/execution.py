@@ -85,7 +85,7 @@ class ExecutionService:
         from l5_services.adapters.finops.billing import normalize_pages
         from l5_services.billing_collection import (BillingCursorExpired, BillingUnavailable, active_collection,
             checkpoint_page, close_collection, query_identity, request_limit, reserve_request, supersede)
-        from l5_services.finops_reconciliation import compare_cost_series
+        from l5_services.finops_reconciliation import compare_cost_series, unavailable_native_cost
 
         adapter = self.finops_adapter
         limit = request_limit(run)
@@ -142,6 +142,8 @@ class ExecutionService:
                     await close_collection(session, collection, now,
                                            "request_limit" if not reserved or page is not None else "billing_unavailable")
             native = await adapter.read_native_cost(run, claim, provider_session)
+            if native is None:
+                native = unavailable_native_cost(run, digest)
             if hasattr(adapter, "read_billing_metadata"):
                 billing.update(await adapter.read_billing_metadata(run, claim, provider_session,
                                                                   collection.collection_id))
@@ -361,7 +363,9 @@ class ExecutionService:
                                     "question_hash": sha256(run.input["question"].encode()).hexdigest(),
                                     "query": run.input["query"], "sources": run.input.get("sources", []),
                                     "native_agent_ref": run.admission["native_agent_ref"],
-                                    "billing_scope": run.admission["billing_scope"]}
+                                    "billing_scope": run.admission["billing_scope"],
+                                    **({"native_agent_display_name": run.admission["native_agent_display_name"]}
+                                       if "native_agent_display_name" in run.admission else {})}
                     elif run.service_id == "devops" and run.input["capability"] in {"investigation", "release_verification"}:
                         options = run.input["devops_input"]
                         manifest = {"schema_version": "1.0", "scope": run.admission["scope"],
@@ -489,11 +493,16 @@ class ExecutionService:
                         native = outcome.native_job_ref
                         if run.service_id == "finops" and (not isinstance(native, dict)
                                 or not all(isinstance(native.get(field), str) and native[field] for field in (
-                                    "conversation_id", "turn_id", "agent_id"))
+                                    "conversation_id", "agent_id", "tenant_id", "product_id", "project_id", "question_hash"))
+                                or not (isinstance(native.get("turn_id") or native.get("turn_locator"), str)
+                                        and (native.get("turn_id") or native.get("turn_locator")))
                                 or native.get("agent_id") != run.admission["native_agent_ref"]["record_id"]
+                                or native.get("product_id") != run.product_id
                                 or native.get("question_hash") != attempt.question_hash
-                                or set(native) != {"tenant_id", "project_id", "agent_id",
-                                                   "conversation_id", "turn_id", "question_hash"}):
+                                or set(native) not in ({"tenant_id", "product_id", "project_id", "agent_id", "conversation_id",
+                                                       "turn_id", "question_hash"},
+                                                      {"tenant_id", "product_id", "project_id", "agent_id", "conversation_id",
+                                                       "turn_locator", "question_hash"})):
                             return {"state": run.state if finops_late else "outcome_unknown",
                                     "provider_state": "unknown",
                                     "attempt_id": attempt.attempt_id, "attempt_status": "outcome_unknown",

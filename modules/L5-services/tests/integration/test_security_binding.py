@@ -1429,7 +1429,7 @@ async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, mon
 
 
 @pytest.mark.asyncio
-async def test_finops_scoped_intents_stop_before_unqualified_native_setup(uncertain_setup_scenario):
+async def test_finops_scoped_adoption_requires_current_authority(uncertain_setup_scenario):
     from l5_services.workers.bindings import execute_setup_work
 
     scenario = uncertain_setup_scenario
@@ -1452,7 +1452,7 @@ async def test_finops_scoped_intents_stop_before_unqualified_native_setup(uncert
         operation = await store.start(request, "finops_adopt_intent_0001", selected)
         replay = await store.start(request, "finops_adopt_intent_0001", selected)
         assert operation.operation_id == replay.operation_id
-        assert operation.state == "blocked" and operation.gaps == ["native_unqualified"]
+        assert operation.state == "accepted" and operation.gaps == []
         intent = await session.get(SetupIntent, ("tenant-one", operation.operation_id))
         assert intent.scope == selected["scope"]
         assert intent.request == request
@@ -1465,7 +1465,9 @@ async def test_finops_scoped_intents_stop_before_unqualified_native_setup(uncert
         create_selected["finops"].pop("native_agent_ref")
         created = await store.start({"action": "create", "configuration_revision": 1},
                                     "finops_create_intent_0001", create_selected)
-        assert created.action == "create" and created.state == "blocked"
+        assert created.action == "create" and created.state == "blocked" and created.gaps == ["native_unqualified"]
+        create_work_id = await session.scalar(select(SetupWork.work_id).where(
+            SetupWork.operation_id == created.operation_id))
         for invalid_request in (
             {"action": "link", "configuration_revision": 1},
             {"action": "link", "configuration_revision": 1,
@@ -1479,19 +1481,27 @@ async def test_finops_scoped_intents_stop_before_unqualified_native_setup(uncert
             await store.start(request, "finops_foreign_scope_0001", {
                 **selected, "scope": {**selected["scope"], "project_id": "other-project"}})
         assert exc.value.status_code == 404
-    provider_calls = []
+    authority_calls = []
 
-    async def forbidden_authorize(intent, claim):
-        provider_calls.append(intent)
-        raise AssertionError("unqualified native setup must not request provider authority")
+    async def denied_authorize(intent, claim):
+        authority_calls.append(intent.operation_id)
+        raise HTTPException(403, detail={"code": "delegation_denied"})
 
     assert await execute_setup_work(scenario["sessions"], {
         "schema_version": "1.0", "work_id": work_id, "generation": 1,
-    }, forbidden_authorize) is False
+    }, denied_authorize) is False
+    assert await execute_setup_work(scenario["sessions"], {
+        "schema_version": "1.0", "work_id": work_id, "generation": 1,
+    }, denied_authorize) is False
+    assert await execute_setup_work(scenario["sessions"], {
+        "schema_version": "1.0", "work_id": create_work_id, "generation": 1,
+    }, denied_authorize) is False
     async with scenario["sessions"]() as reader:
-        blocked = await reader.get(BindingOperation, ("tenant-one", operation.operation_id))
-        assert blocked.state == "blocked" and blocked.gaps == ["native_unqualified"]
-    assert provider_calls == []
+        work = await reader.get(SetupWork, ("tenant-one", work_id))
+        assert work.blocked_at is not None and work.last_error == "setup_authority_denied"
+        assert work.completed_at is None
+        assert not (await reader.scalars(select(Binding))).all()
+    assert authority_calls == [operation.operation_id]
 
 
 @pytest.mark.asyncio
@@ -1707,8 +1717,8 @@ async def test_installed_finops_binding_intents_remain_project_scoped(gateway_co
                                                                   "record_revision": "revision-one"}},
                                     headers={"Idempotency-Key": "finops_binding_intent_0001"})
         assert started.status_code == 202, started.text
-        assert started.json()["state"] == "blocked"
-        assert started.json()["gaps"] == ["native_unqualified"]
+        assert started.json()["state"] == "accepted"
+        assert started.json()["gaps"] == []
         receipts.append((product, started.json()["operation_id"]))
         async with scenario["sessions"]() as reader:
             intent = await reader.get(SetupIntent, (actor.org_id, started.json()["operation_id"]))
@@ -1734,12 +1744,7 @@ async def test_installed_finops_binding_intents_remain_project_scoped(gateway_co
     replay_path = f"{first_path}/{first[1]}/reconcile"
     replay_headers = {"Idempotency-Key": "finops_blocked_replay_0001"}
     replay = await client.post(replay_path, json={"reason": "Review interrupted setup"}, headers=replay_headers)
-    assert replay.status_code == 202 and replay.json()["state"] == "blocked"
-    assert replay.json()["gaps"] == ["native_unqualified"] and replay.json()["revision"] == 2
-    repeated = await client.post(replay_path, json={"reason": "Review interrupted setup"}, headers=replay_headers)
-    assert repeated.status_code == 202 and repeated.json() == replay.json()
-    assert (await client.post(replay_path, json={"reason": "Different replay"},
-                              headers=replay_headers)).status_code == 409
+    assert replay.status_code == 409 and replay.json()["detail"]["code"] == "reconcile_not_available"
 
     configuration_path = first[0]["path"].replace("/security/configuration", "/finops/configuration")
     current = await client.get(configuration_path)
@@ -1755,6 +1760,14 @@ async def test_installed_finops_binding_intents_remain_project_scoped(gateway_co
     created = await client.post(first_path, json={"action": "create", "configuration_revision": 2},
                                 headers={"Idempotency-Key": "finops_retirement_intent_0001"})
     assert created.status_code == 202 and created.json()["gaps"] == ["native_unqualified"]
+    replay_path = f"{first_path}/{created.json()['operation_id']}/reconcile"
+    replay = await client.post(replay_path, json={"reason": "Review interrupted setup"}, headers=replay_headers)
+    assert replay.status_code == 202 and replay.json()["state"] == "blocked"
+    assert replay.json()["gaps"] == ["native_unqualified"] and replay.json()["revision"] == 2
+    repeated = await client.post(replay_path, json={"reason": "Review interrupted setup"}, headers=replay_headers)
+    assert repeated.status_code == 202 and repeated.json() == replay.json()
+    assert (await client.post(replay_path, json={"reason": "Different replay"},
+                              headers=replay_headers)).status_code == 409
 
     async with scenario["sessions"]() as session:
         source = await session.get(SetupIntent, (actor.org_id, created.json()["operation_id"]))

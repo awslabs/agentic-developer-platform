@@ -152,6 +152,9 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                       query={"start": "2025-12-01", "end": "2026-01-01", "metric": "UnblendedCost",
                              "granularity": "MONTHLY", "group_by": ["SERVICE"], "currency": "USD"})
         verified.update(service_id="finops", native_qualified=True,
+                        provider_identity={"account_id": "000000000000",
+                                           "role_arn": "arn:aws:iam::000000000000:role/finops-example",
+                                           "region": "us-east-1"},
                         native_agent_ref={"tenant_id": "tenant-a", "project_id": "project-a",
                                           "record_type": "finops_agent", "record_id": "agent-example"},
                         billing_scope={"scope_generation": 3})
@@ -177,7 +180,7 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 inputs["sources"] = [source]
                 verified["native_agent_ref"].update(source_connection_id="connection-a", record_revision="1")
                 verified["billing_scope"].update(
-                    account_ids=["123456789012"], view_ref="view-example", filter_digest="a" * 64,
+                    account_ids=["000000000000"], view_ref="view-example", filter_digest="a" * 64,
                     role_policy_digest="b" * 64, scope_digest="c" * 64, observed_at="2026-01-01T00:00:00Z",
                     snapshot_artifact={"artifact_id": "billing-example", "version": "1", "sha256": "d" * 64})
             async with self.sessions() as session:
@@ -216,6 +219,7 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 legacy["data"]["admission"].pop("service_id")
                 legacy["data"]["admission"].pop("native_agent_ref")
                 legacy["data"]["admission"].pop("billing_scope")
+                legacy["data"]["admission"].pop("provider_identity")
                 self.assertEqual(validator.is_valid(legacy), with_context)
                 if not with_context:
                     devops = deepcopy(legacy["data"]["admission"])

@@ -90,6 +90,13 @@ async def test_finops_result_source_rights_fail_closed_after_revocation(monkeypa
             actor = SimpleNamespace(org_id="tenant-example", user_id="owner-example", account_type="human")
             backend = l5_integration.GatewayConfigurationBackend(session, actor)
             assert await backend.run_source_rights("project-example", [run]) == [run]
+            for service_id in ("l5-worker", "l5-devops-worker", "l5-transform-worker"):
+                grant.service_id = service_id
+                await session.flush()
+                assert await backend.run_source_rights("project-example", [run]) == []
+            grant.service_id = "l5-finops-worker"
+            await session.flush()
+            assert await backend.run_source_rights("project-example", [run]) == [run]
             visible_connections.clear()
             assert await backend.run_source_rights("project-example", [run]) == []
             visible_connections.add("connection-example")

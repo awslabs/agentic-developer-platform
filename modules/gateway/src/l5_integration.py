@@ -152,6 +152,7 @@ class GatewayConfigurationBackend:
         wa_authority=None,
         wa_consumer_resolver=None,
         finops_authority=None,
+        finops_answer_reader=None,
         security_source_client=None,
     ):
         self.db = db
@@ -173,6 +174,7 @@ class GatewayConfigurationBackend:
         self.wa_authority = wa_authority
         self.wa_consumer_resolver = wa_consumer_resolver
         self.finops_authority = finops_authority
+        self.finops_answer_reader = finops_answer_reader
         self.security_source_client = security_source_client
         self.admission_key = None
         self.admission_operation = None
@@ -388,6 +390,8 @@ class GatewayConfigurationBackend:
         return await (await self.binding_store(product_id, project_id, service_id)).operation(operation_id)
 
     async def binding_authority(self, product_id, project_id, service_id):
+        from src.l5_service_identity import worker_id
+
         configuration, version = await self.current(product_id, project_id, service_id)
         if (
             service_id not in {"security", "finops", "well_architected", "transform"}
@@ -439,6 +443,7 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.credential_id == credential.id,
                 CredentialServiceDelegation.created_by == self.actor.user_id,
                 CredentialServiceDelegation.service_id == worker_id(service_id),
+                CredentialServiceDelegation.parent_delegation_id.is_(None),
                 CredentialServiceDelegation.revoked_at.is_(None),
                 CredentialServiceDelegation.expires_at > datetime.now(UTC),
             )
@@ -855,7 +860,7 @@ class GatewayConfigurationBackend:
         if service_id == "finops" and getattr(self, "finops_authority", None) is not None:
             if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
                 raise HTTPException(404, detail={"code": "not_found"})
-            if version.state != "ready" or version.gaps or version.settings.get("enabled") is not True:
+            if version.settings.get("enabled") is not True:
                 raise HTTPException(409, detail={"code": "configuration_disabled"})
             if not callable(self.publish):
                 raise HTTPException(503, detail={"code": "work_queue_unavailable"})
@@ -1238,7 +1243,7 @@ class GatewayConfigurationBackend:
             await session.scalars(
                 select(Run).where(
                     Run.tenant_id == scope["tenant_id"],
-                    Run.service_id.in_(("devops", "well_architected")),
+                    Run.service_id.in_(("devops", "well_architected", "finops")),
                     Run.origin == "adp_submitted",
                 )
             )
@@ -1331,6 +1336,8 @@ class GatewayConfigurationBackend:
         return RunStore(self.db, self.actor.org_id, product_id, project_id, service_id, self.actor.user_id, str(relationship.relationship_revision))
 
     async def run_source_rights(self, project_id, runs):
+        from src.l5_service_identity import worker_id
+
         allowed = await _product_call(permitted_source_refs(self.db, self.actor, project_id))
         finops_runs = [run for run in runs if run.service_id == "finops"]
         transform_runs = [run for run in runs if run.service_id == "transform"]
@@ -1499,6 +1506,7 @@ class GatewayConfigurationBackend:
             runs,
             actor_id=self.actor.user_id if self.actor.account_type == "human" else None,
             transform_artifact_store=self.transform_artifact_store if service_id == "transform" else None,
+            finops_answer_reader=self.finops_answer_reader if service_id == "finops" else None,
             service_id=service_id,
             wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
             wa_context_client=consumers.get("product-context"),
@@ -1531,7 +1539,7 @@ class GatewayConfigurationBackend:
             await store.retryable(run_id)
         self.admission_key = idempotency_key
         self.admission_operation = "retry"
-        self.previous_delegation_id = original.admission.get("delegation_id") if service_id == "security" else None
+        self.previous_delegation_id = original.admission.get("delegation_id") if service_id in {"security", "finops"} else None
         verified, source_client = await self.admission_authority(product_id, project_id, service_id, original.input)
         return await retry_and_dispatch(
             self.db, self.sessions, source_client, self.publish, verified, run_id, reason, idempotency_key, budget_guard=self._require_devops_budget
@@ -2097,6 +2105,15 @@ def backend(
         publish = publish_l5_work
     elif service_id == "finops" and getattr(request.app.state, "l5_finops_authority", None) is not None:
         publish = service_publisher("finops")
+    finops_answer_reader = None
+    if service_id == "finops":
+        import os
+
+        bucket = os.environ.get("L5_ARCHIVE_BUCKET")
+        if bucket:
+            from l5_services.adapters.finops.answer_reader import FinOpsAnswerReader
+
+            finops_answer_reader = FinOpsAnswerReader(bucket, boto3.client("s3"))
     selected = GatewayConfigurationBackend(
         db,
         actor,
@@ -2107,6 +2124,7 @@ def backend(
         prevention_provider=getattr(request.app.state, "l5_devops_prevention_provider", None) if service_id == "devops" else None,
         wa_qualify=getattr(request.app.state, "l5_wa_qualify", None) if service_id == "well_architected" else None,
         finops_authority=getattr(request.app.state, "l5_finops_authority", None) if service_id == "finops" else None,
+        finops_answer_reader=finops_answer_reader,
         wa_authority=getattr(request.app.state, "l5_wa_authority", None) if service_id == "well_architected" else None,
         wa_profile_client=getattr(request.app.state, "l5_wa_profile_client", None) if service_id == "well_architected" else None,
         wa_consumer_resolver=getattr(request.app.state, "l5_wa_consumer_resolver", None) if service_id == "well_architected" else None,

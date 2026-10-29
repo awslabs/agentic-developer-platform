@@ -85,6 +85,8 @@ async def test_registered_authority_binds_to_each_request_without_mutating_expor
             self.backends = []
 
         def bind_backend(self, selected):
+            assert selected.admission_key is None
+            assert selected.admission_operation is None
             self.backends.append(selected)
 
             async def authorize():
@@ -124,12 +126,13 @@ async def test_registered_authority_binds_to_each_request_without_mutating_expor
     await engine.dispose()
 
 
-def test_plain_async_callback_is_not_mistaken_for_an_opt_in_binder():
+@pytest.mark.parametrize("backend_field", ("transform_work_authority", "finops_authority"))
+def test_plain_async_callback_is_not_mistaken_for_an_opt_in_binder(backend_field):
     authority = AsyncMock()
     backend = l5_integration.GatewayConfigurationBackend(
-        SimpleNamespace(bind=None), SimpleNamespace(org_id="tenant-one", user_id="owner-one"), transform_work_authority=authority
+        SimpleNamespace(bind=None), SimpleNamespace(org_id="tenant-one", user_id="owner-one"), **{backend_field: authority}
     )
-    assert backend.transform_work_authority is authority
+    assert getattr(backend, backend_field) is authority
     authority.bind_backend.assert_not_called()
 
 

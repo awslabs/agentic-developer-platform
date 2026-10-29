@@ -219,9 +219,10 @@ async def test_sibling_run_work_permit_requires_its_registered_grant_and_owned_s
         }
     )
     assert await service_product_scope(db_session, service, grant.id, product_id, project_id, "credential:session") is not None
-    permit = await get_l5_work_authorizer(db_session)(grant, l5_credential_routes.CredentialSessionRequest.model_validate(body))
-    assert (permit.operation_id, permit.attempt_id, permit.lease_fence) == (run.run_id, work.work_id, work.fence)
-    assert permit.session_policy is None
+    with pytest.raises(HTTPException) as unqualified:
+        await get_l5_work_authorizer(db_session)(grant, l5_credential_routes.CredentialSessionRequest.model_validate(body))
+    assert unqualified.value.status_code == 409
+    assumed.assert_not_called()
 
     async def verified(request: Request):
         request.state.token_context = service

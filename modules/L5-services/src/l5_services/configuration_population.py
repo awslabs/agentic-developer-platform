@@ -174,7 +174,7 @@ def populate_settings(
         if "well_architected" in choices:
             raise ValueError("Well-Architected choices require the Well-Architected service")
         finops = choices["finops"]
-        if set(finops) - {"billing_scope", "agent_mode", "native_agent_ref", "data_role_ref"}:
+        if set(finops) - {"billing_scope", "agent_mode", "native_agent_ref", "native_agent_display_name", "data_role_ref"}:
             raise ValueError("unsupported FinOps setting")
         if "agent_mode" in finops and finops["agent_mode"] not in ("create", "adopt"):
             raise ValueError("unsupported FinOps agent mode")
@@ -183,6 +183,9 @@ def populate_settings(
             or not finops["native_agent_ref"].strip()
         ):
             raise ValueError("native_agent_ref requires an explicit adopt selection")
+        if "native_agent_display_name" in finops and (not isinstance(finops["native_agent_display_name"], str)
+                or not finops["native_agent_display_name"].strip() or len(finops["native_agent_display_name"]) > 256):
+            raise ValueError("native_agent_display_name must be a bounded console selection")
         if "data_role_ref" in finops and (
             not isinstance(finops["data_role_ref"], str) or not finops["data_role_ref"].strip()
         ):

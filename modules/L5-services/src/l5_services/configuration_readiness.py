@@ -63,9 +63,16 @@ def assess_readiness(
             raise ValueError("FinOps enabled must be a boolean")
         gaps = [field for field in ("connection_ref", "region", "limits") if not settings.get(field)]
         finops = settings.get("finops") or {}
+        qualified = [binding for binding in bindings if binding.get("configuration_id") == configuration_id
+                     and binding.get("state") == "ready" and not binding.get("gaps")
+                     and binding.get("connection_ref") == settings.get("connection_ref")
+                     and (binding.get("native_resource_ref") or {}).get("record_id") == finops.get("native_agent_ref")
+                     and binding.get("native_agent_display_name")
+                     and all((binding.get("billing_scope") or {}).get(field) == (finops.get("billing_scope") or {}).get(field)
+                             for field in ("account_ids", "view_ref"))]
         if not finops.get("billing_scope"):
             gaps.append("billing_scope")
-        else:
+        elif len(qualified) != 1:
             gaps.append("billing_scope_unverified")
         if not finops.get("data_role_ref"):
             gaps.append("data_role_ref")
@@ -73,8 +80,9 @@ def assess_readiness(
             gaps.append("agent_mode")
         if not delegation_active:
             gaps.append("execution_delegation")
-        gaps.append("native_unqualified")
-        return ("disabled" if not settings["enabled"] else "needs_input"), gaps, policy
+        if len(qualified) != 1:
+            gaps.append("native_unqualified")
+        return ("disabled" if not settings["enabled"] else "needs_input" if gaps else "ready"), gaps, policy
     if service_id == "devops":
         return "disabled", readiness_gaps(settings), policy
     if service_id == "well_architected":

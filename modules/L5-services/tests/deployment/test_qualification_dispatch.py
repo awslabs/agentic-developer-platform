@@ -80,6 +80,10 @@ def test_selected_driver_and_emitter_must_both_be_local_executables(tmp_path):
         dispatch.check_driver("devops", tmp_path)
 
 
+def test_shared_dispatch_selects_existing_finops_service_entrypoints():
+    assert dispatch.check_driver("finops") == ("qualify-finops-release.py", "emit-finops-qualification.py")
+
+
 def bundle():
     return {
         "bundle_version": 1, "source_sha": SOURCE,
@@ -92,11 +96,12 @@ def bundle():
     }
 
 
-def test_portable_sessions_resolve_without_operator_home_or_generated_evidence(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("service", ["devops", "finops"])
+def test_portable_sessions_resolve_without_operator_home_or_generated_evidence(tmp_path, capsys, monkeypatch, service):
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     github_env = tmp_path / "github-env"
     github_env.touch(mode=0o600)
-    location = dispatch.materialize("devops", SOURCE, json.dumps(bundle()), tmp_path, github_env)
+    location = dispatch.materialize(service, SOURCE, json.dumps(bundle()), tmp_path, github_env)
     fixture = json.loads(location.read_text())
     session = Path(fixture["session_file"])
     assert json.loads(session.read_text()) == {"session": "fictional-session"}
@@ -111,7 +116,7 @@ def test_portable_sessions_resolve_without_operator_home_or_generated_evidence(t
     assert capsys.readouterr().out == ""
     before = session.read_bytes()
     with pytest.raises(FileExistsError):
-        dispatch.materialize("devops", SOURCE, json.dumps(bundle()), tmp_path, github_env)
+        dispatch.materialize(service, SOURCE, json.dumps(bundle()), tmp_path, github_env)
     assert session.read_bytes() == before
 
 

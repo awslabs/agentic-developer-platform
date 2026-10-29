@@ -41,7 +41,9 @@ variables {
   worker_artifact_key        = "l5/security/example/workers.zip"
   worker_artifact_version    = "version-1"
   worker_artifact_sha256     = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-  worker_factory             = "l5_services.runtime:factory"
+  worker_factory             = "l5_services.runtime_finops:factory"
+  executor_image_uri         = "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-l5-finops-executor@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  executor_surface           = "{\"surface_revision\":\"unqualified-example\"}"
   gateway_api_arn            = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/*/internal/*"
   rds_connect_arn            = "arn:aws:rds-db:us-east-1:000000000000:dbuser:db-resource/bgadmin"
 }
@@ -53,4 +55,24 @@ run "independent_root" {
     condition     = output.worker_function_name == "adp-dev-l5-finops-worker" && output.repair_function_name == "adp-dev-l5-finops-repair"
     error_message = "Service roots must own separate compute identities, preserving Security names."
   }
+  assert {
+    condition     = aws_lambda_function.executor.package_type == "Image" && aws_lambda_function.executor.function_name == "adp-dev-l5-finops-executor"
+    error_message = "FinOps requires a private, digest-pinned executor alongside the worker."
+  }
+}
+
+run "wrong_factory_denied" {
+  command = plan
+  variables {
+    worker_factory = "l5_services.runtime:factory"
+  }
+  expect_failures = [var.worker_factory]
+}
+
+run "foreign_executor_image_denied" {
+  command = plan
+  variables {
+    executor_image_uri = "000000000000.dkr.ecr.us-east-1.amazonaws.com/foreign-executor@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+  expect_failures = [var.executor_image_uri]
 }

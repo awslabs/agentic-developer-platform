@@ -1,6 +1,7 @@
 """Atomic admission of verified immutable inputs and owed execution work."""
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import uuid4
@@ -32,7 +33,7 @@ FINOPS_AUTHORITY_FIELDS = frozenset({
     "configuration_hash", "configuration_enabled", "binding_id", "binding_generation",
     "binding_state", "connection_ref", "binding_connection_ref", "delegation_id",
     "delegation_version", "delegation_active", "native_qualified", "native_agent_ref",
-    "billing_scope", "profile_ref", "trigger", "adapter_revision", "visibility", "classification",
+    "native_agent_display_name", "provider_identity", "billing_scope", "profile_ref", "trigger", "adapter_revision", "visibility", "classification",
     "causal_origin", "exclusions", "max_bytes", "max_files", "monitoring_policy", "limits", "event_id",
 })
 
@@ -212,7 +213,10 @@ def _validate_target(run_input, verified):
                 or agent.get("record_type") != "finops_agent"
                 or agent.get("tenant_id") != scope.get("tenant_id")
                 or agent.get("project_id") != scope.get("project_id")
-                or not agent.get("record_id")):
+                or not agent.get("record_id")
+                or "native_agent_display_name" in verified and (
+                    not isinstance(verified["native_agent_display_name"], str)
+                    or not verified["native_agent_display_name"].strip())):
             raise HTTPException(409, detail={"code": "native_unqualified"})
     elif verified.get("service_id") == "transform":
         from pydantic import ValidationError
@@ -292,7 +296,14 @@ async def admit_run(
     if run_input.get("service_id") == "finops":
         agent = verified.get("native_agent_ref") or {}
         billing = verified.get("billing_scope") or {}
+        identity = verified.get("provider_identity")
         if (set(verified) - FINOPS_AUTHORITY_FIELDS
+                or not isinstance(identity, dict)
+                or set(identity) != {"account_id", "role_arn", "region"}
+                or any(not isinstance(value, str) for value in identity.values())
+                or re.fullmatch(r"[0-9]{12}", identity["account_id"]) is None
+                or re.fullmatch(rf"arn:aws:iam::{identity['account_id']}:role/[A-Za-z0-9_+=,.@/-]+", identity["role_arn"]) is None
+                or re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]+", identity["region"]) is None
                 or not isinstance(agent, dict)
                 or set(agent) - {"tenant_id", "project_id", "source_connection_id",
                                  "record_type", "record_id", "record_revision"}
@@ -446,7 +457,10 @@ async def admit_run(
                          generation_creator=verified["native_creator"])
     elif service_id == "finops":
         admission["service_id"] = "finops"
+        admission["provider_identity"] = verified["provider_identity"]
         admission["native_agent_ref"] = verified["native_agent_ref"]
+        if "native_agent_display_name" in verified:
+            admission["native_agent_display_name"] = verified["native_agent_display_name"]
         admission["billing_scope"] = verified["billing_scope"]
     elif service_id == "transform":
         admission["service_id"] = "transform"

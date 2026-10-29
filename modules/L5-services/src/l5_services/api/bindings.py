@@ -84,6 +84,15 @@ def view_binding(binding):
         result["native_resource_ref"] = binding.native_resource_ref
     if binding.provider_identity is not None:
         result["provider_identity"] = binding.provider_identity
+    if getattr(binding, "service_id", None) == "finops":
+        from l5_services.adapters.finops.binding import binding_readback
+
+        record = binding_readback(binding)
+        result["readiness"] = []
+        if record is not None:
+            result["native_agent_display_name"] = record["native_agent_display_name"]
+            result["billing_scope"] = record["billing_scope"]
+            result["native_configuration_revision"] = record["configuration_revision"]
     return result
 
 
@@ -290,8 +299,8 @@ class BindingStore:
                              intent_hash="")
         intent.intent_hash = _intent_hash(intent)
         operation = BindingOperation(tenant_id=self.tenant_id, operation_id=operation_id,
-                                     action=action, state="blocked" if self.service_id == "finops" else "accepted",
-                                     revision=1, gaps=["native_unqualified"] if self.service_id == "finops" else [],
+                                     action=action, state="blocked" if self.service_id == "finops" and action != "link" else "accepted",
+                                     revision=1, gaps=["native_unqualified"] if self.service_id == "finops" and action != "link" else [],
                                      attempts=0)
         work = SetupWork(tenant_id=self.tenant_id, work_id=str(uuid4()), operation_id=operation_id,
                          generation=1, due_at=datetime.now(UTC), attempts=0)
@@ -606,6 +615,21 @@ class BindingStore:
                 await self.session.commit()
                 return operation
             await self._claim_profile(reference, verified)
+        if self.service_id == "finops":
+            records = native.get("readiness") or []
+            record = records[0].get("native_readback") if len(records) == 1 and isinstance(records[0], dict) else None
+            if (native.get("state") != "ready" or native.get("gaps") or not isinstance(record, dict)
+                    or record.get("scope") != intent.scope or record.get("native_resource_ref") != reference
+                    or record.get("provider_identity") != native["provider_identity"]
+                    or record.get("configuration_revision") != verified["configuration_revision"]
+                    or record.get("binding_generation") != intent.binding_generation
+                    or not record.get("native_agent_display_name")
+                    or not (record.get("billing_scope") or {}).get("snapshot_artifact")):
+                operation.state = "blocked"
+                operation.gaps = ["native_scope_unverified"]
+                operation.revision += 1
+                await self.session.commit()
+                raise HTTPException(409, detail={"code": "native_scope_unverified"})
         existing = await self.session.scalar(select(Binding).where(
             Binding.tenant_id == self.tenant_id, Binding.configuration_id == intent.configuration_id,
             Binding.connection_key == _digest(verified["connection_ref"]), Binding.native_key == _digest(reference),
@@ -621,6 +645,21 @@ class BindingStore:
                                provider_identity=native["provider_identity"], readiness=native.get("readiness", []),
                                gaps=native.get("gaps", []))
             self.session.add(existing)
+        if self.service_id == "finops":
+            await claim_retained_agent_scope(self.session, tenant_id=self.tenant_id, product_id=self.product_id,
+                                            project_id=self.project_id, binding_id=existing.binding_id,
+                                            provider_identity=native["provider_identity"], native_resource_ref=reference)
+            existing.state = native["state"]
+            existing.readiness = native["readiness"]
+            existing.gaps = []
+            existing.provider_identity = native["provider_identity"]
+            existing.revision += 1
+            version = await self.session.get(ConfigurationVersion, (self.tenant_id, intent.configuration_id,
+                                                                   verified["configuration_revision"]))
+            from l5_services.configuration_readiness import assess_readiness
+
+            version.state, version.gaps, _ = assess_readiness(version.settings, intent.configuration_id,
+                [view_binding(existing)], delegation_active=True, service_id="finops")
         operation.binding_id = existing.binding_id
         operation.state = "succeeded"
         operation.gaps = []

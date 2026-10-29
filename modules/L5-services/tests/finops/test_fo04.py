@@ -72,7 +72,7 @@ def test_cost_result_retains_native_identity_and_billing_provenance():
     from l5_services.finops_reconciliation import normalize_cost_result
 
     artifact = {"artifact_id": "evidence-example", "version": "1", "sha256": "a" * 64}
-    answer = {"kind": "finops_native_answer", "native_job_ref": {"turn_id": "turn-example"},
+    answer = {"kind": "finops_native_answer", "native_job_ref": {"turn_id": "turn-example", "turn_locator": "ordinal:1"},
               "status": "answered", "observed_at": "2026-02-02T00:00:00Z", "answer_artifact": artifact}
     run = SimpleNamespace(run_id="run-example", native_job_ref=answer["native_job_ref"],
                           provider_readback_ref=answer, binding_generation=1, input={"query": QUERY},
@@ -93,6 +93,15 @@ def test_cost_result_retains_native_identity_and_billing_provenance():
     schema = json.loads((Path(__file__).parents[4] / "docs/l5-services/finops/contract.json").read_text())
     Draft202012Validator({**schema, "$ref": "#/$defs/FinopsCostResult"},
                          format_checker=FormatChecker()).validate(result)
+    tools = json.loads((Path(__file__).parents[4] / "docs/l5-services/contracts/v1/mcp-tools.json").read_text())
+    tool = next(tool for tool in tools if tool["x-http-operation"] == "getResult")
+    payload = {**result, "result_id": "result-example", "revision": 1,
+        "scope": {"tenant_id": "tenant-example", "product_id": "product-example", "project_id": "project-example",
+                  "relationship_revision": "1", "owner_id": "owner-example", "visibility": "only_me"}}
+    assert payload["native"]["turn_locator"] == "ordinal:1"
+    validator = Draft202012Validator(tool["outputSchema"], format_checker=FormatChecker())
+    validator.validate({"data": payload, "http_status": 200})
+    assert not validator.is_valid({"data": {**payload, "native": {**payload["native"], "turn_locator": 1}}, "http_status": 200})
     with pytest.raises(ValueError, match="original answer"):
         normalize_cost_result(run, {**native, "answer_artifact": {**artifact, "version": "2"}}, billing)
     with pytest.raises(ValueError, match="pinned scope"):
@@ -238,7 +247,7 @@ async def test_decimal_reconciliation(tmp_path):
 
 
 @pytest.mark.parametrize("fault", ["lost_ack", "expired_cursor", "request_limit", "foreign_page",
-                                  "repeated_token"])
+                                  "repeated_token", "native_unstructured"])
 async def test_collection_recovery(fault, tmp_path, monkeypatch):
     import json
     from datetime import UTC, datetime, timedelta
@@ -294,6 +303,11 @@ async def test_collection_recovery(fault, tmp_path, monkeypatch):
                 page["artifact"]["sha256"] = sha256(json.dumps(
                     page["response"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             return {**page, "collection_id": "foreign-collection"} if fault == "foreign_page" else page
+
+        async def read_native_cost(self, run, claim, provider_session):
+            if fault == "native_unstructured":
+                return None
+            return await super().read_native_cost(run, claim, provider_session)
 
         async def submit(self, *args, **kwargs):
             raise AssertionError("billing repair must not resubmit a native turn")
@@ -352,8 +366,8 @@ async def test_collection_recovery(fault, tmp_path, monkeypatch):
             with pytest.raises(ValueError, match="pinned request"):
                 await active_collection(session, run, clock[0])
             await session.rollback()
-        if fault in {"expired_cursor", "repeated_token"}:
-            for _ in range(2):
+        if fault in {"expired_cursor", "repeated_token", "native_unstructured"}:
+            for _ in range(1 if fault == "native_unstructured" else 2):
                 async with sessions() as session:
                     next_work = (await session.scalars(select(Work).where(
                         Work.kind == "billing", Work.completed_at.is_(None)))).one()
@@ -376,6 +390,16 @@ async def test_collection_recovery(fault, tmp_path, monkeypatch):
             if fault in {"expired_cursor", "lost_ack"}:
                 assert run.state == "succeeded"
                 assert (await session.scalars(select(ResultDetail))).one().payload["comparison"]["state"] == "exact"
+            if fault == "native_unstructured":
+                result = (await session.scalars(select(ResultDetail))).one().payload
+                assert run.state == "partial"
+                assert result["native"]["status"] == "answered"
+                assert result["native"]["measure"]["coverage"] == "unavailable"
+                assert result["native"]["measure"]["amount"] is None
+                assert result["native"]["answer_artifact"] == fixture.provider_readback_ref["answer_artifact"]
+                assert result["oracle"]["measure"]["amount"] == "10.00000001"
+                assert len(result["oracle"]["pages"]) == 2
+                assert result["comparison"]["state"] == "unavailable"
             if fault == "request_limit":
                 assert run.state == "partial" and collections[0].reason == "request_limit"
                 assert (await session.scalars(select(ResultDetail))).one().payload["oracle"]["measure"]["amount"] is None

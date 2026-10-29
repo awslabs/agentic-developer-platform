@@ -2486,7 +2486,25 @@
           "maxItems": 100
         },
         "provider_identity": {
-          "$ref": "#/$defs/ProviderIdentity"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderIdentity"
+            },
+            {
+              "$ref": "#/$defs/FinopsProviderIdentity"
+            }
+          ]
+        },
+        "native_agent_display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "native_configuration_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "billing_scope": {
+          "$ref": "#/$defs/FinopsBillingScope"
         }
       },
       "required": [
@@ -5868,6 +5886,33 @@
         "verified_at"
       ]
     },
+    "FinopsProviderIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "pattern": "^[0-9]{12}$"
+        },
+        "role_arn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+        }
+      },
+      "required": [
+        "account_id",
+        "role_arn",
+        "region"
+      ]
+    },
     "Service": {
       "type": "object",
       "additionalProperties": false,
@@ -6742,6 +6787,10 @@
               ],
               "minLength": 1
             },
+            "turn_locator": {
+              "type": "string",
+              "minLength": 1
+            },
             "answer_artifact": {
               "anyOf": [
                 {
@@ -6888,6 +6937,11 @@
         "native_agent_ref": {
           "$ref": "#/$defs/Id"
         },
+        "native_agent_display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
         "data_role_ref": {
           "$ref": "#/$defs/Id"
         },
@@ -6918,6 +6972,102 @@
         }
       },
       "required": []
+    },
+    "FinopsTrigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trigger_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "pull_request",
+            "document_revision",
+            "schedule"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "capability": {
+          "const": "cost_inquiry"
+        },
+        "binding_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordRef"
+          },
+          "maxItems": 100
+        },
+        "schedule": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "debounce_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "trigger_id",
+        "kind",
+        "enabled",
+        "source_refs"
+      ],
+      "dependentRequired": {
+        "capability": [
+          "binding_id"
+        ],
+        "binding_id": [
+          "capability"
+        ]
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "capability",
+              "binding_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "schedule"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "schedule"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "schedule"
+              ]
+            }
+          }
+        }
+      ]
     },
     "FinopsConfigurationInput": {
       "type": "object",
@@ -6966,7 +7116,7 @@
         "triggers": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Trigger"
+            "$ref": "#/$defs/FinopsTrigger"
           },
           "maxItems": 20
         },
@@ -7089,6 +7239,10 @@
                 "string",
                 "null"
               ],
+              "minLength": 1
+            },
+            "turn_locator": {
+              "type": "string",
               "minLength": 1
             },
             "answer_artifact": {
@@ -7396,6 +7550,14 @@
         },
         "native_agent_ref": {
           "$ref": "#/$defs/FinopsAgentRef"
+        },
+        "native_agent_display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "provider_identity": {
+          "$ref": "#/$defs/FinopsProviderIdentity"
         },
         "billing_scope": {
           "$ref": "#/$defs/FinopsBillingScope"

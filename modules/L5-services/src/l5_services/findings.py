@@ -7,6 +7,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 import httpx
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -107,12 +108,14 @@ def normalize_result(run, result_id, version, collected, now):
 class ResultStore:
     def __init__(self, session, runs, *, actor_id=None, clock=None,
                  transform_artifact_store=None, artifact_authority=None, service_id=None,
-                 wa_source_authority=None, wa_context_client=None, wa_insights_client=None):
+                 wa_source_authority=None, wa_context_client=None, wa_insights_client=None,
+                 finops_answer_reader=None):
         self.session = session
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
         self.clock = clock or (lambda: datetime.now(UTC))
         self.transform_artifact_store = transform_artifact_store
+        self.finops_answer_reader = finops_answer_reader
         self.artifact_authority = artifact_authority
         self.service_id = service_id
         self.wa_source_authority = wa_source_authority
@@ -331,6 +334,27 @@ class ResultStore:
 
     async def finops_publication_status(self, result_id):
         return await self._result_publication_status(result_id, "finops_cost_inquiry", "finops_cost_result")
+
+    async def finops_answer(self, result_id, revision):
+        if (self.service_id != "finops" or not isinstance(self.actor_id, str)
+                or not self.actor_id or self.finops_answer_reader is None):
+            raise HTTPException(404, detail={"code": "not_found"})
+        result = await self.get(result_id)
+        run = self.runs.get(result.get("run_id"))
+        if run is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        reference = (result.get("native") or {}).get("answer_artifact")
+        if (result.get("kind") != "finops_cost_inquiry" or result.get("revision") != revision
+                or (result.get("native") or {}).get("status") not in {"answered", "refused"}
+                or reference is None or reference != (run.provider_readback_ref or {}).get("answer_artifact")
+                or result.get("scope") != (run.admission or {}).get("scope")):
+            raise HTTPException(404, detail={"code": "not_found"})
+        try:
+            text = await asyncio.wait_for(self.finops_answer_reader.read(run.run_id, reference), timeout=5)
+        except (ValueError, UnicodeError, TimeoutError, ClientError, BotoCoreError):
+            raise HTTPException(503, detail={"code": "artifact_unavailable"}) from None
+        return {"result_id": result_id, "revision": revision, "run_id": run.run_id,
+                "artifact": reference, "text": text}
 
     async def well_architected_publication_status(self, result_id):
         return await self._result_publication_status(result_id, "well_architected_result", "well_architected_result")

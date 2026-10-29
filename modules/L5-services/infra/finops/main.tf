@@ -13,7 +13,7 @@ module "runtime" {
   worker_artifact_version    = var.worker_artifact_version
   worker_artifact_sha256     = var.worker_artifact_sha256
   worker_factory             = var.worker_factory
-  worker_environment         = var.worker_environment
+  worker_environment         = merge(var.worker_environment, { L5_FINOPS_EXECUTOR_ARN = local.executor_arn })
   gateway_api_arn            = var.gateway_api_arn
   rds_connect_arn            = var.rds_connect_arn
 }

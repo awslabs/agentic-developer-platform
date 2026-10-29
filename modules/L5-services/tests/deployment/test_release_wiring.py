@@ -255,6 +255,37 @@ def test_sibling_qualification_requires_private_fixture_and_concrete_driver_befo
     assert "PRIVATE_FIXTURE_JSON" not in sibling.get("env", {})
 
 
+def test_finops_qualification_installs_and_checks_browser_before_preflight(tmp_path):
+    steps = workflow("l5-services-release")["jobs"]["qualify-selected"]["steps"]
+    python_dependencies = next(index for index, step in enumerate(steps) if "python -m playwright install" in step.get("run", ""))
+    node = next(index for index, step in enumerate(steps) if step.get("uses") == "actions/setup-node@v7")
+    dependencies = next(index for index, step in enumerate(steps) if step.get("run") == "npm ci --include=dev")
+    chromium = next(index for index, step in enumerate(steps) if step.get("run") == "npx playwright install chromium --with-deps")
+    cache = next(index for index, step in enumerate(steps) if "PLAYWRIGHT_BROWSERS_PATH=" in step.get("run", ""))
+    smoke = next(index for index, step in enumerate(steps) if "qualify-finops-release.py check-browser" in step.get("run", ""))
+    preflight = next(index for index, step in enumerate(steps) if 'preflight "$SOURCE_SHA"' in step.get("run", ""))
+    resume = next(index for index, step in enumerate(steps) if "worker-lifecycle.py resume" in step.get("run", ""))
+    assert python_dependencies < node < dependencies < cache < chromium < smoke < preflight < resume
+    assert "'playwright==1.58.0'" in steps[python_dependencies]["run"]
+    assert "python -m playwright install --with-deps chromium" in steps[python_dependencies]["run"]
+    assert "if" not in steps[python_dependencies]
+    assert "continue-on-error" not in steps[python_dependencies]
+    assert steps[node]["with"]["node-version"] == "22"
+    assert steps[node]["with"]["cache-dependency-path"] == "modules/gateway/frontend/package-lock.json"
+    for index in (node, dependencies, cache, chromium, smoke):
+        assert steps[index]["if"] == "inputs.service == 'finops'"
+        assert "continue-on-error" not in steps[index]
+    for index in (dependencies, chromium):
+        assert steps[index]["working-directory"] == "modules/gateway/frontend"
+    assert 'check-browser "$SOURCE_SHA" "$PRIVATE_FIXTURE" "$PRIVATE_EVIDENCE_DIR"' in steps[smoke]["run"]
+    github_env = tmp_path / "github-env"
+    subprocess.run(["bash", "-eu", "-c", steps[cache]["run"]], check=True,
+                   env={"RUNNER_TEMP": str(tmp_path), "GITHUB_ENV": str(github_env)})
+    assert github_env.read_text() == f"PLAYWRIGHT_BROWSERS_PATH={tmp_path}/l5-finops-browsers\n"
+    for step in steps[cache + 1:]:
+        assert "PLAYWRIGHT_BROWSERS_PATH" not in step.get("env", {})
+
+
 def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):
     gateway = tmp_path / "modules/gateway"
     scripts = gateway / "scripts"

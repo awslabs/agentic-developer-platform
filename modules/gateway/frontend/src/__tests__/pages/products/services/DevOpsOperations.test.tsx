@@ -39,12 +39,17 @@ describe('DevOps operations', () => {
   });
 
   async function selectBinding() {
-    await userEvent.selectOptions(await screen.findByLabelText('Existing DevOps bindings'), 'binding-one');
+    const option = await screen.findByRole('option', { name: 'binding-one (ready)' });
+    await userEvent.selectOptions(screen.getByLabelText('Existing DevOps bindings'), option);
     await screen.findByText(/Binding binding-one: ready/);
     await screen.findByText(/Native-origin events: 1/);
   }
 
-  it('requires current capability readback and scopes manual runs, binding checks and prevention', async () => {
+  it.each([0, 50])('requires current capability readback and scopes manual runs, binding checks and prevention (binding delay: %i ms)', async (bindingDelay) => {
+    vi.mocked(listDevOpsBindings).mockImplementationOnce(async () => {
+      await new Promise(resolve => setTimeout(resolve, bindingDelay));
+      return { items: [binding] } as never;
+    });
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding();
     expect(screen.getByText(/prevention_readback_missing/)).toBeInTheDocument();

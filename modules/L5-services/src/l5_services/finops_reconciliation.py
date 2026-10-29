@@ -98,6 +98,22 @@ def compare_cost_series(query, native, billing, *, display_quantum=None):
         return outcome(state, delta=difference_text)
 
 
+
+def unavailable_native_cost(run, query_hash):
+    """Preserve a real answer without inventing native billing numbers."""
+    answer = run.provider_readback_ref or {}
+    if (answer.get("kind") != "finops_native_answer" or answer.get("native_job_ref") != run.native_job_ref
+            or answer.get("status") not in {"answered", "refused"}
+            or not isinstance(answer.get("answer_artifact"), dict)
+            or not answer.get("observed_at")):
+        raise ValueError("original native answer is required for unavailable cost")
+    return {"status": answer["status"], "coverage": "unavailable", "estimated": None,
+            "amount": None, "currency": None, "series": [], "source_refreshed_at": None,
+            "query": run.input["query"], "scope_digest": run.admission["billing_scope"]["scope_digest"],
+            "query_hash": query_hash, "answer_artifact": answer["answer_artifact"],
+            "observed_at": answer["observed_at"]}
+
+
 def normalize_cost_result(run, native, billing):
     """Build a scoped result only from an original answer and independent evidence."""
     answer = run.provider_readback_ref or {}
@@ -156,8 +172,10 @@ def normalize_cost_result(run, native, billing):
             "scope_digest": scope["scope_digest"], "binding_generation": run.binding_generation,
             "attribution": "account" if billing_measure["coverage"] == "complete" else "unknown",
             "attribution_evidence": [],
-            "native": {"status": native["status"], "conversation_id": native.get("conversation_id"),
-                       "turn_id": native.get("turn_id"), "answer_artifact": artifact,
+            "native": {"status": native["status"], "conversation_id": run.native_job_ref.get("conversation_id"),
+                       "turn_id": run.native_job_ref.get("turn_id"),
+                       **({"turn_locator": run.native_job_ref["turn_locator"]}
+                          if run.native_job_ref.get("turn_locator") else {}), "answer_artifact": artifact,
                        "observed_at": answer["observed_at"], "measure": native_measure},
             "oracle": {"collection_id": billing["collection_id"], "query_hash": billing["query_hash"],
                        "observed_at": billing.get("observed_at"), "pages": billing["pages"],

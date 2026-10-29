@@ -44,8 +44,8 @@ variable "worker_artifact_sha256" {
 variable "worker_factory" {
   type = string
   validation {
-    condition     = can(regex("^[a-zA-Z_][a-zA-Z_0-9.]*:[a-zA-Z_][a-zA-Z_0-9]*$", var.worker_factory))
-    error_message = "Provide an installed module:factory worker entry point."
+    condition     = var.worker_factory == "l5_services.runtime_finops:factory"
+    error_message = "FinOps requires its scoped installed worker factory."
   }
 }
 
@@ -72,3 +72,22 @@ variable "rds_connect_arn" {
 
 
 variable "agent_registry_table_name" { type = string }
+
+variable "executor_image_uri" {
+  type = string
+  validation {
+    condition = can(regex(
+      "^${var.aws_account_id}\\.dkr\\.ecr\\.${var.aws_region}\\.amazonaws\\.com/adp-${var.environment}-l5-finops-executor@sha256:[0-9a-f]{64}$",
+      var.executor_image_uri
+    ))
+    error_message = "The private FinOps executor requires a digest in its selected service repository."
+  }
+}
+
+variable "executor_surface" {
+  type = string
+  validation {
+    condition     = can(jsondecode(var.executor_surface).surface_revision)
+    error_message = "A qualified FinOps console surface revision is required."
+  }
+}

@@ -411,7 +411,7 @@
             "triggers": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Trigger"
+                "$ref": "#/$defs/FinopsTrigger"
               },
               "maxItems": 20
             },
@@ -468,6 +468,11 @@
             },
             "native_agent_ref": {
               "$ref": "#/$defs/Id"
+            },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
             },
             "data_role_ref": {
               "$ref": "#/$defs/Id"
@@ -621,7 +626,7 @@
             ]
           }
         },
-        "Trigger": {
+        "FinopsTrigger": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -641,7 +646,7 @@
               "type": "boolean"
             },
             "capability": {
-              "$ref": "#/$defs/SharedCapability"
+              "const": "cost_inquiry"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
@@ -668,8 +673,7 @@
             "trigger_id",
             "kind",
             "enabled",
-            "source_refs",
-            "debounce_seconds"
+            "source_refs"
           ],
           "dependentRequired": {
             "capability": [
@@ -692,12 +696,7 @@
                 "required": [
                   "capability",
                   "binding_id"
-                ],
-                "properties": {
-                  "source_refs": {
-                    "minItems": 1
-                  }
-                }
+                ]
               }
             },
             {
@@ -721,21 +720,6 @@
                 }
               }
             }
-          ]
-        },
-        "SharedCapability": {
-          "type": "string",
-          "enum": [
-            "threat_model",
-            "code_review",
-            "investigation",
-            "release_readiness",
-            "release_verification",
-            "prevention",
-            "refactor",
-            "dependency_upgrade",
-            "architecture_review",
-            "cost_inquiry"
           ]
         },
         "Override": {
@@ -2001,6 +1985,123 @@
                 }
               }
             }
+          ]
+        },
+        "Trigger": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trigger_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "pull_request",
+                "document_revision",
+                "schedule"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "capability": {
+              "$ref": "#/$defs/SharedCapability"
+            },
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "maxItems": 100
+            },
+            "schedule": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "debounce_seconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "trigger_id",
+            "kind",
+            "enabled",
+            "source_refs",
+            "debounce_seconds"
+          ],
+          "dependentRequired": {
+            "capability": [
+              "binding_id"
+            ],
+            "binding_id": [
+              "capability"
+            ]
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "capability",
+                  "binding_id"
+                ],
+                "properties": {
+                  "source_refs": {
+                    "minItems": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "schedule"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "schedule"
+                ]
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "schedule"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "SharedCapability": {
+          "type": "string",
+          "enum": [
+            "threat_model",
+            "code_review",
+            "investigation",
+            "release_readiness",
+            "release_verification",
+            "prevention",
+            "refactor",
+            "dependency_upgrade",
+            "architecture_review",
+            "cost_inquiry"
           ]
         },
         "Scope": {
@@ -2276,7 +2377,7 @@
             "triggers": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Trigger"
+                "$ref": "#/$defs/FinopsTrigger"
               },
               "maxItems": 20
             },
@@ -2333,6 +2434,11 @@
             },
             "native_agent_ref": {
               "$ref": "#/$defs/Id"
+            },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
             },
             "data_role_ref": {
               "$ref": "#/$defs/Id"
@@ -2486,7 +2592,7 @@
             ]
           }
         },
-        "Trigger": {
+        "FinopsTrigger": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -2506,7 +2612,7 @@
               "type": "boolean"
             },
             "capability": {
-              "$ref": "#/$defs/SharedCapability"
+              "const": "cost_inquiry"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
@@ -2533,8 +2639,7 @@
             "trigger_id",
             "kind",
             "enabled",
-            "source_refs",
-            "debounce_seconds"
+            "source_refs"
           ],
           "dependentRequired": {
             "capability": [
@@ -2557,12 +2662,7 @@
                 "required": [
                   "capability",
                   "binding_id"
-                ],
-                "properties": {
-                  "source_refs": {
-                    "minItems": 1
-                  }
-                }
+                ]
               }
             },
             {
@@ -2586,21 +2686,6 @@
                 }
               }
             }
-          ]
-        },
-        "SharedCapability": {
-          "type": "string",
-          "enum": [
-            "threat_model",
-            "code_review",
-            "investigation",
-            "release_readiness",
-            "release_verification",
-            "prevention",
-            "refactor",
-            "dependency_upgrade",
-            "architecture_review",
-            "cost_inquiry"
           ]
         },
         "Override": {
@@ -3866,6 +3951,123 @@
                 }
               }
             }
+          ]
+        },
+        "Trigger": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trigger_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "pull_request",
+                "document_revision",
+                "schedule"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "capability": {
+              "$ref": "#/$defs/SharedCapability"
+            },
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "maxItems": 100
+            },
+            "schedule": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "debounce_seconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "trigger_id",
+            "kind",
+            "enabled",
+            "source_refs",
+            "debounce_seconds"
+          ],
+          "dependentRequired": {
+            "capability": [
+              "binding_id"
+            ],
+            "binding_id": [
+              "capability"
+            ]
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "capability",
+                  "binding_id"
+                ],
+                "properties": {
+                  "source_refs": {
+                    "minItems": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "schedule"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "schedule"
+                ]
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "schedule"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "SharedCapability": {
+          "type": "string",
+          "enum": [
+            "threat_model",
+            "code_review",
+            "investigation",
+            "release_readiness",
+            "release_verification",
+            "prevention",
+            "refactor",
+            "dependency_upgrade",
+            "architecture_review",
+            "cost_inquiry"
           ]
         },
         "Scope": {
@@ -4117,7 +4319,7 @@
             "triggers": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Trigger"
+                "$ref": "#/$defs/FinopsTrigger"
               },
               "maxItems": 20
             },
@@ -4174,6 +4376,11 @@
             },
             "native_agent_ref": {
               "$ref": "#/$defs/Id"
+            },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
             },
             "data_role_ref": {
               "$ref": "#/$defs/Id"
@@ -4327,7 +4534,7 @@
             ]
           }
         },
-        "Trigger": {
+        "FinopsTrigger": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -4347,7 +4554,7 @@
               "type": "boolean"
             },
             "capability": {
-              "$ref": "#/$defs/SharedCapability"
+              "const": "cost_inquiry"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
@@ -4374,8 +4581,7 @@
             "trigger_id",
             "kind",
             "enabled",
-            "source_refs",
-            "debounce_seconds"
+            "source_refs"
           ],
           "dependentRequired": {
             "capability": [
@@ -4398,12 +4604,7 @@
                 "required": [
                   "capability",
                   "binding_id"
-                ],
-                "properties": {
-                  "source_refs": {
-                    "minItems": 1
-                  }
-                }
+                ]
               }
             },
             {
@@ -4427,21 +4628,6 @@
                 }
               }
             }
-          ]
-        },
-        "SharedCapability": {
-          "type": "string",
-          "enum": [
-            "threat_model",
-            "code_review",
-            "investigation",
-            "release_readiness",
-            "release_verification",
-            "prevention",
-            "refactor",
-            "dependency_upgrade",
-            "architecture_review",
-            "cost_inquiry"
           ]
         },
         "Override": {
@@ -5709,6 +5895,123 @@
             }
           ]
         },
+        "Trigger": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trigger_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "pull_request",
+                "document_revision",
+                "schedule"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "capability": {
+              "$ref": "#/$defs/SharedCapability"
+            },
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "maxItems": 100
+            },
+            "schedule": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "debounce_seconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "trigger_id",
+            "kind",
+            "enabled",
+            "source_refs",
+            "debounce_seconds"
+          ],
+          "dependentRequired": {
+            "capability": [
+              "binding_id"
+            ],
+            "binding_id": [
+              "capability"
+            ]
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "capability",
+                  "binding_id"
+                ],
+                "properties": {
+                  "source_refs": {
+                    "minItems": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "schedule"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "schedule"
+                ]
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "schedule"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "SharedCapability": {
+          "type": "string",
+          "enum": [
+            "threat_model",
+            "code_review",
+            "investigation",
+            "release_readiness",
+            "release_verification",
+            "prevention",
+            "refactor",
+            "dependency_upgrade",
+            "architecture_review",
+            "cost_inquiry"
+          ]
+        },
         "Scope": {
           "type": "object",
           "additionalProperties": false,
@@ -5863,7 +6166,7 @@
             "triggers": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Trigger"
+                "$ref": "#/$defs/FinopsTrigger"
               },
               "maxItems": 20
             },
@@ -5920,6 +6223,11 @@
             },
             "native_agent_ref": {
               "$ref": "#/$defs/Id"
+            },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
             },
             "data_role_ref": {
               "$ref": "#/$defs/Id"
@@ -6073,7 +6381,7 @@
             ]
           }
         },
-        "Trigger": {
+        "FinopsTrigger": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -6093,7 +6401,7 @@
               "type": "boolean"
             },
             "capability": {
-              "$ref": "#/$defs/SharedCapability"
+              "const": "cost_inquiry"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
@@ -6120,8 +6428,7 @@
             "trigger_id",
             "kind",
             "enabled",
-            "source_refs",
-            "debounce_seconds"
+            "source_refs"
           ],
           "dependentRequired": {
             "capability": [
@@ -6144,12 +6451,7 @@
                 "required": [
                   "capability",
                   "binding_id"
-                ],
-                "properties": {
-                  "source_refs": {
-                    "minItems": 1
-                  }
-                }
+                ]
               }
             },
             {
@@ -6173,21 +6475,6 @@
                 }
               }
             }
-          ]
-        },
-        "SharedCapability": {
-          "type": "string",
-          "enum": [
-            "threat_model",
-            "code_review",
-            "investigation",
-            "release_readiness",
-            "release_verification",
-            "prevention",
-            "refactor",
-            "dependency_upgrade",
-            "architecture_review",
-            "cost_inquiry"
           ]
         },
         "Override": {
@@ -7463,6 +7750,123 @@
             "transform",
             "well_architected",
             "finops"
+          ]
+        },
+        "Trigger": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trigger_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "pull_request",
+                "document_revision",
+                "schedule"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "capability": {
+              "$ref": "#/$defs/SharedCapability"
+            },
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "maxItems": 100
+            },
+            "schedule": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "debounce_seconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "trigger_id",
+            "kind",
+            "enabled",
+            "source_refs",
+            "debounce_seconds"
+          ],
+          "dependentRequired": {
+            "capability": [
+              "binding_id"
+            ],
+            "binding_id": [
+              "capability"
+            ]
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "capability",
+                  "binding_id"
+                ],
+                "properties": {
+                  "source_refs": {
+                    "minItems": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "schedule"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "schedule"
+                ]
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "schedule"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "SharedCapability": {
+          "type": "string",
+          "enum": [
+            "threat_model",
+            "code_review",
+            "investigation",
+            "release_readiness",
+            "release_verification",
+            "prevention",
+            "refactor",
+            "dependency_upgrade",
+            "architecture_review",
+            "cost_inquiry"
           ]
         }
       }
@@ -7640,7 +8044,7 @@
             "triggers": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Trigger"
+                "$ref": "#/$defs/FinopsTrigger"
               },
               "maxItems": 20
             },
@@ -7697,6 +8101,11 @@
             },
             "native_agent_ref": {
               "$ref": "#/$defs/Id"
+            },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
             },
             "data_role_ref": {
               "$ref": "#/$defs/Id"
@@ -7850,7 +8259,7 @@
             ]
           }
         },
-        "Trigger": {
+        "FinopsTrigger": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -7870,7 +8279,7 @@
               "type": "boolean"
             },
             "capability": {
-              "$ref": "#/$defs/SharedCapability"
+              "const": "cost_inquiry"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
@@ -7897,8 +8306,7 @@
             "trigger_id",
             "kind",
             "enabled",
-            "source_refs",
-            "debounce_seconds"
+            "source_refs"
           ],
           "dependentRequired": {
             "capability": [
@@ -7921,12 +8329,7 @@
                 "required": [
                   "capability",
                   "binding_id"
-                ],
-                "properties": {
-                  "source_refs": {
-                    "minItems": 1
-                  }
-                }
+                ]
               }
             },
             {
@@ -7950,21 +8353,6 @@
                 }
               }
             }
-          ]
-        },
-        "SharedCapability": {
-          "type": "string",
-          "enum": [
-            "threat_model",
-            "code_review",
-            "investigation",
-            "release_readiness",
-            "release_verification",
-            "prevention",
-            "refactor",
-            "dependency_upgrade",
-            "architecture_review",
-            "cost_inquiry"
           ]
         },
         "Override": {
@@ -9230,6 +9618,123 @@
                 }
               }
             }
+          ]
+        },
+        "Trigger": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trigger_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "pull_request",
+                "document_revision",
+                "schedule"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "capability": {
+              "$ref": "#/$defs/SharedCapability"
+            },
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "maxItems": 100
+            },
+            "schedule": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "debounce_seconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "trigger_id",
+            "kind",
+            "enabled",
+            "source_refs",
+            "debounce_seconds"
+          ],
+          "dependentRequired": {
+            "capability": [
+              "binding_id"
+            ],
+            "binding_id": [
+              "capability"
+            ]
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "capability",
+                  "binding_id"
+                ],
+                "properties": {
+                  "source_refs": {
+                    "minItems": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "schedule"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "schedule"
+                ]
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "schedule"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "SharedCapability": {
+          "type": "string",
+          "enum": [
+            "threat_model",
+            "code_review",
+            "investigation",
+            "release_readiness",
+            "release_verification",
+            "prevention",
+            "refactor",
+            "dependency_upgrade",
+            "architecture_review",
+            "cost_inquiry"
           ]
         },
         "Scope": {
@@ -10053,7 +10558,7 @@
             "triggers": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/Trigger"
+                "$ref": "#/$defs/FinopsTrigger"
               },
               "maxItems": 20
             },
@@ -10110,6 +10615,11 @@
             },
             "native_agent_ref": {
               "$ref": "#/$defs/Id"
+            },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
             },
             "data_role_ref": {
               "$ref": "#/$defs/Id"
@@ -10263,7 +10773,7 @@
             ]
           }
         },
-        "Trigger": {
+        "FinopsTrigger": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -10283,7 +10793,7 @@
               "type": "boolean"
             },
             "capability": {
-              "$ref": "#/$defs/SharedCapability"
+              "const": "cost_inquiry"
             },
             "binding_id": {
               "$ref": "#/$defs/Id"
@@ -10310,8 +10820,7 @@
             "trigger_id",
             "kind",
             "enabled",
-            "source_refs",
-            "debounce_seconds"
+            "source_refs"
           ],
           "dependentRequired": {
             "capability": [
@@ -10334,12 +10843,7 @@
                 "required": [
                   "capability",
                   "binding_id"
-                ],
-                "properties": {
-                  "source_refs": {
-                    "minItems": 1
-                  }
-                }
+                ]
               }
             },
             {
@@ -10363,21 +10867,6 @@
                 }
               }
             }
-          ]
-        },
-        "SharedCapability": {
-          "type": "string",
-          "enum": [
-            "threat_model",
-            "code_review",
-            "investigation",
-            "release_readiness",
-            "release_verification",
-            "prevention",
-            "refactor",
-            "dependency_upgrade",
-            "architecture_review",
-            "cost_inquiry"
           ]
         },
         "Override": {
@@ -11645,6 +12134,123 @@
             }
           ]
         },
+        "Trigger": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trigger_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "manual",
+                "pull_request",
+                "document_revision",
+                "schedule"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "capability": {
+              "$ref": "#/$defs/SharedCapability"
+            },
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "maxItems": 100
+            },
+            "schedule": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "debounce_seconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "trigger_id",
+            "kind",
+            "enabled",
+            "source_refs",
+            "debounce_seconds"
+          ],
+          "dependentRequired": {
+            "capability": [
+              "binding_id"
+            ],
+            "binding_id": [
+              "capability"
+            ]
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "capability",
+                  "binding_id"
+                ],
+                "properties": {
+                  "source_refs": {
+                    "minItems": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "schedule"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "schedule"
+                ]
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "schedule"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "SharedCapability": {
+          "type": "string",
+          "enum": [
+            "threat_model",
+            "code_review",
+            "investigation",
+            "release_readiness",
+            "release_verification",
+            "prevention",
+            "refactor",
+            "dependency_upgrade",
+            "architecture_review",
+            "cost_inquiry"
+          ]
+        },
         "Scope": {
           "type": "object",
           "additionalProperties": false,
@@ -12018,7 +12624,25 @@
               "maxItems": 100
             },
             "provider_identity": {
-              "$ref": "#/$defs/ProviderIdentity"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProviderIdentity"
+                },
+                {
+                  "$ref": "#/$defs/FinopsProviderIdentity"
+                }
+              ]
+            },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "native_configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "billing_scope": {
+              "$ref": "#/$defs/FinopsBillingScope"
             }
           },
           "required": [
@@ -12031,6 +12655,113 @@
             "ownership",
             "connection_ref",
             "gaps"
+          ]
+        },
+        "FinopsBillingScope": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scope_generation": {
+              "type": "integer"
+            },
+            "account_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9]{12}$"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "view_ref": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "filter_digest": {
+              "$ref": "#/$defs/Hash"
+            },
+            "role_policy_digest": {
+              "$ref": "#/$defs/Hash"
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "scope_digest": {
+              "$ref": "#/$defs/Hash"
+            },
+            "snapshot_artifact": {
+              "$ref": "#/$defs/Artifact"
+            }
+          },
+          "required": [
+            "scope_generation"
+          ]
+        },
+        "Artifact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "artifact_id",
+            "version",
+            "sha256"
+          ],
+          "properties": {
+            "artifact_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "Hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "Instant": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "FinopsProviderIdentity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": "string",
+              "pattern": "^[0-9]{12}$"
+            },
+            "role_arn": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+            }
+          },
+          "required": [
+            "account_id",
+            "role_arn",
+            "region"
           ]
         },
         "ProviderIdentity": {
@@ -12062,11 +12793,6 @@
             "region",
             "verified_at"
           ]
-        },
-        "Instant": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "Z$"
         },
         "DevopsAsset": {
           "type": "object",
@@ -12166,10 +12892,6 @@
             "media_type",
             "bytes"
           ]
-        },
-        "Hash": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
         },
         "Revision": {
           "type": "string",
@@ -12345,10 +13067,6 @@
               }
             }
           ]
-        },
-        "Version": {
-          "type": "integer",
-          "minimum": 1
         },
         "ReadinessReason": {
           "type": "string",
@@ -12545,7 +13263,25 @@
               "maxItems": 100
             },
             "provider_identity": {
-              "$ref": "#/$defs/ProviderIdentity"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ProviderIdentity"
+                },
+                {
+                  "$ref": "#/$defs/FinopsProviderIdentity"
+                }
+              ]
+            },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "native_configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "billing_scope": {
+              "$ref": "#/$defs/FinopsBillingScope"
             }
           },
           "required": [
@@ -12558,6 +13294,113 @@
             "ownership",
             "connection_ref",
             "gaps"
+          ]
+        },
+        "FinopsBillingScope": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scope_generation": {
+              "type": "integer"
+            },
+            "account_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9]{12}$"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "view_ref": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "filter_digest": {
+              "$ref": "#/$defs/Hash"
+            },
+            "role_policy_digest": {
+              "$ref": "#/$defs/Hash"
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "scope_digest": {
+              "$ref": "#/$defs/Hash"
+            },
+            "snapshot_artifact": {
+              "$ref": "#/$defs/Artifact"
+            }
+          },
+          "required": [
+            "scope_generation"
+          ]
+        },
+        "Artifact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "artifact_id",
+            "version",
+            "sha256"
+          ],
+          "properties": {
+            "artifact_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "Hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "Instant": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "FinopsProviderIdentity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": "string",
+              "pattern": "^[0-9]{12}$"
+            },
+            "role_arn": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+            }
+          },
+          "required": [
+            "account_id",
+            "role_arn",
+            "region"
           ]
         },
         "ProviderIdentity": {
@@ -12589,11 +13432,6 @@
             "region",
             "verified_at"
           ]
-        },
-        "Instant": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "Z$"
         },
         "DevopsAsset": {
           "type": "object",
@@ -12693,10 +13531,6 @@
             "media_type",
             "bytes"
           ]
-        },
-        "Hash": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
         },
         "Revision": {
           "type": "string",
@@ -12872,10 +13706,6 @@
               }
             }
           ]
-        },
-        "Version": {
-          "type": "integer",
-          "minimum": 1
         },
         "ReadinessReason": {
           "type": "string",
@@ -16624,6 +17454,14 @@
             "native_agent_ref": {
               "$ref": "#/$defs/FinopsAgentRef"
             },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "provider_identity": {
+              "$ref": "#/$defs/FinopsProviderIdentity"
+            },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
             }
@@ -16718,6 +17556,33 @@
               "pattern": "^[a-f0-9]{64}$"
             }
           }
+        },
+        "FinopsProviderIdentity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": "string",
+              "pattern": "^[0-9]{12}$"
+            },
+            "role_arn": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+            }
+          },
+          "required": [
+            "account_id",
+            "role_arn",
+            "region"
+          ]
         },
         "FinopsAgentRef": {
           "type": "object",
@@ -18908,6 +19773,14 @@
             "native_agent_ref": {
               "$ref": "#/$defs/FinopsAgentRef"
             },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "provider_identity": {
+              "$ref": "#/$defs/FinopsProviderIdentity"
+            },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
             }
@@ -19002,6 +19875,33 @@
               "pattern": "^[a-f0-9]{64}$"
             }
           }
+        },
+        "FinopsProviderIdentity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": "string",
+              "pattern": "^[0-9]{12}$"
+            },
+            "role_arn": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+            }
+          },
+          "required": [
+            "account_id",
+            "role_arn",
+            "region"
+          ]
         },
         "FinopsAgentRef": {
           "type": "object",
@@ -21167,6 +22067,14 @@
             "native_agent_ref": {
               "$ref": "#/$defs/FinopsAgentRef"
             },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "provider_identity": {
+              "$ref": "#/$defs/FinopsProviderIdentity"
+            },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
             }
@@ -21261,6 +22169,33 @@
               "pattern": "^[a-f0-9]{64}$"
             }
           }
+        },
+        "FinopsProviderIdentity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": "string",
+              "pattern": "^[0-9]{12}$"
+            },
+            "role_arn": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+            }
+          },
+          "required": [
+            "account_id",
+            "role_arn",
+            "region"
+          ]
         },
         "FinopsAgentRef": {
           "type": "object",
@@ -23452,6 +24387,14 @@
             "native_agent_ref": {
               "$ref": "#/$defs/FinopsAgentRef"
             },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "provider_identity": {
+              "$ref": "#/$defs/FinopsProviderIdentity"
+            },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
             }
@@ -23546,6 +24489,33 @@
               "pattern": "^[a-f0-9]{64}$"
             }
           }
+        },
+        "FinopsProviderIdentity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": "string",
+              "pattern": "^[0-9]{12}$"
+            },
+            "role_arn": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+            }
+          },
+          "required": [
+            "account_id",
+            "role_arn",
+            "region"
+          ]
         },
         "FinopsAgentRef": {
           "type": "object",
@@ -25737,6 +26707,14 @@
             "native_agent_ref": {
               "$ref": "#/$defs/FinopsAgentRef"
             },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "provider_identity": {
+              "$ref": "#/$defs/FinopsProviderIdentity"
+            },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
             }
@@ -25831,6 +26809,33 @@
               "pattern": "^[a-f0-9]{64}$"
             }
           }
+        },
+        "FinopsProviderIdentity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": "string",
+              "pattern": "^[0-9]{12}$"
+            },
+            "role_arn": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+            }
+          },
+          "required": [
+            "account_id",
+            "role_arn",
+            "region"
+          ]
         },
         "FinopsAgentRef": {
           "type": "object",
@@ -28022,6 +29027,14 @@
             "native_agent_ref": {
               "$ref": "#/$defs/FinopsAgentRef"
             },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "provider_identity": {
+              "$ref": "#/$defs/FinopsProviderIdentity"
+            },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
             }
@@ -28116,6 +29129,33 @@
               "pattern": "^[a-f0-9]{64}$"
             }
           }
+        },
+        "FinopsProviderIdentity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": "string",
+              "pattern": "^[0-9]{12}$"
+            },
+            "role_arn": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+            }
+          },
+          "required": [
+            "account_id",
+            "role_arn",
+            "region"
+          ]
         },
         "FinopsAgentRef": {
           "type": "object",
@@ -29464,6 +30504,10 @@
                   ],
                   "minLength": 1
                 },
+                "turn_locator": {
+                  "type": "string",
+                  "minLength": 1
+                },
                 "answer_artifact": {
                   "anyOf": [
                     {
@@ -30641,6 +31685,14 @@
             "native_agent_ref": {
               "$ref": "#/$defs/FinopsAgentRef"
             },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "provider_identity": {
+              "$ref": "#/$defs/FinopsProviderIdentity"
+            },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
             }
@@ -30709,6 +31761,33 @@
           },
           "required": [
             "scope_generation"
+          ]
+        },
+        "FinopsProviderIdentity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": "string",
+              "pattern": "^[0-9]{12}$"
+            },
+            "role_arn": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+            }
+          },
+          "required": [
+            "account_id",
+            "role_arn",
+            "region"
           ]
         },
         "FinopsAgentRef": {
@@ -31364,6 +32443,10 @@
                   ],
                   "minLength": 1
                 },
+                "turn_locator": {
+                  "type": "string",
+                  "minLength": 1
+                },
                 "answer_artifact": {
                   "anyOf": [
                     {
@@ -32541,6 +33624,14 @@
             "native_agent_ref": {
               "$ref": "#/$defs/FinopsAgentRef"
             },
+            "native_agent_display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "provider_identity": {
+              "$ref": "#/$defs/FinopsProviderIdentity"
+            },
             "billing_scope": {
               "$ref": "#/$defs/FinopsBillingScope"
             }
@@ -32609,6 +33700,33 @@
           },
           "required": [
             "scope_generation"
+          ]
+        },
+        "FinopsProviderIdentity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account_id": {
+              "type": "string",
+              "pattern": "^[0-9]{12}$"
+            },
+            "role_arn": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+            },
+            "region": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+            }
+          },
+          "required": [
+            "account_id",
+            "role_arn",
+            "region"
           ]
         },
         "FinopsAgentRef": {
