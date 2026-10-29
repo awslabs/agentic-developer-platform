@@ -13,10 +13,12 @@ from src.shared.models.vault import ChannelTenantMap
 
 
 class FakeGitHub:
-    def __init__(self, *, repository_id=35, owner_id=27):
+    def __init__(self, *, repository_id=35, owner_id=27, branch="main", revision="a" * 40):
         self.repository_id = repository_id
         self.owner_id = owner_id
         self.calls = []
+        self.branch = branch
+        self.revision = revision
 
     async def get_installation(self, installation_id):
         self.calls.append(("installation", installation_id))
@@ -24,7 +26,17 @@ class FakeGitHub:
 
     async def get_installation_repository(self, installation_id, repository_id):
         self.calls.append(("repository", installation_id, repository_id))
-        return {"id": self.repository_id, "owner": {"id": self.owner_id}, "updated_at": "2026-01-01T12:00:00Z"}
+        return {
+            "id": self.repository_id,
+            "owner": {"id": self.owner_id, "login": "example"},
+            "name": "app",
+            "default_branch": self.branch,
+            "updated_at": "2026-01-01T12:00:00Z",
+        }
+
+    async def installation_request(self, installation_id, method, path):
+        self.calls.append(("commit", installation_id, method, path))
+        return {"sha": self.revision}
 
 
 def selection():
@@ -55,14 +67,14 @@ async def test_selected_repository_read_proves_original_identity():
     client = FakeGitHub()
     observed_at = datetime(2026, 1, 1, 12, 30, tzinfo=UTC)
     result = await observe_binding(binding, installation, github_client=client, now=observed_at)
-    assert client.calls == [("installation", 17), ("repository", 17, 35)]
+    assert client.calls == [("installation", 17), ("repository", 17, 35), ("commit", 17, "GET", "/repos/example/app/commits/main")]
     assert result == {
         "coverage": "complete",
         "status": "healthy",
         "observed": {
             "observed_at": observed_at.isoformat(),
             "stale_after": (observed_at + timedelta(minutes=15)).isoformat(),
-            "source_revision": "2026-01-01T12:00:00Z",
+            "source_revision": "a" * 40,
             "namespace": "0027",
             "native_id": "0035",
         },
@@ -145,3 +157,47 @@ async def test_bounded_provider_read_reports_unavailable(monkeypatch):
     monkeypatch.setattr("src.products.verification.OBSERVATION_TIMEOUT", 0.001)
     result = await observe_binding(binding, installation, github_client=SlowGitHub())
     assert result["coverage"] == "unavailable" and "observed" not in result
+
+
+@pytest.mark.asyncio
+async def test_repository_refresh_tracks_content_even_when_metadata_timestamp_is_unchanged():
+    binding, installation = selection()
+    client = FakeGitHub(branch="release/2026")
+    first = await observe_binding(binding, installation, github_client=client)
+    client.revision = "b" * 40
+    second = await observe_binding(binding, installation, github_client=client)
+    assert first["observed"]["source_revision"] == "a" * 40
+    assert second["observed"]["source_revision"] == "b" * 40
+    assert client.calls[-1] == ("commit", 17, "GET", "/repos/example/app/commits/release%2F2026")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revision", [None, "", "main", "2026-01-01T12:00:00Z", "a" * 39, "g" * 40])
+async def test_repository_verification_requires_a_commit_hash(revision):
+    binding, installation = selection()
+    result = await observe_binding(binding, installation, github_client=FakeGitHub(revision=revision))
+    assert result == {"coverage": "unavailable", "reason": "source_revision_unavailable", "status": "unverified"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("branch", [None, "", "..", "main\n", "a" * 1025])
+async def test_invalid_branch_never_becomes_a_provider_path(branch):
+    binding, installation = selection()
+    client = FakeGitHub(branch=branch)
+    result = await observe_binding(binding, installation, github_client=client)
+    assert result["coverage"] == "unavailable"
+    assert client.calls == [("installation", 17), ("repository", 17, 35)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code,coverage", [(403, "denied"), (404, "denied"), (409, "unavailable"), (503, "unavailable")])
+async def test_commit_read_failure_does_not_fall_back_to_metadata(status_code, coverage):
+    binding, installation = selection()
+
+    class FailingCommit(FakeGitHub):
+        async def installation_request(self, installation_id, method, path):
+            response = httpx.Response(status_code, request=httpx.Request(method, "https://api.github.test" + path))
+            response.raise_for_status()
+
+    result = await observe_binding(binding, installation, github_client=FailingCommit())
+    assert result["coverage"] == coverage and "observed" not in result

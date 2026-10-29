@@ -1,7 +1,9 @@
 """Bounded read-only observation of a selected, existing source connection."""
 
 import asyncio
+import re
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 
 import httpx
 from fastapi import HTTPException
@@ -122,8 +124,27 @@ async def observe_binding(
             repository = await github_client.get_installation_repository(int(installation_id), int(repository_id))
             if github_account_id(repository.get("id")) != repository_id or github_account_id((repository.get("owner") or {}).get("id")) != account_id:
                 return denied()
-            revision = repository.get("updated_at")
-            if not isinstance(revision, str) or not revision:
+            owner = repository.get("owner") or {}
+            login, name, branch = owner.get("login"), repository.get("name"), repository.get("default_branch")
+            if (
+                not isinstance(login, str)
+                or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", login)
+                or not isinstance(name, str)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name)
+                or name in (".", "..")
+                or not isinstance(branch, str)
+                or not 0 < len(branch) <= 1024
+                or branch in (".", "..")
+                or any(ord(character) < 32 for character in branch)
+            ):
+                return unavailable("source_revision_unavailable")
+            commit = await github_client.installation_request(
+                int(installation_id),
+                "GET",
+                f"/repos/{quote(login, safe='')}/{quote(name, safe='')}/commits/{quote(branch, safe='')}",
+            )
+            revision = commit.get("sha") if isinstance(commit, dict) else None
+            if not isinstance(revision, str) or re.fullmatch(r"[a-f0-9]{40}", revision) is None:
                 return unavailable("source_revision_unavailable")
             observed_at = now or datetime.now(UTC)
             return {
