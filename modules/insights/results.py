@@ -202,6 +202,13 @@ class ResultsReader:
         if (version != policy["dataset_version"] or snapshot_digest(snapshot) != policy["snapshot_sha256"]
                 or not set(snapshot_references(snapshot)) <= policy_dependencies(policy, tenant_id, project_id)):
             raise ReadError(409, "projection_incomplete")
+        if "selection_as_of" in snapshot:
+            try:
+                selected_at = _instant(snapshot["selection_as_of"])
+            except ReadError:
+                raise ReadError(409, "projection_incomplete") from None
+            if effective != selected_at:
+                raise ReadError(409, "projection_incomplete")
         policy_digest = hashlib.sha256(json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         scope = ["results/1.0", "business_context", tenant_id, viewer_id, project_id,
                  product_id, as_of, sorted(portfolio_ids), limit, version, sorted(mappings),

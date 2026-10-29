@@ -1,5 +1,6 @@
 """Authenticated gateway route for the Insights-owned business-context view."""
 
+import hashlib
 import json
 import os
 import re
@@ -85,48 +86,61 @@ async def release_authority(db: AsyncSession):
         await db.rollback()
 
 
-def read_snapshot(tenant_id: str, project_id: str) -> dict | None:
-    bucket = os.environ.get("BG_INSIGHTS_RESULTS_BUCKET", "")
-    if not bucket:
-        return None
-    if not IDENTIFIER.fullmatch(tenant_id) or not IDENTIFIER.fullmatch(project_id):
-        raise results.ReadError(409, "projection_incomplete")
-    key = f"results/v1/{tenant_id}/{project_id}/published.json"
-    try:
-        response = boto3.client("s3").get_object(Bucket=bucket, Key=key)
-        body = response["Body"].read(SNAPSHOT_LIMIT + 1)
-        if len(body) > SNAPSHOT_LIMIT:
-            raise results.ReadError(409, "projection_incomplete")
-        snapshot = json.loads(body)
-        if not isinstance(snapshot, dict):
-            raise ValueError("invalid published snapshot")
-        return snapshot
-    except ClientError as error:
-        if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
-            return None
-        raise results.ReadError(409, "projection_incomplete") from None
-    except (BotoCoreError, OSError, ValueError, UnicodeError, KeyError, TypeError, RecursionError):
-        raise results.ReadError(409, "projection_incomplete") from None
-
-
-def read_policy(tenant_id: str, project_id: str) -> dict | None:
+def _read_document(tenant_id: str, project_id: str, suffix: str, limit: int, *, expected_sha256: str | None = None) -> dict | None:
     bucket = os.environ.get("BG_INSIGHTS_RESULTS_BUCKET", "")
     if not bucket or not IDENTIFIER.fullmatch(tenant_id) or not IDENTIFIER.fullmatch(project_id):
         return None
-    key = f"results/v1/{tenant_id}/{project_id}/policy.json"
+    key = f"results/v1/{tenant_id}/{project_id}/{suffix}"
     try:
         response = boto3.client("s3").get_object(Bucket=bucket, Key=key)
-        body = response["Body"].read(POLICY_LIMIT + 1)
-        if len(body) > POLICY_LIMIT:
+        body = response["Body"].read(limit + 1)
+        if len(body) > limit or (expected_sha256 is not None and hashlib.sha256(body).hexdigest() != expected_sha256):
             raise results.ReadError(409, "projection_incomplete")
-        policy = json.loads(body)
-        return policy if isinstance(policy, dict) else None
+        document = json.loads(body)
+        if not isinstance(document, dict):
+            raise ValueError("invalid published document")
+        return document
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
             return None
         raise results.ReadError(409, "projection_incomplete") from None
     except (BotoCoreError, OSError, ValueError, UnicodeError, KeyError, TypeError, RecursionError):
         raise results.ReadError(409, "projection_incomplete") from None
+
+
+def _versioned(tenant_id: str, project_id: str, pointer: dict, kind: str, limit: int) -> dict:
+    if set(pointer) != {"schema_version", "dataset_version", "snapshot_sha256", "policy_sha256", "quality_sha256"}:
+        raise results.ReadError(409, "projection_incomplete")
+    version = pointer["dataset_version"]
+    digest = pointer[{"snapshots": "snapshot_sha256", "policies": "policy_sha256"}[kind]]
+    if (
+        not isinstance(version, str)
+        or not IDENTIFIER.fullmatch(version)
+        or not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for field, value in pointer.items() if field.endswith("_sha256"))
+    ):
+        raise results.ReadError(409, "projection_incomplete")
+    document = _read_document(tenant_id, project_id, f"datasets/{version}/{kind}/{digest}.json", limit, expected_sha256=digest)
+    if document is None:
+        raise results.ReadError(409, "projection_incomplete")
+    return document
+
+
+def read_snapshot(tenant_id: str, project_id: str) -> dict | None:
+    if not IDENTIFIER.fullmatch(tenant_id) or not IDENTIFIER.fullmatch(project_id):
+        raise results.ReadError(409, "projection_incomplete")
+    published = _read_document(tenant_id, project_id, "published.json", SNAPSHOT_LIMIT)
+    if published and published.get("schema_version") == "results-publication/1.0":
+        return _versioned(tenant_id, project_id, published, "snapshots", SNAPSHOT_LIMIT)
+    return published
+
+
+def read_policy(tenant_id: str, project_id: str) -> dict | None:
+    if not IDENTIFIER.fullmatch(tenant_id) or not IDENTIFIER.fullmatch(project_id):
+        return None
+    published = _read_document(tenant_id, project_id, "published.json", SNAPSHOT_LIMIT)
+    if published and published.get("schema_version") == "results-publication/1.0":
+        return _versioned(tenant_id, project_id, published, "policies", POLICY_LIMIT)
+    return _read_document(tenant_id, project_id, "policy.json", POLICY_LIMIT)
 
 
 async def current_project_access(db: AsyncSession, actor: TokenContext, project_id: str) -> bool:

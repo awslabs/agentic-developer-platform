@@ -329,3 +329,24 @@ reruns; the current run event belongs only to the run, selected instances and re
 so identical definition revisions produce identical normalized record bytes.
 Real CI source authority, independently retained receipt
 versions and the S04 durable sink are still required for live acceptance.
+
+## Work-and-cost publication scope (S06)
+
+`dataset.py` selects one logical work/charge revision at the requested cutoff.
+Because superseded revisions are not retained in that candidate, the snapshot
+records `selection_as_of`, bound to its qualified policy by the snapshot digest.
+The API accepts only that instant for such a snapshot (equivalent timezone
+offsets are accepted). Other cutoffs return HTTP 409 `projection_incomplete`,
+not complete zero totals. Reading an older cutoff requires a snapshot built for
+that cutoff; this publisher does not add automatic historical lookup. Legacy
+snapshots without this selection marker keep the existing historical reader behavior.
+
+`results_publisher.py` conditionally creates
+`results/v1/{tenant_id}/{project_id}/datasets/{dataset_version}/manifest.json`
+to bind each version permanently to its snapshot, policy and quality digests.
+Publication and pending recovery verify this binding even after the current
+pointer has moved to another version. Exact replay is allowed; changed content
+under an existing version is rejected without moving the pointer. A version
+reserved before an interruption must be retried with identical inputs. These
+objects use the existing qualified result prefix; this code grants no storage
+permissions or deployment authority.

@@ -124,7 +124,7 @@ def test_fixed_key_storage_reads_are_bounded_and_fail_closed(monkeypatch):
 
     for reader, limit, suffix in (
         (routes.read_snapshot, routes.SNAPSHOT_LIMIT, "published.json"),
-        (routes.read_policy, routes.POLICY_LIMIT, "policy.json"),
+        (routes.read_policy, routes.SNAPSHOT_LIMIT, "published.json"),
     ):
         client.get_object.return_value = {"Body": io.BytesIO(b"x" * (limit + 1))}
         client.get_object.side_effect = None
@@ -171,19 +171,18 @@ async def test_deployable_route_uses_current_project_scope_and_read_only_provide
     assert {row["subject_ref"]["record_id"] for row in body["associations"]} == {"example-work", "example-cost"}
     assert {row["portfolio_ids"][0] for row in body["contexts"]} == {"example-portfolio"}
     assert calls == [
-        f"results/v1/{member.org_id}/{PROJECT}/policy.json",
-        f"results/v1/{member.org_id}/{PROJECT}/published.json",
-        f"results/v1/{member.org_id}/{PROJECT}/policy.json",
+        f"results/v1/{member.org_id}/{PROJECT}/{suffix}"
+        for suffix in ("published.json", "policy.json", "published.json", "published.json", "policy.json")
     ]
     denied = await test_client.get(base.replace(PROJECT, "foreign-project"), params=params)
     assert denied.status_code == 404
     assert denied.json() == {"error": {"code": "not_found", "message": "Result unavailable"}}
-    assert client.get_object.call_count == 3
+    assert client.get_object.call_count == 5
     authority.return_value = False
     denied_source = await test_client.get(base, params=params)
     assert denied_source.status_code == 404
     assert denied_source.json() == denied.json()
-    assert client.get_object.call_count == 4
+    assert client.get_object.call_count == 7
     authority.return_value = True
     project = await db_session.get(Project, (member.org_id, PROJECT))
     project.owner_user_id = "revoked-owner"
@@ -191,7 +190,7 @@ async def test_deployable_route_uses_current_project_scope_and_read_only_provide
     revoked = await test_client.get(base, params=params)
     assert revoked.status_code == 404
     assert revoked.json() == denied.json()
-    assert client.get_object.call_count == 4
+    assert client.get_object.call_count == 7
 
 
 @pytest.mark.asyncio
@@ -232,13 +231,13 @@ async def test_reader_denies_missing_stale_and_foreign_policy_without_snapshot(t
     requested.clear()
     absent = await test_client.get(base, params=params)
     assert (absent.status_code, absent.json()["error"]["code"]) == (409, "projection_incomplete")
-    assert requested and all(key.endswith("policy.json") for key in requested)
+    assert requested and all(key.endswith(("policy.json", "published.json")) for key in requested)
     missing = False
     policy["policy_epoch"] += 1
     requested.clear()
     stale = await test_client.get(base, params=params)
     assert stale.status_code == 404
-    assert requested and all(key.endswith("policy.json") for key in requested)
+    assert requested and all(key.endswith(("policy.json", "published.json")) for key in requested)
     policy["policy_epoch"] -= 1
     data["facts"][1]["amount"] = "999.00"
     tampered = await test_client.get(base, params=params)
@@ -251,7 +250,7 @@ async def test_reader_denies_missing_stale_and_foreign_policy_without_snapshot(t
     requested.clear()
     outage = await test_client.get(base, params=params)
     assert (outage.status_code, outage.json()["error"]["code"]) == (409, "projection_incomplete")
-    assert requested and all(key.endswith("policy.json") for key in requested)
+    assert requested and all(key.endswith(("policy.json", "published.json")) for key in requested)
     assert "example-work" not in outage.text
 
 
@@ -268,18 +267,21 @@ async def test_revocation_while_snapshot_is_loading_releases_no_result(test_clie
     release = threading.Event()
     block_load = True
     policy_reads = 0
+    pointer_reads = 0
     snapshot_reads = []
     client = Mock()
 
     def get_object(**params):
-        nonlocal block_load, policy_reads
+        nonlocal block_load, policy_reads, pointer_reads
+        if params["Key"].endswith("published.json"):
+            pointer_reads += 1
         if params["Key"].endswith("policy.json"):
             policy_reads += 1
             document = policy
         else:
             snapshot_reads.append(params["Key"])
             document = data
-        if block_load and ((barrier == "snapshot" and params["Key"].endswith("published.json")) or (barrier == "final_policy" and policy_reads == 2)):
+        if block_load and ((barrier == "snapshot" and pointer_reads == 2) or (barrier == "final_policy" and policy_reads == 2)):
             loaded.set()
             if not release.wait(timeout=5):
                 raise TimeoutError("test read barrier timed out")
@@ -313,7 +315,7 @@ async def test_revocation_while_snapshot_is_loading_releases_no_result(test_clie
     assert "example-cost" not in revoked.text
     assert "work_count" not in revoked.text
     assert revoked.headers["Cache-Control"] == "no-store"
-    assert len(snapshot_reads) == 1
+    assert len(snapshot_reads) == 3
     if revoked_scope == "project":
         project.owner_user_id = member.user_id
         await db_session.commit()
@@ -330,7 +332,7 @@ async def test_revocation_while_snapshot_is_loading_releases_no_result(test_clie
     denied_page = await test_client.get(base, params={**params, "cursor": cursor})
     assert denied_page.status_code == 404
     assert denied_page.json() == revoked.json()
-    assert len(snapshot_reads) == 2
+    assert len(snapshot_reads) == 7
     grants["source"] = True
     second = await test_client.get(base, params={**params, "cursor": cursor})
     assert second.status_code == 200
@@ -538,3 +540,60 @@ def test_gateway_image_stages_canonical_insights_read_code():
     assert "from contracts.insights import results" in (gateway / "Dockerfile").read_text()
     policy = (gateway / "infra" / "gateway-role-policies.tf").read_text()
     assert "InsightsResultsRead" in policy and "InsightsResultsDecrypt" in policy
+
+
+@pytest.mark.parametrize("selection_as_of", [None, TIME])
+@pytest.mark.asyncio
+async def test_versioned_pair_reaches_authenticated_results_route(test_client, db_session, member, monkeypatch, selection_as_of):
+    import hashlib
+
+    db_session.add(Project(id=PROJECT, tenant_id=member.org_id, name="Example", owner_user_id=member.user_id))
+    await db_session.commit()
+    monkeypatch.setenv("BG_INSIGHTS_RESULTS_BUCKET", "example-insights-bucket")
+    data = snapshot(member.org_id)
+    if selection_as_of is not None:
+        data["selection_as_of"] = selection_as_of
+    policy = shared_policy(data, member.org_id)
+
+    def body(document):
+        return json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+
+    snapshot_body, policy_body = body(data), body(policy)
+    snapshot_hash, policy_hash = (hashlib.sha256(document).hexdigest() for document in (snapshot_body, policy_body))
+    prefix = f"results/v1/{member.org_id}/{PROJECT}/"
+    pointer = {
+        "schema_version": "results-publication/1.0",
+        "dataset_version": "example-dataset-1",
+        "snapshot_sha256": snapshot_hash,
+        "policy_sha256": policy_hash,
+        "quality_sha256": "a" * 64,
+    }
+    objects = {
+        prefix + "published.json": body(pointer),
+        prefix + f"datasets/example-dataset-1/snapshots/{snapshot_hash}.json": snapshot_body,
+        prefix + f"datasets/example-dataset-1/policies/{policy_hash}.json": policy_body,
+    }
+    client = Mock()
+
+    def get_object(**params):
+        if params["Key"] not in objects:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        return {"Body": io.BytesIO(objects[params["Key"]])}
+
+    client.get_object.side_effect = get_object
+    monkeypatch.setattr(routes.boto3, "client", lambda service: client)
+    monkeypatch.setattr(routes, "current_policy_access", AsyncMock(return_value=True))
+    endpoint = f"/engineering-insights/v1/projects/{PROJECT}/results"
+    params = {"view": "business_context", "product_id": "example-product", "as_of": TIME}
+    response = await test_client.get(endpoint, params=params)
+    assert response.status_code == 200, response.text
+    assert (response.json()["dataset_version"], response.json()["cost_by_currency"]) == ("example-dataset-1", {"USD": "10.00"})
+    if selection_as_of is not None:
+        for cutoff in ("2026-10-18T12:00:00Z", "2026-10-20T12:00:00Z"):
+            unavailable = await test_client.get(endpoint, params={**params, "as_of": cutoff})
+            assert unavailable.status_code == 409
+            assert unavailable.json() == {"error": {"code": "projection_incomplete", "message": "Result unavailable"}}
+    objects[prefix + f"datasets/example-dataset-1/snapshots/{snapshot_hash}.json"] = body({**data, "status": "pending"})
+    denied = await test_client.get(endpoint, params=params)
+    assert denied.status_code == 409
+    assert "example-cost" not in denied.text
