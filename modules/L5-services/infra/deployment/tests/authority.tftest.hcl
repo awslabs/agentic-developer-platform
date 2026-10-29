@@ -1,0 +1,88 @@
+mock_provider "aws" {
+  mock_resource "aws_iam_policy" {
+    defaults = { arn = "arn:aws:iam::000000000000:policy/adp-dev-l5-worker-ceiling" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+}
+
+variables {
+  environment                 = "dev"
+  aws_region                  = "us-east-1"
+  aws_account_id              = "000000000000"
+  github_repository           = "example/platform"
+  github_environment          = "platform-deploy-dev"
+  state_bucket                = "example-state"
+  artifact_bucket             = "example-artifacts"
+  agent_registry_table_name   = "example-registry"
+  gateway_role_name           = "example-gateway"
+  gateway_api_arn             = "arn:aws:execute-api:us-east-1:000000000000:example/*/*/internal/l5/*"
+  rds_connect_arn             = "arn:aws:rds-db:us-east-1:000000000000:dbuser:db-example/l5_worker"
+  vpc_id                      = "vpc-example"
+  platform_security_group_ids = ["sg-database", "sg-endpoints"]
+}
+
+run "bounded_release_authority" {
+  command = apply
+
+  assert {
+    condition = alltrue([
+      for policy in concat([aws_iam_policy.deployment.policy, aws_iam_policy.worker_boundary.policy], [for p in aws_iam_policy.grants : p.policy]) : length(policy) <= 6144
+    ])
+    error_message = "Every managed IAM policy must fit its actual AWS document limit."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role.deployment.assume_role_policy).Statement[0].Condition.StringEquals == {
+      "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+      "token.actions.githubusercontent.com:sub" = "repo:example/platform:environment:platform-deploy-dev"
+    }
+    error_message = "Only the selected repository and protected environment may assume deployment authority."
+  }
+
+  assert {
+    condition = alltrue([
+      for grant in local.deployment_grants :
+      !contains(grant.Action, "iam:AttachRolePolicy") &&
+      !contains(grant.Action, "iam:CreatePolicyVersion") &&
+      !contains(grant.Action, "iam:DeleteRolePermissionsBoundary")
+    ]) && !contains(local.roles, "arn:aws:iam::000000000000:role/adp-dev-l5-trusted-deployment")
+    error_message = "A release must not expand its own authority or the Gateway's transport policy."
+  }
+
+  assert {
+    condition = alltrue([
+      for grant in local.deployment_grants :
+      !contains(grant.Action, "lambda:AddPermission") || try(grant.Condition.StringEquals["lambda:Principal"] == "events.amazonaws.com", false)
+    ]) && !contains(local.api_actions, "lambda:CreateFunctionUrlConfig")
+    error_message = "Deployment may authorize EventBridge invocation, never public Lambda access."
+  }
+
+  assert {
+    condition     = one([for s in local.deployment_grants : s.Condition.ArnEquals["iam:PermissionsBoundary"] if s.Sid == "CreateBoundedWorkers"]) == aws_iam_policy.worker_boundary.arn
+    error_message = "New workers must retain the operator-owned boundary."
+  }
+
+  assert {
+    condition = alltrue([
+      for resource in one([for s in local.deployment_grants : s.Resource if s.Sid == "ServiceState"]) :
+      !strcontains(resource, "/deployment/") && startswith(resource, "arn:aws:s3:::example-state/l5-services/dev/us-east-1/")
+    ]) && length(one([for s in local.deployment_grants : s.Resource if s.Sid == "ServiceState"])) == 6
+    error_message = "Service release must not read or write the authority-bootstrap state."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in local.worker_grants : s.Effect != "Allow" || alltrue([
+        for action in s.Action : !startswith(action, "iam:") && !startswith(action, "secretsmanager:") && !startswith(action, "sts:")
+      ])
+    ]) && one([for s in local.worker_grants : s.Resource if contains(s.Action, "rds-db:connect")]) == [var.rds_connect_arn]
+    error_message = "Workers use one database principal and delegated provider authority, with no ambient credential-store access."
+  }
+
+  assert {
+    condition     = length(flatten(values(local.grant_groups))) == length(local.deployment_grants)
+    error_message = "Every required release action must be represented exactly once in the split IAM documents."
+  }
+}

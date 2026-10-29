@@ -61,7 +61,7 @@ async def gateway_http(client):
             listener.close()
 
 
-async def node_tools(url, now, *, driver=DRIVER, **operation):
+async def node_tools(url, now, *, driver=DRIVER, timeout=20, **operation):
     node = shutil.which("node")
     register = AGENT / "node_modules" / "ts-node" / "register" / "transpile-only.js"
     assert node and register.is_file(), "Install Node >=22 and run npm ci --include=dev in modules/agent-factory/agent"
@@ -78,7 +78,7 @@ async def node_tools(url, now, *, driver=DRIVER, **operation):
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=20)
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
     finally:
         if process.returncode is None:
             process.kill()

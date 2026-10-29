@@ -48,6 +48,8 @@ def variables(config, service, artifact):
     values = {"environment": config["environment"], "aws_region": config["region"], "aws_account_id": config["account_id"]}
     if service == "foundation":
         values["gateway_role_name"] = config["gateway_role_name"]
+        if "gateway_transport_mode" in config:
+            values["gateway_transport_mode"] = config["gateway_transport_mode"]
         return values
     common = config["platform"]
     if set(common) != COMMON:
