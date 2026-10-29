@@ -215,7 +215,7 @@ def _pinned_review():
                                    "exclusion": None, "entry_point": index == 0}]})
     archived, manifest = package_architecture_sources(sources, scope=SCOPE, max_files=2, max_bytes=4096)
     native = {"tenant_id": SCOPE["tenant_id"], "project_id": SCOPE["project_id"],
-              "profile_arn": "arn:aws:wellarchitected:us-east-1:000000000000:profile/example",
+              "profile_arn": "arn:aws:wellarchitected:us-east-1:000000000000:agent-profile/example",
               "generation_id": "original-generation", "name": "adp-wa-example"}
     run = SimpleNamespace(tenant_id=SCOPE["tenant_id"], run_id="review-example",
                           configuration_revision=3, binding_generation=2,

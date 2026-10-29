@@ -12,6 +12,10 @@ from l5_services.publication.invalidation import validate_invalidation_receipt
 
 
 def _scope_conditions(client):
+    from l5_services.adapters.well_architected.runtime_callbacks import PublicationClient
+
+    if isinstance(client, PublicationClient):
+        return client.scope_conditions()
     if client.scope is None:
         raise ValueError("Context repair sweep requires a verified delegation scope")
     kind = ("well_architected_result" if getattr(client, "well_architected", False) else

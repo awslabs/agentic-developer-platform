@@ -100,10 +100,9 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
         capabilities = (["investigation", "release_readiness", "release_verification", "prevention"]
                         if selected else [])
     elif service_id == "well_architected":
-        capabilities = ["architecture_review"] if any(
-            isinstance(selection, dict) and selection.get("capability") == "architecture_review"
-            and selection.get("ownership_mode") != "not_applicable" for selection in selections
-        ) else []
+        selected = any(isinstance(selection, dict) and selection.get("capability") == "well_architected"
+                       and selection.get("ownership_mode") != "not_applicable" for selection in selections)
+        capabilities = ["architecture_review"] if selected else []
     elif service_id == "transform":
         capabilities = [capability for capability in ("refactor", "dependency_upgrade")
                         if any(isinstance(selection, dict) and selection.get("capability") == capability
@@ -113,9 +112,9 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
                         if any(isinstance(selection, dict) and selection.get("capability") == capability
                                for selection in selections)]
     reasons = []
-    if service_id == "well_architected" and not capabilities:
-        reasons.append("catalog_mapping_unresolved")
     if service_id == "well_architected":
+        if not capabilities:
+            reasons.append("capability_not_selected")
         reasons.append("provider_unqualified")
     if not complete:
         reasons.append("source_coverage_incomplete")

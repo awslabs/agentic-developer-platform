@@ -283,7 +283,7 @@ async def test_sibling_run_work_permit_requires_its_registered_grant_and_owned_s
     assert wrong_role.value.status_code == 409
     assumed.assert_not_called()
 
-    profile_arn = "arn:aws:wellarchitected:us-east-1:123456789012:profile/OwnedProfile"
+    profile_arn = "arn:aws:wellarchitected:us-east-1:123456789012:agent-profile/OwnedProfile"
     profile_ref = {
         **connection_ref,
         "record_type": "agent_profile",
@@ -322,7 +322,7 @@ async def test_sibling_run_work_permit_requires_its_registered_grant_and_owned_s
     selected = l5_credential_routes.CredentialSessionRequest.model_validate(body)
     permit = await get_l5_work_authorizer(db_session)(grant, selected)
     policy = json.loads(permit.session_policy)
-    assert policy["Statement"][0]["Resource"] == profile_arn
+    assert policy["Statement"][0]["Resource"] == [profile_arn, "arn:aws:wellarchitected:us-east-1:123456789012:agent-recommendation/*"]
     assert all(action.startswith("wellarchitected:") for action in policy["Statement"][0]["Action"])
     delivered = await test_client.post("/internal/v1/l5/credential-session", json=body)
     assert delivered.status_code == 200, delivered.text

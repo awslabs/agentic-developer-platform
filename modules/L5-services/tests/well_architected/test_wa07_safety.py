@@ -17,7 +17,7 @@ from l5_services.wa_fence import active_generation
 
 NOW = datetime(2026, 10, 29, tzinfo=UTC)
 IDENTITY = {"account_id": "000000000000", "region": "us-east-1"}
-PROFILE = "arn:aws:wellarchitected:us-east-1:000000000000:profile/owned-example"
+PROFILE = "arn:aws:wellarchitected:us-east-1:000000000000:agent-profile/owned-example"
 
 
 def run_for(tenant, run_id, binding_id="binding-example"):

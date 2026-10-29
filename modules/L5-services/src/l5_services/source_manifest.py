@@ -337,6 +337,13 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
     }
     if run.service_id == "well_architected":
         manifest["architecture"] = architecture_manifest
+        bucket = getattr(archive_store, "bucket", None)
+        key = archive_ref.get("artifact_id")
+        if (not isinstance(bucket, str) or not bucket or not isinstance(key, str)
+                or not key.startswith(f"l5/well_architected/work/{run.run_id}/")
+                or "/" in bucket):
+            raise SourceIntegrityError("qualified S3 source location unavailable")
+        manifest["provider_source_uri"] = f"s3://{bucket}/{key}"
         manifest["archive_readback"] = {"sha256": _digest(stored), "bytes": len(stored),
                                         "artifact": archive_ref}
         manifest["provider_coverage"] = "provider_coverage_unverified"

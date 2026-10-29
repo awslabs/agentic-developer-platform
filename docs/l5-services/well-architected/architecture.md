@@ -32,7 +32,7 @@ Evidence checked on 2026-10-27:
 | [Shared architecture](../architecture.md), [v1 contracts](../contracts/v1/README.md), [DevOps design](../devopsagnent/architecture.md) | Reuse decisions, not proof every proposed peer API exists. Their older baseline statements must not override the current source findings below. |
 | [PR #9080](https://github.com/aws-e/adp/pull/9080) at `35e00861a273b4a6492e05c57917c0272947255d`: [expansion][expansion], [POC extraction][poc], [service proposal][proposal] | Open, unmerged research baseline. Shared files are linked immutably rather than copied over sibling work. |
 | [#7922 report][first], [#7980 report][helper], [#8014 report][iac] | Reported Support failures and IaC preparation, **not native recommendations**. Historical private artifacts were not independently re-downloaded. |
-| [Current public AWS SDK service model][sdk] | Agent operation names, typed fields and enums; the model has no generation client token or stop action. It does not establish eligibility, `additionalContext` semantics, ingestion limits or live cancellation behavior. |
+| [Current public AWS SDK service model][sdk] | Agent operation names, typed fields and enums; the model has no generation client token or stop action. Current primary documentation supplies `additionalContext` source fields and architecture-review limits; the model alone does not establish live eligibility, per-file ingestion or cancellation behavior. |
 | Security [#8682](https://github.com/aws-e/adp/issues/8682), DevOps [#8865](https://github.com/aws-e/adp/issues/8865), release [PR #8932][release-pr] at `1477aed6761d4f7e09be64344fe3c27ddeb605fd`, DevOps investigation [PR #9081](https://github.com/aws-e/adp/pull/9081) | Shared release wiring and capability extensions are concurrent integration dependencies, not already deployed contracts. Preserve sibling service content and tests. |
 
 ## Components and ownership
@@ -100,7 +100,7 @@ server-derived; Product references retain the existing six fields:
 | Shared `source_refs`, `connection_ref`, `region` | Authorized immutable `RecordRef[]`, selected credential `RecordRef`, explicit qualified provider region. Inherit candidates from Profile and source API; never pick a connected account or arbitrary region silently. Source kinds are `document` and `repository_commit`, mixed in one review. |
 | Shared `purpose`, inherited fields, `overrides` | Product purpose, intended users, goals, architecture/decisions/documents, governance classification and execution/budget policy references. Preserve explicit choices on refresh; increased source scope needs an explicit effective save, not silent activation. Missing irrelevant Profile fields do not block this capability. |
 | `well_architected.review_mode` | Literal `source_only` in this release. Reject `resource_inspection` with `422 unsupported_review_mode`; resource inspection requires a later explicitly scoped extension, not a hidden checkbox. |
-| `well_architected.pillars` | Unique nonempty subset of `COST_OPTIMIZATION`, `SECURITY`, `RESILIENCE`, `PERFORMANCE`, `OPERATIONAL_EXCELLENCE` (maximum five), matching the Agent model, not the Tool lens pillar enum. No implicit Sustainability or Reliability alias. |
+| `well_architected.pillars` | Unique nonempty subset of `COST_OPTIMIZATION`, `SECURITY`, `RESILIENCE`, `PERFORMANCE` (maximum four) for documented architecture reviews; the SDK enum additionally includes `OPERATIONAL_EXCELLENCE`, which is not a documented review pillar. No implicit Sustainability or Reliability alias. |
 | `well_architected.goal_refs` | Optional authorized immutable Product document/goal references, resolved to bounded text and manifest entries. Do not synthesize business goals. Missing optional goals produces a limitation, not a fabricated objective. |
 | `well_architected.execution_role_ref` | Authorized reference to the provider's source-only execution role; separate from the caller's selected broker role. Setup/readback must verify exact trust, policy and ownership. No raw credentials. |
 | `well_architected.source_store_ref` | Authorized private artifact-store binding supporting immutable object keys and retention holds. Existing shared source storage is preferred. Bucket/resource creation is explicit setup only when no suitable approved store exists. |
@@ -294,13 +294,17 @@ contain selected IaC/documents/goals only, never credentials or live deployment
 state masquerading as source. Locally compare the archive manifest against an
 independent `git ls-tree`/document digest enumeration, not the packager's own list.
 
-Historical `additionalContext={s3Uri,lensArns}` is a **candidate wire format**, not
-an accepted contract: the SDK exposes an untyped Document. WA01 must qualify exact
-archive/text types, file/byte/uncompressed bounds, source-object/version semantics,
-role trust and source ingestion evidence before live activation. WA03 stores both
-ADP byte readback and provider source evidence. A successful upload/Start does not
-prove that the provider consumed every selected file; missing ingestion evidence
-remains `provider_coverage_unverified` and cannot pass EC-03.
+Current [AWS architecture review documentation](https://docs.aws.amazon.com/wellarchitected/latest/userguide/agent-architecture-reviews.html)
+specifies `additionalContext={s3Uri,s3VersionId,lensArns}` with the Framework lens.
+Pin the S3 object version and independently verify its bytes before Start; ZIP files
+are at most 25 MB, while S3 folders are at most 100 MB and each file at most 1 MB.
+Bucket and profile must share a Region. The daily quota is five reviews per profile.
+Keep ADP manifest, model and request digests in durable records, never as undocumented
+AWS context fields. Provider ingestion cannot be observed before Start: after Start,
+read the original generation and recommendation source references independently.
+Upload or reflected S3 URI alone never proves per-file consumption. Retain
+`provider_source_coverage_unverified` as an explicit result limitation where AWS
+exposes no per-file proof; do not fabricate a receipt or silently narrow sources.
 
 Product snapshot expiry and private artifact lifecycle must honor the retention
 record while remote state is running/unknown, including after local timeout,
@@ -499,7 +503,7 @@ by design authorship.
 | Gap / decision | Owner and concrete next artifact | Affected phase |
 |---|---|---|
 | Current Support prerequisite and eligible provider regions not tested | WA01 records official current documentation/model revision, exact read-only/activation checks and redacted positive/negative provider responses; WA07 supplies eligible fixture without purchase | Live activation and EC-01/03/08, not independent development |
-| `additionalContext`, ZIP/file/byte limits, object-version read semantics, provider consumption evidence and source-only role trust | WA01 qualification table + SDK/source test vectors; WA03 provider source receipt | Live packaging/activation and EC-02/03; fail closed while unknown |
+| `additionalContext`, ZIP/file/byte limits, object-version read semantics, provider consumption evidence and source-only role trust | WA01 qualification table + SDK/source test vectors; WA03 immutable source readback and honest post-Start coverage | Live packaging/activation and EC-02/03; fail closed while unknown |
 | No token/stop in public SDK; native correlation uniqueness/read consistency not qualified | WA01 records safe reconciliation/no-effect rules; WA04 fault traces. If readback cannot disambiguate, retain `outcome_unknown`, never resubmit | EC-04; ambiguous live acceptance stays blocked |
 | Mutable adopted profile and native scheduled behavior | WA02 exact setup readback, drift/concurrent-update test and source-only eligibility evidence; reject unsafe adoption | Setup/readiness and EC-02 |
 | Shared core stops observing terminal local states; no generic source-hold/publication model on main | WA03/04/05 coordinate additive shared contracts with #8684/#8688/#8693; WA07 integrates, tests cross-service compatibility | Implementation and EC-04/05/07 |

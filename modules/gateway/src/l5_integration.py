@@ -582,7 +582,7 @@ class GatewayConfigurationBackend:
         )
         raise HTTPException(503, detail={"code": "launch_policy_unavailable"})
 
-    async def _security_work_target(self, configuration, version, run_input):
+    async def _security_work_target(self, configuration, version, run_input, *, service_id="security"):
         product_id, project_id = configuration.product_id, configuration.project_id
         if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
             raise HTTPException(404, detail={"code": "not_found"})
@@ -634,7 +634,7 @@ class GatewayConfigurationBackend:
             for source in sources
         ):
             raise HTTPException(404, detail={"code": "not_found"})
-        binding = await (await self.binding_store(product_id, project_id, "security")).binding(run_input["binding_id"])
+        binding = await (await self.binding_store(product_id, project_id, service_id)).binding(run_input["binding_id"])
         connection = version.settings.get("connection_ref")
         if (
             binding.configuration_id != configuration.configuration_id
@@ -685,7 +685,7 @@ class GatewayConfigurationBackend:
                     CredentialServiceDelegation.project_id == project_id,
                     CredentialServiceDelegation.credential_id == credential.id,
                     CredentialServiceDelegation.created_by == configuration.owner_id,
-                    CredentialServiceDelegation.service_id == worker_id("security"),
+                    CredentialServiceDelegation.service_id == worker_id(service_id),
                     CredentialServiceDelegation.parent_delegation_id.is_(None),
                     CredentialServiceDelegation.revoked_at.is_(None),
                     CredentialServiceDelegation.expires_at > datetime.now(UTC),
@@ -722,7 +722,7 @@ class GatewayConfigurationBackend:
         settings = version.settings
         verified = {
             "scope": binding.scope,
-            "service_id": "security",
+            "service_id": service_id,
             "actor_id": self.actor.user_id,
             "actor_type": "human",
             "configuration_id": configuration.configuration_id,
@@ -739,7 +739,7 @@ class GatewayConfigurationBackend:
             "delegation_version": grant.revision,
             "delegation_active": True,
             "trigger": {**triggers[0], "source_refs": sources},
-            "adapter_revision": "security-v1",
+            "adapter_revision": f"{service_id}-v1",
             "limits": settings["limits"],
             "visibility": settings["visibility"],
             "classification": settings["classification"],
@@ -763,14 +763,15 @@ class GatewayConfigurationBackend:
                 verified,
                 self.admission_operation,
                 self.admission_key,
-                service_id="security",
+                service_id=service_id,
             )
-        try:
-            readiness, gaps, _ = assess_readiness(settings, configuration.configuration_id, [view_binding(binding)], delegation_active=True)
-        except ValueError:
-            raise HTTPException(409, detail={"code": "configuration_disabled"}) from None
-        if readiness != "ready" or gaps:
-            raise HTTPException(409, detail={"code": "configuration_disabled"})
+        if service_id == "security":
+            try:
+                readiness, gaps, _ = assess_readiness(settings, configuration.configuration_id, [view_binding(binding)], delegation_active=True)
+            except ValueError:
+                raise HTTPException(409, detail={"code": "configuration_disabled"}) from None
+            if readiness != "ready" or gaps:
+                raise HTTPException(409, detail={"code": "configuration_disabled"})
         if not callable(getattr(source_client, "pin_source", None)):
             raise HTTPException(503, detail={"code": "source_authority_unavailable"})
         return verified, source_client
@@ -930,7 +931,11 @@ class GatewayConfigurationBackend:
     async def _wa_admission_readback(self, configuration, version, run_input):
         if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
             raise HTTPException(404, detail={"code": "not_found"})
-        if version.state != "ready" or version.gaps or version.settings.get("enabled") is not True:
+        if version.settings.get("enabled") is not True or set(version.gaps or []) - {
+            "provider_unqualified",
+            "catalog_mapping_unresolved",
+            "execution_delegation",
+        }:
             raise HTTPException(409, detail={"code": "configuration_disabled"})
         if run_input.get("configuration_revision") != version.revision:
             raise HTTPException(409, detail={"code": "stale_revision"})
@@ -1440,6 +1445,17 @@ class GatewayConfigurationBackend:
         if run not in await self.run_source_rights(project_id, [run]):
             raise HTTPException(404, detail={"code": "not_found"})
         return run
+
+    async def wa_native_observations(self, product_id, project_id, run_id):
+        from src.l5_backend_well_architected import WellArchitectedService
+        from src.l5_wa_observations import read_native_observations
+
+        return await read_native_observations(WellArchitectedService(self), product_id, project_id, run_id)
+
+    async def wa_qualification_prerequisites(self, product_id, project_id):
+        from src.l5_wa_observations import read_prerequisites
+
+        return await read_prerequisites(self, product_id, project_id)
 
     async def source_manifest(self, product_id, project_id, service_id, run_id):
         from src.products.l5_retained_sources import manifest_response

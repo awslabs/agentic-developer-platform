@@ -116,6 +116,40 @@ class ConfigurationPopulationTests(unittest.TestCase):
         ]}
         self.assertEqual(configuration_options(self.profile, invalid_sources)["connections"], [])
 
+    def test_well_architected_options_expose_only_the_selected_capability(self):
+        for selection in (
+            {"capability": "well_architected"},
+            {"capability": "well_architected", "ownership_mode": "managed"},
+        ):
+            with self.subTest(selection=selection):
+                self.profile["configuration"]["selected_capabilities"] = [selection]
+                options = configuration_options(self.profile, self.sources, "well_architected")
+                self.assertEqual(options["capabilities"], ["architecture_review"])
+                self.assertEqual(options["sources"], [self.repository, self.document])
+                self.assertNotIn("catalog_mapping_unresolved", options["unavailable_reasons"])
+                self.assertIn("provider_unqualified", options["unavailable_reasons"])
+                self.assertEqual(options["regions"], [])
+
+    def test_well_architected_options_do_not_select_foreign_or_disabled_capabilities(self):
+        for selections in (
+            [], [{"capability": "finops"}], [{"capability": "architecture_review"}],
+            [{"capability": "well_architected", "ownership_mode": "not_applicable"}],
+            [None, "well_architected"],
+        ):
+            with self.subTest(selections=selections):
+                self.profile["configuration"]["selected_capabilities"] = selections
+                options = configuration_options(self.profile, self.sources, "well_architected")
+                self.assertEqual(options["capabilities"], [])
+                self.assertIn("capability_not_selected", options["unavailable_reasons"])
+
+    def test_well_architected_selection_does_not_bypass_source_coverage(self):
+        self.profile["configuration"]["selected_capabilities"] = [{"capability": "well_architected"}]
+        options = configuration_options(self.profile, {**self.sources, "next_cursor": "next"}, "well_architected")
+        self.assertEqual(options["capabilities"], ["architecture_review"])
+        self.assertEqual(options["sources"], [])
+        self.assertEqual(options["connections"], [])
+        self.assertIn("source_coverage_incomplete", options["unavailable_reasons"])
+
     def test_finops_and_well_architected_choices_stay_disjoint(self):
         self.profile["configuration"]["selected_capabilities"] = [{"capability": "finops"}]
         cases = (

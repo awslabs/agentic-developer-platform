@@ -278,12 +278,13 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
         role_arn = identity["role_arn"]
         region = identity["region"]
 
-        def client(self, service):
+        def client(self, service, *, config=None):
             if datetime.now(UTC) >= deadline:
                 raise AuthorityRevoked("broker session expired")
             if service not in allowed_clients:
                 raise AuthorityRevoked("provider client outside service scope")
-            return NativeClient(provider.client(service, region_name=self.region))
+            options = {"config": config} if config is not None else {}
+            return NativeClient(provider.client(service, region_name=self.region, **options))
 
     return ScopedSession()
 

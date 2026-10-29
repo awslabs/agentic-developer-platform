@@ -153,7 +153,7 @@ def _wa_session_policy(binding: Binding, run: Run, expires_at: datetime) -> str:
         or not re.fullmatch(r"[0-9]{12}", identity["account_id"])
         or not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-[0-9]", identity["region"])
         or not re.fullmatch(
-            rf"arn:aws:wellarchitected:{re.escape(identity['region'])}:{re.escape(identity['account_id'])}:profile/[A-Za-z0-9_-]+",
+            rf"arn:aws:wellarchitected:{re.escape(identity['region'])}:{re.escape(identity['account_id'])}:agent-profile/[A-Za-z0-9_-]+",
             profile,
         )
         or not any(isinstance(item, dict) and item.get("snapshot_hash") == snapshot_hash for item in (binding.readiness or []))
@@ -166,13 +166,15 @@ def _wa_session_policy(binding: Binding, run: Run, expires_at: datetime) -> str:
                 {
                     "Effect": "Allow",
                     "Action": [
+                        "wellarchitected:GetAgentProfile",
+                        "wellarchitected:ListAgentContexts",
                         "wellarchitected:StartAgentRecommendationGeneration",
                         "wellarchitected:ListAgentRecommendationGenerations",
                         "wellarchitected:GetAgentRecommendationGeneration",
                         "wellarchitected:ListAgentRecommendations",
                         "wellarchitected:GetAgentRecommendation",
                     ],
-                    "Resource": profile,
+                    "Resource": [profile, f"arn:aws:wellarchitected:{identity['region']}:{identity['account_id']}:agent-recommendation/*"],
                     "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
                 }
             ],
@@ -201,10 +203,11 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         raise denied
     intent = await db.get(SetupIntent, (grant.tenant_id, work.operation_id), populate_existing=True)
     operation = await db.get(BindingOperation, (grant.tenant_id, work.operation_id), populate_existing=True)
+    service_id = service_for_worker(grant.service_id)
     if (
         intent is None
-        or grant.service_id != WORKER_IDS["security"]
-        or intent.service_id != "security"
+        or service_id not in {"security", "well_architected"}
+        or intent.service_id != service_id
         or intent.binding_generation != grant.binding_generation
         or operation is None
         or operation.state not in {"accepted", "running", "outcome_unknown", "waiting"}
@@ -223,7 +226,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         or _aware(grant.expires_at) <= now
         or body.connection_ref.model_dump() not in (grant.sources or [])
         or "credential:session" not in (grant.operations or [])
-        or "code_review" not in (grant.capabilities or [])
+        or ("architecture_review" if service_id == "well_architected" else "code_review") not in (grant.capabilities or [])
     ):
         raise denied
     config = await db.get(Configuration, (grant.tenant_id, intent.configuration_id), populate_existing=True)
@@ -234,12 +237,13 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
     if (
         config is None
         or version is None
-        or config.service_id != "security"
+        or config.service_id != service_id
         or (config.product_id, config.project_id, config.owner_id, config.current_revision, config.handoff_state)
         != (grant.product_id, grant.project_id, grant.created_by, revision, "linked")
         or version.settings.get("enabled") is not True
         or version.settings.get("connection_ref") != connection
-        or version.settings.get("region") != "us-east-1"
+        or (service_id == "security" and version.settings.get("region") != "us-east-1")
+        or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", version.settings.get("region", ""))
         or view_configuration(config, version)["scope"] != intent.scope
     ):
         raise denied
@@ -247,7 +251,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         binding = await db.get(Binding, (grant.tenant_id, operation.binding_id), populate_existing=True)
         if (
             binding is None
-            or binding.service_id != "security"
+            or binding.service_id != service_id
             or binding.generation != intent.binding_generation
             or binding.configuration_id != config.configuration_id
             or binding.scope != intent.scope
@@ -302,6 +306,11 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         "region": region,
         "authorization": intent.authorization,
     }
+    if service_id == "well_architected":
+        from src.l5_backend_well_architected import setup_policy
+
+        policy = setup_policy(version.settings, account_id, expires_at)
+        verified["well_architected_settings"] = version.settings
     return L5WorkPermit(
         grant.tenant_id,
         grant.product_id,
@@ -753,6 +762,22 @@ async def credential_session(
     if expires_at.tzinfo is None or not utcnow() < min(expires_at, deadline):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     await validate(credential, revalidate=True)
+    setup_verified = permit.setup_verified
+    if setup_verified is not None and grant.service_id == WORKER_IDS["well_architected"]:
+        from src.l5_backend_well_architected import qualify_source_role
+
+        provider = boto3.Session(
+            aws_access_key_id=delivered.access_key_id,
+            aws_secret_access_key=delivered.secret_access_key,
+            aws_session_token=delivered.session_token,
+            region_name=identity["region"],
+        )
+        try:
+            qualification = await asyncio.to_thread(qualify_source_role, provider, setup_verified["well_architected_settings"], identity)
+        except Exception as error:
+            raise HTTPException(409, detail={"code": "provider_unqualified"}) from error
+        await validate(credential, revalidate=True)
+        setup_verified = {**setup_verified, "source_role_qualification": qualification}
     try:
         verified_connection_evidence(credential)
     except HTTPException as exc:
@@ -767,5 +792,5 @@ async def credential_session(
         "delegation_revision": grant.revision,
         "operation_id": body.operation_id,
         "attempt_id": body.attempt_id,
-        **({"setup_verified": permit.setup_verified} if permit.setup_verified is not None else {}),
+        **({"setup_verified": setup_verified} if setup_verified is not None else {}),
     }

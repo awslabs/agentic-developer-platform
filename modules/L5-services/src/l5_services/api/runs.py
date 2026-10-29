@@ -38,6 +38,14 @@ def mutation_response(run, response):
 def create_runs_router(backend_dependency):
     router = APIRouter(tags=["l5-security"])
 
+    @router.get("/qualification-prerequisites", operation_id="getWellArchitectedQualificationPrerequisites")
+    async def qualification_prerequisites(product_id: str, project_id: str, service_id: str,
+                                         response: Response, backend=Depends(backend_dependency)):
+        if service_id != "well_architected":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.wa_qualification_prerequisites(product_id, project_id)
+
     @router.post("/runs", operation_id="submitRun", status_code=202)
     async def submit_run(
         product_id: str, project_id: str, service_id: str, run_input: dict, response: Response,
@@ -89,6 +97,14 @@ def create_runs_router(backend_dependency):
         response.headers["ETag"] = f'"{run.revision}"'
         response.headers["Cache-Control"] = "no-store"
         return view_run(run)
+
+    @router.get("/runs/{run_id}/native-observations", operation_id="getWellArchitectedNativeObservations")
+    async def native_observations(product_id: str, project_id: str, service_id: str, run_id: str,
+                                  response: Response, backend=Depends(backend_dependency)):
+        if service_id != "well_architected":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.wa_native_observations(product_id, project_id, run_id)
 
     @router.get("/runs/{run_id}/source-manifest", operation_id="getRunSourceManifest")
     async def source_manifest(product_id: str, project_id: str, service_id: str, run_id: str,

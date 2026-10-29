@@ -393,6 +393,21 @@ def schemas():
     ]
     definitions["Manifest"] = obj({"schema_version": {"const": "1.0"}, "scope": ref("Scope"), "run_id": ref("Id"), "configuration_revision": ref("Version"), "configuration_hash": ref("Hash"), "binding_generation": ref("Version"), "profile_ref": ref("RecordRef"), "sources": array(ref("RecordRef")), "files": array(ref("FileEntry"), 100000), "archive": ref("ArtifactRef"), "coverage_mode": enum("documents", "full_snapshot", "selected_files"), "exclusions": array(text(1024)), "materializer_revision": ref("Revision"), "adapter_revision": ref("Revision"), "sealed_at": ref("Instant")})
     definitions["Run"] = obj({"run_id": ref("Id"), "scope": ref("Scope"), "revision": ref("Version"), "input": ref("RunInput"), "state": enum("admitted", "materializing", "queued", "submitting", "running", "collecting", "succeeded", "partial", "failed", "cancel_requested", "cancelled", "outcome_unknown", "expired", "blocked"), "provider_state": enum("not_started", "running", "stopped", "completed", "failed", "unknown"), "manifest_ref": ref("ArtifactRef"), "native_job_ref": ref("RecordRef"), "deadline_at": ref("Instant"), "publication_id": ref("Id"), "retry_of": ref("Id")}, optional=("manifest_ref", "native_job_ref", "publication_id", "retry_of"))
+    definitions["WellArchitectedSourceManifest"] = obj({
+        "archive": ref("ArtifactRef"), "provider_source_uri": {**text(2048), "pattern": "^s3://"},
+        "provider_coverage": enum("verified", "provider_coverage_unverified"),
+        "architecture": obj({"schema_version": {"const": "1.0"},
+            "sources": array(obj({"source_ref": ref("WellArchitectedSourceRef"), "snapshot_id": ref("Id"),
+                "revision": ref("Revision"), "selected_paths": array(text(1024), 100000),
+                "selected_hashes": {"type": "object", "additionalProperties": ref("Hash")},
+                "unresolved": array(text(2048), 100000)}), 100000),
+            "files": array(obj({"source_ref": ref("WellArchitectedSourceRef"), "snapshot_id": ref("Id"),
+                "revision": ref("Revision"), "path": text(1024), "sha256": ref("Hash"),
+                "bytes": {"type": "integer", "minimum": 0}, "entry_point": {"type": "boolean"},
+                "component": {"type": ["string", "null"]}, "exclusion": {"type": ["string", "null"]},
+                "archive_path": {"type": ["string", "null"]}}), 100000)})})
+    definitions["Run"]["properties"] = {"source_manifest": ref("WellArchitectedSourceManifest"),
+                                         **definitions["Run"]["properties"]}
     definitions["Run"]["properties"].update({"service_id": ref("ServiceId"),
                                                  "origin": enum("adp_submitted", "native"),
                                                  "native_event_ref": ref("RecordRef"),

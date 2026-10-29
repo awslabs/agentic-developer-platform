@@ -68,6 +68,11 @@ def view_run(run):
             result["native_event_ref"] = run.input["native_event_ref"]
     if run.native_job_ref is not None:
         result["native_job_ref"] = run.native_job_ref
+    if run.service_id == "well_architected" and run.manifest is not None:
+        source_manifest = {key: run.manifest.get(key) for key in (
+            "archive", "architecture", "provider_source_uri", "provider_coverage")}
+        if all(value is not None for value in source_manifest.values()):
+            result["source_manifest"] = source_manifest
     if run.provider_readback_ref is not None:
         result["provider_readback_ref"] = run.provider_readback_ref
     if run.monitoring is not None:

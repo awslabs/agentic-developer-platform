@@ -264,7 +264,7 @@ def test_source_only_profile_adapter_reads_qualified_owned_and_adopted_profiles(
     region = "us-east-1"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/profile-example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/profile-example"
     qualification = {"account_id": account, "region": region, "broker_role_arn": broker_role,
                      "execution_role_arn": execution_role, "trust": "qualified",
                      "source_permissions": "qualified", "support": "eligible"}
@@ -341,7 +341,7 @@ async def test_native_profile_claim_survives_unlink_and_connection_alias():
         await connection.run_sync(Base.metadata.create_all)
     account = "000000000000"
     region = "us-east-1"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/profile-example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/profile-example"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
     qualification = {"account_id": account, "region": region, "broker_role_arn": broker_role,
@@ -618,7 +618,7 @@ async def test_concurrent_native_claims_reject_other_projects_tenants_and_foreig
         await connection.run_sync(Base.metadata.create_all)
     account = "000000000000"
     region = "us-east-1"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/shared-example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/shared-example"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
     qualification = {"account_id": account, "region": region, "broker_role_arn": broker_role,
@@ -752,7 +752,7 @@ async def test_owned_create_recovers_after_lost_response_and_worker_restart(tmp_
         await connection.run_sync(Base.metadata.create_all)
     account = "000000000000"
     region = "us-east-1"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/owned-example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/owned-example"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
     qualification = {"account_id": account, "region": region, "broker_role_arn": broker_role,
@@ -1052,9 +1052,9 @@ async def test_ac_02(tmp_path, monkeypatch):
     account, region = "000000000000", "us-east-1"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
-    adopted_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/adopted-example"
-    owned_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/owned-example"
-    wrong_role_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/wrong-role-example"
+    adopted_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/adopted-example"
+    owned_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/owned-example"
+    wrong_role_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/wrong-role-example"
     profiles = {
         adopted_arn: {"arn": adopted_arn, "name": "customer-owned", "pillars": ["SECURITY"],
                       "executionRoleArn": execution_role, "aggregationConfiguration": [],
@@ -1313,8 +1313,8 @@ async def test_ac_03(tmp_path):
     account, region = "000000000000", "us-east-1"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
-    owned_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/owned-example"
-    adopted_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/adopted-example"
+    owned_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/owned-example"
+    adopted_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/adopted-example"
     qualification = {"account_id": account, "region": region, "broker_role_arn": broker_role,
                      "execution_role_arn": execution_role, "trust": "qualified",
                      "source_permissions": "qualified", "support": "eligible"}
@@ -1537,7 +1537,7 @@ async def test_ac_04(tmp_path):
     account, region = "000000000000", "us-east-1"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/example"
     source = {"tenant_id": tenant, "project_id": project, "source_connection_id": "connection-example",
               "record_type": "document", "record_id": "architecture-example", "record_revision": "rev-1"}
     connection_ref = {**source, "record_type": "connection", "record_id": "connection-example"}

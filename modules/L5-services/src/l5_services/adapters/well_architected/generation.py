@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
+import re
 
 from l5_services.adapters.protocol import AdapterOutcome
 from botocore.exceptions import BotoCoreError, ClientError
@@ -47,14 +48,22 @@ def _request_context(run, name):
     admission = run.admission
     profile = admission["native_profile_ref"]
     model_hash = admission["generation_model_hash"]
-    context = {**admission["generation_context"], "sourceArchive": run.manifest["archive"],
-               "modelHash": model_hash}
+    archive = run.manifest["archive"]
+    uri = run.manifest.get("provider_source_uri")
+    if (not isinstance(uri, str) or not re.fullmatch(r"s3://[a-z0-9][a-z0-9.-]{2,62}/[a-zA-Z0-9._/-]+", uri)
+            or not isinstance(archive.get("version"), str) or not archive["version"]
+            or not isinstance(archive.get("bytes"), int) or not 0 < archive["bytes"] <= 25 * 1024 * 1024
+            or set(admission["generation_scope"].get("pillars", [])) - {
+                "COST_OPTIMIZATION", "SECURITY", "RESILIENCE", "PERFORMANCE"}):
+        raise ValueError("documented native source or review scope unavailable")
+    context = {"s3Uri": uri, "s3VersionId": archive["version"],
+               "lensArns": ["arn:aws:wellarchitected::aws:lens/wellarchitected"]}
     request_hash = sha256(json.dumps({
         "profileArn": profile["record_id"], "types": ["ARCHITECTURE"], "name": name,
         "scope": admission["generation_scope"], "additionalContext": context,
         "manifest": run.manifest,
     }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    return {**context, "requestHash": request_hash}, request_hash
+    return context, request_hash
 
 
 def prepare_generation(run, attempt_id, *, now):
@@ -77,10 +86,18 @@ def prepare_generation(run, attempt_id, *, now):
 
 
 def _matches_identity(item, prepared):
+    import re
+
     created_at = item.get("createdAt")
+    creator = item.get("createdBy")
+    selected_role = re.fullmatch(r"arn:aws:iam::([0-9]{12}):role/(.+)", prepared.creator)
+    same_creator = creator == prepared.creator
+    if selected_role is not None and isinstance(creator, str):
+        same_creator = same_creator or re.fullmatch(
+            rf"arn:aws:sts::{selected_role[1]}:assumed-role/{re.escape(selected_role[2].rsplit('/', 1)[-1])}/[^/]+", creator) is not None
     return (item.get("profileArn") == prepared.profile_arn
             and item.get("name") == prepared.name
-            and item.get("createdBy") == prepared.creator
+            and same_creator
             and isinstance(created_at, datetime) and created_at.tzinfo is not None
             and prepared.created_after.astimezone(UTC) <= created_at.astimezone(UTC)
             <= prepared.created_before.astimezone(UTC))
@@ -175,7 +192,7 @@ class GenerationAdapter:
         return session.client("wellarchitected", **options)
 
     async def submit(self, run, manifest, attempt, session):
-        if manifest.get("provider_coverage") != "verified" or not attempt.prepared_request:
+        if manifest.get("provider_coverage") != "provider_coverage_unverified" or not attempt.prepared_request:
             raise ValueError("qualified provider source and prepared request required")
         prepared = PreparedGeneration.from_record(attempt.prepared_request)
         outcome = await asyncio.to_thread(start_generation, self._client(session, mutation=True), prepared)

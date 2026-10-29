@@ -408,7 +408,8 @@ async def admit_run(
             "delegation_revision": verified["delegation_version"],
             "source_ref": source, "exclusions": exclusions,
             "max_bytes": verified["max_bytes"], "max_files": verified["max_files"],
-            "retain_until": deadline.isoformat().replace("+00:00", "Z"),
+            "retain_until": (verified["source_retention"]["required_until"] if service_id == "well_architected"
+                             else deadline.isoformat().replace("+00:00", "Z")),
         }
         snapshot = await source_client.pin_source(
             product_id, project_id, capture_request,
@@ -431,9 +432,14 @@ async def admit_run(
         if run_input["capability"] == "release_readiness":
             admission["release_eligibility"] = verified["release_eligibility"]
     elif service_id == "well_architected":
+        coverage_reader = getattr(source_client, "architecture_coverage", None)
+        coverage = (await coverage_reader(snapshots) if callable(coverage_reader)
+                    else verified["architecture_coverage"])
         admission.update(service_id=service_id, native_profile_ref=verified["native_profile_ref"],
                          profile_hash=verified["profile_hash"], source_retention=verified["source_retention"],
-                         architecture_coverage=verified["architecture_coverage"],
+                         architecture_coverage=coverage,
+                         provider_identity=verified.get("provider_identity"),
+                         goal_refs=verified.get("goal_refs", []),
                          generation_scope=verified["generation_scope"],
                          generation_context=verified["generation_context"],
                          generation_model_hash=verified["generation_model_hash"],

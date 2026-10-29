@@ -86,7 +86,7 @@ def authority(receipt):
 
 def qualified_authority(receipt):
     profile = {**SOURCE, "record_type": "agent_profile",
-               "record_id": "arn:aws:wellarchitected:us-east-1:000000000000:profile/profile-example",
+               "record_id": "arn:aws:wellarchitected:us-east-1:000000000000:agent-profile/profile-example",
                "record_revision": "c" * 64}
     return {**authority(receipt), "scope": {**SCOPE, "relationship_revision": "1"},
             "binding_id": "binding-example", "configuration_hash": "a" * 64,

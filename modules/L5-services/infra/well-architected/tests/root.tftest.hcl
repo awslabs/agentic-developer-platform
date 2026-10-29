@@ -41,7 +41,6 @@ variables {
   worker_artifact_key        = "l5/security/example/workers.zip"
   worker_artifact_version    = "version-1"
   worker_artifact_sha256     = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-  worker_factory             = "l5_services.runtime:factory"
   gateway_api_arn            = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/*/internal/*"
   rds_connect_arn            = "arn:aws:rds-db:us-east-1:000000000000:dbuser:db-resource/bgadmin"
 }
@@ -49,6 +48,10 @@ variables {
 
 run "independent_root" {
   command = apply
+  assert {
+    condition     = module.runtime.worker_function_name == "adp-dev-l5-well-architected-worker" && var.worker_factory == "l5_services.runtime_well_architected:factory"
+    error_message = "Well-Architected must default to its own installed factory."
+  }
   assert {
     condition     = output.worker_function_name == "adp-dev-l5-well-architected-worker" && output.repair_function_name == "adp-dev-l5-well-architected-repair"
     error_message = "Service roots must own separate compute identities, preserving Security names."

@@ -374,9 +374,9 @@ def main(argv=None):
     """Select a service without changing either service's evidence contract."""
     arguments = list(sys.argv[1:] if argv is None else argv)
     selector = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    selector.add_argument("--service", choices=("security", "devops"))
+    selector.add_argument("--service", choices=("security", "devops", "well_architected"))
     selection, remaining = selector.parse_known_args(arguments)
-    service = selection.service or os.environ.get("L5_SERVICE")
+    service = selection.service or os.environ.get("L5_SERVICE", "").replace("-", "_")
     if not service:
         # DevOps callers already require --release; Security has no such flag.
         service = "devops" if any(arg == "--release" or arg.startswith("--release=")
@@ -389,7 +389,13 @@ def main(argv=None):
         module = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(module)
         return module.main(remaining)
-    selector.error("L5_SERVICE must be security or devops")
+    if service == "well_architected":
+        specification = importlib.util.spec_from_file_location(
+            "l5_wa_qualification", Path(__file__).with_name("qualification_well_architected.py"))
+        module = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(module)
+        return module.main(remaining)
+    selector.error("L5_SERVICE must be security, devops or well_architected")
 
 
 if __name__ == "__main__":

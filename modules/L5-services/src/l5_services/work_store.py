@@ -511,8 +511,14 @@ async def prepare_submit_attempt(sessions, claim, *, now=None):
         elif existing.input_hash != manifest_hash or existing.question_hash != question_hash:
             raise ValueError("provider attempt input changed")
         if run.service_id == "well_architected":
-            if run.manifest.get("provider_coverage") != "verified":
-                raise ValueError("provider source consumption unverified")
+            archive = run.manifest.get("archive") or {}
+            if (created and (run.manifest.get("provider_coverage") != "provider_coverage_unverified"
+                    or run.manifest.get("archive_readback") != {
+                        "sha256": archive.get("sha256"), "bytes": archive.get("bytes"),
+                        "artifact": archive}
+                    or not archive.get("sha256") or not archive.get("version")
+                    or not isinstance(archive.get("bytes"), int))):
+                raise ValueError("verified immutable source archive required")
             from l5_services.adapters.well_architected.generation import prepare_generation
 
             prepared = prepare_generation(run, existing.attempt_id, now=existing.started_at.replace(

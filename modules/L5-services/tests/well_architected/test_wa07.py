@@ -296,7 +296,11 @@ def test_ac_02():
     cases = json.loads(Path(portable).read_text())
     _live_worker_readback(fixture, observed, label)
     verify_wa_release(fixture, observed)
-    verify_portable_native_reviews(cases, fixture, lambda *args: _aws_read(label, *args))
+    from l5_services.adapters.well_architected.source_evidence import read_broker_archive
+
+    read = lambda *args: _aws_read(label, *args)
+    verify_portable_native_reviews(cases, fixture, read,
+                                  read_archive=lambda uri, reference: read_broker_archive(read, uri, reference))
 
 
 def _aws_absent(label, *arguments):

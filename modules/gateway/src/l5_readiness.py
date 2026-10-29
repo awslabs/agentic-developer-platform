@@ -29,7 +29,7 @@ async def project_readiness(db, configuration, version, service_id, profile):
         for item in (profile.get("configuration") or {}).get("selected_capabilities") or []
         if isinstance(item, dict) and item.get("ownership_mode") != "not_applicable"
     }
-    required = {"security": set(settings.get("capabilities") or []), "finops": {"finops"}, "well_architected": {"architecture_review"}}[service_id]
+    required = {"security": set(settings.get("capabilities") or []), "finops": {"finops"}, "well_architected": {"well_architected"}}[service_id]
     gaps = []
     if not required or not required <= selections:
         gaps.append("capability_not_selected")

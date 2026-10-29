@@ -7,13 +7,14 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from l5_services.models.preparation import AdmissionPreparation
 from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
 
 from src.l5_service_identity import service_for_worker
 from src.products.models import ProductSourceBinding, ProductSourceSnapshot
 from src.products.routes import scoped_product
 from src.products.source_capture import capture_source, get_snapshot_objects
 from src.products.source_routes import allowed_source_ref, connection_access
-from src.products.source_snapshots import SourceSnapshotRequest, store_snapshot, stored_receipt
+from src.products.source_snapshots import ArtifactRef, SourceSnapshotRequest, store_snapshot, stored_receipt
 from src.shared.identity.product_scope import current_l5_parent
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation
 
@@ -73,7 +74,12 @@ class GatewayAdmissionSourceClient:
             or source not in grant.sources
             or preparation.verified != self.verified
             or source not in self.verified["trigger"]["source_refs"]
-            or _aware(preparation.deadline_at) != _aware(body.retain_until)
+            or _aware(body.retain_until)
+            != (
+                _aware(datetime.fromisoformat(self.verified["source_retention"]["required_until"]))
+                if self.verified.get("service_id") == "well_architected"
+                else _aware(preparation.deadline_at)
+            )
             or _aware(preparation.deadline_at) <= now
             or _aware(preparation.deadline_at) > _aware(grant.expires_at)
             or body.exclusions != self.verified["exclusions"]
@@ -143,3 +149,28 @@ class GatewayAdmissionSourceClient:
             raise denied
         receipt, _ = await store_snapshot(self.db, grant, body, captured, idempotency_key)
         return receipt.model_dump(mode="json")
+
+    async def architecture_coverage(self, snapshots):
+        coverage = {}
+        for snapshot in snapshots:
+            stored = await self.db.get(ProductSourceSnapshot, (self.actor.org_id, snapshot["snapshot_id"]))
+            if (
+                stored is None
+                or stored.delegation_id != self.grant_id
+                or stored.receipt != snapshot
+                or stored.product_id != self.verified["scope"]["product_id"]
+                or stored.project_id != self.verified["scope"]["project_id"]
+            ):
+                raise HTTPException(404, detail={"code": "not_found"})
+            raw = await run_in_threadpool(get_snapshot_objects().get, ArtifactRef.model_validate(snapshot["file_manifest"]))
+            manifest = json.loads(raw)
+            entries = manifest["files"]
+            if len(entries) != snapshot["file_count"] or len({entry["path"] for entry in entries}) != len(entries):
+                raise HTTPException(409, detail={"code": "source_integrity_mismatch"})
+            coverage[snapshot["snapshot_id"]] = {
+                "files": {
+                    entry["path"]: {"component": snapshot["source_ref"]["record_id"], "entry_point": False, "exclusion": None} for entry in entries
+                },
+                "unresolved": ["architecture_entry_points_unclassified"],
+            }
+        return coverage

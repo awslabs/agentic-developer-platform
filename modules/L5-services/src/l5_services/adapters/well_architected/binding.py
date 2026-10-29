@@ -80,7 +80,7 @@ class ProfileAdapter:
     def _read(self, selection: ProfileSelection, profile_arn: str, *, created: bool,
               fingerprint: str | None = None, operation_id: str | None = None) -> ProfileReadback:
         if not isinstance(profile_arn, str) or not re.fullmatch(
-                rf"arn:aws:wellarchitected:{re.escape(self.region)}:{self.account_id}:profile/[A-Za-z0-9_-]+",
+                rf"arn:aws:wellarchitected:{re.escape(self.region)}:{self.account_id}:agent-profile/[A-Za-z0-9_-]+",
                 profile_arn):
             raise ProfileIdentityError("native Profile belongs to another account or Region")
         profile = self.client.get_agent_profile(profileArn=profile_arn)

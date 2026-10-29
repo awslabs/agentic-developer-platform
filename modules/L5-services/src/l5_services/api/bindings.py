@@ -253,7 +253,7 @@ class BindingStore:
             raise HTTPException(404, detail={"code": "not_found"})
         if self.service_id == "well_architected" and reference is not None and (
                 reference["record_type"] != "agent_profile" or not re.fullmatch(
-                    rf"arn:aws:wellarchitected:{re.escape(verified['region'])}:{verified['account_id']}:profile/[A-Za-z0-9_-]+",
+                    rf"arn:aws:wellarchitected:{re.escape(verified['region'])}:{verified['account_id']}:agent-profile/[A-Za-z0-9_-]+",
                     reference["record_id"],
                 )):
             raise HTTPException(404, detail={"code": "not_found"})

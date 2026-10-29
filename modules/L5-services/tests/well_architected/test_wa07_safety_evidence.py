@@ -12,7 +12,7 @@ from l5_services.wa_safety_evidence import verify_wa_safety
 
 ACCOUNT = "000000000000"
 REGION = "us-east-1"
-PREFIX = f"arn:aws:wellarchitected:{REGION}:{ACCOUNT}:profile/"
+PREFIX = f"arn:aws:wellarchitected:{REGION}:{ACCOUNT}:agent-profile/"
 SCOPE = {"tenant_id": "tenant-example", "project_id": "project-example"}
 
 

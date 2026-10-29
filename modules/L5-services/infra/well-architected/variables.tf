@@ -42,7 +42,8 @@ variable "worker_artifact_sha256" {
   }
 }
 variable "worker_factory" {
-  type = string
+  type    = string
+  default = "l5_services.runtime_well_architected:factory"
   validation {
     condition     = can(regex("^[a-zA-Z_][a-zA-Z_0-9.]*:[a-zA-Z_][a-zA-Z_0-9]*$", var.worker_factory))
     error_message = "Provide an installed module:factory worker entry point."

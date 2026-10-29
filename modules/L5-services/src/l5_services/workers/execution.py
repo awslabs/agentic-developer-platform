@@ -52,7 +52,8 @@ class ExecutionService:
                  finops_context_client=None, finops_insights_client=None, budget_guard=None,
                  transform_adapter=None, transform_context_client=None, transform_insights_client=None,
                  well_architected_adapter=None, well_architected_verifier=None,
-                 well_architected_context_client=None, well_architected_insights_client=None, service_id=None):
+                 well_architected_context_client=None, well_architected_insights_client=None,
+                 well_architected_preflight=None, service_id=None):
         self.service_id = service_id
         self.sessions = sessions
         self.source_client = source_client
@@ -72,6 +73,9 @@ class ExecutionService:
         self.verify_source_revocation = verify_source_revocation
         self.finops_adapter = finops_adapter
         self.transform_adapter = transform_adapter
+        if service_id == "well_architected" and not callable(well_architected_preflight):
+            raise ValueError("installed Well-Architected worker requires scoped preflight")
+        self.well_architected_preflight = well_architected_preflight
         self.well_architected_adapter = well_architected_adapter
         self.well_architected_verifier = well_architected_verifier
         self.well_architected_context_client = well_architected_context_client
@@ -432,13 +436,6 @@ class ExecutionService:
                                     retention["policy_expires_at"].replace("Z", "+00:00")), now=now,
                             )
                             await session.commit()
-                            from l5_services.source_manifest import verify_provider_source_receipt
-
-                            try:
-                                manifest.update(await verify_provider_source_receipt(
-                                    manifest, self.well_architected_adapter))
-                            except (SourceIntegrityError, ConnectionError, TimeoutError, ValueError):
-                                return {"state": "blocked", "provider_state": "not_started", "manifest": manifest}
                             return {"state": "queued", "manifest": manifest,
                                     "next_kind": "submit", "due_at": now}
                     return {"state": "queued", "manifest": manifest,
@@ -451,10 +448,22 @@ class ExecutionService:
                         return {"state": run.state if finops_late else "outcome_unknown",
                                 "provider_state": "unknown",
                                 "attempt_id": attempt.attempt_id, "attempt_status": "outcome_unknown"}
-                    provider_session = await self._authorize(run, claim, "submit" if created else "reconcile")
-                    if run.service_id in {"transform", "well_architected"} and not await current_work_fence(
-                            self.sessions, claim, now=self.clock()):
-                        raise AuthorityRevoked("Transform provider lease changed")
+                    if created and run.service_id == "well_architected" and self.well_architected_preflight is not None:
+                        try:
+                            provider_session = await self._authorize(run, claim, "submit")
+                            if not await current_work_fence(self.sessions, claim, now=self.clock()):
+                                raise AuthorityRevoked("native provider lease changed")
+                            await self.well_architected_preflight(run, claim, provider_session)
+                            if not await current_work_fence(self.sessions, claim, now=self.clock()):
+                                raise AuthorityRevoked("native provider lease changed")
+                        except AuthorityRevoked:
+                            return {"state": "blocked", "provider_state": "not_started",
+                                    "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
+                    else:
+                        provider_session = await self._authorize(run, claim, "submit" if created else "reconcile")
+                        if run.service_id in {"transform", "well_architected"} and not await current_work_fence(
+                                self.sessions, claim, now=self.clock()):
+                            raise AuthorityRevoked("Transform provider lease changed")
                     try:
                         if created:
                             outcome = await adapter.submit(run, run.manifest, attempt, provider_session)

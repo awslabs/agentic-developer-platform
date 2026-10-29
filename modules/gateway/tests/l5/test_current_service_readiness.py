@@ -291,7 +291,7 @@ async def test_well_architected_mapping_and_native_readback_are_required(readine
     readiness.backend.wa_authority = AsyncMock()
     readiness.backend.wa_profile_client = object()
     readiness.backend.wa_qualify = AsyncMock()
-    readiness.profile["configuration"]["selected_capabilities"] = [{"capability": "architecture_review", "ownership_mode": "managed"}]
+    readiness.profile["configuration"]["selected_capabilities"] = [{"capability": "well_architected", "ownership_mode": "managed"}]
     await readiness.db.commit()
 
     options = configuration_options(

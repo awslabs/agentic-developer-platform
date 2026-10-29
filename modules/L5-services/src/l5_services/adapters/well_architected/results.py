@@ -41,7 +41,8 @@ def normalize_wa_result(run, result_id, version, collected, now):
                            "citations": []},
         })
     manifest = run.manifest or {}
-    goals = run.admission.get("generation_scope", {}).get("goalIds", [])
+    goals = ([reference["record_id"] for reference in run.admission["goal_refs"]]
+             if run.admission.get("goal_refs") else run.admission.get("generation_scope", {}).get("goalIds", []))
     limitations = ["source_only: deployed state was not inspected"]
     if not goals:
         limitations.append("goals_not_pinned")
@@ -84,7 +85,7 @@ def _source_files(manifest, archived):
     architecture = manifest.get("architecture") or {}
     if (not isinstance(archived, bytes) or len(archived) != archive_ref.get("bytes")
             or sha256(archived).hexdigest() != archive_ref.get("sha256")
-            or manifest.get("provider_coverage") != "verified"
+            or manifest.get("provider_coverage") not in {"verified", "provider_coverage_unverified"}
             or not architecture.get("files")):
         raise ValueError("pinned source archive or coverage unavailable")
     files = {}
@@ -112,7 +113,8 @@ def compare_wa_recommendations(run, collected, archived, verifier):
         raise ValueError("independent verifier and original generation required")
     files = _source_files(run.manifest, archived)
     scope = run.admission["scope"]
-    goals = run.admission.get("generation_scope", {}).get("goalIds", [])
+    goals = ([reference["record_id"] for reference in run.admission["goal_refs"]]
+             if run.admission.get("goal_refs") else run.admission.get("generation_scope", {}).get("goalIds", []))
     comparisons = []
     for recommendation in collected["recommendations"]:
         if (recommendation.get("generationId") != run.native_job_ref["generation_id"]

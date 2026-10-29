@@ -15692,6 +15692,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "source_manifest": {
+              "$ref": "#/$defs/WellArchitectedSourceManifest"
+            },
             "run_id": {
               "$ref": "#/$defs/Id"
             },
@@ -17718,6 +17721,163 @@
             "dependency_upgrade",
             "architecture_review",
             "cost_inquiry"
+          ]
+        },
+        "WellArchitectedSourceManifest": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "archive": {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            "provider_source_uri": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^s3://"
+            },
+            "provider_coverage": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "provider_coverage_unverified"
+              ]
+            },
+            "architecture": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "schema_version": {
+                  "const": "1.0"
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "selected_paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1024
+                        },
+                        "maxItems": 100000
+                      },
+                      "selected_hashes": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "$ref": "#/$defs/Hash"
+                        }
+                      },
+                      "unresolved": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "maxItems": 100000
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "selected_paths",
+                      "selected_hashes",
+                      "unresolved"
+                    ]
+                  },
+                  "maxItems": 100000
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "sha256": {
+                        "$ref": "#/$defs/Hash"
+                      },
+                      "bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "entry_point": {
+                        "type": "boolean"
+                      },
+                      "component": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "exclusion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "archive_path": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "path",
+                      "sha256",
+                      "bytes",
+                      "entry_point",
+                      "component",
+                      "exclusion",
+                      "archive_path"
+                    ]
+                  },
+                  "maxItems": 100000
+                }
+              },
+              "required": [
+                "schema_version",
+                "sources",
+                "files"
+              ]
+            }
+          },
+          "required": [
+            "archive",
+            "provider_source_uri",
+            "provider_coverage",
+            "architecture"
           ]
         }
       }
@@ -17816,6 +17976,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "source_manifest": {
+              "$ref": "#/$defs/WellArchitectedSourceManifest"
+            },
             "run_id": {
               "$ref": "#/$defs/Id"
             },
@@ -19842,6 +20005,163 @@
             "dependency_upgrade",
             "architecture_review",
             "cost_inquiry"
+          ]
+        },
+        "WellArchitectedSourceManifest": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "archive": {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            "provider_source_uri": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^s3://"
+            },
+            "provider_coverage": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "provider_coverage_unverified"
+              ]
+            },
+            "architecture": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "schema_version": {
+                  "const": "1.0"
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "selected_paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1024
+                        },
+                        "maxItems": 100000
+                      },
+                      "selected_hashes": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "$ref": "#/$defs/Hash"
+                        }
+                      },
+                      "unresolved": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "maxItems": 100000
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "selected_paths",
+                      "selected_hashes",
+                      "unresolved"
+                    ]
+                  },
+                  "maxItems": 100000
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "sha256": {
+                        "$ref": "#/$defs/Hash"
+                      },
+                      "bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "entry_point": {
+                        "type": "boolean"
+                      },
+                      "component": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "exclusion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "archive_path": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "path",
+                      "sha256",
+                      "bytes",
+                      "entry_point",
+                      "component",
+                      "exclusion",
+                      "archive_path"
+                    ]
+                  },
+                  "maxItems": 100000
+                }
+              },
+              "required": [
+                "schema_version",
+                "sources",
+                "files"
+              ]
+            }
+          },
+          "required": [
+            "archive",
+            "provider_source_uri",
+            "provider_coverage",
+            "architecture"
           ]
         }
       }
@@ -19915,6 +20235,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "source_manifest": {
+              "$ref": "#/$defs/WellArchitectedSourceManifest"
+            },
             "run_id": {
               "$ref": "#/$defs/Id"
             },
@@ -21941,6 +22264,163 @@
             "dependency_upgrade",
             "architecture_review",
             "cost_inquiry"
+          ]
+        },
+        "WellArchitectedSourceManifest": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "archive": {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            "provider_source_uri": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^s3://"
+            },
+            "provider_coverage": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "provider_coverage_unverified"
+              ]
+            },
+            "architecture": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "schema_version": {
+                  "const": "1.0"
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "selected_paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1024
+                        },
+                        "maxItems": 100000
+                      },
+                      "selected_hashes": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "$ref": "#/$defs/Hash"
+                        }
+                      },
+                      "unresolved": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "maxItems": 100000
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "selected_paths",
+                      "selected_hashes",
+                      "unresolved"
+                    ]
+                  },
+                  "maxItems": 100000
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "sha256": {
+                        "$ref": "#/$defs/Hash"
+                      },
+                      "bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "entry_point": {
+                        "type": "boolean"
+                      },
+                      "component": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "exclusion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "archive_path": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "path",
+                      "sha256",
+                      "bytes",
+                      "entry_point",
+                      "component",
+                      "exclusion",
+                      "archive_path"
+                    ]
+                  },
+                  "maxItems": 100000
+                }
+              },
+              "required": [
+                "schema_version",
+                "sources",
+                "files"
+              ]
+            }
+          },
+          "required": [
+            "archive",
+            "provider_source_uri",
+            "provider_coverage",
+            "architecture"
           ]
         }
       }
@@ -22040,6 +22520,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "source_manifest": {
+              "$ref": "#/$defs/WellArchitectedSourceManifest"
+            },
             "run_id": {
               "$ref": "#/$defs/Id"
             },
@@ -24066,6 +24549,163 @@
             "dependency_upgrade",
             "architecture_review",
             "cost_inquiry"
+          ]
+        },
+        "WellArchitectedSourceManifest": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "archive": {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            "provider_source_uri": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^s3://"
+            },
+            "provider_coverage": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "provider_coverage_unverified"
+              ]
+            },
+            "architecture": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "schema_version": {
+                  "const": "1.0"
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "selected_paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1024
+                        },
+                        "maxItems": 100000
+                      },
+                      "selected_hashes": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "$ref": "#/$defs/Hash"
+                        }
+                      },
+                      "unresolved": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "maxItems": 100000
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "selected_paths",
+                      "selected_hashes",
+                      "unresolved"
+                    ]
+                  },
+                  "maxItems": 100000
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "sha256": {
+                        "$ref": "#/$defs/Hash"
+                      },
+                      "bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "entry_point": {
+                        "type": "boolean"
+                      },
+                      "component": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "exclusion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "archive_path": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "path",
+                      "sha256",
+                      "bytes",
+                      "entry_point",
+                      "component",
+                      "exclusion",
+                      "archive_path"
+                    ]
+                  },
+                  "maxItems": 100000
+                }
+              },
+              "required": [
+                "schema_version",
+                "sources",
+                "files"
+              ]
+            }
+          },
+          "required": [
+            "archive",
+            "provider_source_uri",
+            "provider_coverage",
+            "architecture"
           ]
         }
       }
@@ -24165,6 +24805,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "source_manifest": {
+              "$ref": "#/$defs/WellArchitectedSourceManifest"
+            },
             "run_id": {
               "$ref": "#/$defs/Id"
             },
@@ -26191,6 +26834,163 @@
             "dependency_upgrade",
             "architecture_review",
             "cost_inquiry"
+          ]
+        },
+        "WellArchitectedSourceManifest": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "archive": {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            "provider_source_uri": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^s3://"
+            },
+            "provider_coverage": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "provider_coverage_unverified"
+              ]
+            },
+            "architecture": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "schema_version": {
+                  "const": "1.0"
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "selected_paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1024
+                        },
+                        "maxItems": 100000
+                      },
+                      "selected_hashes": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "$ref": "#/$defs/Hash"
+                        }
+                      },
+                      "unresolved": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "maxItems": 100000
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "selected_paths",
+                      "selected_hashes",
+                      "unresolved"
+                    ]
+                  },
+                  "maxItems": 100000
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "sha256": {
+                        "$ref": "#/$defs/Hash"
+                      },
+                      "bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "entry_point": {
+                        "type": "boolean"
+                      },
+                      "component": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "exclusion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "archive_path": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "path",
+                      "sha256",
+                      "bytes",
+                      "entry_point",
+                      "component",
+                      "exclusion",
+                      "archive_path"
+                    ]
+                  },
+                  "maxItems": 100000
+                }
+              },
+              "required": [
+                "schema_version",
+                "sources",
+                "files"
+              ]
+            }
+          },
+          "required": [
+            "archive",
+            "provider_source_uri",
+            "provider_coverage",
+            "architecture"
           ]
         }
       }
@@ -26290,6 +27090,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "source_manifest": {
+              "$ref": "#/$defs/WellArchitectedSourceManifest"
+            },
             "run_id": {
               "$ref": "#/$defs/Id"
             },
@@ -28316,6 +29119,163 @@
             "dependency_upgrade",
             "architecture_review",
             "cost_inquiry"
+          ]
+        },
+        "WellArchitectedSourceManifest": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "archive": {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            "provider_source_uri": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^s3://"
+            },
+            "provider_coverage": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "provider_coverage_unverified"
+              ]
+            },
+            "architecture": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "schema_version": {
+                  "const": "1.0"
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "selected_paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1024
+                        },
+                        "maxItems": 100000
+                      },
+                      "selected_hashes": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "$ref": "#/$defs/Hash"
+                        }
+                      },
+                      "unresolved": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "maxItems": 100000
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "selected_paths",
+                      "selected_hashes",
+                      "unresolved"
+                    ]
+                  },
+                  "maxItems": 100000
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source_ref": {
+                        "$ref": "#/$defs/WellArchitectedSourceRef"
+                      },
+                      "snapshot_id": {
+                        "$ref": "#/$defs/Id"
+                      },
+                      "revision": {
+                        "$ref": "#/$defs/Revision"
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "sha256": {
+                        "$ref": "#/$defs/Hash"
+                      },
+                      "bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "entry_point": {
+                        "type": "boolean"
+                      },
+                      "component": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "exclusion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "archive_path": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "source_ref",
+                      "snapshot_id",
+                      "revision",
+                      "path",
+                      "sha256",
+                      "bytes",
+                      "entry_point",
+                      "component",
+                      "exclusion",
+                      "archive_path"
+                    ]
+                  },
+                  "maxItems": 100000
+                }
+              },
+              "required": [
+                "schema_version",
+                "sources",
+                "files"
+              ]
+            }
+          },
+          "required": [
+            "archive",
+            "provider_source_uri",
+            "provider_coverage",
+            "architecture"
           ]
         }
       }
