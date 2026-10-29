@@ -1993,7 +1993,7 @@ class GatewayConfigurationBackend:
         }
         return relationship, profile_ref, available
 
-    async def refresh(self, product_id, project_id, service_id, profile_ref, idempotency_key, if_match):
+    async def refresh(self, product_id, project_id, service_id, profile_ref, idempotency_key, if_match, *, choices=None):
         if self.actor.account_type != "human":
             raise HTTPException(404, detail={"code": "not_found"})
         configuration, previous = await self.current(product_id, project_id, service_id)
@@ -2001,6 +2001,8 @@ class GatewayConfigurationBackend:
         _, current_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
         if profile_ref != current_ref:
             raise HTTPException(412, detail={"code": "stale_profile_revision"})
+        if choices is not None and service_id in {"devops", "finops", "well_architected", "transform"}:
+            await self.authorize_settings({**previous.settings, **choices}, project_id, service_id)
         configuration, version = await self.store.refresh(
             configuration,
             previous,
@@ -2008,6 +2010,7 @@ class GatewayConfigurationBackend:
             current_ref,
             available,
             if_match,
+            choices=choices,
         )
         return await self.handoff(configuration, version, product_id, project_id, idempotency_key)
 

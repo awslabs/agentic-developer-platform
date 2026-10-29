@@ -177,6 +177,16 @@ repository observation, scoped delegation and ready binding without rewriting
 draft history or contacting a provider. A stored draft gap can clear on check,
 but missing native qualification and service-owned admission callbacks remain
 unavailable; checks do not issue worker authority or permit work.
+Saving a configuration links its revision back to Product Profile. Those link-only
+Product revisions do not make the saved inputs stale: readiness verifies a complete
+interval of successful, scoped `linkL5Configuration` audit records. A real Product
+edit, missing history or mismatched operation still requires a profile refresh.
+Configuration snapshots, source freshness and run admission remain unchanged.
+The configuration refresh API accepts optional `choices` alongside `profile_ref`.
+The owner can use the ordinary reasoned overrides to replace an outdated explicit
+source or connection while adopting the current profile in one conditional revision.
+Choices must be authorized by that profile. Without explicit source choices, refresh
+continues to preserve the prior source scope; prior versions and run inputs are retained.
 The common authority helper derives service and work identity from durable
 records, obtains short-lived sessions through the broker, and rejects stale,
 foreign, revoked and expired work. It must support service-specific registered

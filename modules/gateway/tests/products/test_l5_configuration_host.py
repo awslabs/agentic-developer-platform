@@ -285,6 +285,8 @@ async def test_mounted_configuration_and_profile_handoff(test_client, test_engin
     checked = await test_client.post(f"{path}/check")
     assert checked.status_code == 200
     assert checked.json()["ready"] is False and checked.json()["provider_contacted"] is False
+    assert "profile_revision_stale" not in checked.json()["gaps"]
+    assert "configuration_disabled" in checked.json()["gaps"]
     refused = await test_client.post(
         f"{product_path}/services/security/runs",
         json={
@@ -427,10 +429,13 @@ async def test_mounted_profile_refresh_preserves_initial_version(test_client, te
         headers={"Idempotency-Key": "change_profile_class_00001", "If-Profile-Revision": str(before["revision"])},
     )
     assert changed.status_code == 200, changed.text
+    stale = await test_client.post(f"{path}/check")
+    assert stale.status_code == 200
+    assert "profile_revision_stale" in stale.json()["gaps"]
     new_ref = {**first.json()["settings"]["profile_ref"], "record_revision": str(changed.json()["revision"])}
     refreshed = await test_client.post(
         f"{path}/refresh",
-        json={"profile_ref": new_ref},
+        json={"profile_ref": new_ref, "choices": {"exclusions": ["legacy/", "generated/"]}},
         headers={
             "Idempotency-Key": "refresh_l5_config_00001",
             "If-Match": first.headers["etag"],
@@ -439,9 +444,13 @@ async def test_mounted_profile_refresh_preserves_initial_version(test_client, te
     assert refreshed.status_code == 200, refreshed.text
     assert refreshed.json()["revision"] == 2
     assert refreshed.json()["settings"]["classification"] == "restricted"
-    assert refreshed.json()["settings"]["exclusions"] == ["legacy/"]
+    assert refreshed.json()["settings"]["exclusions"] == ["legacy/", "generated/"]
     assert refreshed.json()["handoff_state"] == "linked"
     assert (await test_client.get(path)).json() == refreshed.json()
+    checked = await test_client.post(f"{path}/check")
+    assert checked.status_code == 200
+    assert "profile_revision_stale" not in checked.json()["gaps"]
+    assert checked.json()["provider_contacted"] is False
     old_read = await test_client.get(f"{path}/versions/1")
     assert old_read.status_code == 200
     assert old_read.json()["settings"].get("classification") is None
@@ -450,7 +459,8 @@ async def test_mounted_profile_refresh_preserves_initial_version(test_client, te
     old = await db_session.get(ConfigurationVersion, (l5_owner.org_id, first.json()["configuration_id"], 1))
     current = await db_session.get(ConfigurationVersion, (l5_owner.org_id, first.json()["configuration_id"], 2))
     assert old.settings.get("classification") is None
-    assert old.settings["exclusions"] == current.settings["exclusions"]
+    assert old.settings["exclusions"] == ["legacy/"]
+    assert current.settings["exclusions"] == ["legacy/", "generated/"]
     assert old.hash == first.json()["hash"]
 
 

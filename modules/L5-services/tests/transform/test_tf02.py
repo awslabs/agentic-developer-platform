@@ -95,14 +95,14 @@ class TransformConfigurationTests(unittest.IsolatedAsyncioTestCase):
                             configuration, previous, profile, owner.available[product], settings, if_match)
                     return view(configuration, version)
 
-            async def refresh(self, product_id, project_id, service_id, profile_ref, key, if_match):
+            async def refresh(self, product_id, project_id, service_id, profile_ref, key, if_match, *, choices=None):
                 product = product_id.removeprefix("product-")
                 async with owner.sessions() as session:
                     store = ConfigurationStore(session, "tenant-a", "user-a")
                     configuration, previous = await store.current(product_id, project_id, service_id)
                     configuration, version = await store.refresh(
                         configuration, previous, owner.profiles[product], profile_ref,
-                        owner.available[product], if_match)
+                        owner.available[product], if_match, choices=choices)
                     return view(configuration, version)
 
         app = FastAPI()
@@ -154,6 +154,42 @@ class TransformConfigurationTests(unittest.IsolatedAsyncioTestCase):
             TransformConfigurationInput.model_validate(selected)
         with self.assertRaises(ValidationError):
             TransformConfigurationDraftInput.model_validate({**selected, "enabled": True})
+
+    async def test_explicit_source_revision_can_refresh_without_recreating_configuration(self):
+        for product in ("one", "two"):
+            path = self.path(product)
+            created = await self.client.put(path, json=self.choices(product), headers={
+                "Idempotency-Key": f"create-refresh-{product}", "If-None-Match": "*"})
+            self.assertEqual(created.status_code, 201, created.text)
+            selected = {**self.repositories[product], "record_revision": "b" * 40}
+            self.profiles[product]["revision"] = 8
+            self.profiles[product]["configuration"]["basic"]["repositories"] = [selected]
+            self.available[product]["items"][0]["resources"] = [selected]
+            new_ref = {**created.json()["settings"]["profile_ref"], "record_revision": "8"}
+            headers = {"Idempotency-Key": f"refresh-source-{product}", "If-Match": created.headers["etag"]}
+            implicit = await self.client.post(path + "/refresh", json={"profile_ref": new_ref}, headers=headers)
+            self.assertEqual(implicit.status_code, 409)
+            for invalid in ([], {"source_refs": [selected]}, {
+                    "source_refs": [self.repositories["two" if product == "one" else "one"]],
+                    "overrides": []}):
+                refused = await self.client.post(path + "/refresh", json={"profile_ref": new_ref, "choices": invalid}, headers=headers)
+                self.assertIn(refused.status_code, (409, 422))
+            choices = {"source_refs": [selected], "overrides": [
+                {"field": "source_refs", "value": [selected], "reason": "Select the current authorized commit"}]}
+            refreshed = await self.client.post(path + "/refresh", json={"profile_ref": new_ref, "choices": choices}, headers=headers)
+            self.assertEqual(refreshed.status_code, 200, refreshed.text)
+            self.assertEqual(refreshed.json()["configuration_id"], created.json()["configuration_id"])
+            self.assertEqual(refreshed.json()["revision"], 2)
+            self.assertEqual(refreshed.json()["state"], "disabled")
+            self.assertEqual(refreshed.json()["settings"]["profile_ref"], new_ref)
+            self.assertEqual(refreshed.json()["settings"]["source_refs"], [selected])
+            self.assertEqual((await self.client.get(path + "/versions/1")).json(), created.json())
+            replay = await self.client.post(path + "/refresh", json={"profile_ref": new_ref, "choices": choices}, headers=headers)
+            self.assertEqual(replay.status_code, 412)
+        async with self.sessions() as session:
+            self.assertEqual(await session.scalar(select(func.count()).select_from(ConfigurationVersion)), 4)
+            self.assertEqual(await session.scalar(select(func.count()).select_from(SetupIntent)), 0)
+        self.assertEqual(self.provider_launches, [])
 
     async def test_readiness_gaps(self):
         self.profiles["one"]["configuration"]["selected_capabilities"].append(

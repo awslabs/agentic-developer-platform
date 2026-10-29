@@ -12,7 +12,7 @@ from l5_services.models.configuration import Configuration, ConfigurationVersion
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src import l5_integration, l5_readiness
-from src.products.models import ProductSourceBinding
+from src.products.models import ProductChange, ProductOperation, ProductSourceBinding
 from src.shared.models.base import Base as GatewayBase
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
@@ -214,6 +214,82 @@ async def test_current_scope_change_refuses_readiness(readiness, change, reason)
     await readiness.db.commit()
     checked = await readiness.backend.check(PRODUCT, PROJECT, "security")
     assert checked["ready"] is False and reason in checked["gaps"]
+    readiness.publisher.assert_not_awaited()
+
+
+def link_audit(revision, *, project=PROJECT):
+    operation = ProductOperation(
+        tenant_id=TENANT,
+        id=f"link-operation-{revision}",
+        product_id=PRODUCT,
+        project_id=project,
+        actor_id=OWNER,
+        operation="linkL5Configuration",
+        key_hash=f"link-key-{revision}",
+        request_hash="a" * 64,
+        request={},
+        receipt={"revision": revision},
+        state="succeeded",
+        expires_at=datetime.now(UTC) - timedelta(days=1),
+    )
+    change = ProductChange(
+        tenant_id=TENANT,
+        id=f"link-change-{revision}",
+        product_id=PRODUCT,
+        project_id=project,
+        revision=revision,
+        actor_id=OWNER,
+        operation_id=operation.id,
+        changed_paths=["/project/configuration/selected_capabilities"],
+        snapshot={},
+    )
+    return operation, change
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service_id", ["security", "finops", "well_architected"])
+async def test_only_service_links_advance_profile_without_invalidating_saved_inputs(readiness, service_id):
+    readiness.db.add_all([*link_audit(3), *link_audit(4, project="sibling-project")])
+    readiness.profile["revision"] = 4
+    await readiness.db.commit()
+    configuration = readiness.backend.current.return_value[0]
+    before_settings = dict(readiness.version.settings)
+    checked = await l5_readiness.project_readiness(readiness.db, configuration, readiness.version, service_id, readiness.profile)
+    assert "profile_revision_stale" not in checked["gaps"]
+    assert checked["provider_contacted"] is False
+    assert readiness.version.settings == before_settings
+    readiness.publisher.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalid",
+    ["missing_change", "missing_operation", "real_edit", "failed", "foreign_product", "foreign_tenant", "wrong_project", "other_paths"],
+)
+async def test_service_link_history_must_prove_every_intervening_revision(readiness, invalid):
+    operation, change = link_audit(3)
+    readiness.profile["revision"] = 4
+    readiness.db.add_all(link_audit(4))
+    if invalid == "real_edit":
+        operation.operation = "updateConfiguration"
+    elif invalid == "failed":
+        operation.state = "failed"
+    elif invalid == "foreign_product":
+        operation.product_id = "foreign-product"
+    elif invalid == "foreign_tenant":
+        operation.tenant_id = "foreign-tenant"
+    elif invalid == "wrong_project":
+        operation.project_id = "other-project"
+    elif invalid == "other_paths":
+        change.changed_paths = ["/product/purpose"]
+    if invalid != "missing_change":
+        readiness.db.add(change)
+    if invalid != "missing_operation":
+        readiness.db.add(operation)
+    await readiness.db.commit()
+    checked = await readiness.backend.check(PRODUCT, PROJECT, "security")
+    assert checked["ready"] is False and "profile_revision_stale" in checked["gaps"]
+    assert checked["provider_contacted"] is False
     readiness.publisher.assert_not_awaited()
 
 

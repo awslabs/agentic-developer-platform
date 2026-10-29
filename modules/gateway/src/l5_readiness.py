@@ -8,17 +8,47 @@ from l5_services.api.bindings import view_binding
 from l5_services.configuration_readiness import assess_readiness
 from l5_services.models.binding import Binding
 from l5_services.security_registration import current_registration
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 
 from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.l5_delegation import required_l5_work_operations
 from src.l5_service_identity import worker_id
-from src.products.models import ProductSourceBinding
+from src.products.models import ProductChange, ProductOperation, ProductSourceBinding
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
 
 def _active(expiry):
     return expiry is not None and expiry.replace(tzinfo=expiry.tzinfo or UTC) > datetime.now(UTC)
+
+
+async def _profile_revision_current(db, configuration, pinned, current):
+    if not isinstance(pinned, str) or not re.fullmatch(r"[1-9][0-9]*", pinned) or type(current) is not int:
+        return False
+    prior = int(pinned)
+    if current <= prior:
+        return current == prior
+    # Linking a saved service configuration advances Product's revision without
+    # changing its inputs. Require a complete interval of successful, scoped
+    # link operations; a real edit, missing history or foreign receipt stays stale.
+    links = await db.scalar(
+        select(func.count(ProductChange.id))
+        .join(
+            ProductOperation,
+            and_(ProductOperation.tenant_id == ProductChange.tenant_id, ProductOperation.id == ProductChange.operation_id),
+        )
+        .where(
+            ProductChange.tenant_id == configuration.tenant_id,
+            ProductChange.product_id == configuration.product_id,
+            ProductChange.revision > prior,
+            ProductChange.revision <= current,
+            ProductChange.changed_paths == ["/project/configuration/selected_capabilities"],
+            ProductOperation.product_id == configuration.product_id,
+            ProductOperation.project_id == ProductChange.project_id,
+            ProductOperation.operation == "linkL5Configuration",
+            ProductOperation.state == "succeeded",
+        )
+    )
+    return links == current - prior
 
 
 async def project_readiness(db, configuration, version, service_id, profile):
@@ -37,7 +67,7 @@ async def project_readiness(db, configuration, version, service_id, profile):
         gaps.append("configuration_not_linked")
     if settings.get("enabled") is not True:
         gaps.append("configuration_disabled")
-    if settings.get("profile_ref", {}).get("record_revision") != str(profile.get("revision")):
+    if not await _profile_revision_current(db, configuration, settings.get("profile_ref", {}).get("record_revision"), profile.get("revision")):
         gaps.append("profile_revision_stale")
     sources = settings.get("source_refs") or []
     repositories = [source for source in sources if isinstance(source, dict) and source.get("record_type") in {"repository", "repository_commit"}]

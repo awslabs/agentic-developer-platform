@@ -114,24 +114,29 @@ class ConfigurationStore:
             raise HTTPException(412, detail={"code": "stale_revision"}) from None
         return configuration, version
 
-    async def refresh(self, configuration, previous, profile, profile_ref, authorized_sources, if_match):
+    async def refresh(self, configuration, previous, profile, profile_ref, authorized_sources, if_match, *, choices=None):
+        if configuration.owner_id != self.owner_id:
+            raise HTTPException(404, detail={"code": "not_found"})
         if if_match != f'"{previous.hash}"':
             raise HTTPException(412, detail={"code": "stale_revision"})
-        if profile_ref == previous.settings["profile_ref"]:
+        if choices is not None and not isinstance(choices, dict):
+            raise HTTPException(422, detail={"code": "validation_error"})
+        if profile_ref == previous.settings["profile_ref"] and not choices:
             return configuration, previous
         inherited = set(previous.inherited_fields)
-        choices = {
+        explicit = {
             field: json.loads(json.dumps(value)) for field, value in previous.settings.items()
             if field != "profile_ref" and field not in inherited
         }
+        explicit.update(json.loads(json.dumps(choices or {})))
         try:
             settings, inherited_fields = populate_settings(
-                profile, profile_ref, authorized_sources, choices, configuration.service_id, refreshing=True,
+                profile, profile_ref, authorized_sources, explicit, configuration.service_id, refreshing=True,
             )
         except ValueError as error:
             raise HTTPException(409, detail={"code": "source_scope_conflict", "message": str(error)}) from None
         source_change = False
-        if "source_refs" in inherited:
+        if "source_refs" in inherited and "source_refs" not in (choices or {}):
             old_sources = previous.settings["source_refs"]
             new_sources = settings["source_refs"]
             settings["source_refs"] = [source for source in old_sources if source in new_sources]
@@ -147,6 +152,10 @@ class ConfigurationStore:
             if state == "ready":
                 state = "needs_input"
         settings["monitoring"] = policy
+        if (settings, inherited_fields, gaps, state) == (
+            previous.settings, previous.inherited_fields, previous.gaps, previous.state
+        ):
+            return configuration, previous
         return await self.append(configuration, previous, settings, inherited_fields, gaps, state, if_match)
 
     async def edit(self, configuration, previous, profile, authorized_sources, changes, if_match):
