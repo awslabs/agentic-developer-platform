@@ -2067,11 +2067,27 @@ async def publish_l5_work(envelope, delay):
     await publish(envelope, delay)
 
 
+async def l5_actor(
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    """Use the same verified workspace user as Product and credential authority."""
+    if actor.account_type != "human":
+        return actor
+    try:
+        member = await product_routes.current_owner(db, actor)
+    except HTTPException:
+        raise HTTPException(404, detail={"code": "not_found"}) from None
+    # Do not mutate the authentication context shared by other request handlers.
+    # model_copy retains the private signature-verified subject used by SSO.
+    return actor.model_copy(update={"user_id": member.id, "team_id": member.team_id})
+
+
 def backend(
     service_id: str,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    actor: TokenContext = Depends(get_current_user),
+    actor: TokenContext = Depends(l5_actor),
     x_l5_delegation_id: str | None = Header(None, alias="X-L5-Delegation-ID"),
 ):
     publish = None

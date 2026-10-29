@@ -9,7 +9,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
 
 def test_context_history_follows_cell_registry():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["169_merge_collection"]
+    assert scripts.get_heads() == ["170_l5_canonical_draft_owners"]
     assert scripts.get_revision("157_connector_operation_contexts").down_revision == "156_connector_cell_authority"
 
 

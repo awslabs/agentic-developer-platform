@@ -1334,7 +1334,9 @@ async def test_removed_member_with_unexpired_token_cannot_retry_native_launch(
         json={"configuration_revision": 1},
     )
     assert result.status_code == 404
-    limiter.assert_awaited_once()
+    # The shared L5 identity dependency now rejects removed members before
+    # building a backend or entering the native-launch handler.
+    limiter.assert_not_awaited()
     current_binding.assert_not_awaited()
     guard.assert_not_called()
     provider.assert_not_awaited()

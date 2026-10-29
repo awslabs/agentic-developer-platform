@@ -14,7 +14,7 @@ def test_environment_migration_extends_previous_head():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["169_merge_collection"]
+    assert scripts.get_heads() == ["170_l5_canonical_draft_owners"]
     assert scripts.get_revision("141_normalize_environments").down_revision == "140_merge_adapter_sources"
 
 
@@ -60,7 +60,7 @@ def test_postgres_environment_backfill_records_revision_and_preserves_history(pg
     upgrade(pg_url, "head")
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("169_merge_collection",)]
+        assert cursor.fetchall() == [("170_l5_canonical_draft_owners",)]
         cursor.execute(
             "SELECT character_maximum_length FROM information_schema.columns WHERE table_name = 'alembic_version' AND column_name = 'version_num'"
         )
@@ -73,6 +73,6 @@ def test_postgres_environment_backfill_records_revision_and_preserves_history(pg
     assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("169_merge_collection",)]
+        assert cursor.fetchall() == [("170_l5_canonical_draft_owners",)]
         cursor.execute("SELECT tenant_id, id, configuration, provenance, updated_at FROM projects ORDER BY tenant_id, id")
         assert cursor.fetchall() == expected

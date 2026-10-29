@@ -20,7 +20,7 @@ from tests.migrations.l5_schema import upgrade_l5_gateway_schema
 
 def test_results_bridge_extends_generation_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["169_merge_collection"]
+    assert scripts.get_heads() == ["170_l5_canonical_draft_owners"]
     assert scripts.get_revision("167_l5_wa_results").down_revision == "166_l5_wa_generation"
     assert all(len(revision.revision) <= 32 for revision in scripts.walk_revisions())
 
@@ -184,7 +184,7 @@ def test_gateway_upgrade_preserves_collection_and_publication_history(request, b
                     bridge.downgrade()
         with engine.connect() as connection:
             if backend == "postgresql":
-                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_merge_collection"
+                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "170_l5_canonical_draft_owners"
             assert dict(connection.execute(select(GenerationCollection)).mappings().one()) == {**collection_before, "excluded": excluded}
             assert dict(connection.execute(select(AssessmentResult)).mappings().one()) == result_before
             assert dict(connection.execute(select(Publication)).mappings().one()) == publication_before
