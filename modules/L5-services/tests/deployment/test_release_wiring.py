@@ -242,10 +242,13 @@ def test_sibling_qualification_requires_private_fixture_and_concrete_driver_befo
     role = next(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
     resume = next(index for index, step in enumerate(steps) if "worker-lifecycle.py resume" in step.get("run", ""))
     execute = next(index for index, step in enumerate(steps) if 'run "$SOURCE_SHA"' in step.get("run", ""))
-    assert selected < native < role < resume < execute
+    renewed_role = max(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    emit = next(index for index, step in enumerate(steps) if "emit-${service}-qualification.py" in step.get("run", ""))
+    assert selected < native < role < resume < execute < renewed_role < emit
     assert "qualification-dispatch.py prepare" in steps[selected]["run"]
     assert "PRIVATE_FIXTURE_JSON" in steps[selected]["env"]
-    assert "emit-${service}-qualification.py" in steps[execute]["run"]
+    assert steps[emit]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "GH_TOKEN" not in steps[execute].get("env", {})
     assert "PRIVATE_FIXTURE_JSON" not in sibling.get("env", {})
 
 

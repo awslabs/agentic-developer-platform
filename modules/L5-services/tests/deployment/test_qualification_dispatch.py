@@ -1,6 +1,7 @@
 """Offline checks for selected release fixtures and driver boundaries."""
 
 import importlib.util
+import hashlib
 import json
 from pathlib import Path
 
@@ -77,3 +78,91 @@ def test_selected_driver_and_emitter_must_both_be_local_executables(tmp_path):
     emitter.symlink_to(driver)
     with pytest.raises(ValueError, match="Missing executable"):
         dispatch.check_driver("devops", tmp_path)
+
+
+def bundle():
+    return {
+        "bundle_version": 1, "source_sha": SOURCE,
+        "fixture": {"source_sha": SOURCE, "session_file": "fixture://clients/session.json",
+                    "journal_file": "fixture://evidence/run.jsonl",
+                    "cli_executable": "checkout://modules/gateway/cli/adp"},
+        "files": {"clients/session.json": {"json": {"session": "fictional-session"}}},
+        "directories": ["clients/home"],
+        "environment": {"ADP_L5_FIXTURE_PRIMARY_TOKEN": "fictional-session"},
+    }
+
+
+def test_portable_sessions_resolve_without_operator_home_or_generated_evidence(tmp_path, capsys, monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    github_env = tmp_path / "github-env"
+    github_env.touch(mode=0o600)
+    location = dispatch.materialize("devops", SOURCE, json.dumps(bundle()), tmp_path, github_env)
+    fixture = json.loads(location.read_text())
+    session = Path(fixture["session_file"])
+    assert json.loads(session.read_text()) == {"session": "fictional-session"}
+    assert session.is_relative_to(location.parent) and session.stat().st_mode & 0o777 == 0o600
+    assert session.parent.stat().st_mode & 0o777 == 0o700
+    assert (session.parent / "home").stat().st_mode & 0o777 == 0o700
+    assert not Path(fixture["journal_file"]).exists()
+    assert Path(fixture["journal_file"]).parent == location.parent / "evidence"
+    assert Path(fixture["cli_executable"]) == dispatch.ROOT / "modules/gateway/cli/adp"
+    assert f"L5_FIXTURE_DIGEST={hashlib.sha256(location.read_bytes()).hexdigest()}\n" in github_env.read_text()
+    assert "ADP_L5_FIXTURE_PRIMARY_TOKEN=fictional-session\n" in github_env.read_text()
+    assert capsys.readouterr().out == ""
+    before = session.read_bytes()
+    with pytest.raises(FileExistsError):
+        dispatch.materialize("devops", SOURCE, json.dumps(bundle()), tmp_path, github_env)
+    assert session.read_bytes() == before
+
+
+def test_github_masks_individual_session_and_restricts_environment_file(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    github_env = tmp_path / "github-env"
+    github_env.touch(mode=0o644)
+    value = bundle()
+    value["environment"]["ADP_L5_FIXTURE_PRIMARY_TOKEN"] = "fictional%session"
+    dispatch.materialize("devops", SOURCE, json.dumps(value), tmp_path, github_env)
+    assert capsys.readouterr().out == "::add-mask::fictional%25session\n"
+    assert github_env.stat().st_mode & 0o777 == 0o600
+    assert "ADP_L5_FIXTURE_PRIMARY_TOKEN=fictional%session\n" in github_env.read_text()
+
+
+@pytest.mark.parametrize("fault", ["escape", "absolute", "backslash", "overlap", "evidence", "fixture",
+                                   "source", "inner_source", "system_env", "env_injection", "checkout_escape"])
+def test_invalid_portable_bundle_cannot_write_inputs_or_environment(tmp_path, fault):
+    value = bundle()
+    if fault in {"escape", "absolute", "backslash", "overlap", "evidence", "fixture"}:
+        path = {"escape": "../outside", "absolute": "/tmp/outside", "backslash": "clients\\session.json",
+                "overlap": "clients", "evidence": "evidence/success.json", "fixture": "fixture.json/nested"}[fault]
+        value["files"][path] = {"json": {}}
+    elif fault == "source":
+        value["source_sha"] = "b" * 40
+    elif fault == "inner_source":
+        value["fixture"]["source_sha"] = "b" * 40
+    elif fault == "system_env":
+        value["environment"] = {"HOME": "/tmp/foreign"}
+    elif fault == "env_injection":
+        value["environment"]["ADP_L5_FIXTURE_PRIMARY_TOKEN"] = "token\nPATH=/tmp"
+    elif fault == "checkout_escape":
+        value["fixture"]["cli_executable"] = "checkout://README.md"
+    github_env = tmp_path / "github-env"
+    github_env.touch()
+    with pytest.raises(ValueError):
+        dispatch.materialize("devops", SOURCE, json.dumps(value), tmp_path, github_env)
+    assert not (tmp_path / "l5-services-qualification").exists()
+    assert github_env.read_text() == ""
+
+
+def test_existing_symlink_cannot_redirect_portable_session(tmp_path):
+    directory = tmp_path / "l5-services-qualification/devops"
+    directory.parent.mkdir(mode=0o700)
+    directory.mkdir(mode=0o700)
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (directory / "clients").symlink_to(foreign, target_is_directory=True)
+    github_env = tmp_path / "github-env"
+    github_env.touch()
+    with pytest.raises(ValueError, match="unsafe permissions"):
+        dispatch.materialize("devops", SOURCE, json.dumps(bundle()), tmp_path, github_env)
+    assert list(foreign.iterdir()) == []
+    assert github_env.read_text() == ""

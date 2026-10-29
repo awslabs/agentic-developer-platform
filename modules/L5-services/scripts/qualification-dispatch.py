@@ -7,12 +7,82 @@ import json
 import os
 import re
 import stat
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = Path(__file__).resolve().parent
 SERVICES = {"security", "devops", "finops", "transform", "well_architected"}
 MAX_FIXTURE_BYTES = 262144
+
+
+def relative_path(value):
+    if (not isinstance(value, str) or not value or "\\" in value
+            or any(ord(char) < 32 for char in value)
+            or PurePosixPath(value).is_absolute()
+            or any(part in {"", ".", ".."} for part in value.split("/"))):
+        raise ValueError("Portable fixture paths must be relative and contained")
+    return value
+
+
+def private_directory(path, root):
+    if path == root:
+        return
+    private_directory(path.parent, root)
+    path.mkdir(mode=0o700, exist_ok=True)
+    if path.is_symlink() or path.stat().st_mode & 0o077:
+        raise ValueError("Portable fixture directory has unsafe permissions")
+
+
+def resolve_paths(value, directory):
+    if isinstance(value, dict):
+        return {key: resolve_paths(item, directory) for key, item in value.items()}
+    if isinstance(value, list):
+        return [resolve_paths(item, directory) for item in value]
+    if isinstance(value, str) and value.startswith("fixture://"):
+        return str(directory / relative_path(value.removeprefix("fixture://")))
+    if isinstance(value, str) and value.startswith("checkout://"):
+        selected = ROOT / relative_path(value.removeprefix("checkout://"))
+        # Use the reviewed checkout's CLI; never transport executable code in
+        # the private fixture or select unrelated files from the runner.
+        if not selected.resolve(strict=True).is_relative_to(ROOT / "modules/gateway/cli"):
+            raise ValueError("Only the reviewed CLI may be selected from the checkout")
+        return str(selected.resolve(strict=True))
+    return value
+
+
+def portable_fixture(value, source_sha, directory):
+    if "bundle_version" not in value:
+        return value, {}, [], {}
+    if (type(value["bundle_version"]) is not int or value["bundle_version"] != 1
+            or set(value) - {"bundle_version", "source_sha", "fixture", "files", "directories", "environment"}
+            or value.get("source_sha") != source_sha or not isinstance(value.get("fixture"), dict)
+            or not isinstance(value.get("files", {}), dict)
+            or not isinstance(value.get("directories", []), list)
+            or not isinstance(value.get("environment", {}), dict)):
+        raise ValueError("Invalid source-bound portable qualification bundle")
+    files, directories = {}, []
+    for name, payload in value.get("files", {}).items():
+        name = relative_path(name)
+        if name == "fixture.json" or name.startswith("evidence/") or name == "evidence":
+            raise ValueError("Portable inputs cannot supply generated evidence")
+        if not isinstance(payload, dict) or set(payload) != {"json"}:
+            raise ValueError("Portable client files must contain JSON data")
+        files[name] = json.dumps(resolve_paths(payload["json"], directory), sort_keys=True).encode()
+    for name in value.get("directories", []):
+        directories.append(relative_path(name))
+    for name in [*files, *directories]:
+        if (name.split("/")[0] == "fixture.json"
+                or any(str(parent) in files for parent in PurePosixPath(name).parents)):
+            raise ValueError("Portable file and directory paths overlap")
+    if set(files) & set(directories):
+        raise ValueError("Portable file and directory paths overlap")
+    environment = value.get("environment", {})
+    for name, content in environment.items():
+        if (not re.fullmatch(r"ADP_L5_FIXTURE_[A-Z0-9_]+", name) or name in os.environ
+                or not isinstance(content, str) or not content
+                or any(char in content for char in ("\r", "\n", "\x00"))):
+            raise ValueError("Portable sessions cannot replace runner configuration")
+    return resolve_paths(value["fixture"], directory), files, directories, environment
 
 
 def service_name(value):
@@ -49,7 +119,15 @@ def materialize(service, source_sha, fixture_json, runner_temp, github_env):
         raise ValueError("Private qualification fixture must be JSON") from error
     if not isinstance(fixture, dict):
         raise TypeError("Private qualification fixture must be a JSON object")
-    references = [fixture.get("source_sha")]
+    is_bundle = "bundle_version" in fixture
+    base = Path(runner_temp)
+    if (not base.is_absolute() or any(char in str(base) for char in ("\r", "\n"))
+            or base.resolve(strict=True).is_relative_to(ROOT)):
+        raise ValueError("Private fixture directory must be outside the checkout")
+    parent = base / "l5-services-qualification"
+    directory = parent / service
+    fixture, files, directories, environment = portable_fixture(fixture, source_sha, directory)
+    references = [fixture.get("source_sha"), fixture.get("release_sha")]
     for field in ("authorization", "release"):
         value = fixture.get(field)
         if isinstance(value, dict):
@@ -57,14 +135,9 @@ def materialize(service, source_sha, fixture_json, runner_temp, github_env):
     pinned = [reference for reference in references if reference is not None]
     if not pinned or any(reference != source_sha for reference in pinned):
         raise ValueError("Private qualification fixture belongs to another source revision")
-    base = Path(runner_temp)
-    if not base.is_absolute() or base.resolve(strict=True).is_relative_to(ROOT):
-        raise ValueError("Private fixture directory must be outside the checkout")
-    parent = base / "l5-services-qualification"
     parent.mkdir(mode=0o700, exist_ok=True)
     if parent.is_symlink() or parent.stat().st_mode & 0o077 or parent.resolve().is_relative_to(ROOT):
         raise ValueError("Private fixture directory has unsafe permissions")
-    directory = parent / service
     directory.mkdir(mode=0o700, exist_ok=True)
     if (directory.is_symlink() or directory.stat().st_mode & 0o077
             or directory.resolve().is_relative_to(ROOT)):
@@ -73,13 +146,31 @@ def materialize(service, source_sha, fixture_json, runner_temp, github_env):
     evidence.mkdir(mode=0o700, exist_ok=True)
     if evidence.is_symlink() or evidence.stat().st_mode & 0o077:
         raise ValueError("Private evidence directory has unsafe permissions")
+    for name in directories:
+        private_directory(directory / name, directory)
+    for name, data in files.items():
+        selected = directory / name
+        private_directory(selected.parent, directory)
+        descriptor = os.open(selected, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(data)
+    if is_bundle:
+        content = json.dumps(fixture, sort_keys=True).encode()
     path = directory / "fixture.json"
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, "wb") as output:
         output.write(content)
     with open(github_env, "a", encoding="utf-8") as output:
+        if environment:
+            os.fchmod(output.fileno(), 0o600)
         output.write(f"PRIVATE_FIXTURE={path}\nPRIVATE_EVIDENCE_DIR={evidence}\n"
                      f"L5_FIXTURE_DIGEST={hashlib.sha256(content).hexdigest()}\n")
+        for name, value in environment.items():
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                # GitHub masks the individual session, including when it was
+                # originally supplied as part of a larger protected JSON secret.
+                print("::add-mask::" + value.replace("%", "%25"), flush=True)
+            output.write(f"{name}={value}\n")
     return path
 
 
