@@ -39,6 +39,7 @@ from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
 from l5_services.models.setup import SetupWork
 from l5_services.profile_handoff import link_configuration
+from l5_services.publication.client import WellArchitectedConsumerClient
 from l5_services.queue_transport import sqs_publisher
 from l5_services.run_access import RunStore
 from l5_services.security_registration import current_registration
@@ -113,6 +114,7 @@ class GatewayConfigurationBackend:
         wa_qualify=None,
         wa_profile_client=None,
         wa_authority=None,
+        wa_consumer_resolver=None,
         finops_authority=None,
         security_source_client=None,
     ):
@@ -133,6 +135,7 @@ class GatewayConfigurationBackend:
         self.wa_qualify = wa_qualify
         self.wa_profile_client = wa_profile_client
         self.wa_authority = wa_authority
+        self.wa_consumer_resolver = wa_consumer_resolver
         self.finops_authority = finops_authority
         self.security_source_client = security_source_client
         self.admission_key = None
@@ -1360,16 +1363,34 @@ class GatewayConfigurationBackend:
         if service_id == "transform" and not self.transform_result_reader_ready:
             raise HTTPException(503, detail={"code": "capability_unavailable"})
 
+        runs = await self.list_runs(product_id, project_id, service_id)
+        consumers = {}
+        if service_id == "well_architected" and runs and self.actor.account_type == "human" and callable(self.wa_consumer_resolver):
+            scope = {"tenant_id": self.actor.org_id, "product_id": product_id, "project_id": project_id}
+            resolved = self.wa_consumer_resolver(scope)
+            if isinstance(resolved, dict):
+                for destination in ("product-context", "engineering-insights"):
+                    client = resolved.get(destination)
+                    if (
+                        isinstance(client, WellArchitectedConsumerClient)
+                        and client.destination == destination
+                        and client.scope == scope
+                        and client.reuse_path is not None
+                    ):
+                        consumers[destination] = client
+
         async def wa_source_authority(run):
             return run in await self.run_source_rights(project_id, [run])
 
         return ResultStore(
             self.db,
-            await self.list_runs(product_id, project_id, service_id),
+            runs,
             actor_id=self.actor.user_id if self.actor.account_type == "human" else None,
             transform_artifact_store=self.transform_artifact_store if service_id == "transform" else None,
             service_id=service_id,
             wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
+            wa_context_client=consumers.get("product-context"),
+            wa_insights_client=consumers.get("engineering-insights"),
             artifact_authority={"tenant_id": self.actor.org_id, "actor_id": self.actor.user_id, "product_id": product_id, "project_id": project_id}
             if service_id == "transform"
             else None,
@@ -1942,6 +1963,7 @@ def backend(
         finops_authority=getattr(request.app.state, "l5_finops_authority", None) if service_id == "finops" else None,
         wa_authority=getattr(request.app.state, "l5_wa_authority", None) if service_id == "well_architected" else None,
         wa_profile_client=getattr(request.app.state, "l5_wa_profile_client", None) if service_id == "well_architected" else None,
+        wa_consumer_resolver=getattr(request.app.state, "l5_wa_consumer_resolver", None) if service_id == "well_architected" else None,
         verification_reader=getattr(request.app.state, "l5_devops_verification_reader", None) if service_id == "devops" else None,
         transform_qualification_reader=getattr(request.app.state, "l5_transform_executor_qualification_reader", None)
         if service_id == "transform"

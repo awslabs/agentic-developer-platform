@@ -27,7 +27,7 @@ class NoRedirect(HTTPRedirectHandler):
 def release_identity(environment):
     service = environment.get("L5_SERVICE", "security")
     target = environment.get("L5_ENVIRONMENT")
-    if service not in {"security", "devops", "finops", "transform"} or target not in {"dev", "test", "prod"}:
+    if service not in {"security", "devops", "finops", "transform", "well_architected"} or target not in {"dev", "test", "prod"}:
         raise ValueError("Unsupported L5 service or protected environment")
     repository = environment["GITHUB_REPOSITORY"]
     reference = f"{repository}/.github/workflows/{WORKFLOW}@refs/heads/main"

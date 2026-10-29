@@ -41,7 +41,7 @@ RESULT = {
 }
 
 
-@pytest.mark.parametrize("service", ["security", "devops", "finops"])
+@pytest.mark.parametrize("service", ["security", "devops", "finops", "well_architected"])
 def test_shared_services_record_no_published_executor_image(service):
     assert artifacts.image_evidence({**RESULT, "service": service}) == {
         "schema_version": 1,

@@ -3,6 +3,7 @@
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
+from l5_services.migrations.retained_downgrade import require_empty
 
 revision = "l5_wa_collection_exclusions"
 down_revision = "l5_wa_collection_details"
@@ -17,4 +18,5 @@ def upgrade():
 
 
 def downgrade():
+    require_empty("l5_service_generation_collections")
     op.drop_column("l5_service_generation_collections", "excluded")

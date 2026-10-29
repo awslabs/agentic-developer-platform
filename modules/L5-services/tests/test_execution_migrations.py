@@ -202,13 +202,18 @@ def test_execution_recovery_upgrade_and_downgrade():
             assert "l5_service_wa_usage" not in inspect(connection).get_table_names()
             assert json.loads(connection.scalar(text(
                 "SELECT excluded FROM l5_service_generation_collections"))) == excluded
+            with pytest.raises(RuntimeError, match="downgrade would discard retained data"):
+                l5_wa_collection_exclusions.downgrade()
+            assert json.loads(connection.scalar(text(
+                "SELECT excluded FROM l5_service_generation_collections"))) == excluded
+            connection.execute(text("DELETE FROM l5_service_generation_collections"))
             l5_wa_collection_exclusions.downgrade()
             assert "excluded" not in {
                 column["name"] for column in inspect(connection).get_columns("l5_service_generation_collections")
             }
             l5_wa_collection_details.downgrade()
             assert connection.scalar(text(
-                "SELECT next_token FROM l5_service_generation_collections")) == "page-two"
+                "SELECT next_token FROM l5_service_generation_collections")) is None
             l5_wa_generation_collection.downgrade()
             l5_wa_generation_request.downgrade()
             l5_source_retention.downgrade()
@@ -348,6 +353,10 @@ def test_profile_claim_migration_retains_exclusive_native_identity():
                 VALUES ('well_architected', 'one-native-id', 'tenant-one', 'product-one', 'project-one')
             """))
             assert connection.execute(text("SELECT count(*) FROM l5_service_profile_claims")).scalar_one() == 1
+            with pytest.raises(RuntimeError, match="downgrade would discard retained data"):
+                l5_wa_profile_claims.downgrade()
+            assert connection.execute(text("SELECT count(*) FROM l5_service_profile_claims")).scalar_one() == 1
+            connection.execute(text("DELETE FROM l5_service_profile_claims"))
             l5_wa_profile_claims.downgrade()
             assert "l5_service_profile_claims" not in inspect(connection).get_table_names()
     engine.dispose()

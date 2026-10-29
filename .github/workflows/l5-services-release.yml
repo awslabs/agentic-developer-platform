@@ -28,7 +28,7 @@ on:
         description: Service consuming the shared wheel and worker package
         type: choice
         default: security
-        options: [security, devops, finops, transform]
+        options: [security, devops, finops, transform, well_architected]
       environment:
         description: Protected target for the explicit artifact publication
         required: true

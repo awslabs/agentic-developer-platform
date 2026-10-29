@@ -160,7 +160,7 @@ def test_worker_publication_is_explicit_protected_and_reviewed():
 def test_shared_publication_exposes_engine_inputs_without_claiming_qualification():
     release = workflow("l5-services-release")
     inputs = release["on"]["workflow_dispatch"]["inputs"]
-    assert inputs["service"]["options"] == ["security", "devops", "finops", "transform"]
+    assert inputs["service"]["options"] == ["security", "devops", "finops", "transform", "well_architected"]
     assert inputs["service"]["default"] == "security"
     assert {"adp_correlation", "adp_source_revision", "adp_definition_revision",
             "adp_contract_digest"} <= inputs.keys()
@@ -416,3 +416,19 @@ def test_publication_resumes_a_lost_attempt_and_rejects_stored_drift(
     else:
         assert json.loads((prefix / "manifest.json").read_text()) == published
         assert coordinates in resumed.stdout.splitlines()
+
+
+def test_wa_release_reuses_private_worker_factory_and_existing_gateway_triggers():
+    infra = ROOT / "modules/L5-services/infra/security"
+    worker = (infra / "main.tf").read_text()
+    repair = (infra / "repair.tf").read_text()
+    for source in (worker, repair):
+        assert "L5_WORKER_FACTORY = var.worker_factory" in source
+        assert "security_group_ids = [aws_security_group.worker.id]" in source
+        assert "aws_lambda_function_url" not in source
+    for name in ("gateway-ci", "gateway-deploy"):
+        paths = workflow(name)["on"]["push"]["paths"]
+        assert selected(paths, "modules/L5-services/src/l5_services/adapters/well_architected/generation.py")
+        assert selected(paths, "modules/L5-services/src/l5_services/migrations/versions/l5_wa_usage.py")
+    assert selected(workflow("gateway-frontend-deploy")["on"]["push"]["paths"],
+                    "modules/gateway/frontend/src/app.tsx")

@@ -18,7 +18,7 @@ from l5_services.models.evidence import AssessmentResult
 from l5_services.models.profile_claim import ProfileClaim
 from l5_services.models.run import Run
 from l5_services.models.setup import BindingOperation, SetupIntent, SetupResourceReceipt, SetupWork
-from l5_services.wa_fence import active_generation
+from l5_services.wa_fence import active_generation, uncertain_start
 
 
 def _digest(value):
@@ -179,10 +179,12 @@ class BindingStore:
             raise ValueError("native_setup_unresolved")
         runs = (await self.session.scalars(select(Run).where(
             Run.tenant_id == self.tenant_id, Run.binding_id == binding.binding_id,
-        ))).all()
+        ).with_for_update())).all()
         for run in runs:
             if run.provider_state == "not_started" and run.native_job_ref is None and run.state in {
                     "cancelled", "failed", "blocked"}:
+                if await uncertain_start(self.session, run):
+                    raise ValueError("native_run_not_terminal")
                 continue
             if (run.state not in {"succeeded", "failed", "cancelled", "partial"}
                     or run.provider_state not in {"completed", "stopped"}

@@ -90,7 +90,6 @@ async def source_cleanup_allowed(session, tenant_id, artifact_ref, *, now):
             or not artifact_ref.get("version")):
         return False
     result = await session.execute(select(SourceRetention).where(
-        SourceRetention.tenant_id == tenant_id,
         SourceRetention.artifact_id == artifact_ref["artifact_id"],
     ).with_for_update())
     holds = result.scalars().all()
@@ -98,7 +97,7 @@ async def source_cleanup_allowed(session, tenant_id, artifact_ref, *, now):
            or hold.artifact_ref.get("artifact_id") != artifact_ref["artifact_id"] for hold in holds):
         return False
     holds = [hold for hold in holds if hold.artifact_ref["version"] == artifact_ref["version"]]
-    return bool(holds) and all(
+    return any(hold.tenant_id == tenant_id for hold in holds) and all(
         hold.artifact_ref == artifact_ref and hold.released_at is not None
         and _utc(hold.required_until) <= now for hold in holds
     )

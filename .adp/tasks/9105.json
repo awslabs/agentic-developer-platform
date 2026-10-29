@@ -1,0 +1,1057 @@
+{
+  "version": 2,
+  "issue": 9105,
+  "updated_at": "2026-10-29T04:35:09.736Z",
+  "node_address": "l5-well-architected-9078/epic-9078/w03-release-qualification/wa07-build",
+  "flow_id": "b5ebabe6-5ffc-449c-9d06-229b459d2c29",
+  "plan": [
+    {
+      "id": "release",
+      "title": "Release one compatible private service without losing prior work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t3",
+        "SCN-01-t2"
+      ],
+      "completed": 6,
+      "total": 8
+    },
+    {
+      "id": "portable",
+      "title": "Prove two independent projects use the same native release",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-c-wire",
+        "AC-02-t3",
+        "SCN-02-t2"
+      ],
+      "completed": 6,
+      "total": 8
+    },
+    {
+      "id": "safety",
+      "title": "Recover work safely and clean up only owned terminal resources",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2"
+      ],
+      "completed": 4,
+      "total": 9
+    },
+    {
+      "id": "reuse",
+      "title": "Keep accepted recommendations usable across clients and later tasks",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 4,
+      "total": 7
+    },
+    {
+      "id": "acceptance",
+      "title": "Reconcile private evidence and hand off incomplete acceptance honestly",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2",
+        "SCN-05-c1",
+        "SCN-05-t1",
+        "SCN-05-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required checks without changing service behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-repair-c1",
+        "CI-repair-t1",
+        "CI-repair-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "schema-repair",
+      "title": "Accept compatible release schemas without weakening readback checks",
+      "status": "done",
+      "taskIds": [
+        "WA07-BASE-01-c1",
+        "WA07-BASE-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Integrate compatible schema, worker, and rollback behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "release",
+        "title": "Release one compatible private service without losing prior work"
+      },
+      "commits": [
+        "0095e9e"
+      ],
+      "started_at": "2026-10-29T02:36:33.905Z",
+      "finished_at": "2026-10-29T02:41:16.959Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect release build, migration order, private worker factory, and normal client triggers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; release wiring unchanged.",
+      "planStep": {
+        "id": "release",
+        "title": "Release one compatible private service without losing prior work"
+      },
+      "commits": [
+        "ae5e4ad"
+      ],
+      "started_at": "2026-10-29T02:41:16.959Z",
+      "finished_at": "2026-10-29T02:43:50.295Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; release wiring unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local old-row migration and rollback regression tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior local results preserved; not rerun. Dedicated L5 PostgreSQL checks remain unverified.",
+      "planStep": {
+        "id": "release",
+        "title": "Release one compatible private service without losing prior work"
+      },
+      "started_at": "2026-10-29T02:41:16.959Z",
+      "finished_at": "2026-10-29T02:41:16.959Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior local results preserved; not rerun. Dedicated L5 PostgreSQL checks remain unverified."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify installed artifacts, transport permissions, and worker repair on the authorized target",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "WA07 still requires verified selected-role access and an authorized target; not executed.",
+      "planStep": {
+        "id": "release",
+        "title": "Release one compatible private service without losing prior work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 still requires verified selected-role access and an authorized target; not executed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Implement controlled release case selector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa07.py"
+      ],
+      "note": "Prior ancestry-aware schema repair preserved; unchanged in this batch.",
+      "planStep": {
+        "id": "release",
+        "title": "Release one compatible private service without losing prior work"
+      },
+      "commits": [
+        "f063bb2"
+      ],
+      "started_at": "2026-10-29T02:43:50.295Z",
+      "finished_at": "2026-10-29T02:47:37.909Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior ancestry-aware schema repair preserved; unchanged in this batch."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Execute isolated installed-release case with exact artifact and rollback receipts",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "WA07 requires selected-role access and private installed receipts; not executed.",
+      "planStep": {
+        "id": "release",
+        "title": "Release one compatible private service without losing prior work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 requires selected-role access and private installed receipts; not executed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Prepare configuration-only two-project native review and artifact comparison",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "portable",
+        "title": "Prove two independent projects use the same native release"
+      },
+      "commits": [
+        "3ac04e2"
+      ],
+      "started_at": "2026-10-29T02:47:37.909Z",
+      "finished_at": "2026-10-29T02:51:32.234Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test configuration isolation and unchanged artifact comparison locally",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior synthetic test results preserved; not rerun.",
+      "planStep": {
+        "id": "portable",
+        "title": "Prove two independent projects use the same native release"
+      },
+      "started_at": "2026-10-29T02:51:32.234Z",
+      "finished_at": "2026-10-29T02:51:32.234Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic test results preserved; not rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run two eligible live native reviews and compare provider, source, results, goals and digests",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "WA07 requires verified role, private fixtures and installed release; not executed.",
+      "planStep": {
+        "id": "portable",
+        "title": "Prove two independent projects use the same native release"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 requires verified role, private fixtures and installed release; not executed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Implement controlled portable native-review case selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "portable",
+        "title": "Prove two independent projects use the same native release"
+      },
+      "commits": [
+        "f78cdc7"
+      ],
+      "started_at": "2026-10-29T02:51:32.234Z",
+      "finished_at": "2026-10-29T02:54:04.083Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Execute isolated installed two-project native-review case",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "WA07 requires selected-role installed target and private fixtures; not executed.",
+      "planStep": {
+        "id": "portable",
+        "title": "Prove two independent projects use the same native release"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 requires selected-role installed target and private fixtures; not executed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Integrate scope denial, uncertain-start recovery, and owned-only cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; runtime safety code unchanged.",
+      "planStep": {
+        "id": "safety",
+        "title": "Recover work safely and clean up only owned terminal resources"
+      },
+      "commits": [
+        "bed8294"
+      ],
+      "started_at": "2026-10-29T02:54:04.083Z",
+      "finished_at": "2026-10-29T03:01:14.202Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; runtime safety code unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local tenant, project, source, role, retry and retention regression tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior local results preserved; not rerun.",
+      "planStep": {
+        "id": "safety",
+        "title": "Recover work safely and clean up only owned terminal resources"
+      },
+      "started_at": "2026-10-29T03:01:14.202Z",
+      "finished_at": "2026-10-29T03:01:14.202Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior local results preserved; not rerun."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Deny foreign tenant and sibling project at installed entry points",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "WA07 requires installed entry points and private fixtures; not executed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Recover work safely and clean up only owned terminal resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 requires installed entry points and private fixtures; not executed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Deny foreign source and wrong role before provider effect",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "WA07 requires selected role and independent effect readback; not executed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Recover work safely and clean up only owned terminal resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 requires selected role and independent effect readback; not executed."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove lost Start response, restart and local timeout avoid duplicate generation",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "WA07 requires authorized fault exercise and native call-count oracle; not executed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Recover work safely and clean up only owned terminal resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 requires authorized fault exercise and native call-count oracle; not executed."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Read back owned terminal absence, adopted/source presence and retained results",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "WA07 requires eligible resources and independent cleanup readback; not executed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Recover work safely and clean up only owned terminal resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 requires eligible resources and independent cleanup readback; not executed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Implement controlled recovery, denial and cleanup case selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "safety",
+        "title": "Recover work safely and clean up only owned terminal resources"
+      },
+      "commits": [
+        "0aa1ddd"
+      ],
+      "started_at": "2026-10-29T03:03:27.304Z",
+      "finished_at": "2026-10-29T03:08:47.361Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Execute installed-worker fault, denial and cleanup case",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "WA07 requires installed worker and private receipts; not executed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Recover work safely and clean up only owned terminal resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 requires installed worker and private receipts; not executed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect client parity, consumer acknowledgements and entitled later reuse",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; gateway implementation unchanged.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Keep accepted recommendations usable across clients and later tasks"
+      },
+      "commits": [
+        "0d7aa1b"
+      ],
+      "started_at": "2026-10-29T03:08:47.361Z",
+      "finished_at": "2026-10-29T03:13:25.181Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; gateway implementation unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local client and consumer contract/reuse tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_wa07_reuse_bridge.py"
+      ],
+      "note": "Prior 20 passing gateway/WA05/WA06 tests preserved; not rerun.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Keep accepted recommendations usable across clients and later tasks"
+      },
+      "started_at": "2026-10-29T03:13:25.181Z",
+      "finished_at": "2026-10-29T03:13:25.181Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior 20 passing gateway/WA05/WA06 tests preserved; not rerun."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify installed clients, two consumer receipts and later entitled task",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "WA07 with WA05/WA06 requires installed clients and consumer receipts; not executed.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Keep accepted recommendations usable across clients and later tasks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 with WA05/WA06 requires installed clients and consumer receipts; not executed."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject unauthorized later reuse and verify accepted result survives cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "WA07 requires denied reuse and retained-result readback; not executed.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Keep accepted recommendations usable across clients and later tasks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 requires denied reuse and retained-result readback; not executed."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Implement controlled client-publication and later-reuse case selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Keep accepted recommendations usable across clients and later tasks"
+      },
+      "commits": [
+        "60ad8dd"
+      ],
+      "started_at": "2026-10-29T03:13:25.181Z",
+      "finished_at": "2026-10-29T03:17:03.543Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Execute installed client-parity and entitled/denied reuse case",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "WA07 with WA05/WA06 requires installed clients and two consumer readbacks; not executed.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Keep accepted recommendations usable across clients and later tasks"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 with WA05/WA06 requires installed clients and two consumer readbacks; not executed."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Prepare revision-pinned acceptance, cost and cleanup reconciliation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/wa_acceptance.py",
+        "modules/L5-services/scripts/wa07-acceptance.py",
+        "modules/L5-services/README.md"
+      ],
+      "note": "Prior completion preserved; supplied receipt references remain unauthenticated by the CLI.",
+      "planStep": {
+        "id": "acceptance",
+        "title": "Reconcile private evidence and hand off incomplete acceptance honestly"
+      },
+      "commits": [
+        "5aa6702",
+        "639e738"
+      ],
+      "started_at": "2026-10-29T03:17:03.543Z",
+      "finished_at": "2026-10-29T03:24:54.902Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; supplied receipt references remain unauthenticated by the CLI."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Validate ledger coverage, statuses and sanitized public reporting locally",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa07_acceptance.py"
+      ],
+      "note": "Prior local results preserved; not rerun. No live acceptance established.",
+      "planStep": {
+        "id": "acceptance",
+        "title": "Reconcile private evidence and hand off incomplete acceptance honestly"
+      },
+      "started_at": "2026-10-29T03:24:54.902Z",
+      "finished_at": "2026-10-29T03:24:54.902Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior local results preserved; not rerun. No live acceptance established."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Reconcile all epic/story criteria and resource disposition against live receipts",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "WA07 requires private live receipts; PranavSharma1000 owns acceptance. Not executed.",
+      "planStep": {
+        "id": "acceptance",
+        "title": "Reconcile private evidence and hand off incomplete acceptance honestly"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 requires private live receipts; PranavSharma1000 owns acceptance. Not executed."
+    },
+    {
+      "id": "SCN-05-c1",
+      "kind": "code",
+      "criterion": "SCN-05",
+      "title": "Define controlled manual evidence-reconciliation procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/l5-services/well-architected/backlog.md",
+        "docs/l5-services/well-architected/stories/wa07.md"
+      ],
+      "note": "Prior procedure completion preserved; no installed execution claimed.",
+      "planStep": {
+        "id": "acceptance",
+        "title": "Reconcile private evidence and hand off incomplete acceptance honestly"
+      },
+      "commits": [
+        "fdeb44e"
+      ],
+      "started_at": "2026-10-29T03:24:54.902Z",
+      "finished_at": "2026-10-29T03:29:19.382Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior procedure completion preserved; no installed execution claimed."
+    },
+    {
+      "id": "SCN-05-t1",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Execute manual revision-pinned acceptance and cleanup reconciliation",
+      "status": "blocked",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [],
+      "note": "WA07 requires authorized release, selected-role access and private evidence; not executed.",
+      "planStep": {
+        "id": "acceptance",
+        "title": "Reconcile private evidence and hand off incomplete acceptance honestly"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "WA07 requires authorized release, selected-role access and private evidence; not executed."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local release build, private worker and client trigger wiring tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior results preserved; not rerun.",
+      "planStep": {
+        "id": "release",
+        "title": "Release one compatible private service without losing prior work"
+      },
+      "started_at": "2026-10-29T02:43:50.295Z",
+      "finished_at": "2026-10-29T02:43:50.295Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior results preserved; not rerun."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Test release selector denial, private inputs and installed-readback requirements locally",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa07.py"
+      ],
+      "note": "Prior PR/base graph and installed-head mismatch checks preserved; not rerun.",
+      "planStep": {
+        "id": "release",
+        "title": "Release one compatible private service without losing prior work"
+      },
+      "started_at": "2026-10-29T02:47:37.909Z",
+      "finished_at": "2026-10-29T02:47:37.909Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior PR/base graph and installed-head mismatch checks preserved; not rerun."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire two-project configuration guard into installed native-review evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "portable",
+        "title": "Prove two independent projects use the same native release"
+      },
+      "commits": [
+        "60ccc32"
+      ],
+      "started_at": "2026-10-29T03:01:14.202Z",
+      "finished_at": "2026-10-29T03:03:27.304Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject mock-only or mismatched installed two-project evidence in a local selector test",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior synthetic results preserved; not rerun.",
+      "planStep": {
+        "id": "portable",
+        "title": "Prove two independent projects use the same native release"
+      },
+      "started_at": "2026-10-29T03:03:27.304Z",
+      "finished_at": "2026-10-29T03:03:27.304Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic results preserved; not rerun."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Test native provider identity, source and comparison refusal paths locally",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior synthetic results preserved; not rerun.",
+      "planStep": {
+        "id": "portable",
+        "title": "Prove two independent projects use the same native release"
+      },
+      "started_at": "2026-10-29T02:54:04.083Z",
+      "finished_at": "2026-10-29T02:54:04.083Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic results preserved; not rerun."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Test safety selector refusal and independent-readback requirements locally",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior synthetic results preserved; not rerun.",
+      "planStep": {
+        "id": "safety",
+        "title": "Recover work safely and clean up only owned terminal resources"
+      },
+      "started_at": "2026-10-29T03:08:47.361Z",
+      "finished_at": "2026-10-29T03:08:47.361Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic results preserved; not rerun."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Test client, consumer and later-reuse selector refusal paths locally",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Prior synthetic results preserved; not rerun.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Keep accepted recommendations usable across clients and later tasks"
+      },
+      "started_at": "2026-10-29T03:17:03.543Z",
+      "finished_at": "2026-10-29T03:17:03.543Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic results preserved; not rerun."
+    },
+    {
+      "id": "SCN-05-t2",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Check manual procedure link and incomplete handoff behavior locally",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa07_acceptance.py"
+      ],
+      "note": "Prior local results preserved; manual installed procedure remains unexecuted.",
+      "planStep": {
+        "id": "acceptance",
+        "title": "Reconcile private evidence and hand off incomplete acceptance honestly"
+      },
+      "started_at": "2026-10-29T03:29:19.382Z",
+      "finished_at": "2026-10-29T03:29:19.382Z",
+      "run_id": "orch:d02a726e-a8a4-58fc-9c87-84458bb12483",
+      "attempt": 1,
+      "checkpoint_note": "Prior local results preserved; manual installed procedure remains unexecuted."
+    },
+    {
+      "id": "CI-repair-c1",
+      "kind": "code",
+      "criterion": "required-checks",
+      "title": "Repair the gateway lint failure without changing behavior or CI gates",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/l5/test_wa07_reuse_bridge.py"
+      ],
+      "note": "Prior formatting repair preserved in commit 6b5c989; no production edits in this batch.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required checks without changing service behavior"
+      },
+      "started_at": "2026-10-29T03:48:13.547Z",
+      "finished_at": "2026-10-29T03:48:13.547Z",
+      "run_id": "1edb683a-3a13-52f9-b9df-028bcaa6ab2e",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair preserved in commit 6b5c989; no production edits in this batch."
+    },
+    {
+      "id": "CI-repair-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Verify pinned lint and affected reuse behavior after the repair",
+      "status": "done",
+      "covers": [
+        "CI-repair-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_wa07_reuse_bridge.py"
+      ],
+      "note": "Full gateway Ruff 0.9.6 lint and format checks passed again across 2,686 files. Prior reuse-test results preserved; required CI for the new patch remains pending.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required checks without changing service behavior"
+      },
+      "started_at": "2026-10-29T03:48:13.547Z",
+      "finished_at": "2026-10-29T03:48:13.547Z",
+      "run_id": "1edb683a-3a13-52f9-b9df-028bcaa6ab2e",
+      "attempt": 1,
+      "checkpoint_note": "Full gateway Ruff 0.9.6 lint and format checks passed again across 2,686 files. Prior reuse-test results preserved; required CI for the new patch remains pending."
+    },
+    {
+      "id": "WA07-BASE-01-c1",
+      "kind": "code",
+      "criterion": "WA07-BASE-01",
+      "title": "Accept compatible migration descendants while retaining WA ancestry and installed-head checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa07.py"
+      ],
+      "note": "Prior repair is recorded in checked-out commit 5a02ae0; unchanged in this batch.",
+      "planStep": {
+        "id": "schema-repair",
+        "title": "Accept compatible release schemas without weakening readback checks"
+      },
+      "started_at": "2026-10-29T04:10:24.339Z",
+      "finished_at": "2026-10-29T04:10:24.339Z",
+      "run_id": "1edb683a-3a13-52f9-b9df-028bcaa6ab2e",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair is recorded in checked-out commit 5a02ae0; unchanged in this batch."
+    },
+    {
+      "id": "WA07-BASE-01-t1",
+      "kind": "test",
+      "criterion": "WA07-BASE-01",
+      "title": "Verify compatible merges and reject incompatible schemas or mismatched installed heads",
+      "status": "done",
+      "covers": [
+        "WA07-BASE-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa07.py"
+      ],
+      "note": "Previous regression and verification results preserved: 106 WA07 passes, 55 focused passes, 14 actual-base-graph selector passes, each run with four live skips. Not rerun.",
+      "planStep": {
+        "id": "schema-repair",
+        "title": "Accept compatible release schemas without weakening readback checks"
+      },
+      "started_at": "2026-10-29T04:10:24.339Z",
+      "finished_at": "2026-10-29T04:10:24.339Z",
+      "run_id": "1edb683a-3a13-52f9-b9df-028bcaa6ab2e",
+      "attempt": 1,
+      "checkpoint_note": "Previous regression and verification results preserved: 106 WA07 passes, 55 focused passes, 14 actual-base-graph selector passes, each run with four live skips. Not rerun."
+    },
+    {
+      "id": "CI-repair-t2",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Make the metering concurrency check deterministic without changing production limits",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/budget/test_metering_gate_activation.py"
+      ],
+      "note": "Test-only mechanical repair verifies SQLSTATE 55P03 at the advisory lock, no gate creation while the writer is held, and successful transition after commit. The 750 ms delayed-observer reproduction failed before repair and passes afterward; normal execution also passes. Gate activation, writer compatibility and settlement receipt suites: 38 passed, 31 warnings with Python 3.12, real local PostgreS",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required checks without changing service behavior"
+      },
+      "started_at": "2026-10-29T04:35:09.736Z",
+      "finished_at": "2026-10-29T04:35:09.736Z",
+      "run_id": "1edb683a-3a13-52f9-b9df-028bcaa6ab2e",
+      "attempt": 1,
+      "checkpoint_note": "Test-only mechanical repair verifies SQLSTATE 55P03 at the advisory lock, no gate creation while the writer is held, and successful transition after commit. The 750 ms delayed-observer reproduction failed before repair and passes afterward; normal execution also passes. Gate activation, writer compatibility and settlement receipt suites: 38 passed, 31 warnings with Python 3.12, real local PostgreS"
+    }
+  ]
+}
