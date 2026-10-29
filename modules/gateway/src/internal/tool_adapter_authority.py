@@ -833,8 +833,8 @@ class AtlassianReadCatalogue(BaseModel):
 
 @router.post("/catalogue", dependencies=[Depends(verify_internal_or_irsa)])
 async def publish_atlassian_reads(body: AtlassianReadCatalogue, request: Request):
+    from src.internal.tools_dynamic_catalogue import atlassian_tool_names, publish_catalogue, validate_tools
     from src.internal.tools_dynamic_catalogue import canonical as catalogue_canonical
-    from src.internal.tools_dynamic_catalogue import publish_catalogue, validate_tools
     from src.internal.tools_knowledge import current_binding
 
     require_service_operation(request, "tools:adapter:observe")
@@ -844,11 +844,7 @@ async def publish_atlassian_reads(body: AtlassianReadCatalogue, request: Request
     _, _, _, release = observation_settings()
     writes = os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true"
     expected = os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_SHA256" if writes else "ADP_TOOLS_ATLASSIAN_READS_SHA256", "")
-    names = {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
-    if os.environ.get("ADP_TOOLS_ATLASSIAN_SYSTEM_ENABLED") == "true":
-        names.add("get_project_context")
-    if writes:
-        names.update(WRITE_OPERATIONS)
+    names = atlassian_tool_names()
     try:
         tools = validate_tools(body.tools, namespace="atlassian")
         if (

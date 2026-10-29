@@ -442,7 +442,9 @@ def test_removed_target_drops_stored_schema_without_hiding_engine(deployed, monk
     assert [tool["name"] for tool in after["tools"]] == ["websearch.search"]
 
 
-def test_atlassian_named_reads_reach_real_gateway_catalogue_only_with_current_provenance(deployed, monkeypatch):
+@pytest.mark.parametrize("system_context", [False, True])
+def test_atlassian_named_reads_reach_real_gateway_catalogue_only_with_current_provenance(deployed, monkeypatch, system_context):
+    monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_SYSTEM_ENABLED", str(system_context).lower())
     namespace = "atlassian"
     endpoint = ENDPOINT.replace("/knowledge/mcp", "/atlassian/mcp")
     for name, value in {
@@ -463,6 +465,8 @@ def test_atlassian_named_reads_reach_real_gateway_catalogue_only_with_current_pr
     )
     monkeypatch.delenv("ADP_TOOLS_ATLASSIAN_TARGET_ID")
     expected_names = {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
+    if system_context:
+        expected_names.add("get_project_context")
     schemas = [
         {
             "name": name,
@@ -507,7 +511,7 @@ def test_atlassian_named_reads_reach_real_gateway_catalogue_only_with_current_pr
         request = {"schema_version": "1.0", "release": release, "tools": schemas}
         assert client.post("/internal/v1/tool-adapters/catalogue", json=request).status_code == 200
         bad = {**request, "tools": schemas[:-1]}
-        assert client.post("/internal/v1/tool-adapters/catalogue", json=bad).status_code == 422
+        assert client.post("/internal/v1/tool-adapters/catalogue", json=bad).status_code == (503 if system_context else 422)
         oversized = [dict(tool) for tool in schemas]
         oversized[0]["description"] = "x" * (dynamic.MAX_BYTES + 1)
         rejected = client.post("/internal/v1/tool-adapters/catalogue", json={**request, "tools": oversized})
@@ -524,10 +528,10 @@ def test_atlassian_named_reads_reach_real_gateway_catalogue_only_with_current_pr
             tool["inputSchema"]["properties"]["cloudId"]["description"] = "s" * 180_000
         monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_READS_SHA256", hashlib.sha256(dynamic.canonical(large)).hexdigest())
         assert client.post("/internal/v1/tool-adapters/catalogue", json={**request, "tools": large}).status_code == 200
-        assert len(deployed.writes) == 6
+        assert len(deployed.writes) == len(schemas) + 2
         monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_TARGET_ID", TARGET_ID)
         tools_catalogue.invalidate_catalogue_cache()
-        assert len(tools_catalogue.gateway_catalogue()["tools"]) == 4
+        assert len(tools_catalogue.gateway_catalogue()["tools"]) == len(schemas)
         monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_READS_SHA256", hashlib.sha256(dynamic.canonical(schemas)).hexdigest())
         assert client.post("/internal/v1/tool-adapters/catalogue", json=request).status_code == 200
     monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_TARGET_ID", TARGET_ID)
@@ -548,7 +552,7 @@ def test_atlassian_named_reads_reach_real_gateway_catalogue_only_with_current_pr
         monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_READS_SHA256", hashlib.sha256(dynamic.canonical(schemas)).hexdigest())
         dynamic.publish_catalogue(binding=binding, tools=schemas, client=deployed.store, table_name="fixture-authority", now=1000)
         tools_catalogue.invalidate_catalogue_cache()
-        assert len(tools_catalogue.gateway_catalogue()["tools"]) == 4
+        assert len(tools_catalogue.gateway_catalogue()["tools"]) == len(schemas)
         deployed.target["updatedAt"] = "2026-01-02T00:00:00Z"
         tools_catalogue.invalidate_catalogue_cache()
         assert tools_catalogue.gateway_catalogue()["tools"] == []

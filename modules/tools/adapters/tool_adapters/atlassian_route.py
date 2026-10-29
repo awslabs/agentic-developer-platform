@@ -293,7 +293,7 @@ async def atlassian_mcp(request: Request, configuration):
                 "tools": [
                     {
                         "name": alias,
-                        "description": alias,
+                        "description": context_tool()["description"] if alias == CONTEXT_OPERATION else alias,
                         "inputSchema": {
                             **schema,
                             "properties": {**schema["properties"], "adp_assertion": {"type": "string"}},
