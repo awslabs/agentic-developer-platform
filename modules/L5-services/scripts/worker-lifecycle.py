@@ -141,6 +141,43 @@ def state(environment, worker, repair, uuid):
     }
 
 
+FACTORIES = {
+    "security": "l5_services.runtime:factory",
+    "devops": "l5_services.runtime_devops:factory",
+    "transform": "l5_services.runtime_transform:factory",
+    "well_architected": "l5_services.runtime_well_architected:factory",
+    "finops": "l5_services.runtime_finops:factory",
+}
+
+
+def additional_worker_policies(service, environment, account, region, configured):
+    """Only reviewed service roots may extend the shared worker's IAM policy."""
+    if service == "finops":
+        name = f"adp-{environment}-l5-finops-executor"
+        arn = f"arn:aws:lambda:{region}:{account}:function:{name}"
+        if configured.get("L5_FINOPS_EXECUTOR_ARN") != arn:
+            raise ValueError("FinOps executor does not belong to the installed service")
+        return {name + "-private": {"Version": "2012-10-17", "Statement": [
+            {"Effect": "Allow", "Action": ["lambda:InvokeFunction"], "Resource": arn},
+            {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+             "Resource": f"arn:aws:logs:{region}:{account}:log-group:/aws/lambda/{name}:*"},
+        ]}}
+    if service == "transform":
+        bucket = f"adp-{environment}-l5-transform-{account}"
+        if configured.get("L5_TRANSFORM_ARTIFACT_BUCKET") != bucket:
+            raise ValueError("Transform artifacts do not belong to the installed service")
+        arn = f"arn:aws:s3:::{bucket}"
+        return {"transform-artifacts": {"Version": "2012-10-17", "Statement": [
+            {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObjectVersion"],
+             "Resource": arn + "/l5/transform/artifacts/*"},
+            {"Effect": "Allow", "Action": ["s3:GetObject"],
+             "Resource": arn + "/l5/transform/artifacts/*/checkpoints/*"},
+            {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": arn,
+             "Condition": {"StringLike": {"s3:prefix": "l5/transform/artifacts/*/checkpoints/*"}}},
+        ]}}
+    return {}
+
+
 def scope_readback(environment, account, worker, repair, observed, service="security"):
     worker_arn = observed["worker"].get("FunctionArn", "")
     match = re.fullmatch(rf"arn:aws:lambda:([a-z0-9-]+):{account}:function:{worker}", worker_arn)
@@ -163,7 +200,7 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
     if (gateway is None or not re.fullmatch(
             rf"arn:aws:rds-db:{region}:{account}:dbuser:[A-Za-z0-9-]+/[A-Za-z0-9_]+", database)
             or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{2,62}", bucket)
-            or configured.get("L5_WORKER_FACTORY") != "l5_services.runtime:factory"
+            or configured.get("L5_WORKER_FACTORY") != FACTORIES.get(service)
             or configured.get("L5_SERVICE_ID") not in ({None, "security"} if service == "security" else {service})
             or any(not configured.get(name) for name in (
                 "L5_RDS_HOST", "L5_RDS_PORT", "L5_RDS_DATABASE", "L5_RDS_USER"))):
@@ -175,6 +212,7 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
         "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses",
         "ec2:UnassignPrivateIpAddresses",
     ]
+    additions = additional_worker_policies(service, environment, account, region, configured)
     roles = {}
     for label, function in (("worker", worker), ("repair", repair)):
         role_arn = f"arn:aws:iam::{account}:role/{function}"
@@ -193,7 +231,9 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
             raise ValueError("Execution role trust grants another principal")
         inline = aws("iam", "list-role-policies", "--role-name", function)
         attached = aws("iam", "list-attached-role-policies", "--role-name", function)
-        if inline.get("PolicyNames") != [function] or attached.get("AttachedPolicies") != []:
+        allowed_additions = additions if label == "worker" else {}
+        if (sorted(inline.get("PolicyNames", [])) != sorted([function, *allowed_additions])
+                or attached.get("AttachedPolicies") != []):
             raise ValueError("Execution role has additional policies")
         if observed[label].get("Environment", {}).get("Variables", {}) != configured:
             raise ValueError("Worker and repair dependency configuration differ")
@@ -219,6 +259,10 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
         policy = aws("iam", "get-role-policy", "--role-name", function, "--policy-name", function)
         if policy.get("PolicyDocument") != expected:
             raise ValueError("Execution policy exceeds the owned queue and function scope")
+        for name, document in allowed_additions.items():
+            extra = aws("iam", "get-role-policy", "--role-name", function, "--policy-name", name)
+            if extra.get("PolicyDocument") != document:
+                raise ValueError("Service executor policy exceeds its installed resource scope")
         roles[label] = {"role_arn": role_arn, "boundary_arn": boundary, "policy_name": function,
                         "trust_policy": role["AssumeRolePolicyDocument"]}
     queues = {}
@@ -249,6 +293,65 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
         queues[label] = {"arn": expected_arn, "retention_seconds": retention, "approximate_messages": counts}
     return {"roles": roles, "queues": queues}
 
+def auxiliary_names(environment, service):
+    return tuple(f"adp-{environment}-l5-devops-{kind}" for kind in ("native", "readback")) if service == "devops" else ()
+
+
+def auxiliary_state(names, primary, account):
+    """Inspect only the selected service's declared event functions and triggers."""
+    result = {}
+    worker = primary["worker"]
+    configured = worker["Environment"]["Variables"]
+    region = worker["FunctionArn"].split(":")[3]
+    for name in names:
+        function = aws("lambda", "get-function-configuration", "--function-name", name)
+        arn = f"arn:aws:lambda:{region}:{account}:function:{name}"
+        role_arn = f"arn:aws:iam::{account}:role/{name}"
+        if (function.get("FunctionArn") != arn or function.get("Role") != role_arn
+                or function.get("Environment", {}).get("Variables", {}) != configured):
+            raise ValueError("DevOps event function differs from the selected runtime")
+        role = aws("iam", "get-role", "--role-name", name)["Role"]
+        if (role.get("Arn") != role_arn
+                or role.get("AssumeRolePolicyDocument") != {"Version": "2012-10-17", "Statement": [
+                {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "lambda.amazonaws.com"}}]}
+                or not re.fullmatch(rf"arn:aws:iam::{account}:policy/[A-Za-z0-9+=,.@_/-]+",
+                    role.get("PermissionsBoundary", {}).get("PermissionsBoundaryArn", ""))
+                or aws("iam", "list-role-policies", "--role-name", name).get("PolicyNames") != [name]
+                or aws("iam", "list-attached-role-policies", "--role-name", name).get("AttachedPolicies") != []):
+            raise ValueError("DevOps event role scope differs from its reviewed module")
+        network = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface",
+                   "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
+        gateway_id = configured["L5_GATEWAY_URL"].split("//", 1)[1].split(".", 1)[0]
+        prefix = name.rsplit("-", 1)[0]
+        expected = {"Version": "2012-10-17", "Statement": [
+            {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+             "Resource": f"arn:aws:logs:{region}:{account}:log-group:/aws/lambda/{name}:*"},
+            {"Effect": "Allow", "Action": ["sqs:SendMessage"], "Resource": f"arn:aws:sqs:{region}:{account}:{prefix}-work"},
+            {"Effect": "Allow", "Action": ["rds-db:connect"], "Resource": configured["L5_RDS_CONNECT_ARN"]},
+            {"Effect": "Allow", "Action": ["execute-api:Invoke"],
+             "Resource": f"arn:aws:execute-api:{region}:{account}:{gateway_id}/*/*/internal/*"},
+            {"Effect": "Allow", "Action": network, "Resource": "*"},
+            {"Effect": "Deny", "Action": network, "Resource": "*",
+             "Condition": {"ArnEquals": {"lambda:SourceFunctionArn": arn}}},
+        ]}
+        if aws("iam", "get-role-policy", "--role-name", name, "--policy-name", name).get("PolicyDocument") != expected:
+            raise ValueError("DevOps event policy differs from its reviewed module")
+        rule = aws("events", "describe-rule", "--name", name)
+        targets = aws("events", "list-targets-by-rule", "--rule", name)
+        if (rule.get("Arn") != f"arn:aws:events:{region}:{account}:rule/{name}"
+                or rule.get("State") not in {"ENABLED", "DISABLED"}
+                or targets.get("NextToken")
+                or targets.get("Targets") != [{"Id": name.rsplit("-", 1)[1], "Arn": arn}]):
+            raise ValueError("DevOps event trigger is not bound to its selected function")
+        result[name] = {"function": function, "rule": rule["State"]}
+    return result
+
+
+def auxiliary_receipt(observed):
+    return {name: {"code_sha256": item["function"]["CodeSha256"], "rule_state": item["rule"]}
+            for name, item in observed.items()}
+
+
 def wait_mapping(uuid, expected):
     for _ in range(30):
         if (
@@ -260,29 +363,31 @@ def wait_mapping(uuid, expected):
     raise RuntimeError("Queue mapping did not reach the requested state")
 
 
-def pause(repair, uuid):
+def pause(repair, uuid, auxiliary=()):
     aws("lambda", "update-event-source-mapping", "--uuid", uuid, "--no-enabled")
     wait_mapping(uuid, "Disabled")
-    aws("events", "disable-rule", "--name", repair)
-    if aws("events", "describe-rule", "--name", repair)["State"] != "DISABLED":
-        raise RuntimeError("Repair schedule did not disable")
+    for rule in (repair, *auxiliary):
+        aws("events", "disable-rule", "--name", rule)
+        if aws("events", "describe-rule", "--name", rule)["State"] != "DISABLED":
+            raise RuntimeError("Service schedule did not disable")
 
 
-def resume(repair, uuid):
+def resume(repair, uuid, auxiliary=()):
     try:
         aws("lambda", "update-event-source-mapping", "--uuid", uuid, "--enabled")
         wait_mapping(uuid, "Enabled")
-        aws("events", "enable-rule", "--name", repair)
-        if aws("events", "describe-rule", "--name", repair)["State"] != "ENABLED":
-            raise RuntimeError("Repair schedule did not enable")
+        for rule in (repair, *auxiliary):
+            aws("events", "enable-rule", "--name", rule)
+            if aws("events", "describe-rule", "--name", rule)["State"] != "ENABLED":
+                raise RuntimeError("Service schedule did not enable")
     except Exception:
-        pause(repair, uuid)
+        pause(repair, uuid, auxiliary)
         raise
 
 
-def rollout(worker, repair, uuid, bucket, key, version, digest):
-    pause(repair, uuid)
-    for name in (worker, repair):
+def rollout(worker, repair, uuid, bucket, key, version, digest, auxiliary=()):
+    pause(repair, uuid, auxiliary)
+    for name in (worker, repair, *auxiliary):
         previous = aws("lambda", "get-function-configuration", "--function-name", name)
         if previous.get("CodeSha256") == digest:
             continue
@@ -328,10 +433,10 @@ def receipt_state(observed):
     }
 
 
-def verify_runtime(worker, repair, service):
-    """Load both installed factories without admitting work or provider effects."""
+def verify_runtime(worker, repair, service, auxiliary=()):
+    """Load every installed entrypoint without admitting work or provider effects."""
     with tempfile.TemporaryDirectory() as temporary:
-        for function in (worker, repair):
+        for function in (worker, repair, *auxiliary):
             response = Path(temporary) / "probe.json"
             invoked = aws("lambda", "invoke", "--function-name", function,
                           "--cli-binary-format", "raw-in-base64-out",
@@ -366,8 +471,11 @@ def main(argv=None):
     try:
         identity(args.account, args.role_arn)
         worker, repair = functions(args.environment, args.service)
+        auxiliary = auxiliary_names(args.environment, args.service)
         uuid = mapping(worker, args.environment, args.account, args.service)
-        scope_readback(args.environment, args.account, worker, repair, state(args.environment, worker, repair, uuid), args.service)
+        initial = state(args.environment, worker, repair, uuid)
+        scope_readback(args.environment, args.account, worker, repair, initial, args.service)
+        auxiliary_state(auxiliary, initial, args.account)
         if args.action in {"rollout", "rollback", "resume"}:
             key, version, digest = manifest_for(
                 args.bucket,
@@ -376,14 +484,14 @@ def main(argv=None):
                 args.manifest_version,
             )
         if args.action in {"rollout", "rollback"}:
-            rollout(worker, repair, uuid, args.bucket, key, version, digest)
+            rollout(worker, repair, uuid, args.bucket, key, version, digest, auxiliary)
         elif args.action == "resume":
             observed = state(args.environment, worker, repair, uuid)
             gates = [observed[name].get("Environment", {}).get("Variables", {}).get(
                 "L5_FINOPS_ADMISSION_ENABLED"
             ) for name in ("worker", "repair")]
             if gates[0] != gates[1] or gates[0] not in {None, "true", "false"}:
-                pause(repair, uuid)
+                pause(repair, uuid, auxiliary)
                 raise ValueError("Worker and repair FinOps admission controls differ")
             if any(
                 observed[name].get("CodeSha256") != digest
@@ -398,16 +506,24 @@ def main(argv=None):
                 raise ValueError(
                     "Both workers must have matching healthy code and configured factories before resume"
                 )
-            pause(repair, uuid)
-            verify_runtime(worker, repair, args.service)
-            resume(repair, uuid)
+            others = auxiliary_state(auxiliary, observed, args.account)
+            if any(item["function"].get("CodeSha256") != digest
+                   or item["function"].get("LastUpdateStatus") != "Successful"
+                   or item["function"].get("State") != "Active" for item in others.values()):
+                raise ValueError("Event functions must use the same healthy reviewed worker archive")
+            pause(repair, uuid, auxiliary)
+            verify_runtime(worker, repair, args.service, auxiliary)
+            resume(repair, uuid, auxiliary)
         elif args.action == "teardown":
-            pause(repair, uuid)
+            pause(repair, uuid, auxiliary)
         observed = state(args.environment, worker, repair, uuid)
         receipt["observed"] = receipt_state(observed)
+        extras = auxiliary_state(auxiliary, observed, args.account)
+        receipt["auxiliary"] = auxiliary_receipt(extras)
         receipt["scope"] = scope_readback(args.environment, args.account, worker, repair, observed, args.service)
         if args.action in {"rollout", "rollback", "teardown"} and (
             observed["mapping"] != "Disabled" or observed["rule"] != "DISABLED"
+            or any(value["rule"] != "DISABLED" for value in extras.values())
         ):
             raise RuntimeError("Consumers are not stopped")
         receipt["result"] = "retained" if args.action == "teardown" else "passed"
@@ -422,9 +538,10 @@ def main(argv=None):
         receipt["failure"] = type(error).__name__
         if "uuid" in locals():
             try:
-                receipt["observed"] = receipt_state(
-                    state(args.environment, worker, repair, uuid)
-                )
+                observed = state(args.environment, worker, repair, uuid)
+                receipt["observed"] = receipt_state(observed)
+                extras = auxiliary_state(auxiliary, observed, args.account)
+                receipt["auxiliary"] = auxiliary_receipt(extras)
             except (
                 ValueError,
                 RuntimeError,
@@ -434,7 +551,7 @@ def main(argv=None):
             ):
                 receipt["readback"] = "failed"
         print(
-            f"Security worker lifecycle failed: {type(error).__name__}", file=sys.stderr
+            f"L5 {args.service} worker lifecycle failed: {type(error).__name__}", file=sys.stderr
         )
         return_code = 1
     else:

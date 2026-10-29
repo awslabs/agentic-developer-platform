@@ -62,11 +62,12 @@ resource "aws_lambda_function" "event" {
   s3_key            = var.worker_artifact_key
   s3_object_version = var.worker_artifact_version
   source_code_hash  = var.worker_artifact_sha256
-  environment { variables = var.worker_environment }
+  environment { variables = merge(var.worker_environment, { L5_RDS_CONNECT_ARN = var.rds_connect_arn }) }
   vpc_config {
     subnet_ids         = var.private_subnet_ids
     security_group_ids = [var.security_group_id]
   }
+  lifecycle { ignore_changes = [s3_bucket, s3_key, s3_object_version, source_code_hash] }
   depends_on = [aws_cloudwatch_log_group.function, aws_iam_role_policy.function]
 }
 resource "aws_cloudwatch_event_rule" "event" {

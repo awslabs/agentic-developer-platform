@@ -53,11 +53,17 @@ The private version-1 JSON configuration contains:
 | `platform.gateway_api_arn` | Scoped `execute-api` ARN ending `/*/*/internal/*` |
 | `platform.rds_connect_arn` | One database IAM user's connect ARN |
 | `platform.agent_registry_table_name` | Existing identity-owned worker registry |
-| `services.<service_id>.worker_factory` | Installed runtime assembly, currently `l5_services.runtime:factory`; each service must implement and qualify its branch |
+| `services.<service_id>.worker_factory` | Service-owned installed runtime assembly listed below; each service must qualify its branch |
 | `services.<service_id>.worker_environment` | Private runtime references: `L5_GATEWAY_URL`, `L5_RDS_CONNECT_ARN`, `L5_RDS_HOST`, `L5_RDS_PORT`, `L5_RDS_DATABASE`, `L5_RDS_USER`, `L5_ARCHIVE_BUCKET` and approved service-specific settings |
 | `services.devops.native_event_pattern` | JSON string with the approved provider source and detail types |
 | `services.finops.executor_image_uri` | Selected private executor image pinned by digest to the target account, region and environment |
 | `services.finops.executor_surface` | Private JSON string with reviewed console selectors and nonempty `surface_revision`; required before grouped planning and forwarded unchanged to the FinOps executor |
+
+The factory values are `l5_services.runtime:factory` for Security and
+`l5_services.runtime_<service_id>:factory` for DevOps, Transform,
+Well-Architected and FinOps. Lifecycle validation checks each service's factory
+and its exact installed resource policies, including the FinOps executor and
+Transform artifact archive. Unrelated extra policies remain a scope error.
 
 Service IDs in JSON use `well_architected`; CLI accepts either spelling. Terraform
 owns `L5_SERVICE_ID`, `L5_WORKER_FACTORY` and `L5_WORK_QUEUE_URL`; callers cannot
@@ -74,8 +80,12 @@ Security SSM parameter. Other services never fall back to Security's queue.
 
 Repair selects work through its durable Run or SetupIntent service. Claims retain
 SQL lease/fence/idempotency checks, and a Lambda refuses a factory that reports a
-different service. Before resume, the lifecycle command probes both installed
-factory entry points without admitting work; failure leaves consumers paused.
+different service. Before resume, the lifecycle command probes every installed
+entry point without admitting work; failure leaves consumers paused. DevOps
+rollout, rollback, teardown and resume include its native-event and periodic
+readback functions and EventBridge rules. Their environment, IAM policies and
+event targets must match the selected service. Receipts record each event
+function’s archive digest and trigger state, including partial rollout failures.
 An SQS envelope is not authority. The bundled production factory
 currently assembles Security; service release stories must complete their own
 factory branch and qualifications before enabling their consumers. Service-specific
