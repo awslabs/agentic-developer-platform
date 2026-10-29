@@ -143,7 +143,7 @@ async def test_full_chain_lands_only_in_owned_schema(isolated_database, initial_
     )
     assert result.returncode == 0, result.stderr
     observed = await installation.database_check(migrating=True)
-    assert observed["revision"] == "056_recovery_settlement_claims"
+    assert observed["revision"] == "057_bootstrap_recovery_terms"
     async with engine.connect() as conn:
         assert (
             await conn.execute(
@@ -213,7 +213,7 @@ async def test_full_chain_lands_only_in_owned_schema(isolated_database, initial_
         async with engine.connect() as conn:
             assert (
                 await conn.execute(text("SELECT version_num FROM alembic_version"))
-            ).scalar_one() == "056_recovery_settlement_claims"
+            ).scalar_one() == "057_bootstrap_recovery_terms"
             assert (
                 await conn.execute(
                     text("SELECT workload_kind FROM deployments WHERE id=:id"),
@@ -248,7 +248,7 @@ async def test_full_chain_lands_only_in_owned_schema(isolated_database, initial_
             ).scalar_one() == "kept"
             assert (
                 await conn.execute(text("SELECT version_num FROM alembic_version"))
-            ).scalar_one() == "056_recovery_settlement_claims"
+            ).scalar_one() == "057_bootstrap_recovery_terms"
     async with admin.connect() as conn:
         assert (
             await conn.execute(text(f'SELECT value FROM "{foreign}".sentinel'))
@@ -620,7 +620,7 @@ async def test_audit_migration_preserves_unattributed_evidence_on_downgrade(
         ).one() == ("unresolved", "denied")
         assert (
             await conn.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "056_recovery_settlement_claims"
+        ).scalar_one() == "057_bootstrap_recovery_terms"
 
 
 async def test_cluster_scopes_migrate_empty_and_enforce_tenant_foreign_keys(
@@ -728,7 +728,7 @@ async def test_cluster_scopes_migrate_empty_and_enforce_tenant_foreign_keys(
     async with engine.begin() as conn:
         assert (
             await conn.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "056_recovery_settlement_claims"
+        ).scalar_one() == "057_bootstrap_recovery_terms"
         assert (
             await conn.execute(
                 text("SELECT count(*) FROM organization_grant_cluster_scopes")

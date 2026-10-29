@@ -6,6 +6,7 @@ import uuid
 from dataclasses import replace
 
 import pytest
+from fastapi import HTTPException
 from harness_jobs.execution import audit, record_intent
 from harness_jobs.execution_plan import admitted_steps, step_key
 from harness_jobs.leases import acquire
@@ -21,6 +22,8 @@ from harness_jobs.recovery import sweep_scoped_expired_leases
 
 from app.services.operation_approvals import ApprovalDenied
 from app.services.provider_recovery import SettledBootstrapRecoveryService
+from app.routers.dispatch_recovery import call
+from tests.reauthorization_schema import migration
 from tests.test_provider_reauthorization_postgres import (
     planning_recovery as planning_recovery,
 )
@@ -36,7 +39,10 @@ from tests.test_lifecycle_api_postgres import pytestmark  # noqa: F401
 @pytest.mark.parametrize(
     "fault", [None, "changed-closure", "changed-budget", "rejected"]
 )
-async def test_distinct_approver_restores_only_reviewed_budget(recovery, fault):
+@pytest.mark.parametrize("legacy_terms", [False, True])
+async def test_distinct_approver_restores_only_reviewed_budget(
+    recovery, fault, legacy_terms
+):
     context, _, workspace_id, initial, _ = recovery
     source = _record(initial)
     request = decode_payload(source.request_payload)
@@ -137,11 +143,35 @@ async def test_distinct_approver_restores_only_reviewed_budget(recovery, fault):
         operation = dict(await db.fetchrow("SELECT * FROM harness_operations"))
         budget = dict(await db.fetchrow("SELECT * FROM operation_budget_reservations"))
     service = SettledBootstrapRecoveryService(context.sessions, context.composition)
+    key = str(uuid.uuid4())
+    if legacy_terms:
+        await migration(context.sessions.kw["bind"], 57, "downgrade")
+        with (
+            context.actor(workspace_id=workspace_id),
+            pytest.raises(HTTPException) as caught,
+        ):
+            await call(
+                service.request(
+                    workspace_id,
+                    expected_version=operation["version"],
+                    idempotency_key=key,
+                    max_runtime_seconds=10800,
+                )
+            )
+        assert caught.value.status_code == 503
+        async with context.connections.connect() as db:
+            assert not await db.fetchval(
+                "SELECT count(*) FROM operation_reauthorizations"
+            )
+            assert (
+                dict(await db.fetchrow("SELECT * FROM harness_operations")) == operation
+            )
+        await migration(context.sessions.kw["bind"], 57)
     with context.actor(workspace_id=workspace_id):
         ticket = await service.request(
             workspace_id,
             expected_version=operation["version"],
-            idempotency_key=str(uuid.uuid4()),
+            idempotency_key=key,
             max_runtime_seconds=10800,
         )
         assert ticket["recovery_boundary"] == "settled-bootstrap-v1"

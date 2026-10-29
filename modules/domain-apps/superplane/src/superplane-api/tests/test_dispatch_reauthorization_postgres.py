@@ -1,16 +1,19 @@
 # ruff: noqa: F811 -- imported pytest fixtures are injected by name.
 """Real preview/admission followed by fresh human approval of the same plan."""
 
+import asyncio
 import uuid
 
 import pytest
 from harness_jobs.outbox import DispatchOutbox
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.models.operation_reauthorization import OperationReauthorization
 from app.services.dispatch_recovery import DispatchRecoveryService
 from app.services.operation_approvals import ApprovalDenied
+from tests.reauthorization_schema import create_reauthorization_schema
 from tests.test_lifecycle_api_postgres import (
     installation_postgres_url as installation_postgres_url,
     ledger as ledger,
@@ -22,8 +25,7 @@ from tests.test_lifecycle_api_postgres import (
 @pytest.fixture
 async def recovery(lifecycle):  # noqa: F811
     engine = lifecycle.sessions.kw["bind"]
-    async with engine.begin() as connection:
-        await connection.run_sync(OperationReauthorization.__table__.create)
+    await create_reauthorization_schema(engine)
     _, _, workspace = await lifecycle.prepare()
 
     class Refused:
@@ -39,6 +41,39 @@ async def recovery(lifecycle):  # noqa: F811
         old = dict(await db.fetchrow("SELECT * FROM operation_approvals"))
     service = DispatchRecoveryService(lifecycle.sessions, lifecycle.composition)
     return lifecycle, service, str(workspace.id), operation, old
+
+
+async def test_concurrent_review_returns_the_same_request_key_ticket(recovery):
+    context, _, workspace_id, operation, _ = recovery
+    barrier = asyncio.Barrier(2)
+
+    class ConcurrentSession(AsyncSession):
+        async def commit(self):
+            await barrier.wait()
+            await super().commit()
+
+    sessions = async_sessionmaker(
+        context.sessions.kw["bind"], class_=ConcurrentSession, expire_on_commit=False
+    )
+    service = DispatchRecoveryService(sessions, context.composition)
+    request_key = str(uuid.uuid4())
+    with context.actor(workspace_id=workspace_id):
+        first, second = await asyncio.wait_for(
+            asyncio.gather(
+                *[
+                    service.request(
+                        workspace_id,
+                        expected_version=operation["version"],
+                        idempotency_key=request_key,
+                    )
+                    for _ in range(2)
+                ]
+            ),
+            timeout=10,
+        )
+    assert first == second
+    async with context.connections.connect() as db:
+        assert await db.fetchval("SELECT count(*) FROM operation_reauthorizations") == 1
 
 
 async def test_fresh_decision_preserves_expired_approval_and_original_plan(recovery):

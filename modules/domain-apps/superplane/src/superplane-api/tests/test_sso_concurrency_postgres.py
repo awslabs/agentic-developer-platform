@@ -198,7 +198,7 @@ async def test_partial_sdk_write_keeps_binding_guarded_and_retries_safely(
     assert_guarded_downgrade(url, schema)
     async with sessions() as session:
         revision = (await session.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-        assert revision == "056_recovery_settlement_claims"
+        assert revision == "057_bootstrap_recovery_terms"
         assert (await session.get(Organization, first_id)).sso_cognito_provider_name == provider_name
     migrate(url, schema, "head")
 

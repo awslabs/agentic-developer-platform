@@ -124,9 +124,22 @@ class DispatchRecoveryService(ApprovalService):
                 session.add(row)
                 try:
                     await session.commit()
-                except IntegrityError:
+                except IntegrityError as error:
                     await session.rollback()
+                    # Only the request-key uniqueness race can be reconciled by
+                    # reading a concurrent ticket. A CHECK/FK failure is a store
+                    # incompatibility, not a withdrawal of the human's authority.
+                    cause = getattr(error.orig, "__cause__", None)
+                    if (
+                        getattr(error.orig, "sqlstate", None) != "23505"
+                        or getattr(cause, "constraint_name", None)
+                        != "operation_reauthorizations_org_id_idempotency_key_key"
+                    ):
+                        raise
                     row = (await session.execute(query)).scalar_one_or_none()
+                    if row is None:
+                        raise
+                    await session.refresh(original)
             if (
                 row is None
                 or (
