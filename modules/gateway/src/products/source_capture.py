@@ -1,6 +1,7 @@
 """Bounded, immutable Product source captures with connector-owned credentials."""
 
 import asyncio
+import base64
 import hashlib
 import io
 import json
@@ -8,6 +9,7 @@ import os
 import re
 import stat
 import zipfile
+from pathlib import PurePosixPath
 
 import boto3
 import httpx
@@ -15,6 +17,7 @@ from botocore.config import Config
 from fastapi import HTTPException
 
 from src.admin.connections.github_client import GitHubAppClient, github_account_id
+from src.products.github_documents import document_location, read_document_bytes
 from src.products.source_snapshots import ArtifactRef, CapturedSource, SourceSnapshotRequest
 from src.shared.models.base import new_uuid
 
@@ -67,8 +70,7 @@ def get_snapshot_objects() -> SnapshotObjects:
 
 
 def canonical_repository(archive: bytes, request: SourceSnapshotRequest) -> tuple[bytes, bytes, int]:
-    if request.exclusions:
-        raise refused("unsupported_source_snapshot")
+    validate_repository_exclusions(request.exclusions)
     files = {}
     root = None
     byte_limit = min(request.max_bytes, MAX_CONTENT)
@@ -87,6 +89,8 @@ def canonical_repository(archive: bytes, request: SourceSnapshotRequest) -> tupl
                     or root in {"", ".", ".."}
                     or parts[0] != root
                     or not path
+                    or len(path) > 1024
+                    or ":" in parts[1]
                     or any(part in {"", ".", ".."} for part in parts)
                     or "\\" in entry.filename
                     or path.startswith("/")
@@ -94,6 +98,8 @@ def canonical_repository(archive: bytes, request: SourceSnapshotRequest) -> tupl
                     or path in files
                 ):
                     raise refused("unsupported_source_snapshot")
+                if excluded_repository_path(path, request.exclusions):
+                    continue
                 if len(files) >= min(request.max_files, MAX_FILES) or entry.file_size > byte_limit - expanded_bytes:
                     raise refused("unsupported_source_snapshot")
                 with source.open(entry) as item:
@@ -101,7 +107,7 @@ def canonical_repository(archive: bytes, request: SourceSnapshotRequest) -> tupl
                 if len(data) != entry.file_size or len(data) > byte_limit - expanded_bytes:
                     raise refused("unsupported_source_snapshot")
                 expanded_bytes += len(data)
-                files[path] = data
+                files[path] = (data, bool((entry.external_attr >> 16) & 0o111))
     except (zipfile.BadZipFile, RuntimeError, ValueError, OSError) as exc:
         raise refused("unsupported_source_snapshot") from exc
     if not files:
@@ -109,18 +115,135 @@ def canonical_repository(archive: bytes, request: SourceSnapshotRequest) -> tupl
     output = io.BytesIO()
     entries = []
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as target:
-        for path, data in sorted(files.items()):
+        for path, (data, executable) in sorted(files.items()):
             info = zipfile.ZipInfo(path, date_time=(1980, 1, 1, 0, 0, 0))
-            info.external_attr = 0o100644 << 16
+            info.external_attr = (0o100755 if executable else 0o100644) << 16
             target.writestr(info, data)
             entries.append(
-                {"path": path, "source_revision": request.source_ref.record_revision, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                {
+                    "path": path,
+                    "source_ref": request.source_ref.model_dump(),
+                    "source_revision": request.source_ref.record_revision,
+                    "bytes": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }
             )
     content = output.getvalue()
     if len(content) > MAX_CONTENT:
         raise refused("unsupported_source_snapshot")
-    manifest = json.dumps({"files": entries}, sort_keys=True, separators=(",", ":")).encode()
+    manifest = json.dumps(
+        {"source_ref": request.source_ref.model_dump(), "exclusions": request.exclusions, "files": entries},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
     return content, manifest, len(entries)
+
+
+def validate_repository_exclusions(exclusions):
+    # The worker uses exact file names and directory prefixes, not glob syntax.
+    for excluded in exclusions:
+        path = excluded.rstrip("/")
+        if (
+            not path
+            or path.startswith("/")
+            or "\\" in path
+            or "//" in excluded
+            or any(character in path for character in "*?[:")
+            or any(ord(character) < 32 for character in path)
+            or any(part in {"", ".", ".."} for part in path.split("/"))
+        ):
+            raise refused("unsupported_source_snapshot")
+
+
+def excluded_repository_path(path, exclusions):
+    return any(path == excluded or path.startswith(excluded.rstrip("/") + "/") for excluded in exclusions)
+
+
+async def github_selected_tree(client, name, headers, commit, request):
+    """Read selected immutable blobs without downloading a large repository archive."""
+    validate_repository_exclusions(request.exclusions)
+    tree_sha = (commit.get("commit") or {}).get("tree", {}).get("sha")
+    if not isinstance(tree_sha, str) or not re.fullmatch(r"[a-f0-9]{40}", tree_sha):
+        raise refused("immutable_source_required")
+    response = await client._http_client.get(f"/repos/{name}/git/trees/{tree_sha}", params={"recursive": "1"}, headers=headers)
+    response.raise_for_status()
+    if len(response.content) > 16 * 1024 * 1024:
+        raise refused("unsupported_source_snapshot")
+    tree = response.json()
+    if (
+        not isinstance(tree, dict)
+        or tree.get("sha") != tree_sha
+        or tree.get("truncated") is not False
+        or not isinstance(tree.get("tree"), list)
+        or len(tree["tree"]) > 100000
+    ):
+        raise refused("unsupported_source_snapshot")
+    selected, seen, total = [], set(), 0
+    for item in tree["tree"]:
+        path = item.get("path") if isinstance(item, dict) else None
+        if (
+            not isinstance(path, str)
+            or not path
+            or len(path) > 1024
+            or path.startswith("/")
+            or "\\" in path
+            or ":" in path.split("/", 1)[0]
+            or any(ord(character) < 32 for character in path)
+            or any(part in {"", ".", ".."} for part in path.split("/"))
+            or path in seen
+        ):
+            raise refused("unsupported_source_snapshot")
+        seen.add(path)
+        if excluded_repository_path(path, request.exclusions) or item.get("type") == "tree":
+            continue
+        if (
+            item.get("type") != "blob"
+            or item.get("mode") not in {"100644", "100755"}
+            or not isinstance(item.get("sha"), str)
+            or not re.fullmatch(r"[a-f0-9]{40}", item["sha"])
+            or type(item.get("size")) is not int
+            or item["size"] < 0
+        ):
+            raise refused("unsupported_source_snapshot")
+        total += item["size"]
+        selected.append(item)
+        if total > min(request.max_bytes, MAX_CONTENT) or len(selected) > min(request.max_files, MAX_FILES):
+            raise refused("unsupported_source_snapshot")
+    if not selected:
+        raise refused("unsupported_source_snapshot")
+    concurrency = asyncio.Semaphore(4)
+
+    async def fetch(item):
+        async with concurrency:
+            result = await client._http_client.get(f"/repos/{name}/git/blobs/{item['sha']}", headers=headers)
+            result.raise_for_status()
+            if len(result.content) > item["size"] * 2 + 4096:
+                raise refused("unsupported_source_snapshot")
+            blob = result.json()
+            if (
+                not isinstance(blob, dict)
+                or blob.get("sha") != item["sha"]
+                or blob.get("size") != item["size"]
+                or blob.get("encoding") != "base64"
+                or not isinstance(blob.get("content"), str)
+            ):
+                raise refused("source_integrity_mismatch", 409)
+            data = base64.b64decode(blob["content"].replace("\n", ""), validate=True)
+            if len(data) != item["size"] or hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest() != item["sha"]:
+                raise refused("source_integrity_mismatch", 409)
+            return item, data
+
+    files = await asyncio.gather(*(fetch(item) for item in selected), return_exceptions=True)
+    for result in files:
+        if isinstance(result, BaseException):
+            raise result
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as output:
+        for item, data in files:
+            info = zipfile.ZipInfo("selected/" + item["path"])
+            info.external_attr = int(item["mode"], 8) << 16
+            output.writestr(info, data)
+    return canonical_repository(archive.getvalue(), request)
 
 
 async def github_capture(binding, mapping, request: SourceSnapshotRequest) -> tuple[bytes, bytes, int]:
@@ -167,6 +290,8 @@ async def github_capture(binding, mapping, request: SourceSnapshotRequest) -> tu
             commit.raise_for_status()
             if commit.json().get("sha") != revision:
                 raise refused("immutable_source_required")
+            if request.exclusions:
+                return await github_selected_tree(client, name, headers, commit.json(), request)
             async with client._http_client.stream("GET", f"/repos/{name}/zipball/{revision}", headers=headers) as response:
                 if response.status_code not in (301, 302, 307) or not response.headers.get("location"):
                     raise refused("connector_unavailable", 503)
@@ -192,11 +317,75 @@ async def github_capture(binding, mapping, request: SourceSnapshotRequest) -> tu
         await client.aclose()
 
 
-async def capture_source(binding, mapping, request: SourceSnapshotRequest, objects: SnapshotObjects) -> CapturedSource:
-    if binding.kind != "repository" or binding.provider != "github" or mapping is None:
+async def github_document_capture(binding, mapping, request: SourceSnapshotRequest) -> tuple[bytes, bytes, str]:
+    reference = request.source_ref
+    if (
+        reference.record_type != "document"
+        or reference.record_id != binding.native_id
+        or reference.tenant_id != binding.tenant_id
+        or reference.project_id != binding.project_id
+        or reference.source_connection_id != binding.installation_id
+        or not re.fullmatch(r"[a-f0-9]{40}", reference.record_revision)
+    ):
         raise refused("immutable_source_required")
-    content, manifest, file_count = await github_capture(binding, mapping, request)
-    content_ref = await asyncio.to_thread(objects.put, content, "application/zip")
+    if request.exclusions:
+        raise refused("unsupported_source_snapshot")
+    try:
+        _, path = document_location(binding)
+        content, revision = await read_document_bytes(binding, mapping)
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, TimeoutError) as exc:
+        raise refused("connector_unavailable", 503) from exc
+    except ValueError as exc:
+        raise refused("unsupported_source_snapshot") from exc
+    if revision != reference.record_revision:
+        raise refused("source_integrity_mismatch", 409)
+    if not content or len(content) > min(request.max_bytes, MAX_CONTENT):
+        raise refused("unsupported_source_snapshot")
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix == ".pdf":
+        if not content.startswith(b"%PDF-"):
+            raise refused("unsupported_source_snapshot")
+        media_type = "application/pdf"
+    else:
+        try:
+            content.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise refused("unsupported_source_snapshot") from exc
+        media_type = "text/markdown" if suffix in {".md", ".markdown"} else "text/plain"
+    manifest = json.dumps(
+        {
+            "source_ref": reference.model_dump(),
+            "exclusions": request.exclusions,
+            "files": [
+                {
+                    "path": path,
+                    "source_ref": reference.model_dump(),
+                    "source_revision": revision,
+                    "bytes": len(content),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                }
+            ],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    return content, manifest, media_type
+
+
+async def capture_source(binding, mapping, request: SourceSnapshotRequest, objects: SnapshotObjects) -> CapturedSource:
+    if binding.provider != "github" or mapping is None:
+        raise refused("immutable_source_required")
+    if binding.kind == "document":
+        content, manifest, media_type = await github_document_capture(binding, mapping, request)
+        file_count = 1
+    elif binding.kind == "repository":
+        content, manifest, file_count = await github_capture(binding, mapping, request)
+        media_type = "application/zip"
+    else:
+        raise refused("immutable_source_required")
+    content_ref = await asyncio.to_thread(objects.put, content, media_type)
     manifest_ref = await asyncio.to_thread(objects.put, manifest, "application/json")
     return CapturedSource(
         source_ref=request.source_ref,
