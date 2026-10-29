@@ -1,5 +1,11 @@
 # Live Jira context for Products and Projects
 
+This document describes the service-account API-key implementation in the current
+draft. The target experience supports both an installed Forge app and a service
+account under the same Atlassian connection. See
+[Shared Jira connection methods](shared-connection-methods.md) for the two-method
+design, implementation status and additional Forge acceptance requirements.
+
 ADP reads Jira on demand through its existing MCP tool gateway and separate
 Atlassian adapter. An administrator registers a shared Atlassian service account
 in AgentCore Identity and grants selected Products access. Product members select
