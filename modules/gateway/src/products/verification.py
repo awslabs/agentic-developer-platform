@@ -60,10 +60,10 @@ async def observe_binding(
         except HTTPException:
             return unavailable("jira_read_unavailable")
     if binding.kind == "document" and binding.provider == "github" and binding.installation_id is not None:
-        from src.product_onboarding.financial_documents import read_document
+        from src.products.github_documents import read_document_bytes
 
         try:
-            _, revision = await read_document(binding, installation, client=github_client)
+            _, revision = await read_document_bytes(binding, installation, client=github_client)
         except HTTPException as error:
             return denied() if error.status_code in (401, 403, 404) else unavailable("document_unavailable")
         except httpx.HTTPStatusError as error:
