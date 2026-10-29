@@ -447,6 +447,20 @@ def test_all_serving_replicas_are_owned_ready_at_digest_and_schema(cluster):
     cluster.kube.schema.assert_called_once_with(cluster.pod)
 
 
+@pytest.mark.parametrize("wheel", ["b" * 64, None, "c" * 64])
+def test_security_gateway_wheel_requires_protected_serving_pod_proof(cluster, wheel):
+    cluster.kube.schema.return_value = {"database_heads": ["060_example"], "l5_wheel_sha256": wheel}
+    if wheel == "b" * 64:
+        assert cluster.kube.gateway(digest=DIGEST, source_revision=SHA, account=ACCOUNT, region=REGION, wheel_sha256="b" * 64) == (
+            ["pod-uid"],
+            "060_example",
+        )
+    else:
+        with pytest.raises(CycleBlockedError, match="deployment_gateway_wheel_mismatch"):
+            cluster.kube.gateway(digest=DIGEST, source_revision=SHA, account=ACCOUNT, region=REGION, wheel_sha256="b" * 64)
+    cluster.kube.schema.assert_called_once_with(cluster.pod, product=True)
+
+
 @pytest.mark.parametrize("profile_enabled", [False, True])
 @pytest.mark.parametrize("onboarding_enabled", [False, True])
 def test_product_release_observes_cli_and_flags_on_ready_pods(cluster, pilot, profile_enabled, onboarding_enabled):

@@ -157,6 +157,12 @@ def test_private_fault_fixture_refuses_checkout_journal_and_shared_authority(tmp
             "recovery": {**common, "journal_file": str(tmp_path / "recovery.jsonl")}, "max_attempts": 3}
     foreign = {"scope": {"tenant_id": "other-tenant"}}
     validate_recovery_fixture(case, foreign)
+    snapshot = tmp_path / "recovery.jsonl.fault.json"
+    snapshot.write_text('{}')
+    snapshot.chmod(0o600)
+    with pytest.raises(ValueError, match="private journal"):
+        validate_recovery_fixture(case, foreign)
+    snapshot.unlink()
     case["recovery"]["journal_file"] = str(recovery_live.ROOT / "private.jsonl")
     with pytest.raises(ValueError, match="private journal"):
         validate_recovery_fixture(case, foreign)
@@ -269,3 +275,32 @@ def test_duplicate_worker_attempt_identity_does_not_count_as_recovery(recovery_c
     with pytest.raises(AssertionError, match="every durable attempt"):
         isolation_recovery_cleanup(case, foreign, driver)
     assert "cleanup" not in driver.calls
+
+
+def test_fault_time_worker_and_publication_are_saved_before_restart(tmp_path):
+    import json
+
+    from evidence import AttemptJournal
+
+    driver = object.__new__(LiveRecoveryDriver)
+    driver.journal = AttemptJournal(tmp_path / "selected.jsonl")
+    run = {"run_id": "run-example", "scope": {"tenant_id": "tenant-example"},
+           "attempts": [{"attempt_id": "attempt-example"}]}
+    publication = {"publication_id": "publication-example", "state": "retry_wait"}
+    driver._worker = lambda selection: {"run": run}
+    driver._publication = lambda selection: publication
+    selected = {"receipt": "receipt-example"}
+    assert driver.read_faulted(selected) == (run, publication)
+    snapshot = tmp_path / "selected.jsonl.fault.json"
+    observed = json.loads(snapshot.read_text())
+    assert observed["receipt"] == selected["receipt"]
+    assert observed["run"] == run and observed["publication"] == publication
+    assert observed["observed_at"] and snapshot.stat().st_mode & 0o077 == 0
+    with pytest.raises(FileExistsError):
+        driver.read_faulted(selected)
+    assert json.loads(snapshot.read_text()) == observed
+    snapshot.unlink()
+    run["padding"] = "x" * 262144
+    with pytest.raises(ValueError, match="snapshot bound"):
+        driver.read_faulted(selected)
+    assert not snapshot.exists()

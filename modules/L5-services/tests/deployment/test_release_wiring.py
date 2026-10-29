@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from l5_services.selector_receipts import MAX_SELECTOR_AGE_SECONDS
+
 
 ROOT = Path(__file__).resolve().parents[4]
 MODULE = ROOT / "modules/L5-services"
@@ -176,6 +178,49 @@ def test_shared_publication_exposes_engine_inputs_without_claiming_qualification
     retained = steps[-1]
     assert retained["uses"] == "./.github/actions/upload-ci-evidence-s3"
     assert retained["with"]["name"] == "l5-release-artifacts"
+
+
+def test_security_qualification_is_gated_on_private_authority_and_pinned_installation():
+    jobs = workflow("l5-services-release")["jobs"]
+    publish = jobs["publish"]
+    qualify = jobs["qualify-security"]
+    assert int(qualify["timeout-minutes"]) * 60 == MAX_SELECTOR_AGE_SECONDS
+    assert qualify["name"] == "L5 release and live qualification"
+    assert qualify["needs"] == "publish" and "inputs.service == 'security'" in qualify["if"]
+    assert qualify["environment"] == publish["environment"]
+    assert qualify["env"]["WHEEL_DIGEST"] == "${{ needs.publish.outputs.wheel_digest }}"
+    assert qualify["env"]["MANIFEST_VERSION"] == "${{ needs.publish.outputs.manifest_version }}"
+    assert publish["outputs"]["manifest_version"] == "${{ steps.pinned.outputs.manifest_version }}"
+    steps = qualify["steps"]
+    checkout = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@"))
+    preflight = next(i for i, step in enumerate(steps) if "run_security_live.py" in step.get("run", "") and "preflight" in step["run"])
+    role = next(i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    install = next(i for i, step in enumerate(steps) if "worker-lifecycle.py" in step.get("run", ""))
+    selectors = next(i for i, step in enumerate(steps) if "for scenario in setup assessments recovery context" in step.get("run", ""))
+    proof = next(i for i, step in enumerate(steps) if step.get("name") == "Read current Product results, provider jobs and installed code independently")
+    emission = next(i for i, step in enumerate(steps) if step.get("name") == "Require evaluated delivery evidence before qualification succeeds")
+    assert checkout < preflight < role < install < selectors < proof < emission
+    assert "git merge-base --is-ancestor HEAD refs/remotes/origin/main" in steps[preflight]["run"]
+    assert "PRIVATE_FIXTURE" in steps[preflight]["run"] and "PRIVATE_EVIDENCE_DIR" in steps[preflight]["run"]
+    assert "test -x modules/L5-services/scripts/qualify-security-readbacks.py" in steps[preflight]["run"]
+    assert "test -x modules/L5-services/scripts/emit-security-qualification.py" in steps[preflight]["run"]
+    assert "L5_QUALIFICATION_PREFLIGHT=1 modules/L5-services/scripts/emit-security-qualification.py" in steps[preflight]["run"]
+    assert "ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON" not in qualify["env"]
+    assert "ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON" in steps[preflight]["env"]
+    assert "ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON" in steps[selectors]["env"]
+    assert steps[install]["run"].index("release_context.py --check-aws") < steps[install]["run"].index("rollout")
+    assert steps[install]["run"].index("status") < steps[install]["run"].index("rollout") < steps[install]["run"].index("resume")
+    assert not any("upload" in step.get("uses", "") for step in steps)
+    assert "modules/L5-services/scripts/qualify-security-readbacks.py" in steps[proof]["run"]
+    assert qualify["permissions"]["actions"] == "read"
+    assert qualify["permissions"]["deployments"] == "read"
+    assert steps[proof]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "GH_TOKEN" not in steps[selectors].get("env", {})
+    assert "test -x modules/L5-services/scripts/emit-security-qualification.py" in steps[emission]["run"]
+    assert steps[emission]["env"]["PRIVATE_FIXTURE"] == "${{ secrets.ADP_L5_SECURITY_LIVE_CONFIG_PATH }}"
+    assert "ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON" not in steps[emission].get("env", {})
+    assert qualify["env"]["ARCHIVE_DIGEST"] == "${{ needs.publish.outputs.archive_digest }}"
+    assert "L5_FIXTURE_DIGEST=" in steps[preflight]["run"]
 
 
 def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):

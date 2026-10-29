@@ -7,20 +7,68 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from fastapi import HTTPException, Request
+from l5_services.models.base import Base as L5Base
 from sqlalchemy import update
 
 from src.auth.aws_connection_authority import connection_binding
-from src.internal import assume_role_routes
+from src.internal import assume_role_routes, l5_credential_routes
 from src.internal.assume_role_routes import get_secrets_manager
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_credential_routes import (
     L5WorkPermit,
+    _security_session_policy,
+    active_grant,
     get_l5_work_authorizer,
     verify_assumed_session,
 )
 from src.internal.sts_assume_service import AssumeRoleResult
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 from tests.products.test_i01 import HEADERS, REQUEST
+
+
+@pytest.mark.parametrize("remaining", [-1, 0, 45, 901])
+@pytest.mark.parametrize("short_lease", [False, True])
+def test_grant_expiry_preserves_bounded_short_leases_and_default_session_minimum(monkeypatch, remaining, short_lease):
+    now = datetime(2026, 10, 28, tzinfo=UTC)
+    monkeypatch.setattr(l5_credential_routes, "utcnow", lambda: now)
+    scope = {"tenant_id": "tenant-example", "product_id": "product-example", "project_id": "project-example"}
+    deadline = now + timedelta(seconds=remaining)
+    grant = SimpleNamespace(
+        **scope,
+        credential_id="connection-example",
+        operation_id="operation-example",
+        attempt_id="attempt-example",
+        lease_fence=2,
+        binding_generation=1,
+        revision=1,
+        revoked_at=None,
+        expires_at=deadline,
+    )
+    body = SimpleNamespace(
+        delegation_revision=1,
+        operation_id=grant.operation_id,
+        attempt_id=grant.attempt_id,
+        lease_owner="worker-example",
+        lease_fence=2,
+    )
+    permit = L5WorkPermit(
+        **scope,
+        source_connection_id=grant.credential_id,
+        operation_id=grant.operation_id,
+        attempt_id=grant.attempt_id,
+        lease_fence=2,
+        binding_generation=1,
+        expires_at=now + timedelta(hours=1),
+        lease_owner=body.lease_owner,
+    )
+    options = {"minimum_remaining": timedelta(0)} if short_lease else {}
+    if remaining <= (0 if short_lease else 900):
+        with pytest.raises(HTTPException) as failure:
+            active_grant(grant, body, permit, **options)
+        assert failure.value.status_code == 403
+        assert failure.value.detail == {"code": "delegation_expiring"}
+    else:
+        assert active_grant(grant, body, permit, **options) == deadline
 
 
 async def setup_broker(test_client, db_session, app, source_member, monkeypatch):
@@ -100,6 +148,8 @@ async def setup_broker(test_client, db_session, app, source_member, monkeypatch)
         "delegation_revision": 3,
         "operation_id": "operation-a",
         "attempt_id": "attempt-a",
+        "lease_owner": "offline-worker",
+        "lease_fence": 2,
         "connection_ref": {
             "tenant_id": source_member.org_id,
             "project_id": project_id,
@@ -118,7 +168,13 @@ async def setup_broker(test_client, db_session, app, source_member, monkeypatch)
         attempt_id="attempt-a",
         lease_fence=2,
         binding_generation=4,
-        expires_at=datetime.now(UTC) + timedelta(hours=1),
+        expires_at=datetime.now(UTC) + timedelta(seconds=45),
+        session_policy=_security_session_policy(
+            SimpleNamespace(provider_identity={"account_id": "123456789012", "region": "us-east-1"}),
+            {"bucket": "example-source-staging"},
+            datetime.now(UTC) + timedelta(seconds=45),
+        ),
+        lease_owner="offline-worker",
     )
 
     async def authorize(grant, body):
@@ -163,12 +219,14 @@ async def setup_broker(test_client, db_session, app, source_member, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_broker_requires_current_work_and_selected_verified_role(test_client, db_session, app, source_member, monkeypatch):
+async def test_broker_requires_current_work_and_selected_verified_role(test_client, db_session, test_engine, app, source_member, monkeypatch):
+    async with test_engine.begin() as connection:
+        await connection.run_sync(L5Base.metadata.create_all)
     grant, credential, body, permit, authorize, assumed, identity = await setup_broker(test_client, db_session, app, source_member, monkeypatch)
     path = "/internal/v1/l5/credential-session"
     unavailable = await test_client.post(path, json=body)
-    assert unavailable.status_code == 503, unavailable.text
-    assert unavailable.json()["detail"]["code"] == "work_authority_unavailable"
+    assert unavailable.status_code == 409, unavailable.text
+    assert unavailable.json()["detail"]["code"] == "stale_delegation_or_attempt"
     assumed.assert_not_called()
 
     app.dependency_overrides[get_l5_work_authorizer] = lambda: authorize
@@ -192,6 +250,12 @@ async def test_broker_requires_current_work_and_selected_verified_role(test_clie
     identity.assert_awaited_once()
     assert assumed.call_count == 1
     assert assumed.call_args.kwargs["role_arn"] == credential.scopes["role_arn"]
+    assert assumed.call_args.kwargs["session_duration_seconds"] == 900
+    policy = json.loads(assumed.call_args.kwargs["session_policy"])
+    assert all(statement["Condition"]["DateLessThan"]["aws:CurrentTime"] for statement in policy["Statement"])
+    assert policy["Statement"][1]["Resource"] == "arn:aws:s3:::example-source-staging/security-agent/source/*"
+    assert "securityagent:CreatePentest" not in policy["Statement"][0]["Action"]
+    assert datetime.fromisoformat(result["expires_at"].replace("Z", "+00:00")) <= permit.expires_at
 
 
 @pytest.mark.asyncio

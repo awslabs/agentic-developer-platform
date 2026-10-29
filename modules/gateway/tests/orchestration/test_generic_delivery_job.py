@@ -27,6 +27,46 @@ from tests.orchestration.test_review_cycle import cycle, pg_server, pg_url, stor
 pytestmark = pytest.mark.integration
 
 
+async def test_target_readback_returns_only_second_authorized_snapshot(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    @asynccontextmanager
+    async def factory():
+        yield SimpleNamespace(commit=AsyncMock())
+
+    candidate = SimpleNamespace(id="selected-action")
+    selected = {
+        "connection_id": "authorized-connection",
+        "resource_kind": "service",
+        "resource_id": "preview/payments",
+        "account_id": "123456789012",
+        "region": "us-east-1",
+    }
+
+    async def snapshot(service, session, body, claims, *, expected_action=None, started_at=None):
+        assert expected_action == (candidate.id if started_at else None)
+        return candidate, SimpleNamespace(target_identity=selected if started_at else {"connection_id": "old"})
+
+    monkeypatch.setattr(generic, "snapshot", snapshot)
+    service = SimpleNamespace(factory=factory, verify_run=AsyncMock(return_value=datetime.now(UTC)))
+    body, claims = SimpleNamespace(), {"run_id": "42", "run_attempt": "1"}
+    assert await generic.authorize_job(service, body, claims, include_target=True) == selected
+    assert service.verify_run.await_count == 1
+    assert await generic.authorize_job(service, body, claims) is None
+
+    async def refused(service, session, body, claims, *, expected_action=None, started_at=None):
+        if started_at:
+            raise CycleBlockedError("selected_scope_revoked")
+        return candidate, SimpleNamespace(target_identity=selected)
+
+    monkeypatch.setattr(generic, "snapshot", refused)
+    with pytest.raises(HTTPException) as error:
+        await generic.authorize_job(service, body, claims, include_target=True)
+    assert error.value.status_code == 403
+
+
 @pytest.fixture
 async def generic_job(retained_job, monkeypatch):  # noqa: F811
     ctx, prepared, body, guard = retained_job
@@ -137,6 +177,14 @@ def test_optional_job_authority_preserves_existing_delivery_digest():
 @pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
 async def test_generic_job_replays_authority_and_publication_without_accepting_deployment(generic_job):
     scenario = generic_job
+    target = await scenario.guard.target_identity(scenario.body, scenario.prepared.claims)
+    assert target == {
+        "connection_id": "delivery-connection",
+        "resource_kind": "service",
+        "resource_id": "preview/payments",
+        "account_id": "123456789012",
+        "region": "us-east-1",
+    }
     await scenario.guard.authorize(scenario.body, scenario.prepared.claims)
     await scenario.guard.authorize(scenario.body, scenario.prepared.claims)
     publication = jobs.NativePublicationRequest(**scenario.body.model_dump(), image_digest="sha256:" + "f" * 64)

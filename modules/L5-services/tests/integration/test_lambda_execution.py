@@ -150,7 +150,8 @@ async def test_verified_manifest_and_immutable_native_evidence(work_db):
     schema = json.loads((Path(__file__).resolve().parents[4] / "docs/l5-services/contracts/v1/schemas.json").read_text())
     Draft202012Validator({**schema, "$ref": "#/$defs/Manifest"}).validate(manifest)
     assert client.requests == [{"delegation_id": "grant", "delegation_revision": "rev-1",
-                                "operation_id": "run-one", "attempt_id": "work-one", "lease_fence": 1}]
+                                "operation_id": "run-one", "attempt_id": "work-one", "lease_fence": 1,
+                                "lease_owner": claim.owner}]
     observation = {"observed_at": NOW.isoformat(), "native_job_ref": source,
                    "outcome": "completed", "progress_coverage": "complete"}
     result = {"run_id": "run-one", "native_job_ref": source, "coverage": "complete"}

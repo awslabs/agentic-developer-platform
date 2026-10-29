@@ -425,8 +425,9 @@ async def test_native_profile_claim_survives_unlink_and_connection_alias():
             work_id = work.work_id
             await session.commit()
 
-            async def authorize(intent):
+            async def authorize(intent, claim):
                 assert intent.operation_id == created.operation_id
+                assert claim.operation_id == intent.operation_id and claim.work_id == work_id
                 return verified, provider
 
             assert await execute_setup_work(sessions, {"schema_version": "1.0",
@@ -732,7 +733,7 @@ async def test_concurrent_native_claims_reject_other_projects_tenants_and_foreig
 
 @pytest.mark.asyncio
 async def test_owned_create_recovers_after_lost_response_and_worker_restart(tmp_path):
-    from datetime import UTC, datetime, timedelta
+    from datetime import UTC, timedelta
     from unittest.mock import Mock
 
     from sqlalchemy import func, select
@@ -807,8 +808,9 @@ async def test_owned_create_recovers_after_lost_response_and_worker_restart(tmp_
                           "delegation_revision": 1}}
     provider = ProfileBindingProvider(client, selected, connection_ref)
 
-    async def authorize(intent):
+    async def authorize(intent, claim):
         assert intent.configuration_id == verified["configuration_id"]
+        assert claim.operation_id == intent.operation_id
         return verified, provider
 
     try:
@@ -822,9 +824,10 @@ async def test_owned_create_recovers_after_lost_response_and_worker_restart(tmp_
                                           "owned-create-example", verified)
             operation_id = operation.operation_id
             native["name"] = provider.adapter._created_name(fingerprint, operation_id)
-            work_id = (await session.scalar(select(SetupWork).where(SetupWork.operation_id == operation_id))).work_id
+            work = await session.scalar(select(SetupWork).where(SetupWork.operation_id == operation_id))
+            work_id = work.work_id
+            start = work.due_at.replace(tzinfo=UTC)
         envelope = {"schema_version": "1.0", "work_id": work_id, "generation": 1}
-        start = datetime(2026, 1, 1, tzinfo=UTC)
         for attempt in range(4):
             assert await execute_setup_work(sessions, envelope, authorize,
                                             now=start + timedelta(minutes=6 * attempt))
@@ -1134,8 +1137,9 @@ async def test_ac_02(tmp_path, monkeypatch):
                         race_ready.set()
                     await race_release[key].wait()
 
-                async def authorize(intent):
+                async def authorize(intent, claim):
                     assert intent.tenant_id == tenant_id and intent.configuration_id == configuration_id
+                    assert claim.operation_id == intent.operation_id
                     return verified, provider
 
                 await execute_setup_work(sessions, envelope, authorize)
@@ -1264,7 +1268,7 @@ async def test_ac_02(tmp_path, monkeypatch):
             assert wrong_role_work.blocked_at is not None
             assert wrong_role_work.last_error == "execution_role_mismatch"
 
-            async def unexpected_authority(intent):
+            async def unexpected_authority(intent, claim):
                 pytest.fail("blocked setup work was replayed")
 
             before_replay = client.get_agent_profile.call_count
@@ -1285,7 +1289,7 @@ async def test_ac_02(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_ac_03(tmp_path):
     from copy import deepcopy
-    from datetime import UTC, datetime, timedelta
+    from datetime import UTC, timedelta
     from unittest.mock import Mock
 
     import httpx
@@ -1389,8 +1393,9 @@ async def test_ac_03(tmp_path):
     provider = ProfileBindingProvider(client, selected, connection_ref)
     path = "/v1/products/product-example/projects/project-example/services/well_architected"
 
-    async def authorize(intent):
+    async def authorize(intent, claim):
         assert intent.configuration_id == verified["configuration_id"] and intent.scope == verified["scope"]
+        assert claim.operation_id == intent.operation_id
         return verified, provider
 
     class Backend:
@@ -1433,7 +1438,7 @@ async def test_ac_03(tmp_path):
                 work = await session.scalar(select(SetupWork).where(SetupWork.operation_id == operation_id))
                 envelope = {"schema_version": "1.0", "work_id": work.work_id, "generation": work.generation}
             return await execute_setup_work(sessions, envelope, authorize,
-                                            now=datetime(2026, 10, 27, tzinfo=UTC) + timedelta(minutes=6 * attempt))
+                                            now=work.due_at.replace(tzinfo=UTC) + timedelta(minutes=6 * attempt))
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
             async def start(body, key, etag=None):

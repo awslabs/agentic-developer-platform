@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 
 from botocore.exceptions import BotoCoreError, ClientError
 
+from l5_services.security_registration import observed_registration
+
 
 class SecurityBindingAdapter:
     def __init__(self, client, provider_identity):
@@ -112,6 +114,12 @@ class SecurityBindingAdapter:
         created_at = matches[0].get("createdAt")
         if not isinstance(created_at, datetime) or created_at.isoformat() != reference["record_revision"]:
             raise ValueError("native_scope_mismatch")
+        registration = observed_registration(matches[0].get("awsResources"), verified["account_id"])
+        if registration is not None:
+            return {"native_resource_ref": reference, "provider_identity": self.provider_identity,
+                    "state": "ready", "readiness": [{"kind": "code_review_source_registration",
+                                                       "registration": registration,
+                                                       "observed_at": datetime.now(UTC).isoformat()}], "gaps": []}
         return {"native_resource_ref": reference, "provider_identity": self.provider_identity,
                 "state": "blocked", "readiness": [], "gaps": ["source_readiness_unverified"]}
 

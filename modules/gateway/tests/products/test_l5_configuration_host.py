@@ -105,7 +105,7 @@ async def test_mounted_configuration_and_profile_handoff(test_client, test_engin
         },
         headers={"Idempotency-Key": "attempt_l5_without_authority_0001"},
     )
-    assert refused.status_code == 503 and refused.json()["detail"]["code"] == "work_authority_unavailable"
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "configuration_disabled"
     db_session.expire_all()
     configuration = await db_session.scalar(select(Configuration))
     version = await db_session.scalar(select(ConfigurationVersion))

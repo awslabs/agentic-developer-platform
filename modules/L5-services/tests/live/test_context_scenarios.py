@@ -1,13 +1,24 @@
 """Offline Context selector checks; simulated receipts are not live acceptance."""
 
+import importlib.util
+import json
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
 
 from context_live import LiveContextDriver, validate_context_fixture
 from context_scenarios import context_reuse
+from evidence import AttemptJournal
 from test_context import context_evidence
+
+
+specification = importlib.util.spec_from_file_location(
+    "security_context_readback", Path(__file__).resolve().parents[2] / "scripts/qualify-security-readbacks.py")
+readback = importlib.util.module_from_spec(specification)
+specification.loader.exec_module(readback)
 
 
 @pytest.fixture
@@ -21,7 +32,8 @@ def reuse_case(context_evidence):
     result["finding_count"] = 0
     selection_plan = {"input": deepcopy(run["input"])}
     publication.update(destination="product-context", contribution_hash="a" * 64)
-    publication["payload"].update(contribution_id=publication["publication_id"], claims=[], evidence=[])
+    publication["payload"].update(contribution_id=publication["publication_id"], claims=[], evidence=[],
+                                  schema_version="1.0")
     selection = {"scope": run["scope"], "run_id": run["run_id"], "result_id": result["result_id"],
                  "publication_id": publication["publication_id"], "sources": run["input"]["sources"],
                  "max_attempts": 3, "query_receipt": "query-receipt-example",
@@ -71,6 +83,119 @@ class RecordingContext:
     def event_audit(self, selection):
         self.calls.append("audit")
         return self.audit
+
+
+@pytest.mark.parametrize("fault", ["accepted", "latest", "foreign_scope", "missing_result",
+                                     "wrong_contribution", "foreign_receipt", "missing_citation",
+                                     "duplicate_count", "visibility_changed", "feedback_loop", "stale_agent",
+                                     "wrong_payload_schema"])
+def test_read_only_context_snapshot_checks_current_native_links_without_replay(reuse_case, fault):
+    case, foreign, evidence = reuse_case
+    evidence[4]["observed_at"] = datetime.now(UTC).isoformat()
+    selection = case["context_reuse"]
+    selection.update(agent_read_url="https://consumer.example.invalid/read",
+                     agent_read_token_env="CONSUMER_TOKEN",
+                     context_count_url="https://context.example.invalid/count",
+                     context_token_env="CONTEXT_TOKEN")
+    driver = RecordingContext(evidence)
+    count = {"scope": case["scope"], "contribution_id": selection["publication_id"], "count": 1}
+
+    def request(method, url, token_env):
+        driver.calls.append("consumer-get" if url.endswith("/read") else "count-get")
+        assert method == "GET"
+        packet = evidence[4] if url.endswith("/read") else count
+        return httpx.Response(200, json=packet, request=httpx.Request(method, url))
+
+    driver.request = request
+    if fault == "latest":
+        selection["sources"] = [{**selection["sources"][0], "record_revision": "latest"}]
+    elif fault == "foreign_scope":
+        foreign["scope"]["tenant_id"] = case["scope"]["tenant_id"]
+    elif fault == "missing_result":
+        evidence[0]["state"] = "running"
+    elif fault == "wrong_contribution":
+        evidence[2]["payload"]["scope"] = {**case["scope"], "product_id": "foreign"}
+    elif fault == "foreign_receipt":
+        evidence[3]["consumer_revision"] = "foreign"
+    elif fault == "missing_citation":
+        evidence[4]["citations"] = []
+    elif fault == "duplicate_count":
+        count["count"] = 2
+    elif fault == "visibility_changed":
+        evidence[5]["revision"] = "changed"
+    elif fault == "feedback_loop":
+        evidence[8]["items"] = [{"causal_origin": selection["run_id"]}]
+    elif fault == "stale_agent":
+        evidence[4]["observed_at"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    elif fault == "wrong_payload_schema":
+        evidence[2]["payload"]["schema_version"] = "2.0"
+    if fault == "accepted":
+        result = readback.verify_context_snapshot(case, foreign, driver)
+        assert result["schema_version"] == result["admitted_schema"] == "1.0"
+        assert result["agent_run_id"] == evidence[4]["agent_run_id"]
+        assert driver.calls == ["product", "native_source_review", "publication", "receipt",
+                                "consumer-get", "count-get", "visibility", "denied", "audit"]
+    else:
+        with pytest.raises((ValueError, AssertionError)):
+            readback.verify_context_snapshot(case, foreign, driver)
+        assert "replay" not in driver.calls and "agent" not in driver.calls
+
+
+@pytest.mark.parametrize("fault", ["accepted", "missing_ack", "wrong_key", "wrong_run",
+                                     "foreign_agent", "stale", "public", "extra_attempt", "wrong_pages"])
+def test_context_replay_journal_is_bounded_by_one_native_contribution(reuse_case, tmp_path, fault):
+    case, foreign, evidence = reuse_case
+    selection = case["context_reuse"]
+    selection.update(journal_file=str(tmp_path / "context.jsonl"), agent_read_url="https://consumer.example/read",
+                     agent_read_token_env="CONSUMER_TOKEN", context_count_url="https://context.example/count",
+                     context_token_env="CONTEXT_TOKEN")
+    driver = RecordingContext(evidence)
+    journal = object.__new__(LiveContextDriver)
+    journal.case = case
+    journal.journal = AttemptJournal(selection["journal_file"])
+    for repeat in range(2):
+        for status in ("prepared", "acknowledged"):
+            journal.record(f"replay-{repeat}-0", "context_replay", status, selection["publication_id"],
+                           f"{case['scope']['tenant_id']}/{selection['result_id']}/1/product-context/1.0")
+    for status, work_id in (("prepared", selection["publication_id"]),
+                            ("acknowledged", evidence[4]["agent_run_id"])):
+        journal.record("later-query", "later_agent_query", status, work_id, selection["query_receipt"])
+    path = Path(selection["journal_file"])
+    entries = [json.loads(line) for line in path.read_text().splitlines()]
+    if fault == "missing_ack":
+        entries.pop(3)
+    elif fault == "wrong_key":
+        entries[2]["idempotency_key"] = "foreign-key"
+    elif fault == "wrong_run":
+        entries[0]["run_id"] = "foreign-run"
+    elif fault == "foreign_agent":
+        entries[-1]["work_id"] = "other-agent"
+    elif fault == "stale":
+        entries[0]["observed_at"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    elif fault == "extra_attempt":
+        entries.append(entries[-1])
+    elif fault == "wrong_pages":
+        evidence[2]["payload"]["claims"] = [{"evidence": []} for _ in range(101)]
+    path.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+    if fault == "public":
+        path.chmod(0o644)
+    evidence[4]["observed_at"] = datetime.now(UTC).isoformat()
+
+    def request(method, url, token_env):
+        driver.calls.append("consumer-get" if url.endswith("/read") else "count-get")
+        packet = (evidence[4] if url.endswith("/read") else
+                  {"scope": case["scope"], "contribution_id": selection["publication_id"], "count": 1})
+        return httpx.Response(200, json=packet, request=httpx.Request(method, url))
+
+    driver.request = request
+    if fault == "accepted":
+        observed = readback.verify_context_snapshot(case, foreign, driver)
+        assert observed["replay"]["attempts"] == 2
+        assert len(observed["replay"]["sha256"]) == 64
+        assert "replay" not in driver.calls and "agent" not in driver.calls
+    else:
+        with pytest.raises((ValueError, KeyError)):
+            readback.verify_context_snapshot(case, foreign, driver)
 
 
 def test_context_selector_reads_product_then_receipt_before_replay_and_later_agent(reuse_case):

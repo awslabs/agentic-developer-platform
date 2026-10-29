@@ -57,6 +57,29 @@ def owner_scope(member: User, tenant_id: str):
     return product_visibility_scope(member, tenant_id)
 
 
+async def current_l5_parent(db: AsyncSession, grant: CredentialServiceDelegation) -> bool:
+    if grant.parent_delegation_id is None:
+        return True
+    parent = await db.get(CredentialServiceDelegation, grant.parent_delegation_id, populate_existing=True)
+    if parent is None:
+        return False
+    expiry = parent.expires_at.replace(tzinfo=UTC) if parent.expires_at.tzinfo is None else parent.expires_at
+    return (
+        parent.revoked_at is None
+        and expiry > utcnow()
+        and parent.credential_id == grant.credential_id
+        and parent.tenant_id == grant.tenant_id
+        and parent.service_id == grant.service_id
+        and parent.product_id == grant.product_id
+        and parent.project_id == grant.project_id
+        and parent.created_by == grant.created_by
+        and parent.binding_generation == grant.binding_generation
+        and set(grant.operations).issubset(parent.operations)
+        and set(grant.capabilities).issubset(parent.capabilities)
+        and all(source in parent.sources for source in grant.sources)
+    )
+
+
 async def service_product_scope(
     db: AsyncSession, actor: TokenContext, delegation_id: str | None, product_id: str, project_id: str, operation: str
 ) -> CredentialServiceDelegation | None:
@@ -87,6 +110,8 @@ async def service_product_scope(
         or (grant.expires_at.replace(tzinfo=UTC) if grant.expires_at.tzinfo is None else grant.expires_at) <= utcnow()
         or operation not in grant.operations
     ):
+        return None
+    if not await current_l5_parent(db, grant):
         return None
     member = await product_member(db, user_id=grant.created_by, org_id=grant.tenant_id)
     if member is None or not await db.scalar(select(Product.id).where(Product.id == product_id, owner_scope(member, grant.tenant_id))):

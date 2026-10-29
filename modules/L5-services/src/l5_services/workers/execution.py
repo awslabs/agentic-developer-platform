@@ -181,7 +181,8 @@ class ExecutionService:
             if setup is not None:
                 if self.binding_authorize is None:
                     raise RuntimeError("setup work requires a scoped provider authority")
-                return await execute_setup_work(self.sessions, envelope, self.binding_authorize, now=self.clock())
+                return await execute_setup_work(self.sessions, envelope, self.binding_authorize,
+                                                now=self.clock(), clock=self.clock)
         now = self.clock()
 
         active_claim = None

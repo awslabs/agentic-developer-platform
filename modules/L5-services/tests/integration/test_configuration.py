@@ -380,9 +380,10 @@ async def test_transform_gateway_owned_setup_cleanup(transform_binding_scenario,
 
     monkeypatch.setattr(l5_integration.GatewayConfigurationBackend, "binding_authority", qualified_authority)
 
-    async def authorize(intent):
+    async def authorize(intent, claim):
         assert (intent.tenant_id, intent.product_id, intent.project_id) == (
             actor.org_id, product["product_id"], product["project_id"])
+        assert claim.operation_id == intent.operation_id and claim.tenant_id == intent.tenant_id
         async with sessions() as session:
             backend = l5_integration.GatewayConfigurationBackend(session, actor)
             _, verified = await backend.binding_authority(product["product_id"], product["project_id"], "transform")

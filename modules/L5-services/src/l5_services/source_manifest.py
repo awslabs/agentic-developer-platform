@@ -201,6 +201,7 @@ async def materialize_inputs(run, attempt, source_client, *, archive_store=None,
             "operation_id": run.run_id,
             "attempt_id": attempt.work_id,
             "lease_fence": attempt.fence,
+            "lease_owner": getattr(attempt, "owner", None),
         }
         args = (run.product_id, run.project_id, snapshot["snapshot_id"], request)
         receipt = await source_client.read_source(*args)

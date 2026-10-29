@@ -81,12 +81,14 @@ def _response(opener, request):
         return json.loads(data)
 
 
-def authorize_engine(environment, identity, *, opener=None):
+def authorize_engine(environment, identity, *, opener=None, target=False):
     # Do not allow callers to supply a less restrictive, precomputed identity.
     if identity != release_identity(environment):
         raise ValueError("Release identity changed before authorization")
     if identity["correlation"] is None:
-        return
+        return None
+    if target and identity["contract_digest"] is None:
+        return None
     gateway = urlsplit(environment["ADP_GATEWAY_BASE_URL"])
     oidc = urlsplit(environment["ACTIONS_ID_TOKEN_REQUEST_URL"])
     role = environment["L5_RELEASE_ROLE_ARN"]
@@ -114,7 +116,7 @@ def authorize_engine(environment, identity, *, opener=None):
     result = _response(opener, Request(
         environment["ADP_GATEWAY_BASE_URL"].rstrip("/")
         + ("" if gateway.path.rstrip("/") == "/api" else "/api")
-        + "/orchestration/operations-release-job/check",
+        + "/orchestration/operations-release-job/" + ("target" if target else "check"),
         data=json.dumps({
             "correlation": identity["correlation"],
             "source_revision": identity["source_revision"],
@@ -127,8 +129,27 @@ def authorize_engine(environment, identity, *, opener=None):
         headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
         method="POST",
     ))
-    if not isinstance(result, dict) or set(result) != {"authorized"} or result["authorized"] is not True:
+    fields = {"authorized", "target", "source_revision", "contract_digest", "run_id", "run_attempt"} if target else {"authorized"}
+    if not isinstance(result, dict) or set(result) != fields or result["authorized"] is not True:
         raise ValueError("Engine did not authorize this L5 release attempt")
+    if not target:
+        return None
+    selected = result["target"]
+    if (result["source_revision"] != identity["source_revision"]
+            or result["contract_digest"] != identity["contract_digest"]
+            or result["run_id"] != str(identity["run_id"])
+            or result["run_attempt"] != str(identity["run_attempt"])
+            or not isinstance(selected, dict)
+            or set(selected) != {"connection_id", "resource_kind", "resource_id", "account_id", "region"}
+            or any(not isinstance(selected[key], str) for key in selected)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", selected["connection_id"])
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", selected["resource_kind"])
+            or not 0 < len(selected["resource_id"]) <= 512
+            or any(ord(character) < 32 for character in selected["resource_id"])
+            or not re.fullmatch(r"[0-9]{12}", selected["account_id"])
+            or not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-[0-9]", selected["region"])):
+        raise ValueError("Engine target does not match this L5 release attempt")
+    return selected
 
 
 def verify_principal(environment, principal):

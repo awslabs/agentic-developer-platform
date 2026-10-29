@@ -42,6 +42,21 @@ resource "aws_iam_role_policy" "worker" {
       },
       {
         Effect   = "Allow"
+        Action   = ["rds-db:connect"]
+        Resource = var.rds_connect_arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["execute-api:Invoke"]
+        Resource = var.gateway_api_arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"]
+        Resource = "arn:${data.aws_partition.current.partition}:s3:::${var.worker_artifact_bucket}/l5/security/work/*"
+      },
+      {
+        Effect   = "Allow"
         Action   = local.vpc_network_actions
         Resource = "*"
       },
@@ -70,6 +85,11 @@ resource "aws_iam_role_policy" "repair" {
         Effect   = "Allow"
         Action   = ["sqs:SendMessage"]
         Resource = aws_sqs_queue.work.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["rds-db:connect"]
+        Resource = var.rds_connect_arn
       },
       {
         Effect   = "Allow"

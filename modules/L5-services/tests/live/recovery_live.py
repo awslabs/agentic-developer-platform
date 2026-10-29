@@ -23,7 +23,8 @@ def validate_recovery_fixture(case, foreign_case):
     if not isinstance(selection, dict) or selection.get("authorized_faults") is not True:
         raise ValueError("private owner authorization for worker faults required")
     path = Path(selection["journal_file"])
-    if (not path.is_absolute() or path.is_relative_to(ROOT) or path.exists()
+    snapshot = Path(str(path) + ".fault.json")
+    if (not path.is_absolute() or path.is_relative_to(ROOT) or path.exists() or snapshot.exists() or snapshot.is_symlink()
             or not path.parent.is_dir() or path.parent.stat().st_mode & 0o077):
         raise ValueError("recovery attempts require a fresh private journal outside the checkout")
     for field in ("fault_url", "worker_read_url", "publication_read_url", "cleanup_url", "native_read_url"):
@@ -86,7 +87,7 @@ class LiveRecoveryDriver:
 
     def _journal_effect(self, operation, status, work_id, effect_id=None):
         self.journal.append({"attempt_id": operation, "operation": operation, "status": status,
-                             "work_id": work_id, "effect_id": effect_id,
+                             "run_id": self.run_id, "work_id": work_id, "effect_id": effect_id,
                              "observed_at": datetime.now(UTC).isoformat()})
 
     def check_selection(self, selection):
@@ -152,6 +153,20 @@ class LiveRecoveryDriver:
                     raise
             else:
                 if publication["state"] == "retry_wait" and worker["run"]["attempts"]:
+                    snapshot = {"receipt": selection["receipt"], "run": worker["run"],
+                                "publication": publication, "observed_at": datetime.now(UTC).isoformat()}
+                    content = (json.dumps(snapshot, sort_keys=True, separators=(",", ":")) + "\n").encode()
+                    if len(content) > 262144:
+                        raise ValueError("fault-time readback exceeds private snapshot bound")
+                    path = Path(str(self.journal.path) + ".fault.json")
+                    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                    try:
+                        with os.fdopen(descriptor, "wb", closefd=False) as destination:
+                            destination.write(content)
+                            destination.flush()
+                            os.fsync(descriptor)
+                    finally:
+                        os.close(descriptor)
                     return worker["run"], publication
             time.sleep(min(60, self.remaining()))
 
@@ -194,31 +209,8 @@ class LiveRecoveryDriver:
             "fault_arm", "run_submit", "worker_restart", "cleanup"}]
 
     def scope_probes(self, run_id, selection, foreign_case):
-        scope = self.case["scope"]
-        target = (f"/v1/products/{quote(scope['product_id'], safe='')}/projects/"
-                  f"{quote(scope['project_id'], safe='')}/services/security/runs/{quote(run_id, safe='')}")
-        foreign_product = target.replace("/products/" + quote(scope["product_id"], safe=""),
-                                         "/products/" + quote(selection["foreign_product_id"], safe=""), 1)
-        probes = []
-        for name, path, token in (("foreign_product", foreign_product, os.environ[self.case["api_token_env"]]),
-                                  ("foreign_tenant", target, os.environ[foreign_case["api_token_env"]]),
-                                  ("revoked_access", target, os.environ[selection["revoked_token_env"]])):
-            self.remaining()
-            response = self.api.get(path, headers={"Authorization": "Bearer " + token})
-            body = response.json()
-            detail = body.get("detail") if isinstance(body, dict) else None
-            allowed = (isinstance(body, dict) and set(body) == {"detail"} and (
-                detail in ("Not Found", "Forbidden") if isinstance(detail, str) else
-                isinstance(detail, dict) and set(detail) == {"code"} and
-                detail["code"] in {"not_found", "forbidden", "access_denied"}))
-            serialized = json.dumps(body, sort_keys=True)
-            disclosed = [value for value in (run_id, "native_job_ref", "result_id",
-                            "attempts", self.case["scope"]["tenant_id"]) if value in serialized]
-            if not allowed:
-                disclosed.append("unexpected_denial_payload")
-            probes.append({"case": name, "status": response.status_code,
-                           "disclosed_resources": disclosed})
-        return probes
+        return read_scope_probes(self.case, run_id, selection, foreign_case, self.api,
+                                 os.environ.__getitem__, self.remaining)
 
     def native_jobs(self, after):
         return [{"native_job_ref": ref} for ref in self.native._native("inventory", after)]
@@ -250,3 +242,33 @@ class LiveRecoveryDriver:
         if packet.get("run_id") != self.run_id:
             raise AssertionError("native cleanup readback has another run identity")
         return packet["resources"]
+
+
+def read_scope_probes(case, run_id, selection, foreign_case, client, get_token, remaining):
+    scope = case["scope"]
+    target = (f"/v1/products/{quote(scope['product_id'], safe='')}/projects/"
+              f"{quote(scope['project_id'], safe='')}/services/security/runs/{quote(run_id, safe='')}")
+    foreign_product = target.replace("/products/" + quote(scope["product_id"], safe=""),
+                                     "/products/" + quote(selection["foreign_product_id"], safe=""), 1)
+    probes = []
+    for name, path, token in (("foreign_product", foreign_product, get_token(case["api_token_env"])),
+                              ("foreign_tenant", target, get_token(foreign_case["api_token_env"])),
+                              ("revoked_access", target, get_token(selection["revoked_token_env"]))):
+        remaining()
+        response = client.get(path, headers={"Authorization": "Bearer " + token})
+        if len(response.content) > 8192:
+            raise ValueError("scope denial response exceeds its evidence bound")
+        body = response.json()
+        detail = body.get("detail") if isinstance(body, dict) else None
+        allowed = (isinstance(body, dict) and set(body) == {"detail"} and (
+            detail in ("Not Found", "Forbidden") if isinstance(detail, str) else
+            isinstance(detail, dict) and set(detail) == {"code"} and
+            detail["code"] in {"not_found", "forbidden", "access_denied"}))
+        serialized = json.dumps(body, sort_keys=True)
+        disclosed = [value for value in (run_id, "native_job_ref", "result_id",
+                        "attempts", case["scope"]["tenant_id"]) if value in serialized]
+        if not allowed:
+            disclosed.append("unexpected_denial_payload")
+        probes.append({"case": name, "status": response.status_code,
+                       "disclosed_resources": disclosed})
+    return probes

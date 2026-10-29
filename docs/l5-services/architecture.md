@@ -693,6 +693,12 @@ Security adapter qualifications:
    requirements; the Product spike still failed source access. SA04/SA08 must
    establish native role registration, S3 object/KMS access and actual source
    consumption using a current authorized fixture before marking eligible.
+   A newly created space remains blocked until a setup check observes exactly
+   one role in the selected account and one staging bucket on that space. The
+   readback is retained with the binding for at most 15 minutes; missing,
+   ambiguous, foreign-account or stale registrations stop admission. The
+   installer does not infer a service role or bucket from caller input, and a
+   native registration readback alone does not prove source consumption.
    PR #8022 reports acknowledged create-time source-access validation failures,
    **no submitted review job**. Its time-conditioned role boundary is a reported
    hypothesis, not a proven cause; policy simulation success did not prove native

@@ -1,13 +1,12 @@
 """Offline release checks; live selectors require an approved deployed target."""
 
 import hashlib
-import os
 import json
+import os
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[4]
 MODULE = ROOT / "modules/L5-services"
@@ -30,6 +29,7 @@ def test_packaged_contracts_match_reviewed_sources_and_import_in_isolation(tmp_p
             if source.suffix in {".json", ".tsv", ".md"}:
                 assert archive.read(f"l5_services/contracts/v1/{source.name}") == source.read_bytes()
         assert "l5_services/workers/execution.py" in archive.namelist()
+        assert "l5_services/runtime.py" in archive.namelist()
         assert "l5_services/installed_release_probe.py" in archive.namelist()
         assert "l5_services/recovery_probe.py" in archive.namelist()
         assert "l5_services/scope_probe.py" in archive.namelist()
@@ -187,7 +187,15 @@ from pathlib import Path
 
 archive_root = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(archive_root))
-from l5_services.workers.execution import ExecutionService
+from l5_services.workers.execution import ExecutionService, load_service
+import os
+os.environ["L5_WORKER_FACTORY"] = "l5_services.runtime:factory"
+try:
+    load_service()
+except RuntimeError as error:
+    assert "Lambda workload" in str(error)
+else:
+    raise AssertionError("missing installed transport was accepted")
 
 service = ExecutionService(None, None, None, None, None)
 assert asyncio.run(service.execute({})) is False

@@ -19,6 +19,15 @@ resource "aws_vpc_security_group_egress_rule" "endpoints" {
   to_port                      = 443
 }
 
+resource "aws_vpc_security_group_egress_rule" "gateway_api" {
+  security_group_id = aws_security_group.worker.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  description       = "Regional API Gateway uses NAT; execute-api IAM limits internal routes"
+}
+
 resource "aws_security_group_rule" "database_from_worker" {
   security_group_id        = var.db_security_group_id
   source_security_group_id = aws_security_group.worker.id

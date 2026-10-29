@@ -670,6 +670,12 @@ class NativeReleaseJob:
             return
         await self._authorized_action(body, claims)
 
+    async def target_identity(self, body, claims):
+        require(body.contract_digest is not None)
+        from .generic_delivery_job import authorize_job
+
+        return await authorize_job(self, body, claims, include_target=True)
+
     async def _publication(self, body, claims, *, settled):
         if body.contract_digest is not None:
             from .generic_delivery_job import authorize_job
@@ -739,6 +745,23 @@ async def check_native_job(body: NativeJobRequest, request: Request, response: R
     claims = await github_claims(token, audience=AUDIENCE)
     await guard.authorize(body, claims)
     return {"authorized": True}
+
+
+@router.post("/target")
+async def read_native_target(body: NativeJobRequest, request: Request, response: Response, guard=Depends(service)):
+    response.headers["Cache-Control"] = "no-store"
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    require(scheme.lower() == "bearer" and 0 < len(token) <= 8192 and not any(character.isspace() for character in token))
+    claims = await github_claims(token, audience=AUDIENCE)
+    target = await guard.target_identity(body, claims)
+    return {
+        "authorized": True,
+        "target": target,
+        "source_revision": body.source_revision,
+        "contract_digest": body.contract_digest,
+        "run_id": claims["run_id"],
+        "run_attempt": claims["run_attempt"],
+    }
 
 
 @router.post("/publication-intent")

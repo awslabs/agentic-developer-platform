@@ -1,7 +1,9 @@
 """Offline scenario contract checks: no claim about deployed provider access."""
 
+import json
 from copy import deepcopy
 from hashlib import sha256
+from pathlib import Path
 
 import pytest
 
@@ -141,6 +143,25 @@ def test_duplicate_event_receipt_must_match_independent_read(assessment_case):
     driver.read_event_receipt = lambda event: {**driver.receipt, "run_id": "other"}
     with pytest.raises(AssertionError, match="independently read receipt"):
         real_security_assessments(assessment_case, driver)
+
+
+def test_event_baseline_is_private_and_cannot_replace_an_existing_observation(tmp_path, assessment_case):
+    from assessment_live import LiveAssessmentDriver
+
+    driver = object.__new__(LiveAssessmentDriver)
+    driver.case = {**assessment_case, "assessment_journal_file": str(tmp_path / "attempts.jsonl")}
+    driver.runs_by_capability = {"code_review": {
+        "run_id": "selected-run", "input": {"capability": "code_review"},
+        "admission": {"native_space_ref": {"record_id": "selected-space"}}}}
+    driver._native = lambda action, run: ([{"native_job_ref": "previous-job"}]
+                                          if action == "inventory" and run["run_id"] == "selected-run" else [])
+    assert driver.capture_inventory(assessment_case["trigger_event"]) == (
+        "selected-space", [{"native_job_ref": "previous-job"}])
+    baseline = Path(str(tmp_path / "attempts.jsonl") + ".event-before.json")
+    assert baseline.stat().st_mode & 0o077 == 0
+    assert json.loads(baseline.read_text())["event_id"] == "event-example"
+    with pytest.raises(FileExistsError):
+        driver.capture_inventory(assessment_case["trigger_event"])
 
 
 def test_native_threat_probe_reads_job_and_claims_without_cached_product_claims():

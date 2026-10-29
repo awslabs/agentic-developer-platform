@@ -60,13 +60,15 @@ def complete_bundle():
                 "id": identifier,
                 "outcome": "passed",
                 "evidence_verified": True,
-                "requirement_revision": "c" * 40,
+                "requirement_revision": MODULE.proposal_revision(),
                 "source_revision": SOURCE,
                 "runtime_revision": SOURCE,
                 "run_id": RUN_ID,
                 "run_attempt": RUN_ATTEMPT,
                 "verification_layer": "independent-live",
-                "evidence_ref": "private://evidence/" + identifier,
+                "evidence_ref": ("private://evidence/" + identifier + "#sha256:" + "f" * 64
+                                 if section == "live_checks" or identifier.startswith(("SA15/", "SA16/"))
+                                 else "private://evidence/" + identifier),
                 "observed_at": observed_at,
                 **({"observation": "independent-live"} if section == "live_checks" else {}),
             }
@@ -145,35 +147,81 @@ def test_complete_independent_evidence_satisfies_every_required_record(tmp_path)
     assert delivery["qualification_artifact"] == "l5-security-qualification/qualification.json"
 
 
+def test_independent_ci_criteria_may_accompany_independent_live_checks(tmp_path):
+    bundle = complete_bundle()
+    bundle["story_criteria"][0]["verification_layer"] = "independent-ci"
+    completed, report, delivery = run_rollup(tmp_path, bundle)
+    assert completed.returncode == 0, completed.stderr
+    assert report["unresolved"] == delivery["unresolved"] == []
+
+
 @pytest.mark.parametrize(
     "fault",
-    ["fabricated", "stale", "wrong-source", "wrong-run", "incomplete",
-     "self-reported", "reader-unverified", "cleanup-failed", "cleanup-unread",
-     "foreign-gateway", "unreadable"],
+    ["fabricated", "unbound-evidence", "foreign-evidence", "invalid-digest",
+     "stale", "wrong-source", "wrong-runtime", "wrong-requirement", "wrong-run", "incomplete",
+     "self-reported", "self-reported-criterion", "ci-layer-on-live", "ci-layer-on-live-scenario",
+     "unbound-live-criterion", "ci-layer-on-release-scenario", "unbound-release-criterion",
+     "reader-unverified",
+     "cleanup-failed", "cleanup-unread", "cleanup-stale",
+     "foreign-gateway", "unreadable", "duplicate", "malformed", "non-list"],
 )
 def test_rollup_refuses_unverified_or_incomplete_reports(tmp_path, fault):
     bundle = complete_bundle()
     if fault == "fabricated":
         bundle["live_checks"][0].pop("evidence_ref")
+    elif fault == "unbound-evidence":
+        bundle["live_checks"][0]["evidence_ref"] = "private://evidence/check"
+    elif fault == "foreign-evidence":
+        bundle["live_checks"][0]["evidence_ref"] = "https://example.invalid/receipt#sha256:" + "f" * 64
+    elif fault == "invalid-digest":
+        bundle["live_checks"][0]["evidence_ref"] = "private://evidence/check#sha256:not-a-digest"
     elif fault == "stale":
         bundle["scenarios"][0]["observed_at"] = (
             datetime.now(UTC) - timedelta(days=2)).isoformat()
     elif fault == "wrong-source":
         bundle["story_criteria"][0]["source_revision"] = "e" * 40
+    elif fault == "wrong-runtime":
+        bundle["story_criteria"][0]["runtime_revision"] = "e" * 40
+    elif fault == "wrong-requirement":
+        bundle["story_criteria"][0]["requirement_revision"] = "e" * 40
     elif fault == "wrong-run":
         bundle["epic_criteria"][0]["run_attempt"] = "2"
     elif fault == "incomplete":
         bundle["epic_criteria"].pop()
     elif fault == "self-reported":
         bundle["live_checks"][1]["observation"] = "workflow-reported"
+    elif fault == "self-reported-criterion":
+        bundle["scenarios"][0]["verification_layer"] = "workflow-reported"
+    elif fault == "ci-layer-on-live":
+        bundle["live_checks"][0]["verification_layer"] = "independent-ci"
+    elif fault == "ci-layer-on-live-scenario":
+        next(item for item in bundle["scenarios"] if item["id"] == "SA16/SCN-03")[
+            "verification_layer"] = "independent-ci"
+    elif fault == "unbound-live-criterion":
+        next(item for item in bundle["story_criteria"] if item["id"] == "SA16/AC-03")[
+            "evidence_ref"] = "private://evidence/SA16/AC-03"
+    elif fault == "ci-layer-on-release-scenario":
+        next(item for item in bundle["scenarios"] if item["id"] == "SA15/SCN-03")[
+            "verification_layer"] = "independent-ci"
+    elif fault == "unbound-release-criterion":
+        next(item for item in bundle["story_criteria"] if item["id"] == "SA15/AC-01")[
+            "evidence_ref"] = "private://evidence/SA15/AC-01"
     elif fault == "reader-unverified":
         bundle["scenarios"][1]["evidence_verified"] = False
     elif fault == "cleanup-failed":
         bundle["cleanup"]["outcome"] = "failed"
     elif fault == "cleanup-unread":
         bundle["cleanup"]["readback"] = []
+    elif fault == "cleanup-stale":
+        bundle["cleanup"]["observed_at"] = (datetime.now(UTC) - timedelta(days=2)).isoformat()
     elif fault == "foreign-gateway":
         bundle["gateway_revision"] = "f" * 40
+    elif fault == "duplicate":
+        bundle["scenarios"].append(dict(bundle["scenarios"][0]))
+    elif fault == "malformed":
+        bundle["story_criteria"].append({"outcome": "passed"})
+    elif fault == "non-list":
+        bundle["epic_criteria"] = {"id": "EC-01", "outcome": "passed"}
     else:
         bundle = None
 
@@ -185,7 +233,43 @@ def test_rollup_refuses_unverified_or_incomplete_reports(tmp_path, fault):
         assert "observations:unreadable" in report["unresolved"]
     if fault == "incomplete":
         assert "epic_criteria/EC-09:not-observed" in report["unresolved"]
+        assert report["epic_criteria"][-1]["outcome"] == "incomplete"
     if fault == "cleanup-failed":
         assert report["cleanup"]["outcome"] == "failed"
     if fault == "foreign-gateway":
         assert "gateway_revision:not-the-qualified-candidate" in report["unresolved"]
+    if fault in {"fabricated", "unbound-evidence", "foreign-evidence", "invalid-digest"}:
+        assert "live_checks/same-wheel:unbound-evidence" in report["unresolved"]
+        assert report["live_checks"][0]["evidence_verified"] is False
+    if fault == "wrong-runtime":
+        assert "story_criteria/SA01/AC-01:wrong-runtime" in report["unresolved"]
+        assert report["story_criteria"][0]["evidence_verified"] is False
+        assert report["story_criteria"][0]["outcome"] == "incomplete"
+    if fault == "wrong-source":
+        assert "story_criteria/SA01/AC-01:wrong-source" in report["unresolved"]
+        assert report["story_criteria"][0]["outcome"] == "incomplete"
+    if fault == "wrong-requirement":
+        assert "story_criteria/SA01/AC-01:wrong-requirement" in report["unresolved"]
+        assert report["story_criteria"][0]["evidence_verified"] is False
+    if fault == "self-reported-criterion":
+        assert "scenarios/SA01/SCN-01:unverified-layer" in report["unresolved"]
+    if fault == "ci-layer-on-live":
+        assert "live_checks/same-wheel:unverified-layer" in report["unresolved"]
+    if fault == "ci-layer-on-live-scenario":
+        assert "scenarios/SA16/SCN-03:unverified-layer" in report["unresolved"]
+    if fault == "unbound-live-criterion":
+        assert "story_criteria/SA16/AC-03:unbound-evidence" in report["unresolved"]
+    if fault == "ci-layer-on-release-scenario":
+        assert "scenarios/SA15/SCN-03:unverified-layer" in report["unresolved"]
+    if fault == "unbound-release-criterion":
+        assert "story_criteria/SA15/AC-01:unbound-evidence" in report["unresolved"]
+    if fault == "duplicate":
+        assert "scenarios/SA01/SCN-01:duplicate" in report["unresolved"]
+        assert report["scenarios"][0]["evidence_verified"] is False
+        assert report["scenarios"][0]["outcome"] == "incomplete"
+    if fault == "malformed":
+        assert "story_criteria:malformed-observations" in report["unresolved"]
+    if fault == "non-list":
+        assert "epic_criteria:malformed-observations" in report["unresolved"]
+    if fault in {"cleanup-unread", "cleanup-stale"}:
+        assert report["cleanup"]["outcome"] == delivery["cleanup"]["outcome"] == "incomplete"

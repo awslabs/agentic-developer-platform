@@ -70,6 +70,7 @@ class SourceReadRequest(BaseModel):
     operation_id: str = Field(min_length=1, max_length=255)
     attempt_id: str = Field(min_length=1, max_length=255)
     lease_fence: int = Field(ge=1)
+    lease_owner: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 class CapturedSource(BaseModel):

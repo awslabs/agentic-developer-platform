@@ -17,10 +17,42 @@ from l5_services.adapters.security.binding import SecurityBindingAdapter
 from l5_services.api.router import create_router
 from l5_services.models import Binding, BindingOperation, Configuration, SetupIntent, SetupWork
 from l5_services.models.base import Base
+from l5_services.security_registration import current_registration
 from l5_services.workers.execution import ExecutionService
 from test_configuration import configuration_scenario as _configuration_scenario
 
 gateway_configuration_scenario = _configuration_scenario
+
+
+@pytest.mark.asyncio
+async def test_security_binding_requires_selected_native_registration():
+    identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
+                "region": "us-east-1", "verified_at": "2026-10-26T00:00:00Z"}
+    reference = {"record_id": "space-one", "record_revision": "2026-10-26T00:00:00+00:00"}
+    space = {"agentSpaceId": "space-one", "createdAt": datetime(2026, 10, 26, tzinfo=UTC),
+             "awsResources": {"iamRoles": ["arn:aws:iam::123456789012:role/SourceReader"],
+                              "s3Buckets": ["arn:aws:s3:::example-source-staging"]}}
+
+    class Native:
+        def batch_get_agent_spaces(self, *, agentSpaceIds):
+            return {"agentSpaces": [space] if agentSpaceIds == ["space-one"] else []}
+
+    adapter = SecurityBindingAdapter(Native(), identity)
+    readback = await adapter.read(reference, identity)
+    assert readback["state"] == "ready" and readback["gaps"] == []
+    binding = type("Binding", (), {"state": "ready", "gaps": [], "readiness": readback["readiness"],
+                                 "provider_identity": identity})()
+    assert current_registration(binding) == {"service_role": "arn:aws:iam::123456789012:role/SourceReader",
+                                             "bucket": "example-source-staging"}
+    binding.readiness[0]["observed_at"] = "2026-10-26T00:00:00+00:00"
+    assert current_registration(binding) is None
+    space["awsResources"]["iamRoles"] = ["arn:aws:iam::210987654321:role/Foreign"]
+    assert (await adapter.read(reference, identity))["state"] == "blocked"
+    space["awsResources"]["iamRoles"] = ["arn:aws:iam::123456789012:role/SourceReader"]
+    space["awsResources"]["s3Buckets"] = []
+    assert (await adapter.read(reference, identity))["state"] == "blocked"
+    space["awsResources"]["s3Buckets"] = ["arn:aws:s3:::example-source-staging", "arn:aws:s3:::other-bucket"]
+    assert (await adapter.read(reference, identity))["state"] == "blocked"
 
 
 @pytest.fixture
@@ -151,7 +183,7 @@ async def uncertain_setup_scenario(tmp_path):
     app = FastAPI()
     app.include_router(create_router(lambda: backend))
 
-    async def authorize(intent):
+    async def authorize(intent, claim):
         assert intent.authorization["delegation_revision"] == 1
         selected = profiles[(intent.tenant_id, intent.product_id)]
         assert intent.scope == selected["scope"] and intent.configuration_id == selected["configuration_id"]
@@ -849,7 +881,7 @@ async def test_link_and_replay(tmp_path, monkeypatch):
     app.include_router(create_router(lambda: backend))
     path = "/v1/products/product-one/projects/project-one/services/security"
 
-    async def authorize(intent):
+    async def authorize(intent, claim):
         selected = profiles[(intent.tenant_id, intent.product_id)]
         assert intent.scope == selected["scope"] and intent.request["action"] == "link"
         assert intent.request["native_resource_ref"]["tenant_id"] == intent.tenant_id
@@ -1208,7 +1240,7 @@ async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, mon
                 async def read(self, *_args):
                     raise AssertionError("revoked worker reached native provider")
 
-            async def authorize(intent):
+            async def authorize(intent, claim):
                 async with scenario["sessions"]() as worker_session:
                     worker_gateway = l5_integration.GatewayConfigurationBackend(worker_session, actor)
                     _, authority = await worker_gateway.binding_authority(
@@ -1285,7 +1317,7 @@ async def test_finops_scoped_intents_stop_before_unqualified_native_setup(uncert
         assert exc.value.status_code == 404
     provider_calls = []
 
-    async def forbidden_authorize(intent):
+    async def forbidden_authorize(intent, claim):
         provider_calls.append(intent)
         raise AssertionError("unqualified native setup must not request provider authority")
 
@@ -1600,7 +1632,7 @@ async def test_installed_finops_binding_intents_remain_project_scoped(gateway_co
             SetupWork.tenant_id == actor.org_id, SetupWork.operation_id == cleanup_intent.operation_id))
         envelope = {"schema_version": "1.0", "work_id": work.work_id, "generation": work.generation}
 
-    async def forbidden_native_authorize(intent):
+    async def forbidden_native_authorize(intent, claim):
         raise AssertionError("unqualified provider must not be called")
 
     assert await execute_setup_work(scenario["sessions"], envelope, forbidden_native_authorize) is False
@@ -1801,3 +1833,162 @@ async def test_finops_retirement_keeps_adopted_and_referenced_resources(uncertai
         assert (await session.get(SetupResourceReceipt, (
             "tenant-one", linked.operation_id, "billing_view"))).state == "observed"
     assert scenario["native"].create_attempts == []
+
+
+@pytest.mark.asyncio
+async def test_setup_work_claim_fences_early_duplicate_and_renewed_deliveries(uncertain_setup_scenario):
+    from l5_services.workers.bindings import execute_setup_work
+
+    scenario = uncertain_setup_scenario
+    now = datetime.now(UTC) + timedelta(minutes=1)
+    async with scenario["sessions"]() as session:
+        store = BindingStore(session, "tenant-one", "product-one", "project-one", "security")
+        operation = await store.start({"action": "create", "configuration_revision": 1},
+                                      "setup_claim_fence_0001", scenario["verified"])
+        work = await session.scalar(select(SetupWork).where(
+            SetupWork.operation_id == operation.operation_id))
+        work_id = work.work_id
+        work.due_at = now + timedelta(minutes=2)
+        await session.commit()
+
+    envelope = {"schema_version": "1.0", "work_id": work_id, "generation": 1}
+    attempts = []
+
+    async def unavailable(intent, claim):
+        attempts.append(intent.operation_id)
+        assert claim.operation_id == intent.operation_id and claim.owner and claim.fence >= 1
+        assert claim.lease_until > now
+        raise RuntimeError("provider unavailable")
+
+    assert not await execute_setup_work(scenario["sessions"], envelope, unavailable, now=now)
+    assert attempts == []
+    async with scenario["sessions"]() as session:
+        work = await session.get(SetupWork, ("tenant-one", work_id))
+        assert work.lease_owner is None and work.fence == 0
+        work.due_at = now
+        await session.commit()
+
+    with pytest.raises(RuntimeError, match="provider unavailable"):
+        await execute_setup_work(scenario["sessions"], envelope, unavailable, now=now)
+    async with scenario["sessions"]() as session:
+        first = await session.get(SetupWork, ("tenant-one", work_id))
+        assert first.lease_owner and first.fence == 1
+        original_owner = first.lease_owner
+    assert not await execute_setup_work(scenario["sessions"], envelope, unavailable, now=now)
+    assert not await execute_setup_work(scenario["sessions"], {
+        **envelope, "generation": 2}, unavailable, now=now + timedelta(minutes=6))
+    assert len(attempts) == 1
+    with pytest.raises(RuntimeError, match="provider unavailable"):
+        await execute_setup_work(scenario["sessions"], envelope, unavailable, now=now + timedelta(minutes=6))
+    async with scenario["sessions"]() as session:
+        renewed = await session.get(SetupWork, ("tenant-one", work_id))
+        assert renewed.fence == 2 and renewed.lease_owner != original_owner
+    assert len(attempts) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stale", ("expired", "replaced"))
+async def test_setup_authorization_rechecks_fenced_lease_before_provider(uncertain_setup_scenario, stale):
+    scenario = uncertain_setup_scenario
+    now = datetime.now(UTC) + timedelta(minutes=1)
+    async with scenario["sessions"]() as session:
+        store = BindingStore(session, "tenant-one", "product-one", "project-one", "security")
+        operation = await store.start({"action": "create", "configuration_revision": 1},
+                                      "setup_lease_stale_0001", scenario["verified"])
+        work_id = await session.scalar(select(SetupWork.work_id).where(
+            SetupWork.operation_id == operation.operation_id))
+    time = {"now": now}
+    claims = []
+
+    async def authorize(intent, claim):
+        claims.append(claim)
+        if stale == "expired":
+            time["now"] = claim.lease_until + timedelta(seconds=1)
+        else:
+            async with scenario["sessions"]() as session:
+                work = await session.get(SetupWork, (claim.tenant_id, claim.work_id))
+                work.fence += 1
+                work.lease_owner = "successor"
+                await session.commit()
+        return scenario["verified"], scenario["adapter"]
+
+    service = ExecutionService(scenario["sessions"], None, None, None, None,
+                               binding_authorize=authorize, clock=lambda: time["now"])
+    assert not await service.execute({"schema_version": "1.0", "work_id": work_id, "generation": 1})
+    assert len(claims) == 1
+    assert scenario["native"].create_attempts == []
+    async with scenario["sessions"]() as session:
+        work = await session.get(SetupWork, ("tenant-one", work_id))
+        outcome = await session.get(BindingOperation, ("tenant-one", operation.operation_id))
+        assert outcome.state == "accepted" and work.completed_at is None
+        if stale == "replaced":
+            assert work.fence > claims[0].fence and work.lease_owner == "successor"
+        else:
+            assert work.fence == claims[0].fence and work.lease_owner == claims[0].owner
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denial", ("revoked", "foreign", "replaced", "expired"))
+async def test_setup_denial_keeps_successor_recovery_fenced(uncertain_setup_scenario, denial):
+    scenario = uncertain_setup_scenario
+    now = datetime.now(UTC) + timedelta(minutes=1)
+    clock = {"now": now}
+    async with scenario["sessions"]() as session:
+        store = BindingStore(session, "tenant-one", "product-one", "project-one", "security")
+        operation = await store.start({"action": "create", "configuration_revision": 1},
+                                      f"setup_denial_{denial}_0001", scenario["verified"])
+        work = await session.scalar(select(SetupWork).where(SetupWork.operation_id == operation.operation_id))
+        envelope = {"schema_version": "1.0", "work_id": work.work_id, "generation": work.generation}
+
+    async def denied(intent, claim):
+        assert intent.operation_id == operation.operation_id
+        if denial == "replaced":
+            async with scenario["sessions"]() as session:
+                successor = await session.get(SetupWork, (claim.tenant_id, claim.work_id))
+                successor.fence += 1
+                successor.lease_owner = "successor"
+                successor.lease_until = now + timedelta(minutes=10)
+                await session.commit()
+        elif denial == "expired":
+            clock["now"] = claim.lease_until + timedelta(seconds=1)
+        raise HTTPException(404 if denial == "foreign" else 403,
+                            detail={"code": "not_found" if denial == "foreign" else "delegation_denied"})
+
+    worker = ExecutionService(scenario["sessions"], None, None, None, None,
+                              binding_authorize=denied, clock=lambda: clock["now"])
+    assert not await worker.execute(envelope)
+    assert not await worker.execute(envelope)
+    assert scenario["native"].create_attempts == []
+    async with scenario["sessions"]() as session:
+        current = await session.get(SetupWork, ("tenant-one", envelope["work_id"]))
+        persisted = await session.get(BindingOperation, ("tenant-one", operation.operation_id))
+        assert persisted.state == "accepted" and persisted.attempts == 0
+        if denial in {"revoked", "foreign"}:
+            assert current.blocked_at is not None and current.last_error == "setup_authority_denied"
+            assert current.fence == 1
+        else:
+            assert current.blocked_at is None and current.last_error is None
+            assert current.fence == 2
+            if denial == "replaced":
+                assert current.lease_owner == "successor"
+
+    if denial in {"revoked", "foreign"}:
+        clock["now"] = now + timedelta(minutes=11)
+        restored = ExecutionService(scenario["sessions"], None, None, None, None,
+                                    binding_authorize=scenario["authorize"], clock=lambda: clock["now"])
+        assert not await restored.execute(envelope)
+        assert scenario["native"].create_attempts == []
+
+    if denial in {"replaced", "expired"}:
+        clock["now"] = now + timedelta(minutes=11)
+        scenario["native"].lost_response = False
+        recovered = ExecutionService(scenario["sessions"], None, None, None, None,
+                                     binding_authorize=scenario["authorize"], clock=lambda: clock["now"])
+        assert await recovered.execute(envelope)
+        assert not await recovered.execute(envelope)
+        assert len(scenario["native"].create_attempts) == 1
+        async with scenario["sessions"]() as session:
+            current = await session.get(SetupWork, ("tenant-one", envelope["work_id"]))
+            persisted = await session.get(BindingOperation, ("tenant-one", operation.operation_id))
+            assert current.completed_at is not None and current.fence > 1
+            assert persisted.state == "succeeded" and persisted.attempts == 1

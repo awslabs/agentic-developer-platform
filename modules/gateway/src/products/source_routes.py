@@ -1,5 +1,6 @@
 """Scoped Product source selections and read-only verification."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -440,7 +441,13 @@ def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourc
             and ref.get("tenant_id") == grant.tenant_id
             and ref.get("project_id") == grant.project_id
             and ref.get("source_connection_id") == (binding.installation_id or binding.credential_id)
-            and ref.get("record_type") == binding.kind
+            and (
+                ref.get("record_type") == binding.kind
+                or binding.kind == "repository"
+                and ref.get("record_type") == "repository_commit"
+                and isinstance(revision, str)
+                and re.fullmatch(r"[a-f0-9]{40}", revision)
+            )
             and ref.get("record_id") == binding.native_id
             and revision is not None
             and ref.get("record_revision") == revision

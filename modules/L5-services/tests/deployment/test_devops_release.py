@@ -76,7 +76,7 @@ def test_package_identity(tmp_path):
 def test_gateway_imports_without_provider_sdk(tmp_path):
     wheel = build_wheel(tmp_path / "gateway-context")
     site = tmp_path / "gateway"
-    subprocess.run(["python3", "-m", "pip", "install", "--target", str(site), str(wheel)], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "--target", str(site), str(wheel)], check=True)
     code = """import sys
 from l5_services.api.router import create_router
 from l5_services.workers.execution import lambda_handler

@@ -8,6 +8,7 @@ import pytest
 from cleanup import verify_owned_cleanup, verify_scope_denials
 from continuation import verify_recovery
 from evidence import AttemptJournal
+from recovery_live import LiveRecoveryDriver
 
 
 @pytest.fixture
@@ -57,6 +58,18 @@ def test_attempt_journal_rejects_public_files_and_missing_ids(tmp_path, recovery
         journal.read()
     with pytest.raises(ValueError, match="identity"):
         AttemptJournal(tmp_path / "missing.jsonl").append({"run_id": "run-example"})
+
+
+def test_live_cleanup_journal_binds_selected_run_and_work(tmp_path):
+    driver = object.__new__(LiveRecoveryDriver)
+    driver.run_id = "selected-run"
+    driver.journal = AttemptJournal(tmp_path / "recovery.jsonl")
+    driver._journal_effect("cleanup", "prepared", driver.run_id)
+    driver._journal_effect("cleanup", "acknowledged", driver.run_id)
+    assert [(entry["run_id"], entry["work_id"], entry["status"])
+            for entry in driver.journal.read()] == [
+                ("selected-run", "selected-run", "prepared"),
+                ("selected-run", "selected-run", "acknowledged")]
 
 
 def test_foreign_scope_and_revocation_are_denied():

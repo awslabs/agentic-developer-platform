@@ -142,6 +142,46 @@ def test_authorization_refuses_bad_endpoints_and_foreign_roles_before_network(en
     assert not opener.requests
 
 
+@pytest.mark.parametrize("fault", ["accepted", "wrong_source", "wrong_run", "foreign_region",
+                                     "missing_connection", "extra_field", "denied"])
+def test_engine_target_requires_exact_signed_selected_identity(environment, fault):
+    selected = {"connection_id": "selected-connection", "resource_kind": "eks-namespace",
+                "resource_id": "example-cluster/example-namespace", "account_id": "123456789012",
+                "region": "us-east-1"}
+    response = {"authorized": True, "target": selected,
+                "source_revision": SOURCE, "contract_digest": environment["ADP_CONTRACT_DIGEST"],
+                "run_id": environment["GITHUB_RUN_ID"], "run_attempt": environment["GITHUB_RUN_ATTEMPT"]}
+    if fault == "wrong_source":
+        response["source_revision"] = DEFINITION
+    elif fault == "wrong_run":
+        response["run_attempt"] = "1"
+    elif fault == "foreign_region":
+        selected["region"] = "not-a-region"
+    elif fault == "missing_connection":
+        selected["connection_id"] = ""
+    elif fault == "extra_field":
+        response["extra"] = "untrusted"
+    elif fault == "denied":
+        response["authorized"] = False
+    opener = Opener(response)
+    if fault == "accepted":
+        assert context.authorize_engine(environment, context.release_identity(environment), opener=opener,
+                                        target=True) == selected
+        assert opener.requests[1].full_url.endswith("/orchestration/operations-release-job/target")
+    else:
+        with pytest.raises(ValueError):
+            context.authorize_engine(environment, context.release_identity(environment), opener=opener, target=True)
+
+
+def test_target_reader_rejects_a_supplied_release_identity(environment):
+    identity = context.release_identity(environment)
+    opener = Opener()
+    with pytest.raises(ValueError, match="identity changed"):
+        context.authorize_engine(environment, {**identity, "run_id": identity["run_id"] + 1},
+                                 opener=opener, target=True)
+    assert not opener.requests
+
+
 def test_actual_credential_must_be_the_selected_mutation_role(environment):
     principal = {"Account": "123456789012", "Arn": "arn:aws:sts::123456789012:assumed-role/adp-example-trusted-deployment/session"}
     context.verify_principal(environment, principal)

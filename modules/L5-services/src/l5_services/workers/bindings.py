@@ -1,6 +1,8 @@
 """Consume setup envelopes without trusting queue data as provider authority."""
 
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import or_, select, update
@@ -9,26 +11,59 @@ from l5_services.api.bindings import BindingStore
 from l5_services.models.setup import SetupIntent, SetupWork
 
 
-async def execute_setup_work(sessions, envelope, authorize, *, now=None):
+@dataclass(frozen=True)
+class SetupClaim:
+    tenant_id: str
+    operation_id: str
+    work_id: str
+    generation: int
+    owner: str
+    fence: int
+    lease_until: datetime
+
+
+async def block_claim(session, claim, reason, now):
+    await session.execute(update(SetupWork).where(
+        SetupWork.tenant_id == claim.tenant_id, SetupWork.work_id == claim.work_id,
+        SetupWork.generation == claim.generation, SetupWork.lease_owner == claim.owner,
+        SetupWork.fence == claim.fence, SetupWork.lease_until > now,
+        SetupWork.completed_at.is_(None), SetupWork.blocked_at.is_(None),
+    ).values(blocked_at=now, last_error=reason),
+        execution_options={"synchronize_session": False})
+    await session.commit()
+
+
+async def execute_setup_work(sessions, envelope, authorize, *, now=None, clock=None):
     now = now or datetime.now(UTC)
+    clock = clock or (lambda: now)
     if (not isinstance(envelope, dict) or set(envelope) != {"schema_version", "work_id", "generation"}
             or envelope["schema_version"] != "1.0" or not isinstance(envelope["work_id"], str)
             or not isinstance(envelope["generation"], int)):
         return False
     async with sessions() as session:
-        work = await session.scalar(select(SetupWork).where(SetupWork.work_id == envelope["work_id"]))
-        if work is None or work.generation != envelope["generation"]:
+        candidates = (await session.scalars(select(SetupWork).where(
+            SetupWork.work_id == envelope["work_id"]).limit(2))).all()
+        if len(candidates) != 1:
             return False
+        work = candidates[0]
+        if (work.generation != envelope["generation"]
+                or work.due_at.replace(tzinfo=work.due_at.tzinfo or UTC) > now):
+            return False
+        owner = str(uuid4())
         claimed = await session.execute(update(SetupWork).where(
             SetupWork.tenant_id == work.tenant_id, SetupWork.work_id == work.work_id,
             SetupWork.generation == envelope["generation"],
             SetupWork.completed_at.is_(None), SetupWork.blocked_at.is_(None),
+            SetupWork.due_at <= now,
             or_(SetupWork.lease_until.is_(None), SetupWork.lease_until <= now),
-        ).values(lease_until=now + timedelta(minutes=5)),
+        ).values(lease_owner=owner, lease_until=now + timedelta(minutes=5),
+                 fence=SetupWork.fence + 1),
             execution_options={"synchronize_session": False})
         await session.commit()
         if claimed.rowcount != 1:
             return False
+        claim = SetupClaim(work.tenant_id, work.operation_id, work.work_id, work.generation,
+                           owner, work.fence + 1, now + timedelta(minutes=5))
         intent = await session.get(SetupIntent, (work.tenant_id, work.operation_id))
         store = BindingStore(session, intent.tenant_id, intent.product_id, intent.project_id, intent.service_id)
         await store.operation(intent.operation_id)
@@ -41,14 +76,19 @@ async def execute_setup_work(sessions, envelope, authorize, *, now=None):
             await session.commit()
             return False
         try:
-            verified, provider = await authorize(intent)
+            verified, provider = await authorize(intent, claim)
         except HTTPException as error:
             if error.status_code in {401, 403, 404, 409, 410}:
-                work.blocked_at = now
-                work.last_error = "setup_authority_denied"
-                await session.commit()
+                await block_claim(session, claim, "setup_authority_denied", clock())
                 return False
             raise
+        await session.refresh(work)
+        current = clock()
+        if (work.completed_at is not None or work.blocked_at is not None
+                or work.lease_owner != claim.owner or work.fence != claim.fence
+                or work.lease_until is None
+                or work.lease_until.replace(tzinfo=work.lease_until.tzinfo or UTC) <= current):
+            return False
         if intent.request["action"] == "create":
             await store.finish_create(intent.operation_id, verified, provider)
         elif intent.request["action"] == "link":
@@ -77,8 +117,6 @@ async def execute_setup_work(sessions, envelope, authorize, *, now=None):
             except HTTPException as error:
                 if error.status_code != 409:
                     raise
-                work.blocked_at = now
-                work.last_error = "stale_binding_generation"
-                await session.commit()
+                await block_claim(session, claim, "stale_binding_generation", clock())
                 return False
         return True

@@ -5,6 +5,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -143,6 +144,23 @@ def scope_readback(environment, account, worker, repair, observed):
         raise ValueError("Worker identity or region changed")
     region = match.group(1)
     queue_arn = f"arn:aws:sqs:{region}:{account}:adp-{environment}-l5-work"
+    configured = observed["worker"].get("Environment", {}).get("Variables", {})
+    gateway_url = configured.get("L5_GATEWAY_URL", "")
+    gateway = re.fullmatch(
+        rf"https://([a-z0-9]+)\.execute-api\.{region}\.amazonaws\.com/[a-zA-Z0-9_-]+",
+        gateway_url,
+    )
+    database = configured.get("L5_RDS_CONNECT_ARN", "")
+    bucket = configured.get("L5_ARCHIVE_BUCKET", "")
+    if (gateway is None or not re.fullmatch(
+            rf"arn:aws:rds-db:{region}:{account}:dbuser:[A-Za-z0-9-]+/[A-Za-z0-9_]+", database)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{2,62}", bucket)
+            or configured.get("L5_WORKER_FACTORY") != "l5_services.runtime:factory"
+            or any(not configured.get(name) for name in (
+                "L5_RDS_HOST", "L5_RDS_PORT", "L5_RDS_DATABASE", "L5_RDS_USER"))):
+        raise ValueError("Installed worker scope or dependency configuration changed")
+    gateway_arn = f"arn:aws:execute-api:{region}:{account}:{gateway.group(1)}/*/*/internal/*"
+    archive_arn = f"arn:aws:s3:::{bucket}/l5/security/work/*"
     network_actions = [
         "ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces",
         "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses",
@@ -158,10 +176,18 @@ def scope_readback(environment, account, worker, repair, observed):
         boundary = role.get("PermissionsBoundary", {}).get("PermissionsBoundaryArn", "")
         if role.get("Arn") != role_arn or not re.fullmatch(rf"arn:aws:iam::{account}:policy/[A-Za-z0-9_/-]+", boundary):
             raise ValueError("Execution role or permissions boundary changed")
+        if role.get("AssumeRolePolicyDocument") != {
+            "Version": "2012-10-17",
+            "Statement": [{"Effect": "Allow", "Action": "sts:AssumeRole",
+                           "Principal": {"Service": "lambda.amazonaws.com"}}],
+        }:
+            raise ValueError("Execution role trust grants another principal")
         inline = aws("iam", "list-role-policies", "--role-name", function)
         attached = aws("iam", "list-attached-role-policies", "--role-name", function)
         if inline.get("PolicyNames") != [function] or attached.get("AttachedPolicies") != []:
             raise ValueError("Execution role has additional policies")
+        if observed[label].get("Environment", {}).get("Variables", {}) != configured:
+            raise ValueError("Worker and repair dependency configuration differ")
         queue_actions = (
             ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility", "sqs:SendMessage"]
             if label == "worker" else ["sqs:SendMessage"]
@@ -172,6 +198,10 @@ def scope_readback(environment, account, worker, repair, observed):
                 {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
                  "Resource": f"arn:aws:logs:{region}:{account}:log-group:/aws/lambda/{function}:*"},
                 {"Effect": "Allow", "Action": queue_actions, "Resource": queue_arn},
+                {"Effect": "Allow", "Action": ["rds-db:connect"], "Resource": database},
+                *([{"Effect": "Allow", "Action": ["execute-api:Invoke"], "Resource": gateway_arn},
+                   {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"],
+                    "Resource": archive_arn}] if label == "worker" else []),
                 {"Effect": "Allow", "Action": network_actions, "Resource": "*"},
                 {"Effect": "Deny", "Action": network_actions, "Resource": "*",
                  "Condition": {"ArnEquals": {"lambda:SourceFunctionArn": function_arn}}},
@@ -180,7 +210,8 @@ def scope_readback(environment, account, worker, repair, observed):
         policy = aws("iam", "get-role-policy", "--role-name", function, "--policy-name", function)
         if policy.get("PolicyDocument") != expected:
             raise ValueError("Execution policy exceeds the owned queue and function scope")
-        roles[label] = {"role_arn": role_arn, "boundary_arn": boundary, "policy_name": function}
+        roles[label] = {"role_arn": role_arn, "boundary_arn": boundary, "policy_name": function,
+                        "trust_policy": role["AssumeRolePolicyDocument"]}
     queues = {}
     for label, name, retention in (
         ("work", f"adp-{environment}-l5-work", 345600),
@@ -198,6 +229,8 @@ def scope_readback(environment, account, worker, repair, observed):
         ):
             raise ValueError("Retained queue identity, counts or retention changed")
         if label == "work":
+            if configured.get("L5_WORK_QUEUE_URL") != address:
+                raise ValueError("Worker queue URL differs from the owned queue")
             try:
                 redrive = json.loads(attributes.get("RedrivePolicy", ""))
             except json.JSONDecodeError as error:
@@ -380,7 +413,15 @@ def main(argv=None):
     else:
         return_code = 0
     finally:
-        args.receipt.write_text(json.dumps(receipt, sort_keys=True) + "\n")
+        descriptor, temporary = tempfile.mkstemp(prefix=f".{args.receipt.name}.", dir=args.receipt.parent)
+        try:
+            with os.fdopen(descriptor, "w") as destination:
+                destination.write(json.dumps(receipt, sort_keys=True) + "\n")
+                destination.flush()
+                os.fsync(destination.fileno())
+            os.replace(temporary, args.receipt)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
     return return_code
 
 

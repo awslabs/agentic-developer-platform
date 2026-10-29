@@ -147,6 +147,13 @@ async def snapshot(service, session, body, claims, *, expected_action=None, star
         (physical.resource_kind, physical.resource_id) == (delivery.resource_kind, delivery.resource_id)
         and body.mutation_role_arn.split(":")[4] == body.role_arn.split(":")[4] == physical.account_id
     )
+    binding.target_identity = {
+        "connection_id": delivery.connection_id,
+        "resource_kind": physical.resource_kind,
+        "resource_id": physical.resource_id,
+        "account_id": physical.account_id,
+        "region": physical.region,
+    }
     pin = {"run_id": claims["run_id"], "run_attempt": claims["run_attempt"]}
     require(saved.get("release_job", pin) == pin)
     if started_at is not None:
@@ -196,14 +203,14 @@ async def snapshot(service, session, body, claims, *, expected_action=None, star
     return candidate, binding
 
 
-async def authorize_job(service, body, claims, *, publication=None):
+async def authorize_job(service, body, claims, *, publication=None, include_target=False):
     try:
         async with service.factory() as session:
             candidate, binding = await snapshot(service, session, body, claims)
             action_id = candidate.id
         started_at = await service.verify_run(claims, binding, body)
         async with service.factory() as session:
-            candidate, _ = await snapshot(service, session, body, claims, expected_action=action_id, started_at=started_at)
+            candidate, binding = await snapshot(service, session, body, claims, expected_action=action_id, started_at=started_at)
             if publication is not None:
                 existing = candidate.detail.get("publication")
                 require(
@@ -226,5 +233,6 @@ async def authorize_job(service, body, claims, *, publication=None):
                     },
                 }
             await session.commit()
+            return binding.target_identity if include_target else None
     except CycleBlockedError:
         require(False)

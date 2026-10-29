@@ -236,7 +236,7 @@ class TransformConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
         provider = Provider()
 
-        async def authorize(intent):
+        async def authorize(intent, claim):
             self.assertEqual(intent.tenant_id, "tenant-a")
             return selected, provider
 
@@ -258,7 +258,7 @@ class TransformConfigurationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(work_items), 2)
             envelopes = {work.operation_id: {"schema_version": "1.0", "work_id": work.work_id,
                                               "generation": work.generation} for work in work_items}
-        fixed = datetime(2026, 10, 28, tzinfo=UTC)
+        fixed = datetime.now(UTC) + timedelta(minutes=1)
         self.assertTrue(await execute_setup_work(self.sessions, envelopes[adopted.operation_id], authorize, now=fixed))
         self.assertTrue(await execute_setup_work(self.sessions, envelopes[created.operation_id], authorize, now=fixed))
         async with self.sessions() as session:
@@ -333,7 +333,7 @@ class TransformConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
         provider = Provider()
 
-        async def authorize(intent):
+        async def authorize(intent, claim):
             self.assertEqual(intent.scope, selected["scope"])
             return selected, provider
 
@@ -343,7 +343,7 @@ class TransformConfigurationTests(unittest.IsolatedAsyncioTestCase):
                     SetupWork.tenant_id == "tenant-a", SetupWork.operation_id == operation_id))
                 envelope = {"schema_version": "1.0", "work_id": work.work_id, "generation": work.generation}
             self.assertTrue(await execute_setup_work(self.sessions, envelope, authorize,
-                                                      now=datetime(2026, 10, 28, tzinfo=UTC)))
+                                                      now=datetime.now(UTC) + timedelta(minutes=1)))
             async with self.sessions() as session:
                 return await session.get(BindingOperation, ("tenant-a", operation_id))
 

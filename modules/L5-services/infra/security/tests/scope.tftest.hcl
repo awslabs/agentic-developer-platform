@@ -47,7 +47,9 @@ variables {
   worker_artifact_key        = "l5/security/example/workers.zip"
   worker_artifact_version    = "version-1"
   worker_artifact_sha256     = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-  worker_factory             = "example:factory"
+  worker_factory             = "l5_services.runtime:factory"
+  gateway_api_arn            = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/*/internal/*"
+  rds_connect_arn            = "arn:aws:rds-db:us-east-1:000000000000:dbuser:db-resource/bgadmin"
 }
 
 run "narrow_runtime_policy" {
@@ -69,8 +71,8 @@ run "narrow_runtime_policy" {
 
   assert {
     condition = (
-      length(jsondecode(aws_iam_role_policy.worker.policy).Statement) == 4 &&
-      length(jsondecode(aws_iam_role_policy.repair.policy).Statement) == 4 &&
+      length(jsondecode(aws_iam_role_policy.worker.policy).Statement) == 7 &&
+      length(jsondecode(aws_iam_role_policy.repair.policy).Statement) == 5 &&
       sort(jsondecode(aws_iam_role_policy.worker.policy).Statement[1].Action) == sort(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility", "sqs:SendMessage"]) &&
       jsondecode(aws_iam_role_policy.worker.policy).Statement[1].Resource == aws_sqs_queue.work.arn &&
       jsondecode(aws_iam_role_policy.repair.policy).Statement[1].Action == ["sqs:SendMessage"] &&
@@ -91,20 +93,32 @@ run "narrow_runtime_policy" {
 
   assert {
     condition = (
-      sort(jsondecode(aws_iam_role_policy.worker.policy).Statement[2].Action) == sort(["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]) &&
-      jsondecode(aws_iam_role_policy.worker.policy).Statement[2].Effect == "Allow" &&
-      jsondecode(aws_iam_role_policy.worker.policy).Statement[2].Resource == "*" &&
-      sort(jsondecode(aws_iam_role_policy.repair.policy).Statement[2].Action) == sort(["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]) &&
-      jsondecode(aws_iam_role_policy.repair.policy).Statement[2].Effect == "Allow" &&
-      jsondecode(aws_iam_role_policy.repair.policy).Statement[2].Resource == "*" &&
-      jsondecode(aws_iam_role_policy.worker.policy).Statement[3].Effect == "Deny" &&
-      jsondecode(aws_iam_role_policy.worker.policy).Statement[3].Resource == "*" &&
-      jsondecode(aws_iam_role_policy.worker.policy).Statement[3].Action == jsondecode(aws_iam_role_policy.worker.policy).Statement[2].Action &&
-      jsondecode(aws_iam_role_policy.worker.policy).Statement[3].Condition.ArnEquals["lambda:SourceFunctionArn"] == "arn:aws:lambda:us-east-1:000000000000:function:adp-dev-l5-worker" &&
-      jsondecode(aws_iam_role_policy.repair.policy).Statement[3].Effect == "Deny" &&
+      jsondecode(aws_iam_role_policy.worker.policy).Statement[2].Resource == var.rds_connect_arn &&
+      jsondecode(aws_iam_role_policy.repair.policy).Statement[2].Resource == var.rds_connect_arn &&
+      jsondecode(aws_iam_role_policy.worker.policy).Statement[3].Resource == var.gateway_api_arn &&
+      jsondecode(aws_iam_role_policy.worker.policy).Statement[4].Resource == "arn:aws:s3:::example-l5-artifacts/l5/security/work/*" &&
+      aws_vpc_security_group_egress_rule.gateway_api.from_port == 443 &&
+      aws_vpc_security_group_egress_rule.gateway_api.to_port == 443
+    )
+    error_message = "The installed worker needs only its database user, selected Gateway and owned archives."
+  }
+
+  assert {
+    condition = (
+      sort(jsondecode(aws_iam_role_policy.worker.policy).Statement[5].Action) == sort(["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]) &&
+      jsondecode(aws_iam_role_policy.worker.policy).Statement[5].Effect == "Allow" &&
+      jsondecode(aws_iam_role_policy.worker.policy).Statement[5].Resource == "*" &&
+      sort(jsondecode(aws_iam_role_policy.repair.policy).Statement[3].Action) == sort(["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]) &&
+      jsondecode(aws_iam_role_policy.repair.policy).Statement[3].Effect == "Allow" &&
       jsondecode(aws_iam_role_policy.repair.policy).Statement[3].Resource == "*" &&
-      jsondecode(aws_iam_role_policy.repair.policy).Statement[3].Action == jsondecode(aws_iam_role_policy.repair.policy).Statement[2].Action &&
-      jsondecode(aws_iam_role_policy.repair.policy).Statement[3].Condition.ArnEquals["lambda:SourceFunctionArn"] == "arn:aws:lambda:us-east-1:000000000000:function:adp-dev-l5-repair"
+      jsondecode(aws_iam_role_policy.worker.policy).Statement[6].Effect == "Deny" &&
+      jsondecode(aws_iam_role_policy.worker.policy).Statement[6].Resource == "*" &&
+      jsondecode(aws_iam_role_policy.worker.policy).Statement[6].Action == jsondecode(aws_iam_role_policy.worker.policy).Statement[5].Action &&
+      jsondecode(aws_iam_role_policy.worker.policy).Statement[6].Condition.ArnEquals["lambda:SourceFunctionArn"] == "arn:aws:lambda:us-east-1:000000000000:function:adp-dev-l5-worker" &&
+      jsondecode(aws_iam_role_policy.repair.policy).Statement[4].Effect == "Deny" &&
+      jsondecode(aws_iam_role_policy.repair.policy).Statement[4].Resource == "*" &&
+      jsondecode(aws_iam_role_policy.repair.policy).Statement[4].Action == jsondecode(aws_iam_role_policy.repair.policy).Statement[3].Action &&
+      jsondecode(aws_iam_role_policy.repair.policy).Statement[4].Condition.ArnEquals["lambda:SourceFunctionArn"] == "arn:aws:lambda:us-east-1:000000000000:function:adp-dev-l5-repair"
     )
     error_message = "Lambda service ENI permissions may be wildcarded only when function code is explicitly denied them."
   }

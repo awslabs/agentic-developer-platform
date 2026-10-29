@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -26,6 +27,8 @@ def validate_assessment_fixture(case):
             or not Path(case["assessment_journal_file"]).parent.is_dir()
             or Path(case["assessment_journal_file"]).parent.stat().st_mode & 0o077
             or Path(case["assessment_journal_file"]).exists()
+            or Path(case["assessment_journal_file"] + ".event-before.json").exists()
+            or Path(case["assessment_journal_file"] + ".event-before.json").is_symlink()
             or not case.get("provider", {}).get("region")
             or not event.get("receipt_url") or not event.get("token_env")
             or event.get("exclusive_agent_space") is not True):
@@ -141,7 +144,20 @@ class LiveAssessmentDriver:
 
     def capture_inventory(self, event):
         selected = self.runs_by_capability[event["capability"]]
-        return self._space(selected), self._native("inventory", selected)
+        space, jobs = self._space(selected), self._native("inventory", selected)
+        path = Path(self.case["assessment_journal_file"] + ".event-before.json")
+        content = (json.dumps({"event_id": event["event_id"], "scope": self.case["scope"],
+                               "run_id": selected["run_id"], "space": space, "jobs": jobs,
+                               "observed_at": datetime.now(UTC).isoformat()},
+                              sort_keys=True, separators=(",", ":")) + "\n").encode()
+        if len(content) > 65536:
+            raise AssertionError("native event baseline exceeds private evidence bound")
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "wb") as destination:
+            destination.write(content)
+            destination.flush()
+            os.fsync(destination.fileno())
+        return space, jobs
 
     def native_jobs_for_event(self, run, baseline):
         space, previous = baseline

@@ -4,12 +4,12 @@ import base64
 import hashlib
 import importlib.util
 import json
+import stat
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
-
 
 ROOT = Path(__file__).resolve().parents[4]
 MODULE = ROOT / "modules/L5-services"
@@ -40,6 +40,8 @@ class FakeAWS:
         self.expand_policy = False
         self.bad_redrive = False
         self.extra_policy = False
+        self.bad_trust = False
+        self.missing_trust = False
         self.missing_queue = False
         self.finops_gate = {"adp-dev-l5-worker": "false", "adp-dev-l5-repair": "false"}
 
@@ -93,8 +95,14 @@ class FakeAWS:
                 "LastUpdateStatus": "Successful",
                 "State": "Active",
                 "Environment": {
-                    "Variables": {"L5_WORKER_FACTORY": "installed:factory",
-                                  "L5_FINOPS_ADMISSION_ENABLED": self.finops_gate[name]}
+                    "Variables": {"L5_WORKER_FACTORY": "l5_services.runtime:factory",
+                                  "L5_FINOPS_ADMISSION_ENABLED": self.finops_gate[name],
+                                  "L5_GATEWAY_URL": "https://testapi.execute-api.us-east-1.amazonaws.com/dev",
+                                  "L5_RDS_CONNECT_ARN": f"arn:aws:rds-db:us-east-1:{ACCOUNT}:dbuser:db-resource/bgadmin",
+                                  "L5_RDS_HOST": "db.example.invalid", "L5_RDS_PORT": "5432",
+                                  "L5_RDS_DATABASE": "gateway", "L5_RDS_USER": "bgadmin",
+                                  "L5_ARCHIVE_BUCKET": "private-artifacts",
+                                  "L5_WORK_QUEUE_URL": f"https://sqs.us-east-1.amazonaws.com/{ACCOUNT}/adp-dev-l5-work"}
                 },
             }
         if service == "lambda" and action == "update-function-code":
@@ -119,8 +127,14 @@ class FakeAWS:
         if service == "iam":
             name = args[args.index("--role-name") + 1]
             if action == "get-role":
-                return {"Role": {"Arn": f"arn:aws:iam::{ACCOUNT}:role/{name}",
-                                 "PermissionsBoundary": {"PermissionsBoundaryArn": f"arn:aws:iam::{ACCOUNT}:policy/approved-boundary"}}}
+                role = {"Arn": f"arn:aws:iam::{ACCOUNT}:role/{name}",
+                        "PermissionsBoundary": {"PermissionsBoundaryArn": f"arn:aws:iam::{ACCOUNT}:policy/approved-boundary"}}
+                if not self.missing_trust or not name.endswith("repair"):
+                    principal = ({"AWS": f"arn:aws:iam::{ACCOUNT}:root"} if self.bad_trust and name.endswith("worker")
+                                 else {"Service": "lambda.amazonaws.com"})
+                    role["AssumeRolePolicyDocument"] = {"Version": "2012-10-17", "Statement": [
+                        {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": principal}]}
+                return {"Role": role}
             if action == "list-role-policies":
                 return {"PolicyNames": [name]}
             if action == "list-attached-role-policies":
@@ -139,6 +153,13 @@ class FakeAWS:
                      "Resource": f"arn:aws:logs:{region}:{ACCOUNT}:log-group:/aws/lambda/{name}:*"},
                     {"Effect": "Allow", "Action": queue_actions,
                      "Resource": f"arn:aws:sqs:{region}:{ACCOUNT}:adp-dev-l5-work"},
+                    {"Effect": "Allow", "Action": ["rds-db:connect"],
+                     "Resource": f"arn:aws:rds-db:{region}:{ACCOUNT}:dbuser:db-resource/bgadmin"},
+                    *([{"Effect": "Allow", "Action": ["execute-api:Invoke"],
+                        "Resource": f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/*/internal/*"},
+                       {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"],
+                        "Resource": "arn:aws:s3:::private-artifacts/l5/security/work/*"}]
+                      if name.endswith("worker") else []),
                     {"Effect": "Allow", "Action": network, "Resource": "*"},
                     {"Effect": "Deny", "Action": network, "Resource": "*",
                      "Condition": {"ArnEquals": {"lambda:SourceFunctionArn": f"arn:aws:lambda:{region}:{ACCOUNT}:function:{name}"}}},
@@ -195,7 +216,11 @@ def test_status_records_owned_roles_boundary_queue_depth_and_retention(monkeypat
     fake = FakeAWS()
     result, receipt = invoke(fake, monkeypatch, tmp_path, "status")
     assert result == 0
+    assert stat.S_IMODE((tmp_path / "status.json").stat().st_mode) == 0o600
     assert receipt["scope"]["roles"]["repair"]["boundary_arn"] == f"arn:aws:iam::{ACCOUNT}:policy/approved-boundary"
+    for label in ("worker", "repair"):
+        assert receipt["scope"]["roles"][label]["trust_policy"]["Statement"] == [
+            {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "lambda.amazonaws.com"}}]
     assert receipt["scope"]["queues"]["dead_letter"]["retention_seconds"] == 1209600
     assert receipt["scope"]["queues"]["work"]["approximate_messages"]["ApproximateNumberOfMessages"] == "2"
     assert receipt["observed"]["mapping_state"] == "Enabled"
@@ -216,7 +241,25 @@ def test_worker_resume_refuses_mismatched_finops_gate_without_dropping_artifacts
     assert result == 0 and receipt["observed"]["finops_admissions"] == {"worker": True, "repair": True}
 
 
-@pytest.mark.parametrize("fault", ["expand_policy", "missing_queue", "bad_redrive", "extra_policy"])
+@pytest.mark.parametrize("prior", ["existing", "symlink"])
+def test_lifecycle_replaces_receipt_privately_without_following_old_link(monkeypatch, tmp_path, prior):
+    path = tmp_path / "status.json"
+    previous = tmp_path / "old.json"
+    previous.write_text("old private receipt")
+    if prior == "symlink":
+        path.symlink_to(previous)
+    else:
+        path.write_text("old public receipt")
+    result, receipt = invoke(FakeAWS(), monkeypatch, tmp_path, "status")
+    assert result == 0 and receipt["result"] == "passed"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert not path.is_symlink()
+    assert previous.read_text() == "old private receipt"
+
+
+@pytest.mark.parametrize("fault", [
+    "expand_policy", "missing_queue", "bad_redrive", "extra_policy", "bad_trust", "missing_trust",
+])
 def test_unbounded_policy_or_missing_retention_prevents_resume(monkeypatch, tmp_path, fault):
     fake = FakeAWS()
     setattr(fake, fault, True)

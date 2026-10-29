@@ -64,6 +64,10 @@ jobs:
       L5_MUTATION_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
       ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
       RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+    outputs:
+      wheel_digest: ${{ steps.pinned.outputs.wheel_digest }}
+      archive_digest: ${{ steps.pinned.outputs.archive_digest }}
+      manifest_version: ${{ steps.pinned.outputs.manifest_version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -112,6 +116,13 @@ jobs:
             "$wheel" "$RUNNER_TEMP/l5-services-release/l5-workers.zip" \
             "$RUNNER_TEMP/l5-services-release/publication-context.json" \
             "$RUNNER_TEMP/l5-services-release/release-artifacts.json"
+      - name: Pass verified immutable artifact coordinates to the qualification job
+        id: pinned
+        run: |
+          set -euo pipefail
+          jq -er '"wheel_digest=\(.artifacts.wheel.sha256)"' "$RUNNER_TEMP/l5-services-release/release-artifacts.json" >> "$GITHUB_OUTPUT"
+          jq -er '"archive_digest=\(.artifacts.archive.sha256)"' "$RUNNER_TEMP/l5-services-release/release-artifacts.json" >> "$GITHUB_OUTPUT"
+          jq -er '"manifest_version=\(.manifest.version_id)"' "$RUNNER_TEMP/l5-services-release/release-artifacts.json" >> "$GITHUB_OUTPUT"
       - name: Publish Transform executor images through the selected release role
         if: inputs.service == 'transform'
         env:
@@ -135,3 +146,116 @@ jobs:
             ${{ runner.temp }}/l5-services-release/validation-images.json
           if-no-files-found: error
           retention-days: 14
+
+  qualify-security:
+    name: L5 release and live qualification
+    if: github.ref == 'refs/heads/main' && inputs.service == 'security'
+    needs: publish
+    runs-on: arc-runner-org
+    timeout-minutes: 120
+    environment: adp-gateway-deploy-${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+      deployments: read
+    env:
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
+      ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+      ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+      ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
+      REVIEWED_SOURCE_SHA: ${{ inputs.reviewed_source_sha }}
+      L5_RELEASE_ROLE_ARN: ${{ vars.ADP_L5_RELEASE_ROLE_ARN || vars.ADP_FOUNDATION_CONNECTION_ROLE_ARN }}
+      L5_MUTATION_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      ADP_GATEWAY_BASE_URL: ${{ vars.ADP_FOUNDATION_GATEWAY_URL }}
+      RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+      L5_ENVIRONMENT: ${{ inputs.environment }}
+      L5_SERVICE: security
+      SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
+      WHEEL_DIGEST: ${{ needs.publish.outputs.wheel_digest }}
+      ARCHIVE_DIGEST: ${{ needs.publish.outputs.archive_digest }}
+      MANIFEST_VERSION: ${{ needs.publish.outputs.manifest_version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify reviewed source and owner-authorized private Security fixtures
+        env:
+          PRIVATE_FIXTURE: ${{ secrets.ADP_L5_SECURITY_LIVE_CONFIG_PATH }}
+          PRIVATE_EVIDENCE_DIR: ${{ vars.ADP_L5_SECURITY_PRIVATE_EVIDENCE_DIR }}
+          ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON: ${{ secrets.ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          echo "L5_CHECKOUT_REVISION=$SOURCE_SHA" >> "$GITHUB_ENV"
+          test -n "$PRIVATE_FIXTURE" && test -n "$PRIVATE_EVIDENCE_DIR"
+          test -n "$ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON"
+          test -x modules/L5-services/scripts/qualify-security-readbacks.py
+          test -x modules/L5-services/scripts/emit-security-qualification.py
+          L5_QUALIFICATION_PREFLIGHT=1 modules/L5-services/scripts/emit-security-qualification.py
+          python3 modules/L5-services/tests/live/run_security_live.py \
+            preflight "$SOURCE_SHA" "$PRIVATE_FIXTURE" "$PRIVATE_EVIDENCE_DIR"
+          echo "L5_FIXTURE_DIGEST=$(sha256sum "$PRIVATE_FIXTURE" | cut -d ' ' -f1)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install native selector dependencies
+        run: |
+          python -m pip install -e 'modules/L5-services[dev]' -e 'modules/gateway[dev]' 'playwright==1.58.0'
+          python -m playwright install --with-deps chromium
+      - uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Install reviewed worker code and resume scoped consumers
+        run: |
+          set -euo pipefail
+          [[ "$L5_MUTATION_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$ ]]
+          ACCOUNT="${BASH_REMATCH[1]}"
+          [[ "$WHEEL_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          test -n "$MANIFEST_VERSION"
+          python3 modules/L5-services/scripts/release_context.py --check-aws > /dev/null
+          umask 077
+          mkdir -p "$RUNNER_TEMP/l5-services-release"
+          lifecycle=(python3 modules/L5-services/scripts/worker-lifecycle.py)
+          selection=(--environment "$L5_ENVIRONMENT" --account "$ACCOUNT" --role-arn "$L5_MUTATION_ROLE_ARN"
+            --bucket "$RELEASE_BUCKET" --source-sha "$SOURCE_SHA"
+            --gateway-wheel-sha256 "$WHEEL_DIGEST" --manifest-version "$MANIFEST_VERSION")
+          "${lifecycle[@]}" status "${selection[@]}" --receipt "$RUNNER_TEMP/l5-services-release/status.json"
+          "${lifecycle[@]}" rollout "${selection[@]}" --receipt "$RUNNER_TEMP/l5-services-release/rollout.json"
+          "${lifecycle[@]}" resume "${selection[@]}" --receipt "$RUNNER_TEMP/l5-services-release/resume.json"
+      - name: Run bounded native Security selectors against the installed service
+        env:
+          PRIVATE_FIXTURE: ${{ secrets.ADP_L5_SECURITY_LIVE_CONFIG_PATH }}
+          PRIVATE_EVIDENCE_DIR: ${{ vars.ADP_L5_SECURITY_PRIVATE_EVIDENCE_DIR }}
+          ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON: ${{ secrets.ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON }}
+        run: |
+          set -euo pipefail
+          for scenario in setup assessments recovery context; do
+            python3 modules/L5-services/tests/live/run_security_live.py \
+              "$scenario" "$SOURCE_SHA" "$PRIVATE_FIXTURE" "$PRIVATE_EVIDENCE_DIR"
+          done
+      - uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+      - name: Read current Product results, provider jobs and installed code independently
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIVATE_FIXTURE: ${{ secrets.ADP_L5_SECURITY_LIVE_CONFIG_PATH }}
+          PRIVATE_EVIDENCE_DIR: ${{ vars.ADP_L5_SECURITY_PRIVATE_EVIDENCE_DIR }}
+          ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON: ${{ secrets.ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON }}
+        run: |
+          set -euo pipefail
+          modules/L5-services/scripts/qualify-security-readbacks.py
+      - name: Require evaluated delivery evidence before qualification succeeds
+        env:
+          PRIVATE_FIXTURE: ${{ secrets.ADP_L5_SECURITY_LIVE_CONFIG_PATH }}
+        run: |
+          set -euo pipefail
+          test -x modules/L5-services/scripts/emit-security-qualification.py
+          modules/L5-services/scripts/emit-security-qualification.py

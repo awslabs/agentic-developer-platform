@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -11,8 +12,18 @@ from types import SimpleNamespace
 
 import boto3
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from l5_services.api.bindings import _intent_hash, view_binding
+from l5_services.api.configuration import view as view_configuration
+from l5_services.configuration_readiness import assess_readiness
+from l5_services.models.attempt import WorkerAttempt
+from l5_services.models.binding import Binding
+from l5_services.models.configuration import Configuration, ConfigurationVersion
+from l5_services.models.run import Run
+from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
+from l5_services.models.work import Work
+from l5_services.security_registration import current_registration
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.aws_connection_authority import require_assumed_identity, verified_connection_evidence
@@ -24,8 +35,9 @@ from src.internal.l5_product_routes import service_actor
 from src.internal.service_authorization import require_service_operation
 from src.products.models import Product
 from src.products.routes import scoped_product
+from src.products.source_routes import allowed_source_ref, service_visible_bindings
 from src.shared.database import get_db
-from src.shared.identity.product_scope import owner_scope, product_member, service_product_scope
+from src.shared.identity.product_scope import current_l5_parent, owner_scope, product_member, service_product_scope
 from src.shared.models.base import utcnow
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 from src.shared.services.secrets_manager import SecretsManagerHelper
@@ -50,6 +62,8 @@ class CredentialSessionRequest(BaseModel):
     operation_id: str = Field(min_length=1, max_length=255)
     attempt_id: str = Field(min_length=1, max_length=255)
     connection_ref: ConnectionRef
+    lease_owner: str | None = Field(default=None, min_length=1, max_length=255)
+    lease_fence: int | None = None
 
 
 @dataclass(frozen=True)
@@ -64,17 +78,402 @@ class L5WorkPermit:
     binding_generation: int
     expires_at: datetime
     admitted_source_snapshot_ids: frozenset[str] = frozenset()
+    session_policy: str | None = None
+    lease_owner: str | None = None
+    setup_verified: dict | None = None
 
 
 WorkAuthorizer = Callable[[CredentialServiceDelegation, CredentialSessionRequest], Awaitable[L5WorkPermit]]
 
 
-async def unavailable_work_authorizer(grant: CredentialServiceDelegation, body: CredentialSessionRequest) -> L5WorkPermit:
-    raise HTTPException(503, detail={"code": "work_authority_unavailable"})
+def _aware(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-def get_l5_work_authorizer() -> WorkAuthorizer:
-    return unavailable_work_authorizer
+def _security_session_policy(binding: Binding, registration: dict, expires_at: datetime) -> str:
+    identity = binding.provider_identity or {}
+    account_id = identity.get("account_id")
+    region = identity.get("region")
+    if not isinstance(account_id, str) or not re.fullmatch(r"[0-9]{12}", account_id) or region != "us-east-1" or not registration:
+        raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+    condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
+    policy = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Action": [
+                    "securityagent:BatchGetAgentSpaces",
+                    "securityagent:UpdateAgentSpace",
+                    "securityagent:CreateCodeReview",
+                    "securityagent:StartCodeReviewJob",
+                    "securityagent:BatchGetCodeReviewJobs",
+                    "securityagent:ListCodeReviewJobsForCodeReview",
+                    "securityagent:ListCodeReviews",
+                    "securityagent:BatchGetCodeReviews",
+                    "securityagent:ListCodeReviewJobTasks",
+                    "securityagent:ListFindings",
+                    "securityagent:BatchGetFindings",
+                    "securityagent:StopCodeReviewJob",
+                ],
+                "Resource": f"arn:aws:securityagent:{region}:{account_id}:*",
+                "Condition": condition,
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["s3:PutObject", "s3:GetObject"],
+                "Resource": f"arn:aws:s3:::{registration['bucket']}/security-agent/source/*",
+                "Condition": condition,
+            },
+        ],
+    }
+    return json.dumps(policy, separators=(",", ":"))
+
+
+async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegation, body: CredentialSessionRequest) -> L5WorkPermit:
+    await db.refresh(grant)
+    now = utcnow()
+    denied = HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+    work = await db.get(SetupWork, (grant.tenant_id, body.attempt_id), populate_existing=True)
+    if (
+        work is None
+        or work.operation_id != body.operation_id
+        or work.completed_at is not None
+        or work.blocked_at is not None
+        or work.lease_owner != body.lease_owner
+        or not body.lease_owner
+        or work.fence != body.lease_fence
+        or work.fence < 1
+        or work.lease_until is None
+        or _aware(work.lease_until) <= now
+    ):
+        raise denied
+    intent = await db.get(SetupIntent, (grant.tenant_id, work.operation_id), populate_existing=True)
+    operation = await db.get(BindingOperation, (grant.tenant_id, work.operation_id), populate_existing=True)
+    if (
+        intent is None
+        or intent.service_id != "security"
+        or intent.binding_generation != grant.binding_generation
+        or operation is None
+        or operation.state not in {"accepted", "running", "outcome_unknown", "waiting"}
+        or operation.action != intent.request.get("action")
+        or (operation.action not in {"create", "link"} and operation.binding_id != intent.request.get("binding_id"))
+        or (intent.product_id, intent.project_id, intent.actor_id) != (grant.product_id, grant.project_id, grant.created_by)
+        or intent.authorization.get("delegation_id") != grant.id
+        or intent.authorization.get("delegation_revision") != grant.revision
+        or intent.intent_hash != _intent_hash(intent)
+        or intent.request.get("action") not in {"create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup"}
+        or grant.parent_delegation_id is not None
+        or grant.operation_id is not None
+        or grant.attempt_id is not None
+        or grant.lease_fence is not None
+        or grant.revoked_at is not None
+        or _aware(grant.expires_at) <= now
+        or body.connection_ref.model_dump() not in (grant.sources or [])
+        or "credential:session" not in (grant.operations or [])
+        or "code_review" not in (grant.capabilities or [])
+    ):
+        raise denied
+    config = await db.get(Configuration, (grant.tenant_id, intent.configuration_id), populate_existing=True)
+    revision = intent.request.get("configuration_revision")
+    version = await db.get(ConfigurationVersion, (grant.tenant_id, intent.configuration_id, revision), populate_existing=True)
+    selected = body.connection_ref.model_dump()
+    connection = {**selected, "record_type": "connection"}
+    if (
+        config is None
+        or version is None
+        or config.service_id != "security"
+        or (config.product_id, config.project_id, config.owner_id, config.current_revision, config.handoff_state)
+        != (grant.product_id, grant.project_id, grant.created_by, revision, "linked")
+        or version.settings.get("enabled") is not True
+        or version.settings.get("connection_ref") != connection
+        or version.settings.get("region") != "us-east-1"
+        or view_configuration(config, version)["scope"] != intent.scope
+    ):
+        raise denied
+    if operation.action not in {"create", "link"}:
+        binding = await db.get(Binding, (grant.tenant_id, operation.binding_id), populate_existing=True)
+        if (
+            binding is None
+            or binding.service_id != "security"
+            or binding.generation != intent.binding_generation
+            or binding.configuration_id != config.configuration_id
+            or binding.scope != intent.scope
+            or binding.connection_ref != connection
+            or binding.state in {"cleaned", "cleanup_pending"}
+        ):
+            raise denied
+    credential = await db.get(UserCredential, grant.credential_id, populate_existing=True)
+    identity = (credential.scopes or {}) if credential is not None else {}
+    account_id = identity.get("account_id")
+    region = version.settings["region"]
+    role_arn = identity.get("role_arn")
+    if (
+        selected["record_type"] != "credential"
+        or selected["record_id"] != grant.credential_id
+        or selected["source_connection_id"] != grant.credential_id
+        or credential is None
+        or credential.aws_verified_version_id != selected["record_revision"]
+        or not isinstance(account_id, str)
+        or not re.fullmatch(r"[0-9]{12}", account_id)
+        or not isinstance(role_arn, str)
+        or not role_arn.startswith(f"arn:aws:iam::{account_id}:role/")
+    ):
+        raise denied
+    expires_at = min(_aware(grant.expires_at), _aware(work.lease_until))
+    policy = json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": [
+                        "securityagent:CreateAgentSpace",
+                        "securityagent:ListAgentSpaces",
+                        "securityagent:BatchGetAgentSpaces",
+                        "securityagent:DeleteAgentSpace",
+                    ],
+                    "Resource": f"arn:aws:securityagent:{region}:{account_id}:*",
+                    "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
+                }
+            ],
+        },
+        separators=(",", ":"),
+    )
+    verified = {
+        "configuration_id": config.configuration_id,
+        "configuration_revision": revision,
+        "scope": intent.scope,
+        "connection_ref": connection,
+        "account_id": account_id,
+        "role_arn": role_arn,
+        "region": region,
+        "authorization": intent.authorization,
+    }
+    return L5WorkPermit(
+        grant.tenant_id,
+        grant.product_id,
+        grant.project_id,
+        grant.credential_id,
+        body.operation_id,
+        body.attempt_id,
+        work.fence,
+        grant.binding_generation,
+        expires_at,
+        session_policy=policy,
+        lease_owner=work.lease_owner,
+        setup_verified=verified,
+    )
+
+
+async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, body: CredentialSessionRequest) -> L5WorkPermit:
+    await db.refresh(grant)
+    now = utcnow()
+    denied = HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+    if (
+        grant.service_id != "l5-worker"
+        or grant.revoked_at is not None
+        or grant.revision != body.delegation_revision
+        or (grant.operation_id is not None and grant.operation_id != body.operation_id)
+        or (grant.lease_fence is not None and (not isinstance(grant.lease_fence, int) or grant.lease_fence < 1))
+        or (grant.operation_id is None and (grant.parent_delegation_id is None or grant.attempt_id is not None or grant.lease_fence is not None))
+        or not isinstance(grant.binding_generation, int)
+        or grant.binding_generation < 1
+        or _aware(grant.expires_at) <= now
+        or body.connection_ref.model_dump() not in (grant.sources or [])
+    ):
+        raise denied
+    if not await current_l5_parent(db, grant):
+        raise denied
+    work = await db.get(Work, (grant.tenant_id, body.attempt_id), populate_existing=True)
+    if (
+        work is None
+        or work.run_id != body.operation_id
+        or work.completed_at is not None
+        or work.blocked_at is not None
+        or not work.lease_owner
+        or work.lease_until is None
+        or _aware(work.lease_until) <= now
+    ):
+        raise denied
+    run = await db.get(Run, (grant.tenant_id, work.run_id), populate_existing=True)
+    if (
+        run is None
+        or not isinstance(run.admission, dict)
+        or (run.product_id, run.project_id, run.service_id, run.binding_generation)
+        != (grant.product_id, grant.project_id, "security", grant.binding_generation)
+        or run.state in {"cancelled", "expired", "blocked", "failed", "succeeded"}
+        or _aware(run.deadline_at) <= now
+        or run.admission.get("delegation_id") != grant.id
+        or run.admission.get("delegation_version") != grant.revision
+        or run.admission.get("binding_generation") != grant.binding_generation
+        or run.admission.get("actor_id") != grant.created_by
+    ):
+        raise denied
+    config = await db.get(Configuration, (grant.tenant_id, run.configuration_id), populate_existing=True)
+    version = await db.get(ConfigurationVersion, (grant.tenant_id, run.configuration_id, run.configuration_revision), populate_existing=True)
+    binding = await db.get(Binding, (grant.tenant_id, run.binding_id), populate_existing=True)
+    if (
+        config is None
+        or version is None
+        or binding is None
+        or (config.product_id, config.project_id, config.service_id, config.owner_id, config.current_revision, config.handoff_state)
+        != (grant.product_id, grant.project_id, "security", grant.created_by, run.configuration_revision, "linked")
+        or version.settings.get("enabled") is not True
+        or binding.state != "ready"
+        or binding.gaps
+        or (binding.product_id, binding.project_id, binding.service_id, binding.configuration_id, binding.generation)
+        != (grant.product_id, grant.project_id, "security", config.configuration_id, grant.binding_generation)
+        or binding.connection_ref != version.settings.get("connection_ref")
+        or binding.connection_ref != run.admission.get("connection_ref")
+        or binding.scope != run.admission.get("scope")
+        or run.input.get("capability") not in (grant.capabilities or [])
+    ):
+        raise denied
+    if version.state != "ready" or version.gaps:
+        try:
+            readiness, gaps, _ = assess_readiness(version.settings, config.configuration_id, [view_binding(binding)], delegation_active=True)
+        except ValueError:
+            raise denied from None
+        if readiness != "ready" or gaps:
+            raise denied
+    selected = body.connection_ref.model_dump()
+    registration = current_registration(binding) if run.input.get("capability") == "code_review" else None
+    if run.input.get("capability") == "code_review" and (
+        registration is None
+        or run.admission.get("native_space_ref") != binding.native_resource_ref
+        or run.admission.get("provider_identity") != binding.provider_identity
+        or run.admission.get("source_registration") != registration
+    ):
+        raise denied
+    if selected["record_type"] == "credential":
+        if not body.lease_owner or body.lease_owner != work.lease_owner or body.lease_fence != work.fence:
+            raise denied
+        attempt = await db.scalar(
+            select(WorkerAttempt)
+            .where(
+                WorkerAttempt.tenant_id == grant.tenant_id,
+                WorkerAttempt.run_id == run.run_id,
+                WorkerAttempt.operation == "submit",
+            )
+            .execution_options(populate_existing=True)
+        )
+        if (
+            selected["source_connection_id"] != grant.credential_id
+            or selected["record_id"] != grant.credential_id
+            or attempt is None
+            or attempt.status not in {"prepared", "accepted", "outcome_unknown"}
+        ):
+            raise denied
+    else:
+        snapshots = run.admission.get("source_snapshots") or []
+        if not any(snapshot.get("source_ref") == selected for snapshot in snapshots):
+            raise denied
+        visible = await service_visible_bindings(db, grant)
+        if not any(allowed_source_ref(grant, source_binding) == selected for source_binding in visible):
+            raise denied
+    snapshots = run.admission.get("source_snapshots") or []
+    admitted_ids = frozenset(snapshot["snapshot_id"] for snapshot in snapshots if snapshot.get("source_ref") == selected)
+    if grant.operation_id is None:
+        bound = await db.execute(
+            update(CredentialServiceDelegation)
+            .where(
+                CredentialServiceDelegation.id == grant.id,
+                CredentialServiceDelegation.operation_id.is_(None),
+                CredentialServiceDelegation.attempt_id.is_(None),
+                CredentialServiceDelegation.lease_fence.is_(None),
+                CredentialServiceDelegation.revoked_at.is_(None),
+            )
+            .values(operation_id=run.run_id, attempt_id=work.work_id, lease_fence=work.fence)
+        )
+        if bound.rowcount != 1:
+            await db.rollback()
+            raise denied
+        await db.commit()
+        return await verify_l5_work(db, grant, body)
+    if grant.attempt_id != work.work_id:
+        previous = await db.get(Work, (grant.tenant_id, grant.attempt_id), populate_existing=True)
+        if (
+            previous is None
+            or previous.run_id != run.run_id
+            or (
+                previous.completed_at is None and previous.blocked_at is None and (previous.lease_until is None or _aware(previous.lease_until) > now)
+            )
+            or not body.lease_owner
+            or body.lease_owner != work.lease_owner
+            or body.lease_fence != work.fence
+        ):
+            raise denied
+        rebound = await db.execute(
+            update(CredentialServiceDelegation)
+            .where(
+                CredentialServiceDelegation.id == grant.id,
+                CredentialServiceDelegation.operation_id == run.run_id,
+                CredentialServiceDelegation.attempt_id == previous.work_id,
+                CredentialServiceDelegation.lease_fence == grant.lease_fence,
+                CredentialServiceDelegation.revoked_at.is_(None),
+            )
+            .values(attempt_id=work.work_id, lease_fence=work.fence)
+        )
+        if rebound.rowcount != 1:
+            await db.rollback()
+            raise denied
+        await db.commit()
+        return await verify_l5_work(db, grant, body)
+    if grant.lease_fence != work.fence:
+        if (
+            not body.lease_owner
+            or body.lease_owner != work.lease_owner
+            or body.lease_fence != work.fence
+            or not isinstance(grant.lease_fence, int)
+            or work.fence <= grant.lease_fence
+        ):
+            raise denied
+        renewed = await db.execute(
+            update(CredentialServiceDelegation)
+            .where(
+                CredentialServiceDelegation.id == grant.id,
+                CredentialServiceDelegation.operation_id == run.run_id,
+                CredentialServiceDelegation.attempt_id == work.work_id,
+                CredentialServiceDelegation.lease_fence == grant.lease_fence,
+                CredentialServiceDelegation.revoked_at.is_(None),
+            )
+            .values(lease_fence=work.fence)
+        )
+        if renewed.rowcount != 1:
+            await db.rollback()
+            raise denied
+        await db.commit()
+        return await verify_l5_work(db, grant, body)
+    expires_at = min(_aware(grant.expires_at), _aware(run.deadline_at), _aware(work.lease_until))
+    policy = (
+        _security_session_policy(binding, registration, expires_at)
+        if selected["record_type"] == "credential" and run.input.get("capability") == "code_review"
+        else None
+    )
+    return L5WorkPermit(
+        grant.tenant_id,
+        grant.product_id,
+        grant.project_id,
+        selected["source_connection_id"],
+        body.operation_id,
+        body.attempt_id,
+        work.fence,
+        binding.generation,
+        expires_at,
+        admitted_ids,
+        policy,
+        work.lease_owner,
+    )
+
+
+def get_l5_work_authorizer(db: AsyncSession = Depends(get_db)) -> WorkAuthorizer:
+    async def authorize(grant: CredentialServiceDelegation, body: CredentialSessionRequest) -> L5WorkPermit:
+        if grant.parent_delegation_id is None and grant.operation_id is None:
+            return await verify_l5_setup_work(db, grant, body)
+        return await verify_l5_work(db, grant, body)
+
+    return authorize
 
 
 def active_grant(
@@ -89,9 +488,20 @@ def active_grant(
     if (
         grant.revoked_at is not None
         or grant.revision != body.delegation_revision
-        or grant.operation_id != body.operation_id
-        or grant.attempt_id != body.attempt_id
-        or grant.lease_fence != permit.lease_fence
+        or (
+            (grant.operation_id != body.operation_id or grant.attempt_id != body.attempt_id or grant.lease_fence != permit.lease_fence)
+            if permit.setup_verified is None
+            else (
+                grant.parent_delegation_id is not None
+                or grant.operation_id is not None
+                or grant.attempt_id is not None
+                or grant.lease_fence is not None
+            )
+        )
+        or (
+            permit.session_policy is not None
+            and (not body.lease_owner or body.lease_owner != permit.lease_owner or body.lease_fence != permit.lease_fence)
+        )
         or grant.binding_generation != permit.binding_generation
         or permit.lease_fence < 1
         or permit.binding_generation < 1
@@ -190,7 +600,9 @@ async def credential_session(
     permit = await work_authorizer(grant, body)
     if not isinstance(permit, L5WorkPermit):
         raise HTTPException(503, detail={"code": "work_authority_unavailable"})
-    deadline = active_grant(grant, body, permit)
+    deadline = active_grant(grant, body, permit, minimum_remaining=timedelta(0))
+    if not permit.session_policy or not body.lease_owner or body.lease_fence != permit.lease_fence:
+        raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     selected_id = credential.id
     selected_version = credential.aws_verified_version_id
     selected_role = (credential.scopes or {}).get("role_arn")
@@ -207,7 +619,7 @@ async def credential_session(
             latest_permit = await work_authorizer(grant, body)
             if not isinstance(latest_permit, L5WorkPermit) or latest_permit != permit:
                 raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
-            active_grant(grant, body, latest_permit)
+            active_grant(grant, body, latest_permit, minimum_remaining=timedelta(0))
             if body.connection_ref.model_dump() not in (grant.sources or []):
                 raise HTTPException(403, detail={"code": "delegation_denied"})
             current_member = await product_member(db, user_id=grant.created_by, org_id=grant.tenant_id)
@@ -238,11 +650,12 @@ async def credential_session(
         secrets_manager,
         binding=bound,
         validate=validate,
+        session_policy=permit.session_policy,
         audit_fields={"l5_delegation_id": grant.id, "l5_operation_id": body.operation_id, "l5_attempt_id": body.attempt_id},
     )
     identity = await verify_assumed_session(delivered, selected_role, selected_account)
     expires_at = datetime.fromisoformat(delivered.expiration.replace("Z", "+00:00"))
-    if expires_at.tzinfo is None or not utcnow() < expires_at <= deadline:
+    if expires_at.tzinfo is None or not utcnow() < min(expires_at, deadline):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     await validate(credential, revalidate=True)
     try:
@@ -254,9 +667,10 @@ async def credential_session(
         "access_key_id": delivered.access_key_id,
         "secret_access_key": delivered.secret_access_key,
         "session_token": delivered.session_token,
-        "expires_at": expires_at.isoformat().replace("+00:00", "Z"),
+        "expires_at": min(expires_at, deadline).isoformat().replace("+00:00", "Z"),
         "provider_identity": identity,
         "delegation_revision": grant.revision,
         "operation_id": body.operation_id,
         "attempt_id": body.attempt_id,
+        **({"setup_verified": permit.setup_verified} if permit.setup_verified is not None else {}),
     }
