@@ -373,7 +373,33 @@ bypass it. Never describe cost observation or an application UI checkbox as an
 AWS hard spend cap. Recovery preserves prior spend and attempt history.
 
 DA11 release-readiness results must identify the exact change and independently
-check claims against its diff. DA12 verification must identify the actual deployed
+check claims against its diff.
+
+**Working-setup clarification (2026-10-29, delivery coordinator):** Native source
+eligibility must use evidence the provider actually exposes. The inspected
+DevOps Agent model (`2026-01-01`, botocore `1.43.119`) returns an association's
+identity, configuration, `status` and capabilities; it exposes no per-commit
+indexing receipt. Admission must verify the selected Product repository and
+immutable base/head through the source authority, the exact native space and
+repository association through provider readback, and the scoped task authority.
+Invalid, revoked, mismatched or explicitly unsupported selections still block.
+An absent provider indexing field is not proof of an unindexed repository and
+must not become a permanently unsatisfiable admission requirement.
+
+Do not populate `source_indexed=true` or `indexed_revisions` from GitHub reads,
+association status or an echoed task description. Record native indexing as
+unavailable unless an authoritative provider observation supplies it. Preserve
+the exact repository, base/head, association and deployment context in the
+durable task request, and verify its native task identity and reference on
+readback. Provider rejection remains a real failure; do not substitute another
+task type or source. After completion, independently compare findings and
+citations with the admitted diff. Missing or mismatched source grounding remains
+unverified/partial and cannot satisfy the release's exact-change acceptance.
+DA11 AC-02's unindexed-source case means an observed unsupported source, not a
+requirement to invent an AWS per-commit indexing API. This clarification preserves
+DA11's native-result and recovery criteria and introduces no human checkpoint.
+
+DA12 verification must identify the actual deployed
 revision, isolated non-admin test fixture and individual scenario outcomes.
 Source/deployment evidence is normalized from configured supported integrations.
 Never assume ADP paths, branch names, GitHub Actions run names, commit files or
