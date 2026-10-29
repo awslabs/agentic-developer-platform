@@ -59,6 +59,33 @@ it cannot overwrite a previous record. Evidence expires in one hour. Publish onl
 when compatible runtimes and fresh recovery decision are ready, after all original
 execution deadlines plus the 900-second session guard. Retain the receipt.
 
+If that owner evidence expires before activation, start a new native Installer run
+and collect the same stopped attempt again under its real lock. The maintained
+publisher reads the original record and its deterministic successors with
+consistent point reads. It appends one successor only after the predecessor
+expires, preserving the original document and all prior records. Its closed
+`renewal` metadata binds the predecessor record ID, exact document digest and
+next generation (1 through 8). This counter does not change operation attempts,
+lease fences, human decisions or runtime terms.
+
+The successor must retain every source, admission, closure, policy, cleanup and
+extension field. Only the fresh observation window and source audit may change;
+the audit must preserve the same log group and pod creation event and retain all
+previous terminal events. Gateway validates every ancestor's complete boundary,
+requires the terminal record to be fresh, and re-reads the whole chain during
+resume. Invalid children, competing changes and chains beyond the bound refuse.
+Deploy the compatible Gateway reader before publishing any successor. Existing
+fresh original records keep their original IDs and behavior.
+
+Before publication, the private native receipt saves the exact intended DynamoDB
+item. If a Put response is lost, only observation of that identical item counts as
+success. A different winner refuses. A repeated invocation with an existing
+intent is observe-only: it neither recollects evidence nor resends an uncertain
+write. An absent or changed item requires investigation. A completed legacy
+receipt cannot publish a successor; retain it and use a new Installer run.
+Check-only collection does not save a publication intent or write remote evidence.
+No expired proof or historical timestamp becomes fresh authority.
+
 Deploy Harness schema 16 and domain revision `055_sso_provider_ownership` with compatible
 Gateway/scheduler, API and paid worker in coordinated maintenance. Match packaged
 sources and installed worker bindings, rotate the workspace provider binding through
