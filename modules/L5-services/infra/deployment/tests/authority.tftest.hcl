@@ -68,7 +68,7 @@ run "bounded_release_authority" {
     condition = alltrue([
       for resource in one([for s in local.deployment_grants : s.Resource if s.Sid == "ServiceState"]) :
       !strcontains(resource, "/deployment/") && startswith(resource, "arn:aws:s3:::example-state/l5-services/dev/us-east-1/")
-    ]) && length(one([for s in local.deployment_grants : s.Resource if s.Sid == "ServiceState"])) == 6
+    ]) && length(one([for s in local.deployment_grants : s.Resource if s.Sid == "ServiceState"])) == 7
     error_message = "Service release must not read or write the authority-bootstrap state."
   }
 
@@ -84,5 +84,48 @@ run "bounded_release_authority" {
   assert {
     condition     = length(flatten(values(local.grant_groups))) == length(local.deployment_grants)
     error_message = "Every required release action must be represented exactly once in the split IAM documents."
+  }
+
+  assert {
+    condition = one([for s in local.worker_grants : s.Resource if contains(s.Action, "lambda:InvokeFunction")]) == [
+      "arn:aws:lambda:us-east-1:000000000000:function:adp-dev-l5-finops-executor"
+    ] && contains(local.lambdas, "arn:aws:lambda:us-east-1:000000000000:function:adp-dev-l5-finops-executor")
+    error_message = "Worker invocation and deployment must name only the installed private FinOps executor."
+  }
+
+  assert {
+    condition = alltrue([
+      for g in local.grant_groups.images :
+      g.Sid == "ExecutorRegistryLogin" ? g.Action == ["ecr:GetAuthorizationToken"] : g.Resource == [local.executor_repository]
+    ]) && !contains(local.api_actions, "ecr:DeleteRepository") && !contains(local.roles, "arn:aws:iam::000000000000:role/adp-dev-l5-finops-executor")
+    error_message = "Image publication must be scoped to the service repository; the executor shares its bounded worker role."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_policy.deployment.policy).Statement :
+      !anytrue([for a in s.Action : contains(local.ecr_actions, a)]) || try(s.Resource == [local.executor_repository], false)
+      ]) && alltrue([
+      for s in local.worker_grants : alltrue([for a in s.Action : !startswith(a, "ecr:")])
+    ])
+    error_message = "The boundary must deny other repositories, and application workers must not publish images."
+  }
+
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_policy.deployment.policy).Statement :
+      !anytrue([for a in s.Action : contains(concat(local.iam_actions, local.lambda_calls), a)]) || s.Resource != "*"
+      ]) && alltrue([
+      for s in jsondecode(aws_iam_policy.deployment.policy).Statement :
+      !contains(s.Action, "iam:PassRole") || try(s.Condition.StringEquals["iam:PassedToService"] == "lambda.amazonaws.com", false)
+    ])
+    error_message = "Compact boundaries must preserve scoped IAM/Lambda access and the Lambda-only role handoff."
+  }
+
+  assert {
+    condition = contains(one([
+      for s in local.worker_grants : s.Condition.ArnEquals["lambda:SourceFunctionArn"] if s.Effect == "Deny"
+    ]), "arn:aws:lambda:us-east-1:000000000000:function:adp-dev-l5-finops-executor")
+    error_message = "The browser executor must retain the workload ENI denial when sharing the worker role."
   }
 }
