@@ -1,0 +1,1018 @@
+{
+  "version": 2,
+  "issue": 8894,
+  "updated_at": "2026-10-29T14:05:39.174Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s07",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "freshness",
+      "title": "Measure every update and expose operating bounds",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-c2",
+        "AC-01-t4",
+        "R1",
+        "R2"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "recovery",
+      "title": "Prove recovery without lost work or weakened controls",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-c2",
+        "AC-02-t4",
+        "AC-02-t5",
+        "AC-02-c3",
+        "AC-02-t6",
+        "AC-02-t7"
+      ],
+      "completed": 8,
+      "total": 11
+    },
+    {
+      "id": "compatibility",
+      "title": "Detect unsafe upgrades and prove a compatible rollback",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "isolation",
+      "title": "Keep tenant, Project and private evidence separate",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "scenarios",
+      "title": "Make every integrated scenario runnable and auditable",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2",
+        "SCN-01-c2",
+        "SCN-01-t3"
+      ],
+      "completed": 10,
+      "total": 14
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Reject incomplete or stale ledgers and calculate operating results",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; related qualification repaired under R1.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Measure every update and expose operating bounds"
+      },
+      "commits": [
+        "b3f3e22"
+      ],
+      "started_at": "2026-10-29T12:43:23.311Z",
+      "finished_at": "2026-10-29T12:45:59.887Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; related qualification repaired under R1."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect frozen samples to resumable measurements",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; storage history repaired under R2.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Measure every update and expose operating bounds"
+      },
+      "commits": [
+        "c795c54"
+      ],
+      "started_at": "2026-10-29T12:45:59.887Z",
+      "finished_at": "2026-10-29T12:49:52.922Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; storage history repaired under R2."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fixed-timestamp ledger and campaign tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Measure every update and expose operating bounds"
+      },
+      "started_at": "2026-10-29T12:49:52.922Z",
+      "finished_at": "2026-10-29T12:49:52.922Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject stopped-source missing and stale updates",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Measure every update and expose operating bounds"
+      },
+      "started_at": "2026-10-29T12:45:59.887Z",
+      "finished_at": "2026-10-29T12:45:59.887Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Observe live 48-hour soak and operating bounds",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Verification engineer needs the approved S01 sample, compatible revisions and measurement access. Not performed.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Measure every update and expose operating bounds"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification engineer needs the approved S01 sample, compatible revisions and measurement access. Not performed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Verify recovery, renewal, modes and finalization",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove recovery without lost work or weakened controls"
+      },
+      "commits": [
+        "cbdbcf4"
+      ],
+      "started_at": "2026-10-29T12:49:52.922Z",
+      "finished_at": "2026-10-29T12:52:03.031Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Checkpoint recovery barriers and finalization attempts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove recovery without lost work or weakened controls"
+      },
+      "commits": [
+        "2ed102a"
+      ],
+      "started_at": "2026-10-29T12:52:03.031Z",
+      "finished_at": "2026-10-29T12:55:17.401Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run recovery and finalizer campaign fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove recovery without lost work or weakened controls"
+      },
+      "started_at": "2026-10-29T12:55:17.401Z",
+      "finished_at": "2026-10-29T12:55:17.401Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject restart loss and revoked-grant work",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove recovery without lost work or weakened controls"
+      },
+      "started_at": "2026-10-29T12:52:03.031Z",
+      "finished_at": "2026-10-29T12:52:03.031Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Observe live outage, revocation and finalization faults",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Verification engineer needs owned fixtures, fault authority and independent real-client observations. Not performed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove recovery without lost work or weakened controls"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification engineer needs owned fixtures, fault authority and independent real-client observations. Not performed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Evaluate upgrade compatibility and rollback receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Detect unsafe upgrades and prove a compatible rollback"
+      },
+      "commits": [
+        "a4d516e"
+      ],
+      "started_at": "2026-10-29T12:55:17.401Z",
+      "finished_at": "2026-10-29T12:59:51.994Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Checkpoint upgrade and restored-image observations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Detect unsafe upgrades and prove a compatible rollback"
+      },
+      "started_at": "2026-10-29T12:59:51.994Z",
+      "finished_at": "2026-10-29T12:59:51.994Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run pinned-upgrade, migration and rollback fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Detect unsafe upgrades and prove a compatible rollback"
+      },
+      "started_at": "2026-10-29T12:59:51.994Z",
+      "finished_at": "2026-10-29T12:59:51.994Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Observe live upgrade, role denial and rollback",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Verification engineer needs pinned images, an owned target and migration/rollback authority. Not performed.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Detect unsafe upgrades and prove a compatible rollback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification engineer needs pinned images, an owned target and migration/rollback authority. Not performed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Reject foreign and stale-policy evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep tenant, Project and private evidence separate"
+      },
+      "commits": [
+        "29b9ea5"
+      ],
+      "started_at": "2026-10-29T12:59:51.994Z",
+      "finished_at": "2026-10-29T13:06:17.727Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Checkpoint routed identity and storage observations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep tenant, Project and private evidence separate"
+      },
+      "started_at": "2026-10-29T13:06:17.727Z",
+      "finished_at": "2026-10-29T13:06:17.727Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run collision, forged-route and revoked-read fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep tenant, Project and private evidence separate"
+      },
+      "started_at": "2026-10-29T13:06:17.727Z",
+      "finished_at": "2026-10-29T13:06:17.727Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Observe live concurrent isolation and storage denials",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Verification engineer needs real roles, two-tenant fixtures, policy barriers and owned cleanup. Not performed.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep tenant, Project and private evidence separate"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification engineer needs real roles, two-tenant fixtures, policy barriers and owned cleanup. Not performed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose checkpointed freshness windows",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; final read-back repaired under R1.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "commits": [
+        "cf4d5b0"
+      ],
+      "started_at": "2026-10-29T13:06:17.727Z",
+      "finished_at": "2026-10-29T13:12:15.058Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; final read-back repaired under R1."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run freshness selector and workflow checkpoint fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "started_at": "2026-10-29T13:12:15.058Z",
+      "finished_at": "2026-10-29T13:12:15.058Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run live frozen-sample freshness scenario",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Verification engineer needs S01 inputs and a launch-qualified workflow window. Not performed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification engineer needs S01 inputs and a launch-qualified workflow window. Not performed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose resumable recovery and optional-mode selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; offline read-back only.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "commits": [
+        "60964f4"
+      ],
+      "started_at": "2026-10-29T13:12:15.058Z",
+      "finished_at": "2026-10-29T13:16:38.636Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; offline read-back only."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run integrated-recovery selector and fault fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "started_at": "2026-10-29T13:16:38.636Z",
+      "finished_at": "2026-10-29T13:16:38.636Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run live recovery scenario with real clients",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Verification engineer needs authorized owned fault fixtures and real clients. Not performed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification engineer needs authorized owned fault fixtures and real clients. Not performed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose pinned compatibility and rollback selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; offline read-back only.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "commits": [
+        "d033b7a"
+      ],
+      "started_at": "2026-10-29T13:16:38.636Z",
+      "finished_at": "2026-10-29T13:19:01.125Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; offline read-back only."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run compatibility selector and fixed-schema fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "started_at": "2026-10-29T13:19:01.125Z",
+      "finished_at": "2026-10-29T13:19:01.125Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run live migration and rollback probes",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Verification engineer needs an owned pinned target and compatible prior images. Not performed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification engineer needs an owned pinned target and compatible prior images. Not performed."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Expose concurrent isolation and revocation selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; offline read-back only.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "commits": [
+        "803767b"
+      ],
+      "started_at": "2026-10-29T13:19:01.125Z",
+      "finished_at": "2026-10-29T13:21:33.016Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; offline read-back only."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run isolation selector with colliding identities",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "started_at": "2026-10-29T13:21:33.016Z",
+      "finished_at": "2026-10-29T13:21:33.016Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run live isolation with real workload denials",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Verification engineer needs real workload roles, two tenants and policy barriers. Not performed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Verification engineer needs real workload roles, two tenants and policy barriers. Not performed."
+    },
+    {
+      "id": "SCN-01-c2",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Validate privately supplied campaign inputs and outputs against a published schema",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; checkpoint format unchanged.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "commits": [
+        "c911d82"
+      ],
+      "started_at": "2026-10-29T13:21:33.016Z",
+      "finished_at": "2026-10-29T13:28:46.206Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; checkpoint format unchanged."
+    },
+    {
+      "id": "SCN-01-t3",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run unit malformed-launch, batch and report schema fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c2"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite, including legacy checkpoint resumption.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make every integrated scenario runnable and auditable"
+      },
+      "started_at": "2026-10-29T13:28:46.206Z",
+      "finished_at": "2026-10-29T13:28:46.206Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite, including legacy checkpoint resumption."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Generate an evidence-indexed operating report with explicit missing-proof outcomes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; live verdict remains incomplete.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Measure every update and expose operating bounds"
+      },
+      "commits": [
+        "cc3ae47"
+      ],
+      "started_at": "2026-10-29T13:28:46.206Z",
+      "finished_at": "2026-10-29T13:33:38.177Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; live verdict remains incomplete."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit report fixtures mapping all ACs and preserving unavailable outcomes",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Measure every update and expose operating bounds"
+      },
+      "started_at": "2026-10-29T13:33:38.177Z",
+      "finished_at": "2026-10-29T13:33:38.177Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Consume protected post-verdict results idempotently without closing changed-revision issues",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/complete_campaign.py"
+      ],
+      "note": "Prior completion preserved; production host remains unverified.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove recovery without lost work or weakened controls"
+      },
+      "commits": [
+        "5221ba4"
+      ],
+      "started_at": "2026-10-29T13:33:38.177Z",
+      "finished_at": "2026-10-29T13:38:13.590Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; production host remains unverified."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run unit repeat-verdict and changed-revision closure fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "In-memory host fixtures revalidated in the 98-test S07 suite.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove recovery without lost work or weakened controls"
+      },
+      "started_at": "2026-10-29T13:38:13.590Z",
+      "finished_at": "2026-10-29T13:38:13.590Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "In-memory host fixtures revalidated in the 98-test S07 suite."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Observe authorized protected-verdict publication and post-verdict issue closure",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "S01 delivery owner needs protected integration, eligible live verdict and issue-write authority. Not performed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove recovery without lost work or weakened controls"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "S01 delivery owner needs protected integration, eligible live verdict and issue-write authority. Not performed."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Checkpoint unattended actor and workflow-loss recovery with automatic successor evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/verify_campaign.py",
+        "modules/insights/poc/devlake/campaign.py",
+        "modules/insights/poc/devlake/campaign.schema.json",
+        "modules/insights/poc/devlake/resume_campaign.py",
+        "modules/insights/poc/devlake/operating_report.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Prior completion preserved; receipt read-back is offline only.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove recovery without lost work or weakened controls"
+      },
+      "commits": [
+        "2bf1523"
+      ],
+      "started_at": "2026-10-29T13:38:13.590Z",
+      "finished_at": "2026-10-29T13:47:49.297Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; receipt read-back is offline only."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run unit lost-worker, lost-workflow and successor checkpoint fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Revalidated in the 98-test S07 suite; live CI, merge and successor behavior remain unverified.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove recovery without lost work or weakened controls"
+      },
+      "started_at": "2026-10-29T13:47:49.297Z",
+      "finished_at": "2026-10-29T13:47:49.297Z",
+      "run_id": "orch:418cae9c-7706-5c18-9596-6b3f6b89efa7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 98-test S07 suite; live CI, merge and successor behavior remain unverified."
+    },
+    {
+      "id": "AC-02-t7",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Observe live mediated repair, CI and successor after actor or workflow loss",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [],
+      "note": "Delivery owner needs a qualified actor, compatible target and authorized controlled injection. Not performed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prove recovery without lost work or weakened controls"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Delivery owner needs a qualified actor, compatible target and authorized controlled injection. Not performed."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Revalidate freshness against admitted pins and checkpoint observations",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/resume_campaign.py",
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Mechanical repair completed locally. Regressions reject changed admitted pins, removed or changed reads, changed measurements, incorrect batch counts and inconsistent report results. Tests failed before repair and pass afterward.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Measure every update and expose operating bounds"
+      },
+      "started_at": "2026-10-29T14:05:39.174Z",
+      "finished_at": "2026-10-29T14:05:39.174Z",
+      "run_id": "1137d1a8-25ea-54e7-a220-afe8d722ad52",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair completed locally. Regressions reject changed admitted pins, removed or changed reads, changed measurements, incorrect batch counts and inconsistent report results. Tests failed before repair and pass afterward."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve storage-ceiling violations across observation windows",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/campaign.py",
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Mechanical repair completed locally. Regression proves an 11-GiB observation followed by 1 GiB still fails a 10-GiB ceiling and exact retries do not duplicate stored observations. Test failed before repair and passes afterward.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Measure every update and expose operating bounds"
+      },
+      "started_at": "2026-10-29T14:05:39.174Z",
+      "finished_at": "2026-10-29T14:05:39.174Z",
+      "run_id": "1137d1a8-25ea-54e7-a220-afe8d722ad52",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair completed locally. Regression proves an 11-GiB observation followed by 1 GiB still fails a 10-GiB ceiling and exact retries do not duplicate stored observations. Test failed before repair and passes afterward."
+    }
+  ]
+}

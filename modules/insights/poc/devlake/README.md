@@ -350,3 +350,204 @@ under an existing version is rejected without moving the pointer. A version
 reserved before an interruption must be retried with identical inputs. These
 objects use the existing qualified result prefix; this code grants no storage
 permissions or deployment authority.
+
+## S07 offline operating ledger
+
+`campaign.py` evaluates **supplied** observations; it does not collect from a
+provider, query the served route, grant access, or prove live acceptance. Keep
+input, checkpoint and full report files in a private operator-owned directory
+outside the repository. Each input must be independently recorded and reviewed:
+
+- `--frozen`: JSON containing a `sample_revision` and exactly 20 `updates` with
+  distinct `update_id`, `provider`, `revision` and native `source_at` (timezone-aware
+  ISO-8601). The two-provider sample and native event times must be frozen before
+  measurement. Do not change it mid-run.
+- `--batch`: JSON containing a distinct `batch_id` and `reads` with matching
+  `update_id`, `revision`, `authorized: true`, `read_at`, `observer` and a private
+  `evidence_ref` for each independently observed first authorized served read.
+  Optional `measurements` include `query_seconds`, `jobs` (per-job `vcpu` and
+  `memory_mib`), `storage_gib_per_cell`, and cumulative `cost_usd` with
+  `estimate`, `billed` and `basis`. A missing measurement stays unavailable.
+- `--approved-limits`: JSON with `limits` matching the accepted S01 numeric
+  contract and `approved: true` only after actual owner approval. Checked-in S01
+  limits alone are **proposed**, not approved operating ceilings.
+
+For each bounded observation window, supply the next private batch and reuse the
+same checkpoint/report locations:
+
+```sh
+python3 modules/insights/poc/devlake/campaign.py \
+  --frozen /private/operator/frozen.json --batch /private/operator/window.json \
+  --approved-limits /private/operator/approved-limits.json \
+  --checkpoint /private/operator/checkpoint.json --report /private/operator/report.json
+```
+
+The checkpoint and report are private mode-0600 files. Exact batch retries are
+idempotent; changed samples, limits, conflicting retries and duplicate reads
+are rejected. The command prints only offline status and batch count, not private
+identifiers. Preserve the private evidence references and independent source/read
+receipts separately: self-supplied JSON and passing local tests cannot establish
+live freshness, cost, tenant isolation or recovery.
+
+To include AC-02 recovery in that same private campaign, freeze a nonempty
+`required_db_clients` list in `--frozen` containing **every** deployed DB client.
+Each `--batch` can carry a `recovery` map with distinct case keys `b1`,
+`source_outage`, `revocation`, `db_clients`, `modes`, `profile` and
+`finalization`. A case is a record with `attempt_id`, `observer`, private
+`evidence_ref` and `data` matching the recovery verifier's observations.
+For finalization, each `failed`, `aborted` and `expired` attempt also needs its
+own `attempt_id` and private `evidence_ref`. Cases can arrive in separate
+windows, but a conflicting attempt for an already recorded case is refused.
+The report retains case statuses and receipt references. If client inventory
+is not frozen, recovery is explicitly `not_run`; if it is frozen but any
+required observation is missing, recovery is `unavailable` rather than passed.
+This is an offline check of supplied receipts, not evidence of actual faults,
+read denials, IAM renewal or finalizer execution.
+
+For AC-03, pin `upgrade` in the frozen manifest with baseline and candidate
+upstream revisions and image digests, plus schema-manifest, requirements and
+connector-contract SHA-256 digests. The candidate upstream and image must differ.
+Submit one `upgrade` receipt in a batch with `attempt_id`, `observer`, private
+`evidence_ref` and `data`. The data records matching revision `pins`, per-patch
+`patch_id`, reuse/rebase/conflict status, measured `effort_minutes` and conflict
+resolution. It also includes `negative_admission` cases for missing/incompatible
+schema, missing guard and incompatible connector, all with independent
+`migration_required` readbacks before provider calls or writes. Record migrator
+receipt and first/new-scope DML, worker CREATE/ALTER/DROP denials, and a rollback
+receipt with the restored prior image, Profile/retained-evidence/shared-state
+comparisons and a private `evidence_ref`. Absent proof remains `unavailable`.
+A local receipt report cannot prove that an upstream image was actually deployed,
+that migration-role permissions were effective, or that rollback was exercised.
+
+For AC-04, freeze an `isolation` object containing `collision_id`, policy
+`descriptor_sha256` and at least four `scopes`. Each scope binds a distinct
+`scope_key`, `cell_id`, `tenant_id`, `project_id`, `realm_id`,
+`source_connection_id` and shared/private `visibility`. Include two tenants,
+two same-tenant Projects, and a shared/private pair in one Project. Supply
+one private `isolation` receipt with `attempt_id`, `observer`, `evidence_ref`
+and `data` recording six-field routed identities, concurrent collection,
+forged/foreign/private/stale-policy negatives, current policy graph and a
+fixed revocation barrier. Record denied DB/S3/KMS workload-role probes and
+independently read shared response bytes as base64 plus status, pointer,
+coverage and freshness before and after rejected private publication. A
+missing storage denial remains unavailable; a foreign write, leaked byte or
+changed shared view fails the report. None of these supplied observations
+proves actual identity, storage denial or policy enforcement without a
+separate authorized live run using real workload roles and storage oracles.
+
+## S07 bounded freshness windows
+
+`resume_campaign.py` is the **offline SCN-01 selector**. Its opt-in Actions
+wrapper has twelve sequential, four-hour measurement jobs (each capped at 300
+minutes) and a short read-back job. Each job receives a fresh workflow identity
+and consumes one `window-00.json` through `window-11.json` from the **same**
+operator-owned private directory; a missing predecessor, batch or update blocks
+the result. It never invents a native event or provisions a validation target.
+Before a live dispatch, the verification owner must qualify an existing runner
+pool with a persistent mode-0700 shared private mount, the protected
+`adp-devlake-campaign` environment and its `ADP_DEVLAKE_CAMPAIGN_ROOT` secret.
+These resources and their permissions have **not** been verified or created by
+this code. Configure them privately; never put their values in the repository.
+
+The root contains a safe campaign-ID directory with mode-0600 `launch.json`,
+`frozen.json`, `approved-limits.json` and independently supplied numbered
+window files. Launch pins the ID and reviewed code revision, SHA-256 digests of
+the frozen sample and approved limits, a UTC `planned_start_at`, and private
+`source_consent_ref`, `runner_capacity_ref`, `authority_ref` and
+`engine_qualification_ref`. Its `engine_until`, `workflow_until`,
+`authority_until` and `expires_at` must all cover at least 56 hours after the
+planned start. The script checks structural bindings and expiration, **not**
+the actual runner capacity, owner consent, access or engine authority behind
+those references. An operator must check those independently before launch.
+Each window ends at its real four-hour boundary and permits at most 20 minutes
+for a pre-collected, independently observed batch; the final native update may
+fall at the 48-hour boundary. The final read-back refuses fewer than twelve
+checkpointed windows, missing updates, unapproved bounds or freshness p95 over
+15 minutes. It emits no acceptance artifact and cannot replace an authorized
+live soak or the other integrated scenarios.
+
+The **offline SCN-02 selector** reads recovery receipts from the same private
+checkpoint. Once independently supplied outage, B1/B2, revocation, IAM-client,
+optional-mode, Profile and off-state finalization observations have been
+checkpointed, run `resume_campaign.py --root <private-absolute-root>
+--campaign-id <approved-id> --revision <pinned-revision> --recovery` in the
+authorized operator environment. It requires the frozen DB client inventory,
+all seven distinct cases and three terminal attempts, checks launch pins and
+read-back consistency, and rejects any failed or missing recovery check. It
+can pass recovery before the 48-hour freshness sample completes; that result
+does **not** qualify freshness or the overall pilot. A successful offline
+receipt evaluation does not prove a live fault injection or authorize one.
+
+The **offline SCN-03 selector** reads the pinned upgrade receipt from that
+private checkpoint: run `resume_campaign.py --root <private-absolute-root>
+--campaign-id <approved-id> --revision <pinned-revision> --compatibility` in
+the authorized operator environment. It compares the baseline and candidate
+upstream, image, schema and connector pins; requires migration-required
+denials before provider work, DML migration, worker DDL denials and a compatible
+prior-image rollback. Missing or failed observations, changed launch pins and
+inconsistent report receipts are refused. Passing supplied receipts before the
+48-hour soak does not qualify the whole pilot or prove a live upgrade/rollback.
+
+The **offline SCN-04 selector** reads the isolation receipt from that private
+checkpoint: run `resume_campaign.py --root <private-absolute-root>
+--campaign-id <approved-id> --revision <pinned-revision> --isolation` in the
+authorized operator environment. It requires frozen tenant/Project/visibility
+scopes and checks colliding routed identities, concurrent collection, forged
+or foreign scope denials, the current policy and revocation barrier, denied
+DB/S3/KMS probes and unchanged shared response bytes following rejected
+private publication. It refuses missing denials, leaked work, changed scope
+pins or a report that disagrees with the receipt. An offline pass can precede
+completion of the freshness soak and is not live proof of real identity,
+storage enforcement or an authorized revocation under load.
+
+For unattended continuation (AC-02), add optional `continuation` maps to
+successive private window batches. The seven keys are `worker_restart`,
+`workflow_loss`, `queued_ci`, `token_refresh`, `checkpoint_recovery`,
+`mediated_repair`, and `automatic_successor`. Each value is a receipt with
+`attempt_id`, `observer`, `evidence_ref`, and `data`. Every `data` object binds
+`campaign_id`, `revision`, `correlation_id`, `operation_id`, `workflow_id`,
+`frozen_sha256`, `limits_sha256` and an observed ISO-8601 `observed_at`.
+The restart, loss and recovery receipts additionally name an already recorded
+`checkpoint_batch_id` and its `checkpoint_batch_sha256` from the protected
+checkpoint. Supply independent references for repair, queued CI, verified
+merge, component release, independent read-back and automatic successor.
+Run `resume_campaign.py --root <private-absolute-root> --campaign-id <approved-id>
+--revision <pinned-revision> --unattended` for private read-back. Missing steps
+stay incomplete; incompatible pins or references are rejected. This selector
+checks supplied receipts only; it neither performs nor proves a live repair,
+workflow retry, merge, release or successor.
+
+The public `campaign.schema.json` defines the shape of privately stored launch,
+frozen sample, approved limits, observation batch, checkpoint and report
+documents. Install the existing Insights JSON Schema dependency with
+`python3 -m pip install -r modules/insights/schemas/requirements.txt` before
+using the local campaign CLI. The qualification workflows install it in each
+short-lived job. Both direct batch recording and protected-file read-back
+validate shape and timestamps before trusting evidence or writing checkpoints;
+invalid inputs produce only a document-kind error, not private contents. The
+schema fixes the 20-update sample and disallows freshness limits above 15
+minutes; semantic authorization and live provenance still require independent
+oracles and the acceptance owner's approved run.
+
+To index current AC-01 through AC-04 campaign results without publishing
+private evidence, run `operating_report.py --root <private-absolute-root>
+--campaign-id <approved-id> --revision <pinned-revision>` on the owned mount.
+It checks the pinned checkpoint against the report and writes a private,
+mode-0600 `operating-report.json` with run/attempt/evidence references and
+explicit missing live proof and cleanup. Even after an offline pass or launch
+expiry, its live verdict stays incomplete. The public
+`docs/engineering-insights/devlake-poc/operating-report.md` is a sanitized
+pending-live template, not a copy of that private JSON.
+
+Post-verdict issue closure is a separate operation. The orchestration actor
+calls `complete_campaign.consume(run_id, protected_host)` **after** its native
+final machine verdict, never from the workflow whose evidence produces that
+verdict. The host must read the protected verdict and accepted issue bindings
+and atomically compare each current requirement revision while closing through
+its existing scoped issue integration. The consumer requires passing AC/SCN
+results and identical issue revisions before any close, reconciles a lost
+acknowledgement by checking the closure marker, and refuses foreign closures
+or changed requirements. It intentionally has no CLI accepting a supplied
+verdict and no unconditional GitHub issue-PATCH fallback. The tests use an
+in-memory host: a qualified production host, its issue-write authority and
+live post-verdict execution have **not** been verified by this PR.
