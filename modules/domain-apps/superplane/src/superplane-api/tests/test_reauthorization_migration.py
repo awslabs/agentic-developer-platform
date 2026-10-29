@@ -3,6 +3,7 @@
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from tests.test_organization_grant_migration import (
     installation_postgres_url as installation_postgres_url,
@@ -10,6 +11,83 @@ from tests.test_organization_grant_migration import (
     migrate,
     pytestmark,  # noqa: F401
 )
+
+
+async def test_bootstrap_runtime_terms_upgrade_preserves_constraints_and_history(
+    isolated_database,
+):
+    _, engine, url, _, schema, _ = isolated_database
+    result = migrate(url, schema, "upgrade", "056_recovery_settlement_claims")
+    assert result.returncode == 0, result.stderr
+
+    async def insert(key, scope, terms):
+        async with engine.begin() as db:
+            await db.execute(
+                text("""INSERT INTO operation_reauthorizations
+                (reauthorization_id,idempotency_key,original_approval_id,operation_id,
+                 org_id,workspace_id,requester,approved_by,plan_digest,expected_version,
+                 expires_at,created_at,scope,amendment_json)
+                VALUES (:key,:key,'original','operation','org','workspace','human',
+                        'approver','digest',3,now()+interval '3 hours',now(),:scope,:terms)
+            """),
+                {"key": key, "scope": scope, "terms": terms},
+            )
+
+    await insert("retained", "unstarted-planning", '{"retained":true}')
+    async with engine.connect() as db:
+        original = dict(
+            (
+                await db.execute(
+                    text(
+                        "SELECT * FROM operation_reauthorizations WHERE reauthorization_id='retained'"
+                    )
+                )
+            )
+            .mappings()
+            .one()
+        )
+    amendment = '{"kind":"bootstrap-runtime-extension-v1","max_runtime_seconds":10800}'
+    with pytest.raises(IntegrityError, match="planning_budget_terms"):
+        await insert("bootstrap", "unstarted-bootstrap", amendment)
+    result = migrate(url, schema, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+    await insert("bootstrap", "unstarted-bootstrap", amendment)
+    await insert(
+        "settled", "unstarted-bootstrap", '{"kind":"settled-bootstrap-review-v1"}'
+    )
+    await insert("without-amendment", "unstarted-bootstrap", None)
+    for scope, terms in (
+        ("undispatched", amendment),
+        ("uncredentialed-planning", amendment),
+        ("planning-budget", None),
+        ("partial-apply-repair", None),
+    ):
+        with pytest.raises(IntegrityError, match="planning_budget_terms"):
+            await insert("forbidden-" + scope, scope, terms)
+    result = migrate(url, schema, "downgrade", "056_recovery_settlement_claims")
+    assert result.returncode != 0
+    assert "cannot discard bootstrap runtime review history" in result.stderr
+    async with engine.connect() as db:
+        assert (
+            dict(
+                (
+                    await db.execute(
+                        text(
+                            "SELECT * FROM operation_reauthorizations WHERE reauthorization_id='retained'"
+                        )
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            == original
+        )
+        assert (
+            await db.execute(text("SELECT count(*) FROM operation_reauthorizations"))
+        ).scalar_one() == 4
+        assert (
+            await db.execute(text("SELECT version_num FROM alembic_version"))
+        ).scalar_one() == "057_bootstrap_recovery_terms"
 
 
 async def test_reauthorization_history_is_immutable(isolated_database):
@@ -56,7 +134,7 @@ async def test_reauthorization_history_is_immutable(isolated_database):
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "056_recovery_settlement_claims"
+        ).scalar_one() == "057_bootstrap_recovery_terms"
 
 
 async def test_provider_scope_preserves_history_and_refuses_downgrade(
@@ -105,7 +183,7 @@ async def test_provider_scope_preserves_history_and_refuses_downgrade(
         ).scalar_one() == 2
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "056_recovery_settlement_claims"
+        ).scalar_one() == "057_bootstrap_recovery_terms"
 
 
 async def test_daily_budget_amendment_terms_and_decision_are_immutable(
@@ -171,7 +249,7 @@ async def test_daily_budget_amendment_terms_and_decision_are_immutable(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "056_recovery_settlement_claims"
+        ).scalar_one() == "057_bootstrap_recovery_terms"
 
 
 async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
@@ -233,7 +311,7 @@ async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
         ).scalar_one() == terms
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "056_recovery_settlement_claims"
+        ).scalar_one() == "057_bootstrap_recovery_terms"
 
 
 async def test_saved_completion_scope_and_budget_confirmation_cannot_be_downgraded(
@@ -258,7 +336,7 @@ async def test_saved_completion_scope_and_budget_confirmation_cannot_be_downgrad
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "056_recovery_settlement_claims"
+        ).scalar_one() == "057_bootstrap_recovery_terms"
         assert (
             await db.execute(text("SELECT scope FROM operation_reauthorizations"))
         ).scalar_one() == "saved-plan-completion"
@@ -313,7 +391,7 @@ async def test_partial_repair_registry_and_decision_history_are_retained(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "056_recovery_settlement_claims"
+        ).scalar_one() == "057_bootstrap_recovery_terms"
         assert (
             await db.execute(
                 text("SELECT count(*) FROM workspace_partial_apply_preparations")
@@ -429,7 +507,7 @@ async def test_bootstrap_scope_upgrade_preserves_history_and_blocks_downgrade(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "056_recovery_settlement_claims"
+        ).scalar_one() == "057_bootstrap_recovery_terms"
         assert (
             await db.execute(text("SELECT count(*) FROM operation_reauthorizations"))
         ).scalar_one() == 2

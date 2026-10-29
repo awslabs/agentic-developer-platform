@@ -34,6 +34,12 @@ a replayed old receipt cannot change a newer reservation or accounting projectio
 Deploy compatible Gateway, API, worker and receipt-delivery readers together before
 activation. See [bootstrap recovery](docs/bootstrap-start-recovery.md).
 
+Domain migration `057_bootstrap_recovery_terms` permits the existing bootstrap
+scope to persist its explicit runtime amendment and settled-closure review. It
+preserves other scopes' term restrictions and refuses downgrade once these
+reviews exist. Database constraint failures are unavailable outcomes, distinct
+from a human-authority refusal.
+
 ## Operation approval policy
 
 New operation tickets use streamlined approval by default across installations.
