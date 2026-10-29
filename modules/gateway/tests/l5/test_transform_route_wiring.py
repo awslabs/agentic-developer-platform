@@ -87,6 +87,7 @@ async def test_transform_host_gates_dispatch_and_scopes_result_reader(monkeypatc
         return verified, SimpleNamespace(pin_source=lambda *args, **kwargs: None)
 
     scope = {"tenant_id": "tenant-a", "product_id": "product-a", "project_id": "project-a"}
+    identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/example", "region": "example-region"}
     connection = {
         "tenant_id": "tenant-a",
         "project_id": "project-a",
@@ -131,7 +132,9 @@ async def test_transform_host_gates_dispatch_and_scopes_result_reader(monkeypatc
             }
         ],
     }
-    binding = SimpleNamespace(state="ready", gaps=[], scope=scope, connection_ref=connection, binding_id="binding-a", generation=4)
+    binding = SimpleNamespace(
+        state="ready", gaps=[], scope=scope, connection_ref=connection, binding_id="binding-a", generation=4, provider_identity=dict(identity)
+    )
 
     async def current(self, product_id, project_id, service_id):
         assert (product_id, project_id, service_id) == ("product-a", "project-a", "transform")
@@ -142,7 +145,7 @@ async def test_transform_host_gates_dispatch_and_scopes_result_reader(monkeypatc
         return {"status": "qualified", "executor_binding_ref": executor}
 
     async def binding_authority(self, product_id, project_id, service_id):
-        return SimpleNamespace(binding=lambda binding_id: get_binding(binding_id)), {"scope": scope, "connection_ref": connection}
+        return SimpleNamespace(binding=lambda binding_id: get_binding(binding_id)), {"scope": scope, "connection_ref": connection, **identity}
 
     async def get_binding(binding_id):
         assert binding_id == "binding-a"
@@ -197,6 +200,8 @@ async def test_transform_host_gates_dispatch_and_scopes_result_reader(monkeypatc
             assert checked["ready"] and checked["gaps"] == [] and not checked["provider_contacted"]
             assert version.state == "needs_input" and version.gaps == ["executor_unqualified"]
             verified, source_client = await gateway.admission_authority("product-a", "project-a", "transform", run_input)
+            assert verified["provider_identity"] == identity
+            assert verified["provider_identity"] is not binding.provider_identity
             assert verified["binding_generation"] == 4 and callable(source_client.pin_source)
             assert reader_calls == [("qualified", run_input["sources"])]
             result_store = await gateway.result_store("product-a", "project-a", "transform")
@@ -239,6 +244,31 @@ async def test_transform_host_gates_dispatch_and_scopes_result_reader(monkeypatc
             with pytest.raises(HTTPException) as error:
                 await gateway.admission_authority("product-a", "project-a", "transform", run_input)
             assert error.value.status_code == 409 and len(reader_calls) == 1
+            config, version = await gateway.store.edit(config, version, profile, available, {"enabled": True}, f'"{version.hash}"')
+            config.handoff_state = "linked"
+            await session.commit()
+            for invalid_identity in (
+                None,
+                {},
+                {**identity, "account_id": "000000000000"},
+                {**identity, "role_arn": "arn:aws:iam::123456789012:role/other"},
+                {**identity, "region": "other-region"},
+            ):
+                binding.provider_identity = invalid_identity
+                with pytest.raises(HTTPException) as error:
+                    await gateway.admission_authority("product-a", "project-a", "transform", run_input)
+                assert error.value.status_code == 409 and len(reader_calls) == 1
+            binding.provider_identity = dict(identity)
+
+            async def conflicting_authority(*args):
+                result, source_client = await work_authority(*args)
+                return {**result, "provider_identity": {**identity, "region": "other-region"}}, source_client
+
+            gateway.transform_work_authority = conflicting_authority
+            with pytest.raises(HTTPException) as error:
+                await gateway.admission_authority("product-a", "project-a", "transform", run_input)
+            assert error.value.status_code == 409
+            reader_calls.pop()
             actor.account_type = "service"
             assert not selected().transform_result_reader_ready
             with pytest.raises(HTTPException) as error:

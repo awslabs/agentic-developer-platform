@@ -221,7 +221,7 @@ class ExecutionService:
                     expiring = deadline is not None and deadline.replace(tzinfo=deadline.tzinfo or UTC) <= now
                     recovering = claim.kind in {"poll", "collect"} or (
                         claim.kind == "reconcile" and initial.state in {"cancelled", "expired"})
-                    if claim.kind != "cancel" and not expiring and not recovering:
+                    if claim.kind not in {"execute", "cancel"} and not expiring and not recovering:
                         if claim.kind not in {"submit", "reconcile"}:
                             raise RuntimeError("Transform observation stage is not qualified")
                         has_attempt = await session.scalar(select(WorkerAttempt.attempt_id).where(
@@ -708,7 +708,9 @@ class ExecutionService:
 
         async def leased_transition(claim):
             nonlocal active_claim
+            from datetime import timedelta
             from l5_services.adapters.transform.baseline import pinned_test_policy
+            from l5_services.adapters.transform.verification import DetachedCheckPending
             from l5_services.models.run import Run
             from l5_services.work_store import renew_work_lease
 
@@ -719,6 +721,14 @@ class ExecutionService:
                     Run.tenant_id == claim.tenant_id, Run.run_id == claim.run_id))
             if service_id != "transform":
                 return await transition(claim)
+            if getattr(self.transform_adapter.detached_runner, "nonblocking", False):
+                try:
+                    return await transition(claim)
+                except DetachedCheckPending:
+                    async with self.sessions() as session:
+                        current = await session.get(Run, (claim.tenant_id, claim.run_id))
+                        return {"state": current.state, "provider_state": current.provider_state,
+                                "next_kind": claim.kind, "due_at": self.clock() + timedelta(seconds=15)}
             try:
                 policy, _ = pinned_test_policy(claim.admission)
             except (ValueError, TypeError):
@@ -833,7 +843,7 @@ class ExecutionService:
                 raise AuthorityRevoked("Transform recovery lease changed")
             try:
                 outcome = await self.transform_adapter.reconcile_submit(run, attempt, session)
-            except (TimeoutError, ConnectionError):
+            except (TimeoutError, ConnectionError, httpx.TransportError):
                 outcome = None
             except (HTTPException, httpx.HTTPStatusError) as error:
                 status = error.status_code if isinstance(error, HTTPException) else error.response.status_code
@@ -886,7 +896,7 @@ class ExecutionService:
                 outcome = await self.transform_adapter.collect(run, claim.native_job_ref, attempt, authority)
             else:
                 outcome = await self.transform_adapter.observe(run, claim.native_job_ref, attempt, authority)
-        except (TimeoutError, ConnectionError):
+        except (TimeoutError, ConnectionError, httpx.TransportError):
             outcome = None
         except (HTTPException, httpx.HTTPStatusError) as error:
             status = error.status_code if isinstance(error, HTTPException) else error.response.status_code

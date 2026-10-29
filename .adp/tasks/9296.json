@@ -1,0 +1,917 @@
+{
+  "version": 2,
+  "issue": 9296,
+  "updated_at": "2026-10-29T15:49:43.113Z",
+  "node_address": "l5-transform-9077/epic-9077/w03-release-qualification/transform-working-integration",
+  "flow_id": "ad77ae4d-1a03-4466-a500-cc2a82ee77f5",
+  "plan": [
+    {
+      "id": "assembly",
+      "title": "Run and validate a bounded transformation through the installed service",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-c2",
+        "AC-01-c3",
+        "AC-01-t3",
+        "AC-01-t4",
+        "bootstrap-ordering"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "safety",
+      "title": "Prevent unauthorized transformations and duplicate paid effects",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "qualification",
+      "title": "Qualify the original patch using independent observations",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove complete behavior through the service scenario paths",
+      "status": "in_progress",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 2,
+      "total": 6
+    },
+    {
+      "id": "ci-repair",
+      "title": "Clear the required lint failure while preserving reviewed behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-lint"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "isolation-repair",
+      "title": "Restore the required isolation check without weakening the sandbox",
+      "status": "done",
+      "taskIds": [
+        "CI-isolation"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "native-definitions",
+      "title": "Accept documented namespaced transformation definitions",
+      "status": "in_progress",
+      "taskIds": [
+        "native-definition-ids"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "release-entry-points",
+      "title": "Run source-bound qualification through the release commands",
+      "status": "done",
+      "taskIds": [
+        "release-entry-points",
+        "release-entry-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "gateway-artifact-reads",
+      "title": "Let the Gateway read retained Transform results",
+      "status": "done",
+      "taskIds": [
+        "gateway-artifact-read-policy"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "controller-delivery",
+      "title": "Publish verified repairs and complete guarded delivery",
+      "status": "open",
+      "taskIds": [
+        "controller-delivery"
+      ],
+      "completed": 0,
+      "total": 1
+    },
+    {
+      "id": "runtime-integration",
+      "title": "Include the shared runtime in the checkout and wheel",
+      "status": "done",
+      "taskIds": [
+        "R5-runtime",
+        "R5-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "fixture-repairs",
+      "title": "Keep offline fixtures deterministic without weakening production guards",
+      "status": "done",
+      "taskIds": [
+        "R6-tests",
+        "R7-tests",
+        "CI-library-pairing"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "base-integration",
+      "title": "Integrate the current base without losing story or shared runtime behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "base-conflict"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Project pinned Product source and enforce the selected executor check limit",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; unchanged in this repair.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run and validate a bounded transformation through the installed service"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire the transform factory into mounted worker dependencies and durable work records",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; no factory changes.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run and validate a bounded transformation through the installed service"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; no factory changes."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run L5 factory and mounted worker integration tests with durable record fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-01-c3",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Existing tests pass in the current offline suite.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run and validate a bounded transformation through the installed service"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Existing tests pass in the current offline suite."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject incomplete factory assembly in a package-load integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior package-validation evidence preserved; existing offline package tests pass.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run and validate a bounded transformation through the installed service"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior package-validation evidence preserved; existing offline package tests pass."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Implement L5-authorized non-blocking provider launch, read, stop and collection",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; no provider operations performed.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run and validate a bounded transformation through the installed service"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; no provider operations performed."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Run independent baseline and candidate checks and retain the original patch",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; offline patch-retention tests pass.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run and validate a bounded transformation through the installed service"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; offline patch-retention tests pass."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Product snapshot projection and selected-executor policy tests with offline fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Included in the passing offline suite.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run and validate a bounded transformation through the installed service"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Included in the passing offline suite."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject pre-submission candidate receipts in offline collection fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Included in the passing offline suite.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run and validate a bounded transformation through the installed service"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Included in the passing offline suite."
+    },
+    {
+      "id": "bootstrap-ordering",
+      "kind": "infra",
+      "criterion": "AC-01",
+      "title": "Allow repository-only bootstrap before real executor images exist",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior implementation and evidence preserved; Terraform roots were not rerun.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run and validate a bounded transformation through the installed service"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and evidence preserved; Terraform roots were not rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce Product scope, authority expiry and durable duplicate-job recovery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; production authorization and recovery are unchanged.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized transformations and duplicate paid effects"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; production authorization and recovery are unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run L5 boundary and recovery integration tests with durable work fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Included in the passing offline suite.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized transformations and duplicate paid effects"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Included in the passing offline suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject foreign, revoked, stale, expired and duplicate requests with no extra effects",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Existing offline boundary tests pass.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized transformations and duplicate paid effects"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Existing offline boundary tests pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Collect source-bound provider observations with Product-scoped authority",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; unchanged.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify the original patch using independent observations"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect the qualification emitter to the native evaluator and published result",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; unchanged.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify the original patch using independent observations"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run qualification driver and native evaluator integration checks with mocked external boundaries",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Offline tests pass; no native acceptance claimed.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify the original patch using independent observations"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Offline tests pass; no native acceptance claimed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject missing, fabricated and wrong-revision observations in qualification fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Included in the passing offline suite.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify the original patch using independent observations"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Included in the passing offline suite."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run Product API and native-observer collector tests with offline fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Included in the passing offline suite.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify the original patch using independent observations"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Included in the passing offline suite."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Register the valid durable-scope assembly scenario on the normal request and worker path",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Preserved unfinished; this repair does not establish the combined journey.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove complete behavior through the service scenario paths"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": null,
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unfinished; this repair does not establish the combined journey."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run normal-path L5 integration scenario with durable valid-scope fixture",
+      "status": "in_progress",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Combined journey completion is not inferred from passing component tests.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove complete behavior through the service scenario paths"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": null,
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Combined journey completion is not inferred from passing component tests."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Register foreign, revoked, stale and duplicate boundary and recovery scenarios",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Preserved unfinished; broader combined scenario coverage remains unverified.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove complete behavior through the service scenario paths"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": null,
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unfinished; broader combined scenario coverage remains unverified."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run boundary and recovery scenarios with rejected and duplicate work fixtures",
+      "status": "in_progress",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Separate checks pass; the broader scenario remains unfinished.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove complete behavior through the service scenario paths"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": null,
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Separate checks pass; the broader scenario remains unfinished."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Register valid and falsified source-bound qualification scenarios",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing scenario fixture preserved.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove complete behavior through the service scenario paths"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario fixture preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run qualification and emitter scenarios with valid and falsified observation fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Offline tests pass; no native acceptance inferred.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove complete behavior through the service scenario paths"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Offline tests pass; no native acceptance inferred."
+    },
+    {
+      "id": "CI-lint",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Restore required Gateway lint without changing test behavior",
+      "status": "done",
+      "covers": [
+        "AC-02-t1"
+      ],
+      "files": [],
+      "note": "Prior repair preserved. Ruff passes for the currently edited test file.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Clear the required lint failure while preserving reviewed behavior"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved. Ruff passes for the currently edited test file."
+    },
+    {
+      "id": "CI-isolation",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run sandbox assertions after the test interpreter initializes",
+      "status": "done",
+      "covers": [
+        "AC-02-t1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_provider_isolation.py"
+      ],
+      "note": "Extended to pair the trusted child with its interpreter libraries. All existing filesystem and shell-denial assertions pass; remote CI remains pending.",
+      "planStep": {
+        "id": "isolation-repair",
+        "title": "Restore the required isolation check without weakening the sandbox"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Extended to pair the trusted child with its interpreter libraries. All existing filesystem and shell-denial assertions pass; remote CI remains pending."
+    },
+    {
+      "id": "native-definition-ids",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Accept documented namespaced provider definition identifiers",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior completion preserved; no board-bookkeeping changes.",
+      "planStep": {
+        "id": "native-definitions",
+        "title": "Accept documented namespaced transformation definitions"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; no board-bookkeeping changes."
+    },
+    {
+      "id": "release-entry-points",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Provide executable qualification and emission commands",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion preserved; no release or native execution performed.",
+      "planStep": {
+        "id": "release-entry-points",
+        "title": "Run source-bound qualification through the release commands"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; no release or native execution performed."
+    },
+    {
+      "id": "release-entry-tests",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify release commands and mounted retained-source compatibility",
+      "status": "done",
+      "covers": [
+        "release-entry-points"
+      ],
+      "files": [],
+      "note": "Existing offline tests pass; prior installed-wheel evidence retained.",
+      "planStep": {
+        "id": "release-entry-points",
+        "title": "Run source-bound qualification through the release commands"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Existing offline tests pass; prior installed-wheel evidence retained."
+    },
+    {
+      "id": "gateway-artifact-read-policy",
+      "kind": "infra",
+      "criterion": "AC-01",
+      "title": "Install the Gateway's versioned Transform artifact-read policy",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior implementation and evidence preserved; no infrastructure changes.",
+      "planStep": {
+        "id": "gateway-artifact-reads",
+        "title": "Let the Gateway read retained Transform results"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and evidence preserved; no infrastructure changes."
+    },
+    {
+      "id": "controller-delivery",
+      "kind": "infra",
+      "criterion": "Controller delivery",
+      "title": "Publish inspected repairs and complete required CI and guarded merge",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "The controller published the prior batch. This new local repair requires independent inspection, publication, required CI and guarded merge.",
+      "planStep": {
+        "id": "controller-delivery",
+        "title": "Publish verified repairs and complete guarded delivery"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "The controller published the prior batch. This new local repair requires independent inspection, publication, required CI and guarded merge."
+    },
+    {
+      "id": "R5-runtime",
+      "kind": "code",
+      "criterion": "R5",
+      "title": "Include the reviewed runtime and packaged RDS trust roots",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "release-entry-points"
+      ],
+      "files": [],
+      "note": "Prior repair preserved; unchanged.",
+      "planStep": {
+        "id": "runtime-integration",
+        "title": "Include the shared runtime in the checkout and wheel"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved; unchanged."
+    },
+    {
+      "id": "R5-tests",
+      "kind": "test",
+      "criterion": "R5",
+      "title": "Verify runtime loading and packaged TLS database sessions",
+      "status": "done",
+      "covers": [
+        "R5-runtime"
+      ],
+      "files": [],
+      "note": "Runtime-support tests pass in the offline suite; prior installed-wheel verification retained.",
+      "planStep": {
+        "id": "runtime-integration",
+        "title": "Include the shared runtime in the checkout and wheel"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Runtime-support tests pass in the offline suite; prior installed-wheel verification retained."
+    },
+    {
+      "id": "R6-tests",
+      "kind": "test",
+      "criterion": "R6",
+      "title": "Make readiness tests independent of the installed qualification catalog",
+      "status": "done",
+      "covers": [
+        "AC-01-t1",
+        "AC-02-t2"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_configuration.py"
+      ],
+      "note": "Prior repair preserved; readiness tests pass in the current offline suite.",
+      "planStep": {
+        "id": "fixture-repairs",
+        "title": "Keep offline fixtures deterministic without weakening production guards"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved; readiness tests pass in the current offline suite."
+    },
+    {
+      "id": "R7-tests",
+      "kind": "test",
+      "criterion": "R7",
+      "title": "Preserve external dependencies during trusted sandbox-test bootstrap",
+      "status": "done",
+      "covers": [
+        "CI-isolation",
+        "AC-02-t1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_provider_isolation.py"
+      ],
+      "note": "Effective Python import paths remain preserved. Both external-interpreter cases pass after the additional library-pairing repair.",
+      "planStep": {
+        "id": "fixture-repairs",
+        "title": "Keep offline fixtures deterministic without weakening production guards"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Effective Python import paths remain preserved. Both external-interpreter cases pass after the additional library-pairing repair."
+    },
+    {
+      "id": "base-conflict",
+      "kind": "code",
+      "criterion": "Prepared base merge",
+      "title": "Preserve both revisions' packaged resources when resolving the base conflict",
+      "status": "done",
+      "covers": [
+        "R5-runtime"
+      ],
+      "files": [
+        "modules/L5-services/pyproject.toml"
+      ],
+      "note": "Prior resolution preserved; no new base conflict was assigned or changed.",
+      "planStep": {
+        "id": "base-integration",
+        "title": "Integrate the current base without losing story or shared runtime behavior"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Prior resolution preserved; no new base conflict was assigned or changed."
+    },
+    {
+      "id": "CI-library-pairing",
+      "kind": "test",
+      "criterion": "Required L5 contract and module tests",
+      "title": "Pair the sandbox-test interpreter with its trusted native libraries",
+      "status": "done",
+      "covers": [
+        "CI-isolation",
+        "R7-tests"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_provider_isolation.py"
+      ],
+      "note": "Mechanical repair. Reproduced the exact ctypes undefined-symbol failure with an older fallback libpython. Selecting only sys.base_prefix/lib fixes the import and preserves every Landlock assertion. Added regression coverage rejects inherited loader overrides and credentials. Five focused tests, two external-interpreter cases, the full offline suite, Ruff and diff checks pass. Exact-runner CI remai",
+      "planStep": {
+        "id": "fixture-repairs",
+        "title": "Keep offline fixtures deterministic without weakening production guards"
+      },
+      "started_at": "2026-10-29T15:49:43.113Z",
+      "finished_at": "2026-10-29T15:49:43.113Z",
+      "run_id": "546d7d4e-f817-54c4-8bb8-fb75b5e8c12a",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair. Reproduced the exact ctypes undefined-symbol failure with an older fallback libpython. Selecting only sys.base_prefix/lib fixes the import and preserves every Landlock assertion. Added regression coverage rejects inherited loader overrides and credentials. Five focused tests, two external-interpreter cases, the full offline suite, Ruff and diff checks pass. Exact-runner CI remai"
+    }
+  ]
+}

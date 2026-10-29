@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from fastapi import HTTPException, Request
+from l5_services.adapters.transform.authority import TransformWorkAuthorizer
 from l5_services.models.base import Base as L5Base
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
@@ -584,6 +585,59 @@ async def setup_broker(test_client, db_session, app, source_member, monkeypatch)
     )
     monkeypatch.setattr("src.internal.l5_credential_routes.verify_assumed_session", identity)
     return grant, credential, request_body, permit, authorize, assumed, identity
+
+
+@pytest.mark.asyncio
+async def test_transform_authorizer_consumes_actual_run_session_response(
+    test_client,
+    db_session,
+    app,
+    source_member,
+    monkeypatch,
+):
+    grant, credential, body, permit, authorize, assumed, identity = await setup_broker(test_client, db_session, app, source_member, monkeypatch)
+    app.dependency_overrides[get_l5_work_authorizer] = lambda: authorize
+    connection = {**body["connection_ref"], "record_type": "connection"}
+    scope = {"tenant_id": grant.tenant_id, "product_id": grant.product_id, "project_id": grant.project_id}
+    admission = {
+        "scope": scope,
+        "connection_ref": connection,
+        "transform_settings": {"connection_ref": connection, "region": "us-west-2"},
+        "provider_identity": identity.return_value,
+        "delegation_id": grant.id,
+        "delegation_version": grant.revision,
+        "binding_generation": grant.binding_generation,
+    }
+    run = SimpleNamespace(
+        **scope,
+        service_id="transform",
+        run_id=body["operation_id"],
+        state="queued",
+        revision=1,
+        binding_generation=grant.binding_generation,
+        input={"capability": "refactor"},
+        admission=admission,
+        deadline_at=grant.expires_at,
+        capture_limits={},
+    )
+    claim = SimpleNamespace(
+        tenant_id=grant.tenant_id,
+        run_id=run.run_id,
+        work_id=body["attempt_id"],
+        owner=body["lease_owner"],
+        fence=body["lease_fence"],
+        generation=1,
+        kind="submit",
+        run_revision=run.revision,
+        run_input=run.input,
+        admission=admission,
+    )
+    authority = await TransformWorkAuthorizer(test_client)(run, claim, "submit")
+    assert authority.source_request == {key: value for key, value in body.items() if key != "connection_ref"}
+    assert authority.provider_identity == identity.return_value
+    assert authority.provider_credentials()["session_token"] == "test-session"
+    assert authority.expires_at == permit.expires_at
+    assumed.assert_called_once()
 
 
 @pytest.mark.asyncio

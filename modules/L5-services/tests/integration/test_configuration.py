@@ -164,13 +164,17 @@ async def configuration_scenario(app, test_client, test_engine, db_session, db_s
 
 
 @pytest.fixture
-async def transform_binding_scenario(configuration_scenario):
+async def transform_binding_scenario(configuration_scenario, app, monkeypatch):
     from datetime import timedelta
 
     from src.auth.aws_connection_authority import connection_binding
     from src.l5_service_identity import worker_id
     from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
+    async def unqualified(tenant_id, product_id, project_id, reference):
+        return {"status": "unqualified", "executor_binding_ref": reference}
+
+    monkeypatch.setattr(app.state, "l5_transform_executor_qualification_reader", unqualified)
     scenario = configuration_scenario
     actor = scenario["actors"][0]
     product = await scenario["prepare"](actor, "transform-binding", "internal", ["refactor"])

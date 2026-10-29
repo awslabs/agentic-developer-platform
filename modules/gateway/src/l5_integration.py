@@ -836,12 +836,15 @@ class GatewayConfigurationBackend:
                 raise HTTPException(404, detail={"code": "not_found"})
             store, authority = await self.binding_authority(product_id, project_id, service_id)
             binding = await store.binding((run_input or {}).get("binding_id"))
+            identity = binding.provider_identity
             if (
                 binding.configuration_id != configuration.configuration_id
                 or binding.state != "ready"
                 or binding.gaps
                 or binding.scope != authority["scope"]
                 or binding.connection_ref != authority["connection_ref"]
+                or not isinstance(identity, dict)
+                or any(not identity.get(field) or identity[field] != authority.get(field) for field in ("account_id", "role_arn", "region"))
             ):
                 raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
             verified, source_client = await self.transform_work_authority(configuration, version, binding, run_input, authority)
@@ -854,9 +857,10 @@ class GatewayConfigurationBackend:
                 or verified.get("configuration_revision") != version.revision
                 or verified.get("binding_id") != binding.binding_id
                 or verified.get("binding_generation") != binding.generation
+                or verified.get("provider_identity", identity) != identity
             ):
                 raise HTTPException(409, detail={"code": "native_unqualified"})
-            return verified, source_client
+            return {**verified, "provider_identity": dict(identity)}, source_client
         if service_id == "finops" and getattr(self, "finops_authority", None) is not None:
             if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
                 raise HTTPException(404, detail={"code": "not_found"})

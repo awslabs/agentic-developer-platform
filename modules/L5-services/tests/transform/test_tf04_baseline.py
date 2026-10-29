@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from l5_services.adapters.transform.execution import TransformAdapter
+from l5_services.adapters.transform.baseline import pinned_test_policy
 from l5_services.adapters.transform.provenance import compare_source_trees
 from l5_services.models import Run
 from l5_services.models.attempt import WorkerAttempt
@@ -17,6 +18,16 @@ from test_tf03_attempts import NOW, TEST_POLICY, LostAckBridge, work_db
 
 FILES = {"src/app.py": b"original\n", "tests/test_required.py": b"assert 1\n"}
 TREE = compare_source_trees(FILES, FILES)["base_tree"]
+
+
+def test_selected_executor_rejects_unqualified_long_checks():
+    admission = {"transform_settings": {"test_policy_ref": TEST_POLICY["test_policy_ref"]},
+                 "transform_test_policy": {**TEST_POLICY, "commands": [
+                     {**TEST_POLICY["commands"][0], "timeout_seconds": 120}]}}
+    assert pinned_test_policy(admission)[0]["commands"][0]["timeout_seconds"] == 120
+    admission["transform_test_policy"]["commands"][0]["timeout_seconds"] = 121
+    with pytest.raises(ValueError, match="120 seconds"):
+        pinned_test_policy(admission)
 
 
 class SealedBridge(LostAckBridge):
@@ -74,6 +85,9 @@ async def sealed_run(sessions, *, denial=None):
             admission.pop("transform_test_policy")
         elif denial == "mismatched_policy":
             admission["transform_test_policy"] = {**TEST_POLICY, "test_policy_ref": {"record_id": "other"}}
+        elif denial == "unsupported_timeout":
+            admission["transform_test_policy"] = {**TEST_POLICY, "commands": [
+                {**TEST_POLICY["commands"][0], "timeout_seconds": 121}]}
         run.admission = admission
         manifest = {**run.manifest, "files": [{"path": path, "sha256": sha256(content).hexdigest(),
                                                 "bytes": len(content)} for path, content in FILES.items()]}
@@ -86,7 +100,7 @@ async def sealed_run(sessions, *, denial=None):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("denial", ["missing_policy", "mismatched_policy", "missing_runner",
+@pytest.mark.parametrize("denial", ["missing_policy", "mismatched_policy", "unsupported_timeout", "missing_runner",
                                     "missing_bridge", "unsealed", "substituted_source", "failed", "late"])
 async def test_baseline_denial_prevents_paid_attempt(work_db, denial):
     await sealed_run(work_db, denial=denial)

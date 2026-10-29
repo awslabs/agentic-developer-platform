@@ -26,7 +26,7 @@ class TransformExecutorBridge(Protocol):
 
     async def collect_provider(self, *, intent: dict, authority) -> dict | None: ...
 
-    async def request_stop(self, *, intent: dict, authority) -> dict | None: ...
+    async def request_stop(self, *, intent: dict, native_job_ref: dict, authority) -> dict | None: ...
 
     async def read_original_patch(self, *, reference: dict, authority) -> bytes: ...
 
@@ -40,13 +40,14 @@ class TransformExecutorBridge(Protocol):
 
 class TransformAdapter:
     def __init__(self, bridge: TransformExecutorBridge | None, *, call_seconds=5,
-                 detached_runner=None, retention_store=None):
+                 detached_runner=None, retention_store=None, require_original_patch=False):
         if not 0 < call_seconds <= 10:
             raise ValueError("Transform control calls must be bounded")
         self.bridge = bridge
         self.call_seconds = call_seconds
         self.detached_runner = detached_runner
         self.retention_store = retention_store
+        self.require_original_patch = require_original_patch
 
     def _qualification(self, run):
         qualification = ProviderQualification.model_validate(run.admission["transform_qualification"])
@@ -64,7 +65,7 @@ class TransformAdapter:
             raise ValueError("Transform run and attempt differ")
         return {"executor_name": "tf-" + sha256(
                     f"{run.tenant_id}:{run.run_id}:{attempt.idempotency_token}".encode()).hexdigest()[:40],
-                "tenant_id": run.tenant_id, "project_id": run.project_id, "run_id": run.run_id,
+                "tenant_id": run.tenant_id, "product_id": run.admission["scope"]["product_id"], "project_id": run.project_id, "run_id": run.run_id,
                 "attempt_token": attempt.idempotency_token, "input_hash": attempt.input_hash,
                 "executor_binding_ref": run.admission["transform_settings"]["executor_binding_ref"],
                 "image_digest": qualification.image_digest, "binary_sha256": qualification.binary_sha256,
@@ -72,10 +73,15 @@ class TransformAdapter:
                 "goal": run.input["transform_input"]["goal"],
                 "read_paths": run.admission["transform_settings"]["read_paths"],
                 "write_paths": run.admission["transform_settings"]["write_paths"],
-                "excluded_paths": run.admission["transform_settings"]["excluded_paths"]}
+                "excluded_paths": run.admission["transform_settings"]["excluded_paths"],
+                "definition_ref": run.admission["transform_settings"].get("definition_ref")}
 
     def _native(self, intent, receipt, qualification, attempt):
         if not isinstance(receipt, dict) or receipt.get("executor_name") != intent["executor_name"]:
+            return None, None
+        if self.require_original_patch and any(receipt.get(key) != intent[key] for key in (
+                "tenant_id", "project_id", "run_id", "executor_binding_ref", "image_digest",
+                "binary_sha256", "definition_revision")):
             return None, None
         uid = receipt.get("executor_uid")
         if not isinstance(uid, str) or not uid:
@@ -103,6 +109,12 @@ class TransformAdapter:
     async def submit(self, run, manifest, attempt, session):
         from l5_services.adapters.transform.baseline import pinned_test_policy
 
+        if self.require_original_patch and (self.detached_runner is None or self.retention_store is None
+                or self.bridge is None or any(not callable(getattr(self.bridge, method, None))
+                for method in ("launch_provider", "read_provider", "collect_provider", "request_stop",
+                               "read_original_patch", "read_verified_trees", "read_test_baseline",
+                               "read_sealed_source"))):
+            raise PermissionError("qualified Transform execution callbacks are unavailable")
         policy, policy_sha256 = pinned_test_policy(run.admission)
         if (attempt.baseline_policy_sha256 != policy_sha256
                 or not isinstance(attempt.baseline_receipts, list)
@@ -116,6 +128,12 @@ class TransformAdapter:
                 or manifest.get("source_snapshot_ids") != [
                     snapshot["snapshot_id"] for snapshot in run.admission["source_snapshots"]]):
             raise ValueError("provider launch differs from sealed source and attempt")
+        if self.require_original_patch:
+            from l5_services.adapters.transform.provider_job import finite_provider_job
+
+            intent["provider_job"] = finite_provider_job(
+                intent, manifest, run.admission["transform_qualification"],
+                run.admission.get("limits"))
         receipt = await asyncio.wait_for(self.bridge.launch_provider(
             intent=intent, manifest=manifest, authority=session), timeout=self.call_seconds)
         native, _ = self._native(intent, receipt, self._qualification(run), attempt)
@@ -155,6 +173,11 @@ class TransformAdapter:
     async def collect(self, run, native_job_ref, attempt, session):
         intent = self._intent(run, attempt)
         self._check_native(intent, native_job_ref)
+        if self.require_original_patch:
+            observed = await self._read_provider(intent, session)
+            native, state = self._native(intent, observed, self._qualification(run), attempt)
+            if native != native_job_ref or state != "completed":
+                return AdapterOutcome("unknown")
         receipt = await asyncio.wait_for(self.bridge.collect_provider(
             intent=intent, authority=session), timeout=self.call_seconds)
         if (not isinstance(receipt, dict) or receipt.get("native_job_ref") != native_job_ref
@@ -162,7 +185,8 @@ class TransformAdapter:
             return AdapterOutcome("unknown")
         artifacts = receipt["artifacts"]
         if "original_patch" not in artifacts:
-            return AdapterOutcome("completed", result=artifacts)
+            return (AdapterOutcome("unknown") if self.require_original_patch
+                    else AdapterOutcome("completed", result=artifacts))
         if set(artifacts) != {"original_patch"}:
             raise ValueError("original patch collection contains unverified artifacts")
         reference = artifacts["original_patch"]
@@ -272,6 +296,9 @@ class TransformAdapter:
         self._check_native(intent, native_job_ref)
         if self._qualification(run).cancel.status != "supported":
             return AdapterOutcome("unknown")
-        await asyncio.wait_for(self.bridge.request_stop(intent=intent, authority=session),
+        request = {"intent": intent, "authority": session}
+        if self.require_original_patch:
+            request["native_job_ref"] = native_job_ref
+        await asyncio.wait_for(self.bridge.request_stop(**request),
                                timeout=self.call_seconds)
         return await self.observe(run, native_job_ref, attempt, session)

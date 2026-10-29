@@ -231,6 +231,14 @@ def _validate_target(run_input, verified):
             raise HTTPException(409, detail={"code": "native_unqualified"}) from None
         if not qualification.ready_for_submission:
             raise HTTPException(409, detail={"code": "native_unqualified"})
+        identity = verified.get("provider_identity")
+        if (not isinstance(identity, dict)
+                or not isinstance(identity.get("account_id"), str)
+                or not re.fullmatch(r"[0-9]{12}", identity["account_id"])
+                or not isinstance(identity.get("role_arn"), str)
+                or not re.fullmatch(rf"arn:aws:iam::{identity['account_id']}:role/.+", identity["role_arn"])
+                or identity.get("region") != settings.region):
+            raise HTTPException(409, detail={"code": "native_unqualified"})
         from l5_services.adapters.transform.baseline import pinned_test_policy
 
         try:
@@ -464,6 +472,7 @@ async def admit_run(
         admission["billing_scope"] = verified["billing_scope"]
     elif service_id == "transform":
         admission["service_id"] = "transform"
+        admission["provider_identity"] = verified["provider_identity"]
         admission["transform_settings"] = verified["transform_settings"]
         admission["transform_qualification"] = verified["transform_qualification"]
         admission["transform_test_policy"] = verified["transform_test_policy"]

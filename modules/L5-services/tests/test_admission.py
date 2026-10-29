@@ -11,12 +11,15 @@ import httpx
 from fastapi import HTTPException
 from jsonschema import Draft202012Validator, FormatChecker
 from l5_services.admission import admit_run, persist_admission, submit_and_dispatch
+from l5_services.adapters.transform.authority import TransformWorkAuthorizer
 from l5_services.models.base import Base
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run, view_run
 from l5_services.models.work import Work
 from l5_services.models.preparation import AdmissionPreparation
+from l5_services.work_store import claim_work, finish_work
+from l5_services.workers.execution import AuthorityRevoked
 from l5_services.product_client import ProductClient
 from sqlalchemy import event, func, select
 from sqlalchemy.exc import IntegrityError
@@ -280,6 +283,9 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                              "sources": [source], "transform_input": {"goal": goal}}
                 _, verified = self.submission()
                 verified.update(service_id="transform", source_refs=[source], capabilities=[capability],
+                                provider_identity={"account_id": "123456789012",
+                                                   "role_arn": "arn:aws:iam::123456789012:role/example",
+                                                   "region": "example-region"},
                                 transform_qualification=qualification, qualified_executor_ref=executor,
                                 transform_settings={"connection_ref": connection,
                                                     "executor_binding_ref": executor, "test_policy_ref": policy,
@@ -305,11 +311,59 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                                             key + "-invalid", now=self.now)
                     self.assertEqual(error.exception.detail["code"], "transform_test_policy_unavailable")
                     self.assertEqual(len(captures), 0 if capability == "refactor" else 1)
+                for identity in (None, {}, {**verified["provider_identity"], "account_id": "invalid"},
+                                 {**verified["provider_identity"], "role_arn": "arn:aws:iam::000000000000:role/other"},
+                                 {**verified["provider_identity"], "region": "other-region"}):
+                    async with self.sessions() as session:
+                        with self.assertRaises(HTTPException) as error:
+                            await admit_run(session, Capturer(), run_input,
+                                            {**verified, "provider_identity": identity},
+                                            key + "-invalid-identity", now=self.now)
+                    self.assertEqual(error.exception.detail["code"], "native_unqualified")
+                    self.assertEqual(len(captures), 0 if capability == "refactor" else 1)
                 async with self.sessions() as session:
                     run = await submit_and_dispatch(session, self.sessions, Capturer(), publish,
                         run_input, verified, key, now=self.now, budget_guard=budget_guard)
                 self.assertEqual(run.admission["source_snapshots"][0]["source_ref"], source)
                 self.assertEqual(run.admission["transform_settings"]["goal_defaults"], goal)
+                async with self.sessions() as session:
+                    stored = await session.get(Run, (run.tenant_id, run.run_id))
+                self.assertEqual(stored.admission["provider_identity"], verified["provider_identity"])
+                claim = await claim_work(self.sessions, messages[-1]["work_id"],
+                                         messages[-1]["generation"], now=self.now)
+                submit_id = await finish_work(self.sessions, claim, state="queued",
+                                              next_kind="submit", now=self.now)
+                claim = await claim_work(self.sessions, submit_id, claim.generation, now=self.now)
+                async with self.sessions() as session:
+                    stored = await session.get(Run, (run.tenant_id, run.run_id))
+                broker_requests = []
+
+                async def broker(request):
+                    broker_requests.append(json.loads(request.content))
+                    return httpx.Response(200, json={
+                        "operation_id": stored.run_id, "attempt_id": claim.work_id,
+                        "delegation_revision": stored.admission["delegation_version"],
+                        "provider_identity": verified["provider_identity"],
+                        "expires_at": (self.now + timedelta(minutes=5)).isoformat(),
+                        "access_key_id": "fixture-access", "secret_access_key": "fixture-secret",
+                        "session_token": "fixture-token"})
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(broker),
+                                             base_url="https://example.invalid") as transport:
+                    authorizer = TransformWorkAuthorizer(transport, clock=lambda: self.now)
+                    authority = await authorizer(stored, claim, "submit")
+                    self.assertEqual(authority.provider_identity, verified["provider_identity"])
+                    self.assertEqual(authority.provider_credentials()["session_token"], "fixture-token")
+                    for field, replacement in (("account_id", "000000000000"),
+                                                ("role_arn", "arn:aws:iam::123456789012:role/other"),
+                                                ("region", "other-region")):
+                        original = verified["provider_identity"][field]
+                        verified["provider_identity"][field] = replacement
+                        with self.assertRaises(AuthorityRevoked):
+                            await authorizer(stored, claim, "submit")
+                        verified["provider_identity"][field] = original
+                self.assertEqual(broker_requests[0]["lease_fence"], claim.fence)
+                self.assertEqual(broker_requests[0]["lease_owner"], claim.owner)
                 self.assertEqual(run.input, run_input)
                 self.assertEqual(messages[-1]["schema_version"], "1.0")
                 self.assertEqual(set(messages[-1]), {"schema_version", "work_id", "generation"})
@@ -328,7 +382,7 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(replay.admission["transform_artifact_hashes"], ["sha256:" + "b" * 64])
         self.assertEqual(len(captures), 2)
         self.assertEqual(len(messages), 2)
-        self.assertEqual(await self.counts(), [2, 2, 2])
+        self.assertEqual(await self.counts(), [2, 2, 4])
 
     async def assert_admitted_dependency_collection(self, run):
         import difflib
