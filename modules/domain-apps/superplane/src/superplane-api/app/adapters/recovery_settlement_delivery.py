@@ -4,6 +4,8 @@ import asyncio
 import json
 import logging
 
+from workspace_provisioning.recovery_receipts import project_and_acknowledge
+
 logger = logging.getLogger(__name__)
 
 
@@ -79,27 +81,7 @@ class RecoverySettlementDelivery:
         accepted = await self.ledger.deliver_settlement(**receipt, accounting=payload)
         if accepted != row["receipt_id"]:
             raise ValueError("settlement receiver did not acknowledge this receipt")
-        async with self.domain_connect() as connection:
-            await connection.execute(
-                "INSERT INTO controller_execution_accounting"
-                "(operation_id,org_id,workspace_id,observation) "
-                "VALUES($1,$2::text::uuid,$3::text::uuid,$4::json) "
-                "ON CONFLICT(operation_id) DO UPDATE SET observation=EXCLUDED.observation",
-                row["operation_id"],
-                row["org_id"],
-                row["workspace_id"],
-                json.dumps(
-                    {**payload, "source": "scoped_recovery", "receipt_id": accepted},
-                    sort_keys=True,
-                    separators=(",", ":"),
-                    allow_nan=False,
-                ),
-            )
-        async with self.operation_connect() as connection:
-            await connection.execute(
-                "UPDATE harness_recovery_settlements SET delivered_at=clock_timestamp() "
-                "WHERE receipt_id=$1 AND payload_digest=$2 AND delivered_at IS NULL",
-                row["receipt_id"],
-                row["payload_digest"],
-            )
+        await project_and_acknowledge(
+            self.operation_connect, self.domain_connect, row, payload
+        )
         return True

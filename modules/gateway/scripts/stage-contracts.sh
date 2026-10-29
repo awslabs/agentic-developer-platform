@@ -119,3 +119,6 @@ if [[ ! -f "${TARGET}/multi-repository-evaluation/v1/models.py" || ! -f "${TARGE
   exit 1
 fi
 echo "Staged ${staged} contract file(s) into ${TARGET}"
+
+# Exact stopped bootstrap qualification remains owned by the Superplane app.
+cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-worker-61fcfc.json" "${TARGET}/superplane-bootstrap-qualification.json"

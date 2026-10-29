@@ -360,3 +360,45 @@ parallel and share fresh operation checks before and after the read batch. No
 identity or authorization result is cached. Immutable role IDs are still compared
 for all three actors, and the operation binding is checked again after EKS target
 verification. This reduces repeated authority round trips within each grant.
+
+## A bootstrap already settled as unknown
+
+Use `/workspaces/{id}/settled-bootstrap-recovery/review`, `/decision`, and `/resume`
+for an original bootstrap whose authenticated recovery closed as `unknown` with an
+unresolved provider intent. Include the current version, a new review key and
+`max_runtime_seconds: 10800`. The returned ticket names `settled-bootstrap-v1`,
+its closure digest and the exact runtime amendment. The selected human's decision
+reconfirms only the unchanged retained budget; it does not edit the old approval.
+
+Owner preflight uses `domain_bootstrap_recovery.cleanup_authority` on the actual
+closed source. It returns `settled_bootstrap` (the immutable source snapshot) and
+the original acquisition audit timestamp. Add these exact fields to the descriptor.
+Do not manufacture open-lease fields. Native `qualify_cleanup` and
+`recover_acquisition` still run under the Installer lock with paused dispatch and
+workers. They bind the original retained settlement to the same journal generation,
+claim and byte-identical plan. After native cleanup, `collect_revoked(acquisition=True)`
+retains the closure in the owner evidence and verifies positive revocation. Remove
+the disposable cleanup authority before publishing. The original namespace remains.
+
+Gateway re-reads the closed provenance, every expired execution mapping and issued
+session, current domain journals and completed apply artifact. It compares the
+owner evidence to the exact human-reviewed closure. Only then does the fenced
+Harness transaction preserve closure/source history in an immutable receipt,
+reconcile the original unknown intent and reopen the live projection at a greater
+version and fence. No original timestamp, deadline, admission or artifact is edited.
+The next native worker gets its own authority and the original completed apply.
+
+This boundary requires compatible Harness schema 17 and domain revision
+`056_recovery_settlement_claims`. Shared and domain settlement receipts are per
+claim, so a later failed execution can be settled without overwriting the original
+receipt. Old acknowledged deliveries are idempotent and cannot reapply accounting
+to the new reservation. Keep compatible readers installed while this history exists.
+The original source must have no prior retry receipts; this is not a generic reset
+for arbitrary terminal operations. A missing/stale closure, withdrawn decision,
+changed journal/apply, pending settlement or unrevoked authority refuses.
+
+The exact worker at revision `61fcfc098e6e110411402342fcfc3a3531130d21` is qualified
+by the app-owned `installation/evidence/bootstrap-worker-61fcfc.json` manifest.
+Its 19 barrier files were independently read from the image with networking disabled
+and a read-only filesystem, and match the preceding qualified image. Gateway stages
+this exact manifest into its image and pins its hash; arbitrary images remain refused.

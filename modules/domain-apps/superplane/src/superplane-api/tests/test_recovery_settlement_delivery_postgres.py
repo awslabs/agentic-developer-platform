@@ -26,9 +26,9 @@ from tests.test_operation_settlement_postgres import (
 
 
 @pytest.fixture
-async def delivery(settlement, installation_postgres_url):
+async def delivery(settlement, installation_postgres_url, request):
     _, domain, _, identity, issue = settlement
-    receipt = await issue()
+    receipt = await issue(**getattr(request, "param", {}))
     async with domain.connect() as connection:
         schema = await connection.fetchval("SELECT current_schema()")
     engine = create_async_engine(

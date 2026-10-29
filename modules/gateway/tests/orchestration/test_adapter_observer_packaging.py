@@ -22,6 +22,7 @@ def staged(tmp_path):
         "modules/harness/jobs/harness_jobs/identity.py",
         "modules/insights/projection.py",
         "modules/insights/results.py",
+        "modules/domain-apps/superplane/installation/evidence/bootstrap-worker-61fcfc.json",
         "modules/gateway/" + str(CHECK),
     ):
         target = repo / relative

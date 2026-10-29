@@ -8,6 +8,32 @@ value; provider authority, current approvals and STS identity checks remain
 required. Existing organization-backed policy hashes are unchanged.
 
 
+## Recovery after an unknown bootstrap settlement
+
+A stopped original dedicated bootstrap can be explicitly reauthorized through the
+`settled-bootstrap-v1` boundary after native acquisition cleanup. The new review
+binds the exact unknown operation version, closed recovery claim, original intent,
+acknowledged retain settlement, and runtime amendment. Only the original selected
+human may decide; the prior approval and envelope are unchanged. A successful fresh
+decision confirms the unchanged retained reservation. Gateway independently verifies
+expired execution grants and sessions, qualified stopped source, the unchanged apply
+artifact, and positive revocation of the same recorded acquisition journal.
+
+The immutable recovery receipt retains the entire source closure and unknown intent
+before the maintained transaction reconciles that intent and advances the live
+operation version and lease fence. The old journal, namespace, audit and apply remain.
+No Terraform apply runs. This boundary initially covers an original bootstrap with
+no prior retry receipts; failed, cancelled, cleanup-required, foreign or changed
+sources are refused. It uses the existing bootstrap receipt scope with a distinct
+review and proof boundary, and requires a reviewed runtime amendment up to three
+hours. The review clock includes dispatch and setup.
+
+Harness schema 17 and domain migration `056_recovery_settlement_claims` preserve
+recovery settlements per claim. A later recovery writes a separate immutable receipt;
+a replayed old receipt cannot change a newer reservation or accounting projection.
+Deploy compatible Gateway, API, worker and receipt-delivery readers together before
+activation. See [bootstrap recovery](docs/bootstrap-start-recovery.md).
+
 ## Operation approval policy
 
 New operation tickets use streamlined approval by default across installations.
