@@ -94,7 +94,16 @@ def environment(session, known, *, created, management_region):
 
 
 def qualify(
-    events, *, cluster, pod, creation_event, terminals, session, management_region=None
+    events,
+    *,
+    cluster,
+    pod,
+    creation_event,
+    terminals,
+    session,
+    management_region=None,
+    environment_history=None,
+    audit=None,
 ):
     """Accept the fixed complete audit set, with unchanged source and operator."""
     known = json.loads((ROOT / "qualification.json").read_text())
@@ -113,6 +122,7 @@ def qualify(
         known["pod_uid"],
     )
     if not selected and not actual:
+        require(environment_history is None)
         return  # Ordinary bootstrap sources with no diagnostic session.
     require(known["version"] == 1 and selected)
     require(
@@ -207,4 +217,6 @@ def qualify(
                 "stdout": ["true"],
             }
         )
+    if environment_history is not None:
+        return environment_history.qualify(known, pod, created, ended, audit)
     environment(session, known, created=created, management_region=management_region)

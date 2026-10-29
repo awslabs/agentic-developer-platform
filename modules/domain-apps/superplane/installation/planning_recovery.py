@@ -65,11 +65,13 @@ def source_pod(
     management_region=None,
     historical_bootstrap=False,
     bootstrap_diagnostics=False,
+    environment_history=None,
 ):
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,252}", name))
     # Only bootstrap's separately authenticated archived-history context selects
     # this fixed window. Ordinary planning/full-original collection retains 24h.
     require(type(historical_bootstrap) is bool and type(bootstrap_diagnostics) is bool)
+    require(environment_history is None or bootstrap_diagnostics)
     maximum_age = timedelta(days=30 if historical_bootstrap else 1)
     require(now - maximum_age < acquired_at < now - timedelta(minutes=15))
     client = (
@@ -157,10 +159,15 @@ def source_pod(
     require(
         all(x["spec"]["containers"] == pod["spec"]["containers"] for _, x in terminals)
     )
+    audit = {
+        "log_group": group,
+        "creation_event_id": event["eventId"],
+        "terminal_event_ids": sorted(e["eventId"] for e, _ in terminals),
+    }
     if bootstrap_diagnostics:
         from .bootstrap_diagnostics import qualify
 
-        qualify(
+        historical = qualify(
             events,
             cluster=cluster,
             pod=pod,
@@ -168,12 +175,12 @@ def source_pod(
             terminals=terminals,
             session=session,
             management_region=management_region,
+            environment_history=environment_history,
+            audit=audit,
         )
-    return pod, {
-        "log_group": group,
-        "creation_event_id": event["eventId"],
-        "terminal_event_ids": sorted(e["eventId"] for e, _ in terminals),
-    }
+        if historical is not None:
+            audit["historical_environment"] = historical
+    return pod, audit
 
 
 def collect(

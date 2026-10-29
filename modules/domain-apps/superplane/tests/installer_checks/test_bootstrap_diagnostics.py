@@ -158,7 +158,8 @@ def test_exact_original_diagnostics_are_bootstrap_only(history):
         "source-readonly",
     ],
 )
-def test_changed_diagnostic_provenance_refused(history, change):
+@pytest.mark.parametrize("historical", [False, True])
+def test_changed_diagnostic_provenance_refused(history, change, historical):
     session, events, args = history
     if change == "missing-stage":
         events.pop()
@@ -206,8 +207,19 @@ def test_changed_diagnostic_provenance_refused(history, change):
                 "attach" if change == "attach" else "ephemeralcontainers"
             )
         events[-1]["message"] = json.dumps(value)
+
+    def never_qualify(*args):
+        raise AssertionError("Invalid source audit reached environment qualification")
+
     with pytest.raises(ValueError):
-        source_pod(session, **args, bootstrap_diagnostics=True)
+        source_pod(
+            session,
+            **args,
+            bootstrap_diagnostics=True,
+            environment_history=SimpleNamespace(qualify=never_qualify)
+            if historical
+            else None,
+        )
 
 
 @pytest.mark.parametrize("change", ["data", "uid", "version", "mutation", "no-history"])
