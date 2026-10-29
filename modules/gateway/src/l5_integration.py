@@ -1441,6 +1441,16 @@ class GatewayConfigurationBackend:
             raise HTTPException(404, detail={"code": "not_found"})
         return run
 
+    async def source_manifest(self, product_id, project_id, service_id, run_id):
+        from src.products.l5_retained_sources import manifest_response
+
+        return await manifest_response(self, product_id, project_id, service_id, run_id)
+
+    async def source_snapshot(self, product_id, project_id, service_id, run_id, snapshot_id, part):
+        from src.products.l5_retained_sources import snapshot_response
+
+        return await snapshot_response(self, product_id, project_id, service_id, run_id, snapshot_id, part)
+
     async def list_runs(self, product_id, project_id, service_id, cursor=None):
         store = await self.run_store(product_id, project_id, service_id)
         return await self.run_source_rights(project_id, await store.list(cursor=cursor))

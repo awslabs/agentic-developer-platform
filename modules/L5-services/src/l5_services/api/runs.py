@@ -90,6 +90,29 @@ def create_runs_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return view_run(run)
 
+    @router.get("/runs/{run_id}/source-manifest", operation_id="getRunSourceManifest")
+    async def source_manifest(product_id: str, project_id: str, service_id: str, run_id: str,
+                              response: Response, backend=Depends(backend_dependency)):
+        if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.source_manifest(product_id, project_id, service_id, run_id)
+
+    @router.get("/runs/{run_id}/source-snapshots/{snapshot_id}", operation_id="getRunSourceSnapshot")
+    async def source_snapshot(product_id: str, project_id: str, service_id: str, run_id: str, snapshot_id: str,
+                              response: Response, backend=Depends(backend_dependency)):
+        if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.source_snapshot(product_id, project_id, service_id, run_id, snapshot_id, "receipt")
+
+    @router.get("/runs/{run_id}/source-snapshots/{snapshot_id}/{part}", operation_id="readRunSourceSnapshot")
+    async def source_snapshot_bytes(product_id: str, project_id: str, service_id: str, run_id: str,
+                                    snapshot_id: str, part: str, backend=Depends(backend_dependency)):
+        if service_id not in {"security", "devops", "finops", "well_architected", "transform"} or part not in {"content", "manifest"}:
+            raise HTTPException(404, detail={"code": "not_found"})
+        return await backend.source_snapshot(product_id, project_id, service_id, run_id, snapshot_id, part)
+
     @router.post("/runs/{run_id}/cancel", operation_id="cancelRun", status_code=202)
     async def cancel_run(
         product_id: str, project_id: str, service_id: str, run_id: str, body: dict, response: Response,
