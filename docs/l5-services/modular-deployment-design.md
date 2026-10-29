@@ -194,3 +194,11 @@ assemblies, native DevOps integrations, private fixtures and all service accepta
 remain owned by their existing stories. Add service-specific infrastructure inside
 its root, reuse common modules, and extend the shared CI/CD path. Existing acceptance
 criteria, budgets, history and native cleanup requirements remain in force.
+
+### Native provider prerequisites
+
+The independent `modules/L5-services/infra/provider-access/` root manages selected
+Product connection permissions in a separate per-connection state. It does not
+alter connection trust or let workers expand their access. See
+[native provider permissions](provider-connection-permissions.md) for preparation
+and readback verification before native setup.
