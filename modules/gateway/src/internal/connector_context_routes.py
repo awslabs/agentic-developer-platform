@@ -19,7 +19,7 @@ from src.internal.l5_credential_routes import (
 )
 from src.internal.l5_product_routes import service_actor
 from src.internal.service_authorization import service_tenant
-from src.products.connector_policy import PolicyDependency, PolicyScopeError, derive_policy_envelope, descriptor_digest
+from src.products.connector_policy import PolicyDependency, PolicyScopeError, derive_current_envelope, derive_policy_envelope, descriptor_digest
 from src.products.models import (
     ConnectorCell,
     ConnectorCollectionGrant,
@@ -152,35 +152,10 @@ async def _latest_dependencies(db: AsyncSession, tenant_id: str, project_id: str
 
 
 def _dependency_envelope(realm: ConnectorPolicyRealm, root: dict, latest: dict, asserted_audience: str | None = None) -> dict:
-    nodes = []
-    for row in latest.values():
-        if row.state != "active" or not isinstance(row.identity, dict) or row.identity_hash != descriptor_digest(row.identity):
-            continue
-        if not isinstance(row.policy_refs, list) or not isinstance(row.depends_on, list):
-            raise HTTPException(409, detail={"code": "policy_denied"})
-        nodes.append(PolicyDependency(row.identity, tuple(row.policy_refs), tuple(row.depends_on)))
     try:
-        envelope = derive_policy_envelope(realm, root, nodes, asserted_audience=asserted_audience)
+        return derive_current_envelope(realm, root, latest, asserted_audience)
     except PolicyScopeError:
         raise HTTPException(409, detail={"code": "policy_denied"}) from None
-    envelope["dependency_versions"] = []
-    for identity in envelope["dependency_identities"]:
-        row = latest[descriptor_digest(identity)]
-        envelope["dependency_versions"].append(
-            {
-                "identity": identity,
-                "revision": row.revision,
-                "metadata_digest": descriptor_digest(
-                    {
-                        "identity": identity,
-                        "policy_refs": row.policy_refs,
-                        "depends_on": row.depends_on,
-                        "revision": row.revision,
-                    }
-                ),
-            }
-        )
-    return envelope
 
 
 async def _authorize(db: AsyncSession, actor, body: ResolveContextInput, work_authorizer: WorkAuthorizer):

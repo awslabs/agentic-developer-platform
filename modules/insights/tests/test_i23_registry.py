@@ -201,6 +201,31 @@ def session(home, gateway_url):
 LATER = "2026-10-21T12:00:00Z"
 
 
+def qualified_shared_policy(snapshot):
+    references = {
+        key: dict(zip(results.projection.REFERENCE_FIELDS, key))
+        for key in results.snapshot_references(snapshot)
+    }
+    identities = list(references.values())
+    return {
+        "schema_version": "results-policy/1.0", "tenant_id": registry.TENANT,
+        "project_id": registry.PROJECT, "dataset_version": snapshot["dataset_version"],
+        "snapshot_sha256": results.snapshot_digest(snapshot), "policy_epoch": 1,
+        "envelopes": [{
+            "envelope_version": 1, "identity": identities[0], "realm_id": "example-shared-realm",
+            "realm_revision": 1, "descriptor_digest": "a" * 64, "audience": "shared",
+            "required_policies": [
+                {"ref": name, "revision": 1, "visibility": "shared",
+                 "audience_expression": "current:project-readers"}
+                for name in ("source-policy", "evidence-policy")
+            ],
+            "dependency_identities": identities,
+            "dependency_versions": [{"identity": identity, "revision": 1, "metadata_digest": "b" * 64}
+                                    for identity in identities],
+        }],
+    }
+
+
 @contextmanager
 def installed_gateway(snapshot, state=None):
     if state is None:
@@ -213,8 +238,35 @@ def installed_gateway(snapshot, state=None):
             "example-viewer",
         )
 
+    initial_policy = qualified_shared_policy(snapshot)
+
+    def published_policy(tenant, project):
+        if "policy" in state:
+            return state["policy"]
+        current = state["snapshot"]
+        if not isinstance(current, dict) or current.get("status") != "complete" or not current.get("facts"):
+            return initial_policy
+        return qualified_shared_policy(current)
+
+    def read_snapshot(tenant, project):
+        if state.get("on_snapshot_load"):
+            state["on_snapshot_load"]()
+        return state["snapshot"]
+
+    def can_read_policy(tenant, project, viewer, policy):
+        if not (granted(tenant, project, viewer)
+                and state.get("source_granted", True) and state.get("evidence_granted", True)):
+            return False
+        try:
+            authority = state.get("policy_authority")
+            return authority(policy) if authority else True
+        except OSError:
+            raise results.ReadError(409, "projection_incomplete") from None
+
     reader = results.ResultsReader(
-        lambda tenant, project: state["snapshot"], granted, "example-signing-secret"
+        read_snapshot, granted, "example-signing-secret",
+        read_policy=published_policy,
+        can_read_policy=can_read_policy,
     )
     with tempfile.TemporaryDirectory(prefix="adp-i23-") as temporary:
         root = Path(temporary)
