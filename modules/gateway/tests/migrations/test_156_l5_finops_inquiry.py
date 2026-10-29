@@ -122,7 +122,9 @@ def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url, initial_r
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "155_l5_publication_retry")
         assert refused.returncode != 0
-        assert "retains work history" in refused.stderr
+        # The newest irreversible migration stops the downgrade before the older
+        # work-history guard. The history must still be preserved below.
+        assert "Retain Jira Identity provider references" in refused.stderr
         with engine.connect() as connection:
             assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_atlassian_system"
             assert dict(connection.execute(select(WorkerAttempt)).mappings().one()) == {**saved_attempt, "prepared_request": None}

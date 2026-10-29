@@ -937,7 +937,8 @@ async def current_atlassian_read(db, *, tenant_id, owner_id, operation, argument
         except (HTTPException, ValueError):
             raise HTTPException(403, detail={"error": "jira_context_source_unavailable"}) from None
         return {"id": connection.credential_id, "revision": connection.revision, "site_id": connection.site_id}, [
-            "read:jira:agent-interface", "search:jira:agent-interface",
+            "read:jira:agent-interface",
+            "search:jira:agent-interface",
         ]
     if operation not in TOOL_SCOPES or operation in WRITE_OPERATIONS and os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") != "true":
         raise HTTPException(403, detail={"error": "adapter_authority_required"})

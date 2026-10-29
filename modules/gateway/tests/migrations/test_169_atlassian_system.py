@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, inspect, select, text
 from alembic.script import ScriptDirectory
 from src.shared.models.atlassian_system import AtlassianSystemConnection, AtlassianSystemKey
 from src.shared.models.vault import UserCredential
-from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
+from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
 
 
 def test_shared_jira_has_one_additive_head():
@@ -63,5 +63,16 @@ def test_additive_migration_retains_credentials_and_supports_provider_journal(pg
             assert connection.scalar(select(AtlassianSystemKey.provider_name)) == "provider"
             indexes = {item["name"] for item in inspect(connection).get_indexes("atlassian_system_connections")}
             assert "ix_atlassian_system_connections_org_id" in indexes
+            binding_before = dict(connection.execute(select(AtlassianSystemConnection.__table__)).mappings().one())
+            journal_before = dict(connection.execute(select(AtlassianSystemKey.__table__)).mappings().one())
+
+        refused = run_alembic(pg_url, "downgrade", "168_merge_security_wa")
+        assert refused.returncode != 0
+        assert "Retain Jira Identity provider references" in refused.stderr
+        with engine.connect() as connection:
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_atlassian_system"
+            assert dict(connection.execute(select(UserCredential.__table__)).mappings().one()) == before
+            assert dict(connection.execute(select(AtlassianSystemConnection.__table__)).mappings().one()) == binding_before
+            assert dict(connection.execute(select(AtlassianSystemKey.__table__)).mappings().one()) == journal_before
     finally:
         engine.dispose()
