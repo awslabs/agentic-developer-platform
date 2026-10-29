@@ -42,6 +42,45 @@ resource-version-fenced progress record. Already confirmed chunks are not read
 again on every continuation. Before executing tests, the check image verifies
 the complete mounted input against the digest fixed in the Pod command.
 
+### Release image publication
+
+The shared release workflow calls
+`modules/L5-services/scripts/release-transform-images.py`. It builds these two
+Pod images in the single bootstrap-owned repository; the legacy generic
+validation Lambda publisher is not part of Transform's release.
+
+Set the protected environment secret `ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON` to a
+private version-1 JSON object with these fields:
+
+| Field | Required input |
+| --- | --- |
+| `schema_version` | `1` |
+| `provider_base_image` | Approved digest-pinned Python, Node.js 22+, Git image |
+| `check_base_image` | Approved digest-pinned Python image containing the selected test dependencies |
+| `check_policy` | Exactly `bundle_sha256`, `lock_sha256`, `oracle_version`, and `commands` from the selected test policy |
+
+Each command contains `argv`, repository-relative `cwd`, `environment`,
+`timeout_seconds` (1–120), and positive `minimum_test_count`. Provider/platform
+credentials are prohibited in that environment. The image's own digest and
+Product policy reference are added to qualification after publication; including
+them in the image build policy would create a circular identity.
+
+The workflow validates this configuration before package publication. It passes
+the exact published wheel to minimal temporary build contexts, verifies both
+vendor hashes, and checks the selected AWS role, account, region and immutable
+repository. Provider and check tags bind the source, wheel, Dockerfile, base and
+respective vendor/policy inputs. A retry reads an existing immutable image and
+verifies its build labels, platform, entry point and non-root user before reusing
+it. Registry read errors are not treated as a missing image. After a new push, the
+registry manifest must match the local build's manifest or configuration digest
+(Docker reports one or the other depending on its image store).
+
+The private artifact handoff retains the compatibility filename
+`validation-images.json`; its `images.provider` and `images.checks` fields contain
+actual ECR digest references. This establishes publication only. Bootstrap,
+node isolation, Product policy registration and native acceptance remain separate
+requirements. The publisher neither creates repositories nor enables consumers.
+
 The provider uses `atx json` with tool approval required. The mediator rejects
 shell/network tools, paths outside the projection, links, executable writes and
 unknown control frames. Landlock ABI 3 or newer restricts filesystem access and

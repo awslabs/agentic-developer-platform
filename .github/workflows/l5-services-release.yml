@@ -101,6 +101,11 @@ jobs:
           umask 077
           mkdir -p "$RUNNER_TEMP/l5-services-release"
           python3 modules/L5-services/scripts/release_context.py > "$RUNNER_TEMP/l5-services-release/publication-context.json"
+      - name: Validate protected Transform image inputs
+        if: inputs.service == 'transform'
+        env:
+          ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON: ${{ secrets.ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON }}
+        run: python3 modules/L5-services/scripts/release-transform-images.py --check-config
       - uses: ./.github/actions/trusted-deployment
         with:
           role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
@@ -118,6 +123,7 @@ jobs:
           export PATH="$PYTHONUSERBASE/bin:$PATH"
           uv --version
           wheel="$(modules/L5-services/scripts/build-package.sh "$RUNNER_TEMP/l5-services-release" | tail -1)"
+          echo "L5_RELEASE_WHEEL=$wheel" >> "$GITHUB_ENV"
           modules/L5-services/scripts/build-workers.sh "$wheel" "$RUNNER_TEMP/l5-services-release/l5-workers.zip"
           # Recheck engine ownership after the build and before publication.
           python3 modules/L5-services/scripts/release_context.py --check-aws > /dev/null
@@ -138,15 +144,15 @@ jobs:
       - name: Publish Transform executor images through the selected release role
         if: inputs.service == 'transform'
         env:
-          ADP_VALIDATION_SERVICE_REPOSITORY: ${{ vars.ADP_VALIDATION_SERVICE_REPOSITORY }}
-          ADP_VALIDATION_CHECK_REPOSITORY: ${{ vars.ADP_VALIDATION_CHECK_REPOSITORY }}
+          ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON: ${{ secrets.ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON }}
           AWS_REGION: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
         run: |
           set -euo pipefail
           python3 modules/L5-services/scripts/release_context.py --check-aws > /dev/null
-          python3 modules/L5-services/scripts/release-validation-images.py --publish \
+          python3 modules/L5-services/scripts/release-transform-images.py --publish \
             "$RUNNER_TEMP/l5-services-release/publication-context.json" \
             "$RUNNER_TEMP/l5-services-release/release-artifacts.json" \
+            "$L5_RELEASE_WHEEL" \
             "$RUNNER_TEMP/l5-services-release/validation-images.json"
       - name: Retain private artifact handoff for runtime qualification
         uses: ./.github/actions/upload-ci-evidence-s3
