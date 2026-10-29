@@ -511,3 +511,105 @@ async def test_concurrent_failure_observers_release_once(generic_job):
             select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.owner_action_id == f"delivery:{ctx.execution.id}")
         )
         assert lease.state == "free" and lease.release_reason == "failed"
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+@pytest.mark.parametrize(
+    "obstacle",
+    [
+        None,
+        "active",
+        "foreign_tenant",
+        "foreign_repo",
+        "pending_effect",
+        "pending_action",
+        "running",
+        "ambiguous",
+        "generation",
+        "publication",
+        "rerun",
+        "job_identity",
+    ],
+)
+async def test_retired_successful_dispatch_releases_target_without_passing_runtime(generic_job, obstacle):
+    from src.orchestration.environment_leases import LeaseHolder, acquire_lease
+    from src.orchestration.generic_delivery_recovery import reconcile_retired_target
+    from src.orchestration.models import OrchestrationExecution, OrchestrationNode
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    ctx = generic_job.ctx
+    async with ctx.factory() as session:
+        old = await session.get(OrchestrationExecution, ctx.execution.id)
+        old.phase = old.status = "concluded"
+        old.pending_action_key = None
+        node = await session.get(OrchestrationNode, ctx.node.id)
+        node.state = "superseded"
+        actions = list(await session.scalars(select(OrchestrationAction).where(OrchestrationAction.execution_id == old.id)))
+        for action in actions:
+            action.status = "succeeded"
+        prior = await session.get(OrchestrationAction, generic_job.reservation["id"])
+        saved = deepcopy(prior.detail)
+        prior.detail = {**saved, "release_job": {"run_id": "42", "run_attempt": "1"}}
+        lease = await session.scalar(
+            select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.owner_action_id == f"delivery:{old.id}")
+        )
+        binding = SimpleNamespace(org_id=ctx.binding.org_id, repo=ctx.binding.repo, provider_repository_id=ctx.binding.provider_repository_id)
+        if obstacle == "active":
+            old.phase, old.status = "delivering", "runnable"
+        elif obstacle == "foreign_tenant":
+            binding.org_id = "other-tenant"
+        elif obstacle == "foreign_repo":
+            binding.provider_repository_id += 1
+        elif obstacle == "pending_effect":
+            next(a for a in actions if a.id != prior.id).status = "unknown"
+        elif obstacle == "pending_action":
+            old.pending_action_key = "unresolved-effect"
+        elif obstacle == "generation":
+            lease.owner_generation += 1
+        elif obstacle == "publication":
+            lease.publication_pending_digest = "sha256:" + "f" * 64
+        elif obstacle == "job_identity":
+            prior.detail = {**prior.detail, "release_job": {"run_id": "43", "run_attempt": "1"}}
+        await session.commit()
+        run = {
+            "id": 42,
+            "run_attempt": 2 if obstacle == "rerun" else 1,
+            "status": "in_progress" if obstacle == "running" else "completed",
+            "conclusion": "success",
+            "event": "workflow_dispatch",
+            "display_title": "ADP deployment " + saved["correlation"],
+            "path": saved["workflow"],
+            "head_sha": saved["dispatch_revision"],
+            "head_branch": saved["branch"],
+            "repository": {"id": ctx.binding.provider_repository_id},
+        }
+        runs = [run, {**run, "id": 43}] if obstacle == "ambiguous" else [run]
+        provider = SimpleNamespace(request=AsyncMock(return_value=SimpleNamespace(json=lambda: {"total_count": len(runs), "workflow_runs": runs})))
+        arguments = dict(binding=binding, target_key=lease.canonical_target_key, provider=provider, token="test-token")
+        if obstacle == "publication":
+            with pytest.raises(CycleBlockedError, match="delivery_target_lease_changed"):
+                await reconcile_retired_target(session, **arguments)
+        else:
+            assert await reconcile_retired_target(session, **arguments) == (0 if obstacle else 1)
+        if obstacle:
+            assert lease.state == "held" and prior.detail.get("terminal_run") is None
+            if obstacle in {"active", "foreign_tenant", "foreign_repo", "pending_effect", "pending_action", "generation"}:
+                provider.request.assert_not_awaited()
+        else:
+            assert lease.state == "free" and lease.release_reason == "abandoned"
+            assert prior.detail["terminal_run"] == {"run_id": 42, "run_attempt": 1, "conclusion": "success"}
+            assert old.status == old.phase == "concluded" and node.state == "superseded"
+            assert await session.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "deployment_verification")) is None
+            # A different flow/execution can now acquire this authorized target.
+            physical = saved["target"]
+            target = PhysicalTarget(**{**physical, "evidence": TargetEvidence(**physical["evidence"])})
+            assert (
+                await acquire_lease(
+                    session,
+                    target=target,
+                    holder=LeaseHolder(binding.org_id, "delivery:next-flow", 1),
+                    manifest_entry_id="next-service",
+                    release_ref="e" * 40,
+                )
+            ).applied
+            assert lease.owner_action_id == "delivery:next-flow"
