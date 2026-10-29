@@ -93,6 +93,9 @@ worker and event identities also need matching owner-authorized delegation grant
 the legacy `l5-worker` grant is Security-only. This refactor does not broaden it
 to authorize sibling workers.
 
+The [release evidence contract](release-evidence.md) defines service reader
+outputs, safe GitHub artifact publication and the engine delivery receipt.
+
 ## CI/CD and grouped delivery
 
 Store the populated configuration in protected environment secret

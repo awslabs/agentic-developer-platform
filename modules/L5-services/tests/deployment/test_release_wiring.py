@@ -210,7 +210,10 @@ def test_security_qualification_is_gated_on_private_authority_and_pinned_install
     assert "ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON" in steps[selectors]["env"]
     assert steps[install]["run"].index("release_context.py --check-aws") < steps[install]["run"].index("rollout")
     assert steps[install]["run"].index("status") < steps[install]["run"].index("rollout") < steps[install]["run"].index("resume")
-    assert not any("upload" in step.get("uses", "") for step in steps)
+    staging = next(i for i, step in enumerate(steps) if "publish-release-reports.py" in step.get("run", ""))
+    uploads = [i for i, step in enumerate(steps) if "upload" in step.get("uses", "")]
+    assert uploads and all(emission < staging < index for index in uploads)
+    assert all("l5-published-reports/" in steps[index]["with"]["path"] for index in uploads)
     assert "modules/L5-services/scripts/qualify-security-readbacks.py" in steps[proof]["run"]
     assert qualify["permissions"]["actions"] == "read"
     assert qualify["permissions"]["deployments"] == "read"

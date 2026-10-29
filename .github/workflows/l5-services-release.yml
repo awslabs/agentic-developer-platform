@@ -368,6 +368,27 @@ jobs:
           test -x modules/L5-services/scripts/emit-security-qualification.py
           modules/L5-services/scripts/emit-security-qualification.py
 
+      - name: Stage bounded reports for delivery verification
+        id: reports
+        if: always()
+        run: python3 modules/L5-services/scripts/publish-release-reports.py
+      - name: Publish qualification metadata
+        if: always() && steps.reports.outputs.qualification == 'staged'
+        uses: actions/upload-artifact@v4
+        with:
+          name: l5-security-qualification
+          path: ${{ runner.temp }}/l5-published-reports/l5-security-qualification/qualification.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish verified delivery contract
+        if: always() && steps.reports.outputs.delivery == 'staged'
+        uses: actions/upload-artifact@v4
+        with:
+          name: delivery-evidence
+          path: ${{ runner.temp }}/l5-published-reports/delivery-evidence/delivery-evidence.json
+          if-no-files-found: error
+          retention-days: 14
+
   qualify-selected:
     name: L5 release and live qualification
     if: github.ref == 'refs/heads/main' && inputs.service != 'security'
@@ -463,3 +484,23 @@ jobs:
           service="${L5_SERVICE//_/-}"
           python3 "modules/L5-services/scripts/emit-${service}-qualification.py" \
             "$SOURCE_SHA" "$PRIVATE_FIXTURE" "$PRIVATE_EVIDENCE_DIR"
+      - name: Stage bounded reports for delivery verification
+        id: reports
+        if: always()
+        run: python3 modules/L5-services/scripts/publish-release-reports.py
+      - name: Publish qualification metadata
+        if: always() && steps.reports.outputs.qualification == 'staged'
+        uses: actions/upload-artifact@v4
+        with:
+          name: l5-${{ steps.reports.outputs.service }}-qualification
+          path: ${{ runner.temp }}/l5-published-reports/l5-${{ steps.reports.outputs.service }}-qualification/qualification.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish verified delivery contract
+        if: always() && steps.reports.outputs.delivery == 'staged'
+        uses: actions/upload-artifact@v4
+        with:
+          name: delivery-evidence
+          path: ${{ runner.temp }}/l5-published-reports/delivery-evidence/delivery-evidence.json
+          if-no-files-found: error
+          retention-days: 14
