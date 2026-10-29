@@ -278,3 +278,54 @@ last returned item. A verified empty batch completes with empty items and polici
 it still requires source coverage, binding snapshots and current export authority.
 These source-side contracts do not provide durable Insights admission or replay
 checkpoints.
+
+## Offline evidence-chain selector (S05)
+
+`evidence_chain.py` prepares exact v2 Story, criterion and test snapshots, then
+projects one Story/criterion/run through `read_evidence_chain`. Its reader callback
+must supply captures from a currently authorized admission/read path. The required
+keyword argument `resolve_reference` must be that reader's trusted policy resolver,
+not a function or label supplied by the evidence producer. It rechecks every record,
+snapshot, tested artifact and dev receipt dependency for the current reader. The
+report includes those resolved dependencies and refuses shared output for private
+dependencies; unresolved policies and mixed realms are rejected for either audience.
+The offline fixtures use synthetic callbacks instead. Captures and a matching supplied dev
+receipt are **not** deployed or independently read-back evidence. Missing selected
+results stay visible, unknown selection stays unknown, and unknown requirement
+bindings retain their attempts with an explicit gap instead of confirmed delivery
+links. Actual artifact or code mismatches still fail. A recorded assessment
+applies only to its exact criterion revision. The module does not publish a query
+service, infer acceptance from a passing test, or grant private evidence to a
+shared reader.
+
+After installing `modules/insights/schemas/requirements.txt` into a local Python
+environment, run the bounded offline tests from the repository root with:
+
+```bash
+PYTHONPATH=modules/insights/schemas:. python3 -m unittest modules.insights.tests.devlake_poc.test_s05
+```
+
+The existing S04 export is source-side only. Durable Insights admission, authorized
+readback, controlled CI and dev receipts, and a named assessor are still required
+before a live S05 evidence chain can be evaluated.
+
+For a GitHub-backed controlled Story, `map_github_requirement_revision` takes
+source-owned, immutable issue JSON bytes, an exact snapshot reference and an
+explicit event identity. It maps the named criterion from that revision's
+validation table, rejecting absent or ambiguous rows. It does not fetch the
+source, reconstruct older edits, or establish that GitHub is the S01-selected
+tracker; that source binding and independently retained snapshots remain required.
+
+`map_native_ci_run` takes a bounded source-owned run snapshot, the exact
+selection-manifest bytes and individual attempt receipts. It emits v2 test
+catalog, selected-instance and attempt records through the same pre-admission
+policy resolver. A completed run without per-test receipts does not create
+passing test results; missing selection or requirements evidence keeps
+completeness unknown. Selection snapshot bytes and immutable references are checked
+even when the manifest has no instances. Each selected native `test` must carry
+its own retained revision provenance (`source_event_id`, `event_time`, `ingested_at`)
+alongside its ID, revision and definition fields. Reuse that provenance across CI
+reruns; the current run event belongs only to the run, selected instances and results,
+so identical definition revisions produce identical normalized record bytes.
+Real CI source authority, independently retained receipt
+versions and the S04 durable sink are still required for live acceptance.
