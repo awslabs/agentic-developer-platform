@@ -22,6 +22,14 @@
   },
   "image_digest": "sha256:9fd2a13be7c5e147fe00cf5433fcd792ab751d27cd5ce86206c1d9bc326212bb",
   "method": "Exact image inspected with networking disabled and read-only filesystem; all barrier files match recorded Git revision and preceding qualified image.",
+  "permission_boundary_hashes": {
+    "workspace_bootstrap/superplane_bootstrap/component_journal.py": "eb9bf8e31c4d490c198bef2b062de9ab467de597524f6f9e1d9d745cdbc4f836",
+    "workspace_bootstrap/superplane_bootstrap/components.py": "9d3d2d9146c05c3e6e96b0e557f41feed2272b0c04b08db654284168e52d9f08",
+    "workspace_bootstrap/superplane_bootstrap/inventory.py": "1205e8aa885e53e97b5bacabf38279e069f97bee5fe836b2c05fadee3c9d59e0",
+    "workspace_bootstrap/superplane_bootstrap/permissions.py": "49db22f67c26ae46423d762b1b8144c41d4454812a12e6a5472e38da754ebac1",
+    "workspace_bootstrap/superplane_bootstrap/prerequisites.py": "3c78521467bbd5c3748dd378a589a3b2071ac0b32856c37840ebcd33dd60619e"
+  },
+  "permission_boundary_method": "Exact stopped-image call graph and prerequisite writer were read with networking disabled and matched revision 61fcfc. After the active-only prerequisite marker, with no retain_workspace marker, a self_subject_access_review credential-refresh refusal can occur only in the installation permission gate, before namespace, CRD or component writes. Fresh authenticated original-pod failure evidence is additionally required.",
   "revision": "61fcfc098e6e110411402342fcfc3a3531130d21",
   "version": 1
 }

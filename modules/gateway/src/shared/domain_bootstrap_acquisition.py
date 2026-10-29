@@ -7,8 +7,10 @@ The exact qualified worker persists each grant intent before its provider call.
 import hashlib
 import json
 import re
+from datetime import datetime
 
 KIND = "bootstrap-acquisition-revoked-v1"
+PERMISSION_FAILURE = "bootstrap-precomponent-permission-refusal-v1"
 PREFIX = (
     "registrar-entry",
     "registrar-policy",
@@ -55,6 +57,94 @@ def validate_source_prefix(source, identity):
     if len(identity.get("acquisition_prefix", [])) > len(PREFIX):
         require(source.get("cleanup_acquisition_prefix") is True)
         require("workspace_bootstrap/superplane_bootstrap/retirement_fence.py" in source["hashes"])
+    if "prerequisite_inventory" in identity:
+        require(source.get("precomponent_permission_refusal") is True)
+
+
+def validate_precomponent_failures(source, value, journals):
+    """Owner-authenticated failure observations supplement, never replace, expiry.
+
+    Only the qualified original call graph establishes that this SSAR failed
+    before installation. A prerequisite marker alone cannot establish that fact.
+    """
+    marked = {j["generation"]: j for j in journals if "prerequisite_inventory" in j}
+    proofs = value.get("precomponent_failures", {})
+    require(isinstance(proofs, dict) and set(proofs) == set(marked))
+    for generation, identity in marked.items():
+        validate_source_prefix(source, identity)
+        proof = proofs[generation]
+        expected = {
+            "kind": PERMISSION_FAILURE,
+            **{k: value[k] for k in ("source_image", "source_revision", "source_pod_name", "source_pod_uid")},
+            **{k: identity[k] for k in ("operation_id", "org_id", "workspace_id", "generation", "plan_sha256", "precomponent_progress_sha256")},
+            "source_hashes_sha256": digest(source["hashes"]),
+            "source_audit_sha256": digest(value["source_audit"]),
+            "prerequisite_inventory_sha256": digest(identity["prerequisite_inventory"]),
+        }
+        provenance = {
+            "log_group",
+            "failure_event_id",
+            "failure_log_stream",
+            "failure_message_sha256",
+            "stopped_event_id",
+            "stopped_message_sha256",
+            "failed_at",
+            "stopped_at",
+        }
+        require(isinstance(proof, dict) and set(proof) == set(expected) | provenance)
+        require(all(proof[k] == v for k, v in expected.items()))
+        require(all(isinstance(proof[k], str) and proof[k].strip() for k in provenance))
+        require(all(re.fullmatch(r"[a-f0-9]{64}", proof[k]) for k in ("failure_message_sha256", "stopped_message_sha256")))
+        audit_group = value["source_audit"]["log_group"]
+        require(audit_group.startswith("/aws/eks/") and audit_group.endswith("/cluster"))
+        cluster = audit_group.removeprefix("/aws/eks/").removesuffix("/cluster")
+        require(proof["log_group"] == f"/aws/containerinsights/{cluster}/application")
+        require(proof["failure_event_id"] != proof["stopped_event_id"])
+        times = [
+            datetime.fromisoformat(v.replace("Z", "+00:00"))
+            for v in (
+                value["source_acquired_at"],
+                proof["failed_at"],
+                proof["stopped_at"],
+                value["checked_at"],
+            )
+        ]
+        require(all(t.tzinfo is not None for t in times) and times == sorted(times))
+    return proofs
+
+
+def prerequisite_inventory(row, progress, grants):
+    """Closed inventory: only the already-journaled supervisor is removable."""
+    value = progress["prerequisite_inventory"]
+    require(isinstance(value, dict) and set(value) == {"workspace_id", "prerequisites"})
+    require(value["workspace_id"] == row["workspace_id"] and isinstance(value["prerequisites"], list))
+    items = value["prerequisites"]
+    require(len(items) == 3)
+    expected = {"EksAccessEntry": "adp-created", "EksPublicEndpoint": "adopted", "SecurityGroupRule/private-sts": "adopted"}
+    require(all(isinstance(item, dict) and set(item) == {"kind", "identifier", "workspace_id", "ownership", "reason"} for item in items))
+    require(all(all(isinstance(v, str) and v.strip() for v in item.values()) for item in items))
+    require({item["kind"] for item in items} == set(expected))
+    require(all(item["workspace_id"] == row["workspace_id"] and item["ownership"] == expected[item["kind"]] for item in items))
+    indexed = {item["kind"]: item for item in items}
+    require(indexed["EksAccessEntry"]["identifier"] == progress["supervisor-entry"]["identity"]["arn"])
+    require(indexed["EksPublicEndpoint"]["identifier"] == row["cluster_arn"])
+    require(re.fullmatch(r"sgr-[a-f0-9]{8,17}", indexed["SecurityGroupRule/private-sts"]["identifier"]))
+    # Bind every immutable identity and the complete inventory across native
+    # cleanup. Only known grant phases change; the original marker is retained.
+    original = {"phase": "revoking", "prerequisite_inventory": value}
+    for spec in grants:
+        key = spec["key"]
+        status = progress[key]
+        require(isinstance(status, dict) and set(status) == {"phase", "identity"})
+        require(isinstance(status["identity"], dict))
+        if key == "workspace-namespace":
+            original[key] = status
+        else:
+            require(status["phase"] in {"granted", "revoke_intent", "revoked"})
+            original[key] = {**status, "phase": "revoke_intent" if key == grants[-1]["key"] else "granted"}
+    if not row["revoked"]:
+        require(digest(original) == digest(progress))
+    return {"prerequisite_inventory": value, "precomponent_progress_sha256": digest(original)}
 
 
 def extension_boundary(value):
@@ -90,9 +180,12 @@ def journal_identity(row, *, complete):
     require(row["revoked"] is complete)
     require(progress.get("phase") in ({"revoked"} if complete else {"acquiring", "revoking"}))
     require(not complete or progress.get("complete") is True)
-    keys = set(progress) - {"phase", "complete"}
+    marker = {"prerequisite_inventory"} if "prerequisite_inventory" in progress else set()
+    keys = set(progress) - {"phase", "complete"} - marker
     require(4 <= len(keys) <= len(order) and keys == set(order[: len(keys)]))
-    require(set(progress) == keys | {"phase"} | ({"complete"} if complete else set()))
+    require(set(progress) == keys | marker | {"phase"} | ({"complete"} if complete else set()))
+    if marker:
+        require(len(grants) == len(keys) == 25 and progress["phase"] == ("revoked" if complete else "revoking"))
     namespace = progress["workspace-namespace"]
     # Acquisition has passed namespace verification. It remains a resource;
     # native cleanup cannot remove it or change its adoption record.
@@ -196,5 +289,6 @@ def journal_identity(row, *, complete):
         "plan_sha256": digest(plan),
         "acquisition_prefix": grants[: len(keys)],
         "retained_namespace": {"grant": ns, "progress": namespace},
+        **(prerequisite_inventory(row, progress, grants) if marker else {}),
         **({"revoked_progress_sha256": digest(progress)} if complete else {"acquiring_progress_sha256": digest(progress)}),
     }
