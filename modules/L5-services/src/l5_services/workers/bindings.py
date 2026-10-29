@@ -9,6 +9,7 @@ from sqlalchemy import or_, select, update
 
 from l5_services.api.bindings import BindingStore
 from l5_services.models.setup import SetupIntent, SetupWork
+from l5_services.workers.execution import AuthorityRevoked
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,9 @@ async def execute_setup_work(sessions, envelope, authorize, *, now=None, clock=N
             return False
         try:
             verified, provider = await authorize(intent, claim)
+        except AuthorityRevoked:
+            await block_claim(session, claim, "setup_authority_denied", clock())
+            return False
         except HTTPException as error:
             if error.status_code in {401, 403, 404, 409, 410}:
                 await block_claim(session, claim, "setup_authority_denied", clock())

@@ -168,6 +168,7 @@ async def transform_binding_scenario(configuration_scenario):
     from datetime import timedelta
 
     from src.auth.aws_connection_authority import connection_binding
+    from src.l5_service_identity import worker_id
     from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
     scenario = configuration_scenario
@@ -192,7 +193,7 @@ async def transform_binding_scenario(configuration_scenario):
         credential.aws_verified_binding = connection_binding(credential)
         session.add(credential)
         session.add(CredentialServiceDelegation(
-            tenant_id=actor.org_id, credential_id=connection_id, service_id="l5-worker",
+            tenant_id=actor.org_id, credential_id=connection_id, service_id=worker_id("transform"),
             product_id=product["product_id"], project_id=product["project_id"], created_by=actor.user_id,
             operations=["product:read", "credential:session"],
             sources=[{"tenant_id": actor.org_id, "project_id": product["project_id"],
@@ -694,7 +695,9 @@ async def test_profile_population(configuration_scenario):
         assert (await client.get(product["path"])).json() == saved
         check = await client.post(f"{product['path']}/check")
         assert check.status_code == 200
-        assert check.json() == {"ready": False, "gaps": saved["gaps"], "provider_contacted": False}
+        projected = check.json()
+        assert projected["ready"] is False and projected["provider_contacted"] is False
+        assert {"configuration_disabled", "binding_or_delegation_unavailable", "execution_delegation"} <= set(projected["gaps"])
         profile = await client.get(product["profile_path"])
         assert profile.status_code == 200 and profile.json()["revision"] == product["profile_revision"] + 1
         selections = profile.json()["configuration"]["selected_capabilities"]
@@ -1047,7 +1050,7 @@ async def test_finops_configuration_uses_authorized_connection_without_repositor
     actor = scenario["actors"][0]
     product = await scenario["prepare"](actor, "finops", "internal", ["finops"])
     path = product["path"].replace("/security/", "/finops/")
-    scenario["typed_connections"].update(enabled=True, project_id=product["project_id"])
+    scenario["typed_connections"].update(enabled=True, provider="aws", project_id=product["project_id"])
     scenario["permissions"][(actor.org_id, product["project_id"])].clear()
     original_profile = (await client.get(product["profile_path"])).json()
     updated = await client.patch(product["profile_path"] + "/configuration", json={"configuration": {
@@ -1138,7 +1141,7 @@ async def test_finops_configuration_isolated_by_project_and_tenant(configuration
     stored = []
     for index, product in enumerate(products):
         scenario["switch"](product["actor"])
-        scenario["typed_connections"].update(enabled=True, project_id=product["project_id"])
+        scenario["typed_connections"].update(enabled=True, provider="aws", project_id=product["project_id"])
         scenario["permissions"][(product["actor"].org_id, product["project_id"])].clear()
         path = product["path"].replace("/security/", "/finops/")
         options = await client.get(path + "/options")

@@ -9,6 +9,7 @@ from l5_services.models.binding import Binding
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src import l5_integration
+from src.l5_service_identity import worker_id
 from src.shared.models.base import Base as GatewayBase
 from src.shared.models.vault import CredentialServiceDelegation
 
@@ -73,7 +74,7 @@ async def test_finops_result_source_rights_fail_closed_after_revocation(monkeypa
                 id="delegation-example",
                 tenant_id="tenant-example",
                 credential_id="connection-example",
-                service_id="l5-worker",
+                service_id=worker_id("finops"),
                 product_id="product-example",
                 project_id="project-example",
                 created_by="owner-example",

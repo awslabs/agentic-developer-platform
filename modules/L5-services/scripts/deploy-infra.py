@@ -16,6 +16,11 @@ COMMON = {
     "db_port", "permissions_boundary_arn", "gateway_api_arn", "rds_connect_arn",
     "agent_registry_table_name",
 }
+FINOPS_SURFACE_FIELDS = {
+    "agent_identity_selector", "conversation_selector", "turn_selector", "question_selector",
+    "turn_receipt_attribute", "answer_selector", "turn_status_selector",
+    "answer_classification_selector", "history_complete_selector", "surface_revision",
+}
 SPEC = importlib.util.spec_from_file_location("l5_worker_lifecycle", Path(__file__).with_name("worker-lifecycle.py"))
 LIFECYCLE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(LIFECYCLE)
@@ -56,6 +61,7 @@ def variables(config, service, artifact):
         raise ValueError("Platform reference manifest differs from the L5 input contract")
     selected = config["services"][service.replace("-", "_")]
     expected = {"worker_factory", "worker_environment"} | ({"native_event_pattern"} if service == "devops" else set())
+    expected |= {"executor_image_uri", "executor_surface"} if service == "finops" else set()
     if set(selected) != expected:
         raise ValueError("Each service must specify its installed factory and runtime environment")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9.]*:[A-Za-z_][A-Za-z_0-9]*", selected["worker_factory"]):
@@ -63,6 +69,23 @@ def variables(config, service, artifact):
     reserved = {"L5_SERVICE_ID", "L5_WORKER_FACTORY", "L5_WORK_QUEUE_URL"}
     if reserved & set(selected["worker_environment"]):
         raise ValueError("Service identity and transport are Terraform-owned")
+    if service == "finops" and (not isinstance(selected["executor_image_uri"], str) or not re.fullmatch(
+        rf"{config['account_id']}\.dkr\.ecr\.{config['region']}\.amazonaws\.com/"
+        rf"adp-{config['environment']}-l5-finops-executor@sha256:[0-9a-f]{{64}}",
+        selected["executor_image_uri"],
+    )):
+        raise ValueError("FinOps executor image must use the selected private repository and immutable digest")
+    if service == "finops":
+        surface = selected["executor_surface"]
+        try:
+            decoded = json.loads(surface) if isinstance(surface, str) else None
+        except ValueError:
+            decoded = None
+        if (not isinstance(decoded, dict)
+                or not FINOPS_SURFACE_FIELDS <= set(decoded)
+                or set(decoded) - FINOPS_SURFACE_FIELDS - {"agent_label"}
+                or any(not isinstance(value, str) or not value for value in decoded.values())):
+            raise ValueError("FinOps executor surface must match the selected private console contract")
     values.update(common)
     values.update(selected)
     values.update(artifact)

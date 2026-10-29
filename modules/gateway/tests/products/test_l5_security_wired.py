@@ -52,6 +52,7 @@ from tests.products.test_i01 import HEADERS, REQUEST
     "provider_boundary",
     [
         "accepted",
+        "draft_selection",
         "revoked",
         "foreign_product",
         "foreign_connection",
@@ -99,6 +100,7 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         "record_id": "repo-one",
         "record_revision": source_sha,
     }
+    draft_source = {**source, "record_type": "repository", "record_revision": "discovery-v1"} if provider_boundary == "draft_selection" else source
     connection_ref = {
         "tenant_id": tenant_id,
         "project_id": project_id,
@@ -118,6 +120,20 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
             native_id="repo-one",
             desired={"source_revision": source_sha},
             observed={"source_revision": source_sha},
+            status="healthy",
+        )
+    )
+    db_session.add(
+        ProductSourceBinding(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            credential_id=credential.id,
+            kind="environment",
+            provider="aws",
+            namespace="selected-account",
+            native_id="us-east-1",
+            desired={"region": "us-east-1"},
+            observed={"source_revision": "version-one"},
             status="healthy",
         )
     )
@@ -143,14 +159,14 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         "enabled": True,
         "capability": "code_review",
         "binding_id": "security-space",
-        "source_refs": [source],
+        "source_refs": [draft_source],
     }
     settings = {
         "service_id": "security",
         "enabled": True,
         "capabilities": ["code_review"],
         "connection_ref": connection_ref,
-        "source_refs": [source],
+        "source_refs": [draft_source],
         "profile_ref": source,
         "triggers": [trigger],
         "region": "us-east-1",
@@ -635,7 +651,7 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
     assert not await worker.execute(initial_message)
     assert native.started == 0 and len(messages) == 1
     submit_message = messages.pop()
-    if provider_boundary != "accepted":
+    if provider_boundary not in {"accepted", "draft_selection"}:
         issued_before_submit = assumed.call_count
         if provider_boundary == "revoked":
             template.revoked_at = datetime.now(UTC)
@@ -717,7 +733,7 @@ async def test_mounted_security_code_review_admission(test_client, test_engine, 
         await get_l5_work_authorizer(db_session)(child, request)
     assert missing_readback.value.status_code == 409
     binding.readiness = readback["readiness"]
-    if provider_boundary == "accepted":
+    if provider_boundary in {"accepted", "draft_selection"}:
         setup = SetupIntent(
             tenant_id=tenant_id,
             operation_id="setup-operation",

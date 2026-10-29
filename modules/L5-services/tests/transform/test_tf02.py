@@ -129,6 +129,32 @@ class TransformConfigurationTests(unittest.IsolatedAsyncioTestCase):
                               "write_paths": ["src/app.py"], "excluded_paths": [".git"],
                               "goal_defaults": {"kind": "refactor", "summary": "Simplify the module"}}}
 
+    async def test_draft_repository_is_selectable_without_authorizing_execution(self):
+        from l5_services.transform_contract import TransformConfigurationDraftInput, TransformConfigurationInput
+        from pydantic import ValidationError
+
+        repository = {**self.repositories["one"], "record_type": "repository", "record_revision": "draft-revision"}
+        self.profiles["one"]["configuration"]["basic"]["repositories"] = [repository]
+        self.available["one"]["items"][0]["resources"] = [repository]
+        options = await self.client.get(self.path("one") + "/options")
+        self.assertEqual(options.status_code, 200)
+        self.assertEqual(options.json()["sources"], [repository])
+
+        draft = self.choices("one")
+        draft["source_refs"] = [repository]
+        draft["overrides"][0]["value"] = [repository]
+        created = await self.client.put(self.path("one"), json=draft, headers={
+            "Idempotency-Key": "draft_repository_selection_00001", "If-None-Match": "*"})
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(created.json()["settings"]["source_refs"], [repository])
+        fields = ("service_id", "profile_ref", "source_refs", "capabilities", "enabled", "transform")
+        selected = {field: created.json()["settings"][field] for field in fields}
+        TransformConfigurationDraftInput.model_validate(selected)
+        with self.assertRaises(ValidationError):
+            TransformConfigurationInput.model_validate(selected)
+        with self.assertRaises(ValidationError):
+            TransformConfigurationDraftInput.model_validate({**selected, "enabled": True})
+
     async def test_readiness_gaps(self):
         self.profiles["one"]["configuration"]["selected_capabilities"].append(
             {"capability": "dependency_upgrade", "ownership_mode": "managed"})

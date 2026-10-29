@@ -217,10 +217,36 @@ def test_security_qualification_is_gated_on_private_authority_and_pinned_install
     assert steps[proof]["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert "GH_TOKEN" not in steps[selectors].get("env", {})
     assert "test -x modules/L5-services/scripts/emit-security-qualification.py" in steps[emission]["run"]
-    assert steps[emission]["env"]["PRIVATE_FIXTURE"] == "${{ secrets.ADP_L5_SECURITY_LIVE_CONFIG_PATH }}"
+    assert steps[preflight]["env"]["PRIVATE_FIXTURE_JSON"] == "${{ secrets.ADP_L5_SECURITY_LIVE_CONFIG_JSON }}"
+    assert "qualification-dispatch.py prepare security" in steps[preflight]["run"]
+    assert "PRIVATE_FIXTURE" not in steps[emission].get("env", {})
     assert "ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON" not in steps[emission].get("env", {})
     assert qualify["env"]["ARCHIVE_DIGEST"] == "${{ needs.publish.outputs.archive_digest }}"
     assert "L5_FIXTURE_DIGEST=" in steps[preflight]["run"]
+
+
+def test_sibling_qualification_requires_private_fixture_and_concrete_driver_before_resume():
+    release = workflow("l5-services-release")
+    jobs = release["jobs"]
+    inputs = release["on"]["workflow_dispatch"]["inputs"]
+    assert inputs["installation_services"]["required"] == "false"
+    install = jobs["install"]
+    validate = next(step for step in install["steps"] if "Selected qualification service must be in the installed group" in step.get("run", ""))
+    assert '--services "foundation,$L5_INSTALL_SERVICES"' in validate["run"]
+    sibling = jobs["qualify-selected"]
+    assert sibling["needs"] == ["publish", "install"]
+    assert "inputs.service != 'security'" in sibling["if"]
+    steps = sibling["steps"]
+    selected = next(index for index, step in enumerate(steps) if "qualification-dispatch.py check-driver" in step.get("run", ""))
+    native = next(index for index, step in enumerate(steps) if 'preflight "$SOURCE_SHA"' in step.get("run", ""))
+    role = next(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    resume = next(index for index, step in enumerate(steps) if "worker-lifecycle.py resume" in step.get("run", ""))
+    execute = next(index for index, step in enumerate(steps) if 'run "$SOURCE_SHA"' in step.get("run", ""))
+    assert selected < native < role < resume < execute
+    assert "qualification-dispatch.py prepare" in steps[selected]["run"]
+    assert "PRIVATE_FIXTURE_JSON" in steps[selected]["env"]
+    assert "emit-${service}-qualification.py" in steps[execute]["run"]
+    assert "PRIVATE_FIXTURE_JSON" not in sibling.get("env", {})
 
 
 def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):

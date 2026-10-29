@@ -40,13 +40,19 @@ def service_work_condition(work_model, service_id):
     ).exists()
 
 
-async def dispatch_work(sessions, tenant_id, work_id, publish, *, now=None, redelivery_seconds=900, work_model=Work):
+async def dispatch_work(sessions, tenant_id, work_id, publish, *, now=None, redelivery_seconds=900,
+                        work_model=Work, service_id=None):
     """Return whether a message was accepted; transport failures leave work owed."""
     now = now or datetime.now(UTC)
     claim = str(uuid4())
     async with sessions() as session:
         work = await session.get(work_model, (tenant_id, work_id), with_for_update=True)
         if work is None:
+            return False
+        if service_id is not None and await session.scalar(select(work_model.work_id).where(
+            work_model.tenant_id == tenant_id, work_model.work_id == work_id,
+            service_work_condition(work_model, service_id),
+        )) is None:
             return False
         if work.attempts >= MAX_DISPATCH_ATTEMPTS:
             await session.execute(update(work_model).where(
@@ -122,7 +128,8 @@ async def repair_owed_work(sessions, publish, *, now=None, limit=50, work_model=
     sent = 0
     for tenant_id, work_id in rows:
         try:
-            if await dispatch_work(sessions, tenant_id, work_id, publish, now=now, work_model=work_model):
+            if await dispatch_work(sessions, tenant_id, work_id, publish, now=now,
+                                   work_model=work_model, service_id=service_id):
                 sent += 1
         except Exception:
             LOGGER.exception("Failed to repair work publication")

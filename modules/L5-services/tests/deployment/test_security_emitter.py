@@ -73,6 +73,7 @@ def private_qualification(tmp_path):
     }
     native = {
         "source_revision": SOURCE, "definition_revision": DEFINITION,
+        "workflow_path": ".github/workflows/l5-services-release.yml",
         "run_id": "456", "run_attempt": "2", "wheel_digest": DIGEST,
         "archive_digest": DIGEST, "manifest_version": "version-one", "fixture_digest": DIGEST,
         "observed_at": datetime.now(UTC).isoformat(),
@@ -141,7 +142,8 @@ def private_qualification(tmp_path):
 
 
 @pytest.mark.parametrize("fault", ["accepted", "rehashed_foreign_finding",
-                                     "missing_native_result", "rehashed_wrong_source"])
+                                     "missing_native_result", "rehashed_wrong_source",
+                                     "rehashed_wrong_revision", "rehashed_wrong_definition", "rehashed_wrong_workflow"])
 def test_current_product_and_provider_assessment_reaches_emitter(private_qualification, readbacks, fault):
     environment, path, report_input = private_qualification
     case, product_rows, provider_jobs = readbacks
@@ -181,6 +183,12 @@ def test_current_product_and_provider_assessment_reaches_emitter(private_qualifi
         report_input["products"][0]["assessments"].pop()
     elif fault == "rehashed_wrong_source":
         report_input["products"][0]["assessments"][0]["source_sha256"] = ["f" * 64]
+    elif fault == "rehashed_wrong_revision":
+        report_input["source_revision"] = "f" * 40
+    elif fault == "rehashed_wrong_definition":
+        report_input["definition_revision"] = "f" * 40
+    elif fault == "rehashed_wrong_workflow":
+        report_input["workflow_path"] = ".github/workflows/other.yml"
     retain_selector_receipts(environment, report_input)
     path.write_text(json.dumps(report_input))
     if fault == "accepted":
@@ -190,6 +198,15 @@ def test_current_product_and_provider_assessment_reaches_emitter(private_qualifi
         delivery = json.loads((Path(environment["RUNNER_TEMP"]) /
                                "delivery-evidence/delivery-evidence.json").read_text())
         assert delivery["native_observation"]["sha256"] == digest
+        observed = report["native_observation"]
+        for field, expected in (("source_revision", SOURCE), ("definition_revision", DEFINITION),
+                                ("workflow_path", emitter.WORKFLOW_PATH), ("run_id", "456"), ("run_attempt", "2")):
+            assert observed[field] == delivery["native_observation"][field] == expected
+        source_check = next(check for check in report["live_checks"] if check["id"] == "source-pinning")
+        assert source_check["source_revision"] == SOURCE
+        assert source_check["definition_revision"] == DEFINITION
+        assert source_check["workflow_path"] == emitter.WORKFLOW_PATH
+        assert source_check["evidence_ref"].endswith("#sha256:" + digest)
         assert report["unresolved"]
     else:
         with pytest.raises(ValueError):
@@ -282,6 +299,10 @@ def test_native_partial_readback_emits_both_shapes_but_never_passing_evidence(pr
         for scenario in ("setup", "assessments", "recovery", "context")
     }
     assert report["definition_revision"] == DEFINITION
+    assert report["workflow_path"] == native["workflow_path"]
+    assert all(record["definition_revision"] == DEFINITION
+               and record["workflow_path"] == native["workflow_path"]
+               for record in report["live_checks"] if record["outcome"] == "passed")
     assert report["unresolved"] and delivery["unresolved"] == report["unresolved"]
     assert delivery["schema_version"] == 2
     assert delivery["qualification_artifact"] == "l5-security-qualification/qualification.json"
@@ -596,11 +617,18 @@ def test_native_trigger_receipts_require_private_journal_and_independent_review(
         assert not (Path(environment["RUNNER_TEMP"]) / "delivery-evidence/delivery-evidence.json").exists()
 
 
-@pytest.mark.parametrize("fault", ["accepted", "wrong_source", "changed_fixture", "changed_readback"])
+@pytest.mark.parametrize("fault", ["accepted", "wrong_source", "wrong_definition",
+                                     "wrong_workflow", "missing_workflow", "changed_fixture", "changed_readback"])
 def test_delivery_provenance_requires_validated_native_receipt(private_qualification, fault):
     environment, path, native = private_qualification
     if fault == "wrong_source":
         native["source_revision"] = DEFINITION
+    elif fault == "wrong_definition":
+        native["definition_revision"] = SOURCE
+    elif fault == "wrong_workflow":
+        native["workflow_path"] = ".github/workflows/other.yml"
+    elif fault == "missing_workflow":
+        native.pop("workflow_path")
     elif fault == "changed_fixture":
         native["fixture_digest"] = DIGEST
     elif fault == "changed_readback":
@@ -616,11 +644,15 @@ def test_delivery_provenance_requires_validated_native_receipt(private_qualifica
                            "delivery-evidence/delivery-evidence.json").read_text())
     qualification_path = Path(environment["RUNNER_TEMP"]) / "l5-security-qualification/qualification.json"
     assert delivery["qualification_sha256"] == hashlib.sha256(qualification_path.read_bytes()).hexdigest()
+    assert delivery["definition_revision"] == DEFINITION
+    assert delivery["workflow_path"] == native["workflow_path"]
+    assert json.loads(qualification_path.read_text())["native_observation"] == report["native_observation"]
     qualification_path.write_text("{}")
     assert delivery["qualification_sha256"] != hashlib.sha256(qualification_path.read_bytes()).hexdigest()
     assert delivery["native_observation"] == {
         field: report["native_observation"][field] for field in (
-            "sha256", "wheel_sha256", "archive_sha256", "fixture_sha256",
+            "sha256", "source_revision", "definition_revision", "workflow_path",
+            "run_id", "run_attempt", "wheel_sha256", "archive_sha256", "fixture_sha256",
             "installed_scope_sha256", "gateway_revision", "selector_receipts")}
     assert delivery["native_observation"]["selector_receipts"] == native["selector_receipts"]
     assert delivery["native_observation"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()

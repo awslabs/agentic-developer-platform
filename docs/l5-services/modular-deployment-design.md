@@ -56,6 +56,8 @@ The private version-1 JSON configuration contains:
 | `services.<service_id>.worker_factory` | Installed runtime assembly, currently `l5_services.runtime:factory`; each service must implement and qualify its branch |
 | `services.<service_id>.worker_environment` | Private runtime references: `L5_GATEWAY_URL`, `L5_RDS_CONNECT_ARN`, `L5_RDS_HOST`, `L5_RDS_PORT`, `L5_RDS_DATABASE`, `L5_RDS_USER`, `L5_ARCHIVE_BUCKET` and approved service-specific settings |
 | `services.devops.native_event_pattern` | JSON string with the approved provider source and detail types |
+| `services.finops.executor_image_uri` | Selected private executor image pinned by digest to the target account, region and environment |
+| `services.finops.executor_surface` | Private JSON string with reviewed console selectors and nonempty `surface_revision`; required before grouped planning and forwarded unchanged to the FinOps executor |
 
 Service IDs in JSON use `well_architected`; CLI accepts either spelling. Terraform
 owns `L5_SERVICE_ID`, `L5_WORKER_FACTORY` and `L5_WORK_QUEUE_URL`; callers cannot

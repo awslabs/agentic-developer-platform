@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import ssl
 import subprocess
 import sys
 import zipfile
@@ -25,11 +26,17 @@ def test_packaged_contracts_match_reviewed_sources_and_import_in_isolation(tmp_p
     wheel = build_wheel(tmp_path)
     assert hashlib.sha256(wheel.read_bytes()).hexdigest() == wheel.with_suffix(".whl.sha256").read_text().split()[0]
     with zipfile.ZipFile(wheel) as archive:
+        bundle = archive.read("l5_services/certs/rds-global-bundle.pem").decode("ascii")
+        context = ssl.create_default_context(cadata=bundle)
+        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+        assert any("Amazon RDS us-east-1 Root CA RSA2048 G1" in str(cert["subject"])
+                   for cert in context.get_ca_certs())
         for source in CONTRACTS.iterdir():
             if source.suffix in {".json", ".tsv", ".md"}:
                 assert archive.read(f"l5_services/contracts/v1/{source.name}") == source.read_bytes()
         assert "l5_services/workers/execution.py" in archive.namelist()
         assert "l5_services/runtime.py" in archive.namelist()
+        assert "l5_services/runtime_support.py" in archive.namelist()
         assert "l5_services/installed_release_probe.py" in archive.namelist()
         assert "l5_services/recovery_probe.py" in archive.namelist()
         assert "l5_services/scope_probe.py" in archive.namelist()
@@ -40,6 +47,7 @@ def test_packaged_contracts_match_reviewed_sources_and_import_in_isolation(tmp_p
          "python", "-I", "-c",
          "from importlib.resources import files; "
          "from l5_services.workers.execution import lambda_handler; "
+         "from l5_services.runtime_support import ScopedSources, queue_publisher; "
          "from l5_services.installed_release_probe import InstalledFixture; "
          "from l5_services.recovery_probe import RecoveryFixture, verify_recovery; "
          "from l5_services.scope_probe import ScopeFixture, verify_effective_scope; "
@@ -147,6 +155,7 @@ def test_worker_archive_rejects_changed_wheel_and_contains_pinned_package(tmp_pa
     )
     with zipfile.ZipFile(output / "l5-security-workers.zip") as archive:
         with zipfile.ZipFile(wheel) as package:
+            assert archive.read("l5_services/certs/rds-global-bundle.pem") == package.read("l5_services/certs/rds-global-bundle.pem")
             assert archive.read("l5_services/contracts/v1/schemas.json") == package.read(
                 "l5_services/contracts/v1/schemas.json"
             )

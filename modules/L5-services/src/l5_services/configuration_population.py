@@ -2,8 +2,8 @@
 
 from copy import deepcopy
 
-from l5_services.devops_configuration import validate_devops_selection
 from l5_services.configuration_readiness import transform_capability_readiness
+from l5_services.devops_configuration import validate_devops_selection
 from l5_services.run_input import WellArchitectedSettings
 from l5_services.transform_contract import TransformConfigurationDraftInput
 
@@ -11,7 +11,7 @@ REFERENCE_FIELDS = frozenset({
     "tenant_id", "project_id", "source_connection_id",
     "record_type", "record_id", "record_revision",
 })
-SOURCE_TYPES = frozenset({"document", "repository_commit"})
+SOURCE_TYPES = frozenset({"document", "repository", "repository_commit"})
 CHOICE_FIELDS = frozenset({
     "source_refs", "connection_ref", "region", "capabilities", "enabled",
     "visibility", "exclusions", "overrides", "triggers", "limits",
@@ -68,7 +68,8 @@ def finops_configuration_options(profile: dict, available_sources: dict) -> dict
         reasons.append("connection_revision_unavailable")
     reasons.extend(("region_selection_required", "billing_scope_unverified", "native_unqualified"))
     return {
-        "service_id": "finops", "connections": connections, "sources": [], "regions": [],
+        "service_id": "finops", "connections": connections, "sources": [],
+        "regions": available_sources.get("regions", []) if connections else [],
         "capabilities": ["cost_inquiry"] if selected else [],
         "unavailable_reasons": reasons, "provider_contacted": False,
         "readiness": {"capability": "cost_inquiry", "status": "blocked", "gaps": reasons},
@@ -82,7 +83,7 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
         return finops_configuration_options(profile, available_sources)
     tenant_id, project_id = profile["tenant_id"], profile["project_id"]
     source_types = ({"environment"} if service_id == "devops" else
-                    {"repository_commit"} if service_id == "transform" else SOURCE_TYPES)
+                    {"repository", "repository_commit"} if service_id == "transform" else SOURCE_TYPES)
     complete = available_sources.get("coverage") == "complete" and available_sources.get("next_cursor") is None
     connections = authorized_connection_refs(available_sources, tenant_id, project_id)
     sources = []
@@ -99,7 +100,10 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
         capabilities = (["investigation", "release_readiness", "release_verification", "prevention"]
                         if selected else [])
     elif service_id == "well_architected":
-        capabilities = []
+        capabilities = ["architecture_review"] if any(
+            isinstance(selection, dict) and selection.get("capability") == "architecture_review"
+            and selection.get("ownership_mode") != "not_applicable" for selection in selections
+        ) else []
     elif service_id == "transform":
         capabilities = [capability for capability in ("refactor", "dependency_upgrade")
                         if any(isinstance(selection, dict) and selection.get("capability") == capability
@@ -109,8 +113,10 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
                         if any(isinstance(selection, dict) and selection.get("capability") == capability
                                for selection in selections)]
     reasons = []
+    if service_id == "well_architected" and not capabilities:
+        reasons.append("catalog_mapping_unresolved")
     if service_id == "well_architected":
-        reasons.extend(["catalog_mapping_unresolved", "provider_unqualified"])
+        reasons.append("provider_unqualified")
     if not complete:
         reasons.append("source_coverage_incomplete")
     if not connections and service_id != "transform":
@@ -120,9 +126,10 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
     if service_id == "transform":
         readiness = transform_capability_readiness({"capabilities": capabilities})
         reasons.extend(dict.fromkeys(gap["code"] for item in readiness for gap in item["gaps"]))
-    else:
+    elif not (complete and connections and available_sources.get("regions")):
         reasons.append("region_options_unavailable")
-    options = {"connections": connections, "sources": sources, "regions": [],
+    options = {"connections": connections, "sources": sources,
+               "regions": available_sources.get("regions", []) if complete and connections else [],
                "capabilities": capabilities, "unavailable_reasons": reasons}
     if service_id == "transform":
         options["service_id"] = "transform"
@@ -136,7 +143,7 @@ def populate_settings(
 ) -> tuple[dict, list[str]]:
     """Inherit only currently authorized Profile references; never guess a connection."""
     source_types = ({"environment"} if service_id == "devops" else
-                    {"repository_commit"} if service_id == "transform" else SOURCE_TYPES)
+                    {"repository", "repository_commit"} if service_id == "transform" else SOURCE_TYPES)
     if service_id == "devops" and not any(
         choice.get("capability") == "devops" and choice.get("ownership_mode") != "not_applicable"
         for choice in (profile.get("configuration") or {}).get("selected_capabilities") or []
@@ -252,8 +259,8 @@ def populate_settings(
     if len(selected_sources) != len({_ref_key(reference) for reference in selected_sources}):
         raise ValueError("duplicate source_ref")
     if service_id == "transform":
-        if len(selected_sources) != 1 or selected_sources[0]["record_type"] != "repository_commit":
-            raise ValueError("Transform requires exactly one authorized repository commit")
+        if len(selected_sources) != 1 or selected_sources[0]["record_type"] not in {"repository", "repository_commit"}:
+            raise ValueError("Transform requires exactly one authorized repository")
         selected_capabilities = {item.get("capability") for item in configuration.get("selected_capabilities") or []
                                  if isinstance(item, dict) and item.get("ownership_mode") != "not_applicable"}
         if not set(choices.get("capabilities", [])).issubset(selected_capabilities):

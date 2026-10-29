@@ -3,7 +3,7 @@
 from l5_services.devops_configuration import readiness_gaps
 
 
-SOURCE_TYPE = {"threat_model": "document", "code_review": "repository_commit"}
+SOURCE_TYPE = {"threat_model": {"document"}, "code_review": {"repository", "repository_commit"}}
 MONITORING_DEFAULTS = {"poll_interval_seconds": 600, "poll_grace_seconds": 300}
 
 
@@ -114,7 +114,7 @@ def assess_readiness(
     if not sources:
         gaps.append("source_refs")
     for capability in capabilities:
-        if not any(source["record_type"] == SOURCE_TYPE[capability] for source in sources):
+        if not any(source["record_type"] in SOURCE_TYPE[capability] for source in sources):
             gaps.append(f"source_refs.{capability}")
     if not delegation_active:
         gaps.append("execution_delegation")
@@ -140,7 +140,7 @@ def assess_readiness(
             raise ValueError("enabled trigger needs a ready binding and current delegation")
         selected = trigger.get("source_refs") or []
         if not selected or any(
-            source not in sources or source.get("record_type") != SOURCE_TYPE[capability]
+            source not in sources or source.get("record_type") not in SOURCE_TYPE[capability]
             for source in selected
         ):
             raise ValueError("trigger sources must be selected and compatible with its capability")

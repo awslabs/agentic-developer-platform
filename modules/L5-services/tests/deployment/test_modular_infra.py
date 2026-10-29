@@ -7,11 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
-
 ROOT = Path(__file__).resolve().parents[4]
 SPEC = importlib.util.spec_from_file_location("deploy_infra", ROOT / "modules/L5-services/scripts/deploy-infra.py")
 deploy = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(deploy)
+
+SURFACE = {field: "example-reviewed-surface" if field == "surface_revision" else "[data-example]"
+           for field in sorted(deploy.FINOPS_SURFACE_FIELDS)}
 
 
 @pytest.fixture
@@ -22,6 +24,10 @@ def campaign(tmp_path, monkeypatch):
               "platform": dict.fromkeys(deploy.COMMON, "example"),
               "services": {service: {"worker_factory": "l5_services.runtime:factory", "worker_environment": {}}
                            for service in ["security", "finops"]}}
+    config["services"]["finops"]["executor_image_uri"] = (
+        "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-test-l5-finops-executor@sha256:" + "a" * 64
+    )
+    config["services"]["finops"]["executor_surface"] = json.dumps(SURFACE)
     path = tmp_path / "config.json"
     path.write_text(json.dumps(config))
     args = SimpleNamespace(action="apply", config=path, services="foundation,security,finops", bucket="example-artifacts",
@@ -59,6 +65,9 @@ def test_campaign_plans_all_selected_roots_before_any_apply(campaign):
         keys.add(receipt["state_key"])
         assert receipt["result"] == "applied" and receipt["qualification"] == "not_run"
     assert keys == {f"l5-services/test/us-east-1/{s}/terraform.tfstate" for s in ["foundation", "security", "finops"]}
+    selected = json.loads((args.receipt_dir / "finops" / "inputs.tfvars.json").read_text())
+    assert selected["executor_surface"] == json.dumps(SURFACE)
+    assert "executor_surface" not in json.loads((args.receipt_dir / "security" / "inputs.tfvars.json").read_text())
 
 
 def test_invalid_final_service_inputs_prevent_all_terraform(campaign):
@@ -66,6 +75,53 @@ def test_invalid_final_service_inputs_prevent_all_terraform(campaign):
     config["services"]["finops"]["worker_environment"]["L5_WORK_QUEUE_URL"] = "foreign"
     args.config.write_text(json.dumps(config))
     with pytest.raises(ValueError, match="Terraform-owned"):
+        deploy.deploy(args)
+    assert [service for service, _ in calls] == ["identity"]
+
+
+@pytest.mark.parametrize("value", [
+    None, "", "example.invalid/image:latest",
+    "111111111111.dkr.ecr.us-east-1.amazonaws.com/adp-test-l5-finops-executor@sha256:" + "a" * 64,
+    "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-l5-finops-executor@sha256:" + "a" * 64,
+])
+def test_finops_requires_selected_private_digest_before_grouped_mutation(campaign, value):
+    args, config, calls, _ = campaign
+    config["services"]["finops"]["executor_image_uri"] = value
+    args.config.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="FinOps executor image"):
+        deploy.deploy(args)
+    assert [service for service, _ in calls] == ["identity"]
+
+
+def test_grouped_installation_requires_finops_image_coordinate(campaign):
+    args, config, calls, _ = campaign
+    del config["services"]["finops"]["executor_image_uri"]
+    args.config.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="Each service must specify"):
+        deploy.deploy(args)
+    assert [service for service, _ in calls] == ["identity"]
+
+
+@pytest.mark.parametrize("value", [
+    None, "", "not-json", "[]", json.dumps({"surface_revision": "example-reviewed-surface"}),
+    json.dumps({**SURFACE, "agent_identity_selector": ""}, sort_keys=True),
+    json.dumps({**SURFACE, "surface_revision": 1}, sort_keys=True),
+    json.dumps({**SURFACE, "unreviewed_selector": "[data-extra]"}, sort_keys=True),
+], ids=["missing", "empty", "invalid-json", "array", "revision-only", "empty-selector", "numeric-revision", "extra-selector"])
+def test_finops_rejects_unqualified_surface_before_grouped_mutation(campaign, value):
+    args, config, calls, _ = campaign
+    config["services"]["finops"]["executor_surface"] = value
+    args.config.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="FinOps executor surface"):
+        deploy.deploy(args)
+    assert [service for service, _ in calls] == ["identity"]
+
+
+def test_grouped_installation_requires_finops_surface(campaign):
+    args, config, calls, _ = campaign
+    del config["services"]["finops"]["executor_surface"]
+    args.config.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="Each service must specify"):
         deploy.deploy(args)
     assert [service for service, _ in calls] == ["identity"]
 

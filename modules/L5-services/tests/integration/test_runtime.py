@@ -1,13 +1,41 @@
 """Installed workers cannot silently fall back to developer or foreign targets."""
 
+import asyncio
+import ssl
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from l5_services import runtime
+from l5_services import runtime, runtime_support
 from l5_services.workers.execution import AuthorityRevoked, load_service
+
+
+def test_installed_database_session_uses_packaged_rds_trust(monkeypatch):
+    for name, value in {
+        "L5_RDS_HOST": "database.example.invalid", "L5_RDS_DATABASE": "app",
+        "L5_RDS_USER": "worker", "L5_RDS_PORT": "5432", "AWS_REGION": "us-east-1",
+    }.items():
+        monkeypatch.setenv(name, value)
+    original_context = ssl.create_default_context
+    contexts = []
+
+    def checked_context(*args, **kwargs):
+        context = original_context(*args, **kwargs)
+        contexts.append((kwargs, context))
+        return context
+
+    monkeypatch.setattr(runtime_support.ssl, "create_default_context", checked_context)
+    monkeypatch.setattr(runtime_support, "create_async_engine", lambda *args, **kwargs: object())
+    monkeypatch.setattr(runtime_support, "async_sessionmaker", lambda *args, **kwargs: "packaged-session")
+    assert runtime_support.sessions() == "packaged-session"
+    assert len(contexts) == 1
+    arguments, context = contexts[0]
+    assert "cadata" in arguments and "BEGIN CERTIFICATE" in arguments["cadata"]
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    assert any("Amazon RDS us-east-1 Root CA RSA2048 G1" in str(cert["subject"])
+               for cert in context.get_ca_certs())
 
 
 @pytest.mark.parametrize("gateway", [
@@ -30,11 +58,195 @@ def test_installed_factory_does_not_use_developer_credentials(monkeypatch):
         load_service()
 
 
+@pytest.mark.parametrize("resource", ["_gateway_transport", "_sessions", "_archive_store", "_queue_publisher"])
+def test_security_factory_rejects_unavailable_dependencies(monkeypatch, resource):
+    resources = {"_gateway_transport": AsyncMock(), "_sessions": lambda: object(),
+                 "_archive_store": AsyncMock(), "_queue_publisher": AsyncMock()}
+    resources[resource] = None
+    for name, value in resources.items():
+        monkeypatch.setattr(runtime, name, lambda value=value: value)
+    with pytest.raises(RuntimeError, match="dependencies unavailable"):
+        runtime.factory()
+
+
+def test_security_factory_rejects_foreign_identity_and_allow_overrides(monkeypatch):
+    monkeypatch.setenv("L5_SERVICE_ID", "devops")
+    with pytest.raises(AuthorityRevoked, match="does not own"):
+        runtime.factory()
+    monkeypatch.setenv("L5_SERVICE_ID", "security")
+    with pytest.raises(TypeError):
+        runtime.factory(allow=True)
+
+
+@pytest.mark.parametrize("service_id", ["security", "devops", "finops", "transform", "well_architected"])
+def test_shared_resources_require_installed_service_identity(monkeypatch, service_id):
+    monkeypatch.setenv("L5_SERVICE_ID", service_id)
+    monkeypatch.delenv("L5_WORK_QUEUE_URL", raising=False)
+    with pytest.raises(ValueError, match="L5_WORK_QUEUE_URL"):
+        runtime_support.queue_publisher(service_id)
+    foreign = "devops" if service_id == "security" else "security"
+    with pytest.raises(ValueError, match="identity does not match"):
+        runtime_support.queue_publisher(foreign)
+
+
+async def test_shared_archive_rejects_foreign_service_reference():
+    archive = runtime_support.ArchiveStore("bucket", object(), service_id="devops")
+    with pytest.raises(ValueError, match="another run"):
+        await archive.get_archive("12345678-1234-1234-1234-123456789012", {
+            "artifact_id": "l5/security/work/12345678-1234-1234-1234-123456789012/hash.zip",
+            "sha256": "hash", "version": "one",
+        })
+
+
+async def test_source_less_finops_session_rechecks_broker_before_effect(monkeypatch):
+    monkeypatch.setenv("L5_SERVICE_ID", "finops")
+    identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
+                "region": "us-east-1"}
+    admission = {"scope": {"tenant_id": "tenant-one", "product_id": "product-one",
+                           "project_id": "project-one", "configuration_id": "config-one"},
+                 "connection_ref": {"tenant_id": "tenant-one", "project_id": "project-one",
+                                    "source_connection_id": "selected-one", "record_type": "connection",
+                                    "record_id": "selected-one", "record_revision": "revision-one"},
+                 "delegation_id": "grant-one", "delegation_version": 2, "provider_identity": identity}
+    run = SimpleNamespace(service_id="finops", tenant_id="tenant-one", product_id="product-one",
+                          project_id="project-one", run_id="run-one", input={"capability": "cost_inquiry"},
+                          admission=admission)
+    claim = SimpleNamespace(work_id="attempt-one", owner="worker-one", fence=3)
+    issued = {"operation_id": run.run_id, "attempt_id": claim.work_id, "delegation_revision": 2,
+              "provider_identity": identity,
+              "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
+    gateway = AsyncMock()
+    gateway.post.return_value = SimpleNamespace(json=lambda: issued, raise_for_status=lambda: None)
+
+    class Provider:
+        effects = 0
+
+        def client(self, service, region_name):
+            assert (service, region_name) == ("ce", "us-east-1")
+            return self
+
+        def get_cost_and_usage(self):
+            self.effects += 1
+            return {"status": "observed"}
+
+    provider = Provider()
+    scoped = await runtime_support.run_provider_session(
+        run, claim, gateway, AsyncMock(), lambda *_: provider,
+        service_id="finops", allowed_clients={"ce"})
+    with pytest.raises(AuthorityRevoked, match="outside service scope"):
+        scoped.client("securityagent")
+    assert await asyncio.to_thread(scoped.client("ce").get_cost_and_usage) == {"status": "observed"}
+    assert gateway.post.await_count == 2 and provider.effects == 1
+    assert gateway.post.await_args.kwargs["json"]["lease_fence"] == 3
+    gateway.post.side_effect = RuntimeError("revoked or stale lease")
+    with pytest.raises(AuthorityRevoked, match="current Product work unavailable"):
+        await asyncio.to_thread(scoped.client("ce").get_cost_and_usage)
+    assert provider.effects == 1
+    run.service_id = "security"
+    with pytest.raises(AuthorityRevoked, match="does not own"):
+        await runtime_support.run_provider_session(run, claim, gateway, AsyncMock(), lambda *_: provider,
+                                                   service_id="finops", allowed_clients={"ce"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capability", ("investigation", "release_verification"))
+async def test_devops_source_free_session_rechecks_scoped_broker_before_native_read(monkeypatch, capability):
+    monkeypatch.setenv("L5_SERVICE_ID", "devops")
+    identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
+                "region": "us-east-1"}
+    scope = {"tenant_id": "tenant-one", "product_id": "product-one", "project_id": "project-one"}
+    admission = {"scope": scope, "source_snapshots": [], "delegation_id": "grant-one", "delegation_version": 2,
+                 "connection_ref": {"source_connection_id": "connection-one", "record_id": "connection-one"},
+                 "native_space_ref": {"tenant_id": "tenant-one", "project_id": "project-one",
+                                      "source_connection_id": "connection-one", "record_type": "agent_space",
+                                      "record_id": "fictional-space"},
+                 "provider_identity": identity}
+    run = SimpleNamespace(service_id="devops", **scope, run_id="run-one",
+                          input={"capability": capability, "sources": []}, admission=admission)
+    claim = SimpleNamespace(work_id="work-one", owner="leased-worker", fence=3)
+    issued = {"operation_id": "run-one", "attempt_id": "work-one", "delegation_revision": 2,
+              "provider_identity": identity, "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
+    gateway = AsyncMock()
+    gateway.post.return_value = SimpleNamespace(json=lambda: issued, raise_for_status=lambda: None)
+
+    class Provider:
+        reads = 0
+
+        def client(self, service, region_name):
+            assert (service, region_name) == ("devops-agent", "us-east-1")
+            return self
+
+        def get_agent_space(self):
+            self.reads += 1
+            return {"agentSpaceId": "fictional-space"}
+
+    provider = Provider()
+    scoped = await runtime_support.run_provider_session(
+        run, claim, gateway, AsyncMock(), lambda *_: provider,
+        service_id="devops", allowed_clients={"devops-agent"})
+    assert await asyncio.to_thread(scoped.client("devops-agent").get_agent_space) == {"agentSpaceId": "fictional-space"}
+    assert gateway.post.await_count == 2 and provider.reads == 1
+    assert gateway.post.await_args.kwargs["json"]["lease_fence"] == 3
+    gateway.post.side_effect = RuntimeError("revoked grant or stale lease")
+    with pytest.raises(AuthorityRevoked, match="current Product work unavailable"):
+        await asyncio.to_thread(scoped.client("devops-agent").get_agent_space)
+    assert provider.reads == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service_id,capability", (
+    ("devops", "investigation"),
+    ("devops", "release_readiness"), ("devops", "unqualified"),
+    ("security", "threat_model"), ("transform", "transformation"),
+    ("well_architected", "architecture_review"),
+))
+async def test_unqualified_source_free_run_fails_before_broker(monkeypatch, service_id, capability):
+    monkeypatch.setenv("L5_SERVICE_ID", service_id)
+    run = SimpleNamespace(service_id=service_id, input={"capability": capability, "sources": []},
+                          admission={"source_snapshots": []})
+    gateway = AsyncMock()
+    provider = AsyncMock()
+    with pytest.raises(AuthorityRevoked, match="no pinned Product sources"):
+        await runtime_support.run_provider_session(
+            run, SimpleNamespace(), gateway, AsyncMock(), provider,
+            service_id=service_id, allowed_clients={"devops-agent"})
+    gateway.post.assert_not_awaited()
+    provider.assert_not_called()
+
+
+async def test_run_session_rejects_wrong_identity_and_expiry(monkeypatch):
+    monkeypatch.setenv("L5_SERVICE_ID", "finops")
+    identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
+                "region": "us-east-1"}
+    run = SimpleNamespace(service_id="finops", tenant_id="tenant-one", product_id="product-one",
+                          project_id="project-one", run_id="run-one", input={}, admission={
+                              "scope": {"tenant_id": "tenant-one", "product_id": "product-one", "project_id": "project-one"},
+                              "connection_ref": {"record_type": "connection"}, "delegation_id": "grant-one",
+                              "delegation_version": 1, "provider_identity": identity})
+    claim = SimpleNamespace(work_id="attempt-one", owner="worker-one", fence=1)
+    issued = {"operation_id": run.run_id, "attempt_id": claim.work_id, "delegation_revision": 1,
+              "provider_identity": {**identity, "account_id": "000000000000"},
+              "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
+    gateway = AsyncMock()
+    gateway.post.return_value = SimpleNamespace(json=lambda: issued, raise_for_status=lambda: None)
+    provider = AsyncMock()
+    with pytest.raises(AuthorityRevoked, match="another work or provider identity"):
+        await runtime_support.run_provider_session(run, claim, gateway, AsyncMock(), provider,
+                                                   service_id="finops", allowed_clients={"ce"})
+    provider.assert_not_called()
+    issued["provider_identity"] = identity
+    issued["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    with pytest.raises(AuthorityRevoked, match="session expired"):
+        await runtime_support.run_provider_session(run, claim, gateway, AsyncMock(), provider,
+                                                   service_id="finops", allowed_clients={"ce"})
+    provider.assert_not_called()
+
+
 async def test_security_factory_rejects_other_capabilities_without_broker_calls(monkeypatch):
     gateway = AsyncMock()
     monkeypatch.setattr(runtime, "_gateway_transport", lambda: gateway)
-    monkeypatch.setattr(runtime, "_sessions", lambda: object())
-    monkeypatch.setattr(runtime, "_archive_store", lambda: object())
+    monkeypatch.setattr(runtime, "_sessions", lambda: lambda: object())
+    monkeypatch.setattr(runtime, "_archive_store", lambda: AsyncMock())
     monkeypatch.setattr(runtime, "_queue_publisher", lambda: AsyncMock())
     worker = runtime.factory()
     with pytest.raises(AuthorityRevoked, match="does not own"):
@@ -62,7 +274,7 @@ async def test_installed_setup_rechecks_current_work_before_native_effect(monkey
     issued = {"operation_id": intent.operation_id, "attempt_id": claim.work_id, "delegation_revision": 1,
               "setup_verified": verified, "provider_identity": identity,
               "expires_at": (datetime.now(UTC) + timedelta(minutes=1)).isoformat()}
-    gateway = SimpleNamespace(post=AsyncMock())
+    gateway = AsyncMock()
     response = SimpleNamespace(status_code=200, json=lambda: issued, raise_for_status=lambda: None)
     gateway.post.return_value = response
 
@@ -90,7 +302,7 @@ async def test_installed_setup_rechecks_current_work_before_native_effect(monkey
     native = Provider()
     monkeypatch.setattr(runtime, "_gateway_transport", lambda: gateway)
     monkeypatch.setattr(runtime, "_sessions", lambda: lambda: Sessions())
-    monkeypatch.setattr(runtime, "_archive_store", lambda: object())
+    monkeypatch.setattr(runtime, "_archive_store", lambda: AsyncMock())
     monkeypatch.setattr(runtime, "_queue_publisher", lambda: AsyncMock())
     monkeypatch.setattr(runtime, "_provider_session", lambda *_: native)
     worker = runtime.factory()

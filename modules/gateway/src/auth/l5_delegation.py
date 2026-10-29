@@ -8,10 +8,17 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from src.auth.vault_service import _visible_credential_filter
+from src.l5_service_identity import worker_id
 from src.products.models import Product
 from src.products.source_routes import allowed_source_ref, service_visible_bindings
 from src.shared.identity.product_scope import owner_scope, product_member
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
+
+
+def required_l5_work_operations(service_id, sources):
+    if service_id == "finops" and not sources:
+        return ["product:read", "credential:session"]
+    return ["product:read", "source:pin", "source:read", "credential:session"]
 
 
 async def issue_l5_work_delegation(
@@ -28,7 +35,7 @@ async def issue_l5_work_delegation(
         or not await db.scalar(
             select(UserCredential.id).where(UserCredential.id == credential.id, UserCredential.org_id == actor.org_id, or_(*visible))
         )
-        or template.service_id != "l5-worker"
+        or template.service_id != worker_id(binding.service_id)
         or template.parent_delegation_id is not None
         or template.revoked_at is not None
         or template.credential_id != credential.id
@@ -40,7 +47,7 @@ async def issue_l5_work_delegation(
         or capability not in template.capabilities
         or operation not in {"submit", "retry"}
         or not idempotency_key
-        or not {"product:read", "source:pin", "source:read", "credential:session"}.issubset(template.operations)
+        or not set(required_l5_work_operations(binding.service_id, sources)).issubset(template.operations)
     ):
         raise denied
     session_ref = {**connection, "record_type": "credential"}
@@ -56,13 +63,13 @@ async def issue_l5_work_delegation(
     expiry = template.expires_at.replace(tzinfo=UTC) if template.expires_at.tzinfo is None else template.expires_at
     if expiry <= datetime.now(UTC) + timedelta(seconds=deadline_seconds):
         raise denied
-    grant_id = previous_id or str(
-        uuid5(NAMESPACE_URL, ":".join((template.tenant_id, template.product_id, template.project_id, actor.user_id, operation, idempotency_key)))
-    )
+    identity = (template.tenant_id, template.product_id, template.project_id, actor.user_id, operation, idempotency_key)
+    grant_id = previous_id or str(uuid5(NAMESPACE_URL, ":".join(identity if binding.service_id == "security" else (*identity, template.service_id))))
     existing = await db.get(CredentialServiceDelegation, grant_id, populate_existing=True)
     if existing is not None:
         if (
             existing.parent_delegation_id != template.id
+            or existing.service_id != template.service_id
             or existing.revoked_at is not None
             or existing.credential_id != credential.id
             or existing.sources != [session_ref, *sources]
@@ -78,11 +85,11 @@ async def issue_l5_work_delegation(
         id=grant_id,
         tenant_id=actor.org_id,
         credential_id=credential.id,
-        service_id="l5-worker",
+        service_id=template.service_id,
         product_id=template.product_id,
         project_id=template.project_id,
         created_by=member.id,
-        operations=["product:read", "source:pin", "source:read", "credential:session"],
+        operations=required_l5_work_operations(binding.service_id, sources),
         sources=[session_ref, *sources],
         capabilities=[capability],
         visibility=template.visibility,

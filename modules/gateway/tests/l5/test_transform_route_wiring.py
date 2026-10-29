@@ -1,6 +1,7 @@
 """The gateway selects a qualified Transform work path without client-side execution."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
@@ -8,6 +9,50 @@ from l5_services.models.base import Base
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src import l5_integration
+
+
+@pytest.mark.parametrize("publisher_source", ("export", "queue", "missing", "invalid"))
+@pytest.mark.parametrize("authority_kind", ("binder", "callback", "missing", "invalid", "invalid_bound"))
+def test_transform_publisher_is_selected_after_request_authority_binding(monkeypatch, publisher_source, authority_kind):
+    authority = AsyncMock()
+
+    class Authority:
+        def bind_backend(self, selected):
+            assert selected.actor is actor
+            return authority if authority_kind == "binder" else object()
+
+    actor = SimpleNamespace(org_id="tenant-a", user_id="owner-a", account_type="human")
+    app = FastAPI()
+    app.state.l5_transform_work_authority = {
+        "binder": Authority(),
+        "callback": authority,
+        "missing": None,
+        "invalid": object(),
+        "invalid_bound": Authority(),
+    }[authority_kind]
+    app.state.l5_transform_artifact_store = SimpleNamespace(read=AsyncMock())
+    publisher = AsyncMock()
+    if publisher_source == "export":
+        app.state.l5_transform_work_publisher = publisher
+    elif publisher_source == "invalid":
+        app.state.l5_transform_work_publisher = object()
+    monkeypatch.setattr(l5_integration, "service_publisher", lambda service_id: publisher if publisher_source == "queue" else None)
+
+    selected = l5_integration.backend(
+        "transform", Request({"type": "http", "app": app}), db=SimpleNamespace(bind=None), actor=actor, x_l5_delegation_id=None
+    )
+
+    assert selected.transform_result_reader_ready
+    if authority_kind in {"binder", "callback"}:
+        assert selected.transform_work_authority is authority
+    if authority_kind in {"binder", "callback"} and publisher_source in {"export", "queue"}:
+        assert selected.publish is publisher
+        assert selected.transform_submission_ready
+    else:
+        assert selected.publish is None
+        assert not selected.transform_submission_ready
+    authority.assert_not_called()
+    publisher.assert_not_called()
 
 
 @pytest.mark.asyncio

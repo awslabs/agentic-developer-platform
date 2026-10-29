@@ -11,7 +11,10 @@ import stat
 from datetime import UTC, datetime
 from pathlib import Path
 
-from release_context import authorize_engine, release_identity
+from release_context import WORKFLOW, authorize_engine, release_identity
+
+
+WORKFLOW_PATH = f".github/workflows/{WORKFLOW}"
 
 
 def rollup_module():
@@ -783,6 +786,7 @@ def validate_native(readback, context, environment, fixture, *, now=None):
     selected = {
         "source_revision": context["source_revision"],
         "definition_revision": context["definition_revision"],
+        "workflow_path": WORKFLOW_PATH,
         "run_id": str(context["run_id"]), "run_attempt": str(context["run_attempt"]),
         "wheel_digest": environment["WHEEL_DIGEST"], "archive_digest": environment["ARCHIVE_DIGEST"],
         "manifest_version": environment["MANIFEST_VERSION"],
@@ -892,6 +896,8 @@ def verified_native_checks(readback, native, context, digest, environment):
     return [{"id": identifier, "outcome": "passed", "evidence_verified": True,
              "requirement_revision": context["requirement_revision"],
              "source_revision": context["source_revision"],
+             "definition_revision": context["definition_revision"],
+             "workflow_path": WORKFLOW_PATH,
              "runtime_revision": context["source_revision"],
              "run_id": str(context["run_id"]), "run_attempt": str(context["run_attempt"]),
              "verification_layer": "independent-live", "observation": "independent-live",
@@ -910,6 +916,8 @@ def verified_native_coverage(readback, native, context, digest, environment):
     record = {"outcome": "passed", "evidence_verified": True,
               "requirement_revision": context["requirement_revision"],
               "source_revision": context["source_revision"],
+              "definition_revision": context["definition_revision"],
+              "workflow_path": WORKFLOW_PATH,
               "runtime_revision": context["source_revision"],
               "run_id": str(context["run_id"]), "run_attempt": str(context["run_attempt"]),
               "verification_layer": "independent-live", "evidence_ref": reference,
@@ -937,6 +945,7 @@ def emit(environment):
         target = {field: selected[field] for field in ("connection_id", "resource_kind", "resource_id")}
     bundle = {"schema_version": 1, "run_id": str(context["run_id"]),
               "run_attempt": str(context["run_attempt"]), "source_revision": context["source_revision"],
+              "definition_revision": context["definition_revision"], "workflow_path": WORKFLOW_PATH,
               "gateway_revision": native["gateway_revision"],
               "reader": {"identity": "security-native-product-provider-worker", "revision": context["source_revision"]},
               **({"target": target} if target is not None else {}),
@@ -951,6 +960,11 @@ def emit(environment):
         "run_attempt": str(context["run_attempt"]), "correlation_id": context["correlation"],
         "contract_digest": context["contract_digest"]}, rollup.expected_records(), datetime.now(UTC), 900)
     report["native_observation"] = {"sha256": digest, **native,
+        "source_revision": context["source_revision"],
+        "definition_revision": context["definition_revision"],
+        "workflow_path": WORKFLOW_PATH,
+        "run_id": str(context["run_id"]),
+        "run_attempt": str(context["run_attempt"]),
         "wheel_sha256": environment["WHEEL_DIGEST"], "archive_sha256": environment["ARCHIVE_DIGEST"],
         "fixture_sha256": environment["L5_FIXTURE_DIGEST"]}
     if any(item["outcome"] != "passed" for section in ("epic_criteria", "story_criteria", "scenarios")
@@ -980,7 +994,8 @@ def emit(environment):
         delivery_report["qualification_sha256"] = hashlib.sha256(qualification.read_bytes()).hexdigest()
         delivery_report["native_observation"] = {
             field: report["native_observation"][field] for field in (
-                "sha256", "wheel_sha256", "archive_sha256", "fixture_sha256",
+                "sha256", "source_revision", "definition_revision", "workflow_path",
+                "run_id", "run_attempt", "wheel_sha256", "archive_sha256", "fixture_sha256",
                 "installed_scope_sha256", "gateway_revision", "selector_receipts")}
         rollup.write_private(delivery, delivery_report)
     finally:

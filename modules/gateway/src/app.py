@@ -674,6 +674,10 @@ def create_app() -> FastAPI:
                 extra={"module_path": module_path, "error": str(e)},
             )
 
+    from src.l5_backend_registry import install_l5_backends
+
+    install_l5_backends(app)
+
     # Issue #2047: Startup warning when knowledge dispatch is enabled but queue is absent.
     if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
         if not os.environ.get("INGESTION_QUEUE_URL"):

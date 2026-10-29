@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from l5_services.models.preparation import AdmissionPreparation
 from sqlalchemy import select
 
+from src.l5_service_identity import service_for_worker
 from src.products.models import ProductSourceBinding, ProductSourceSnapshot
 from src.products.routes import scoped_product
 from src.products.source_capture import capture_source, get_snapshot_objects
@@ -22,13 +23,14 @@ def _aware(value):
 
 
 class GatewayAdmissionSourceClient:
-    def __init__(self, db, actor, grant_id, verified, operation, admission_key):
+    def __init__(self, db, actor, grant_id, verified, operation, admission_key, *, service_id):
         self.db = db
         self.actor = actor
         self.grant_id = grant_id
         self.verified = verified
         self.operation = operation
         self.admission_key = admission_key
+        self.service_id = service_id
 
     async def pin_source(self, product_id, project_id, request, *, idempotency_key):
         body = SourceSnapshotRequest.model_validate(request)
@@ -48,7 +50,7 @@ class GatewayAdmissionSourceClient:
                 self.actor.org_id,
                 product_id,
                 project_id,
-                "security",
+                self.service_id,
                 self.actor.user_id,
                 self.operation,
                 self.admission_key,
@@ -59,7 +61,7 @@ class GatewayAdmissionSourceClient:
         if (
             grant is None
             or preparation is None
-            or grant.service_id != "l5-worker"
+            or service_for_worker(grant.service_id) != self.service_id
             or grant.tenant_id != self.actor.org_id
             or grant.product_id != product_id
             or grant.project_id != project_id

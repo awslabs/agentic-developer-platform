@@ -996,6 +996,7 @@ def main(environment):
     with os.fdopen(descriptor, "w") as destination:
         json.dump({"source_revision": environment["SOURCE_SHA"],
                    "definition_revision": environment["GITHUB_WORKFLOW_SHA"],
+                   "workflow_path": ".github/workflows/l5-services-release.yml",
                    "wheel_digest": environment["WHEEL_DIGEST"], "archive_digest": environment["ARCHIVE_DIGEST"],
                    "manifest_version": environment["MANIFEST_VERSION"],
                    "fixture_digest": environment["L5_FIXTURE_DIGEST"],

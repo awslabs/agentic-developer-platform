@@ -40,6 +40,8 @@ SECTIONS = {
 RECORD_FIELDS = (
     "requirement_revision",
     "source_revision",
+    "definition_revision",
+    "workflow_path",
     "runtime_revision",
     "run_id",
     "run_attempt",
@@ -105,6 +107,10 @@ def check_record(record, identifier, section, context, now, max_age_seconds):
         reasons.append("wrong-requirement")
     if record.get("source_revision") != context["source_revision"]:
         reasons.append("wrong-source")
+    if record.get("definition_revision") != context["definition_revision"]:
+        reasons.append("wrong-definition")
+    if record.get("workflow_path") != WORKFLOW_PATH:
+        reasons.append("wrong-workflow")
     if record.get("runtime_revision") != context["source_revision"]:
         reasons.append("wrong-runtime")
     live_required = section == "live_checks" or identifier.startswith(("SA15/", "SA16/"))
@@ -168,6 +174,10 @@ def roll_up(bundle, context, expected, now, max_age_seconds):
         unresolved.append("observations:wrong-run")
     if bundle.get("source_revision") != context["source_revision"]:
         unresolved.append("observations:wrong-source")
+    if bundle.get("definition_revision") != context["definition_revision"]:
+        unresolved.append("observations:wrong-definition")
+    if bundle.get("workflow_path") != WORKFLOW_PATH:
+        unresolved.append("observations:wrong-workflow")
     gateway = bundle.get("gateway_revision")
     if not isinstance(gateway, str) or not SHA.match(gateway or ""):
         unresolved.append("gateway_revision:missing")

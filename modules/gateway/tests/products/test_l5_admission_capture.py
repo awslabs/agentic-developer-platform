@@ -10,6 +10,7 @@ from l5_services.models.preparation import AdmissionPreparation
 from sqlalchemy import select
 
 from src.auth.l5_delegation import issue_l5_work_delegation
+from src.l5_service_identity import worker_id
 from src.products.l5_admission_capture import GatewayAdmissionSourceClient
 from src.products.models import ProductSourceBinding, ProductSourceSnapshot
 from src.shared.models.vault import UserCredential
@@ -28,7 +29,7 @@ async def test_owner_grant_issues_one_revocable_work_grant(test_client, db_sessi
     template.capabilities = ["threat_model"]
     template.sources = [{**connection, "record_type": "credential"}, request.source_ref.model_dump()]
     await db_session.commit()
-    binding = SimpleNamespace(project_id=template.project_id, generation=1)
+    binding = SimpleNamespace(project_id=template.project_id, service_id="security", generation=1)
 
     async def issue():
         return await issue_l5_work_delegation(
@@ -73,7 +74,7 @@ async def test_owner_grant_issues_one_revocable_work_grant(test_client, db_sessi
         )
     )
     await db_session.commit()
-    capture = GatewayAdmissionSourceClient(db_session, source_member, grant.id, verified, "submit", "admission-one")
+    capture = GatewayAdmissionSourceClient(db_session, source_member, grant.id, verified, "submit", "admission-one", service_id="security")
     template.revoked_at = request.retain_until
     await db_session.commit()
     with pytest.raises(HTTPException) as revoked:
@@ -85,6 +86,7 @@ async def test_owner_grant_issues_one_revocable_work_grant(test_client, db_sessi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("service_id", ("security", "transform", "well_architected"))
 async def test_mounted_capture_requires_preparation_and_current_product_rights(
     test_client,
     db_session,
@@ -92,11 +94,12 @@ async def test_mounted_capture_requires_preparation_and_current_product_rights(
     app,
     source_member,
     monkeypatch,
+    service_id,
 ):
     async with test_engine.begin() as connection:
         await connection.run_sync(L5Base.metadata.create_all)
     grant, request, captured, _, _, _ = await snapshot_fixture(test_client, db_session, app, source_member, monkeypatch)
-    grant.service_id = "l5-worker"
+    grant.service_id = worker_id(service_id)
     await db_session.commit()
     verified = {
         "scope": {"tenant_id": grant.tenant_id, "product_id": grant.product_id, "project_id": grant.project_id},
@@ -106,7 +109,7 @@ async def test_mounted_capture_requires_preparation_and_current_product_rights(
         "max_bytes": request.max_bytes,
         "max_files": request.max_files,
     }
-    selected = GatewayAdmissionSourceClient(db_session, source_member, grant.id, verified, "submit", "capture-request-001")
+    selected = GatewayAdmissionSourceClient(db_session, source_member, grant.id, verified, "submit", "capture-request-001", service_id=service_id)
     capture = AsyncMock(return_value=captured)
     monkeypatch.setattr("src.products.l5_admission_capture.get_snapshot_objects", lambda: object())
     monkeypatch.setattr("src.products.l5_admission_capture.capture_source", capture)
@@ -119,7 +122,7 @@ async def test_mounted_capture_requires_preparation_and_current_product_rights(
             tenant_id=grant.tenant_id,
             product_id=grant.product_id,
             project_id=grant.project_id,
-            service_id="security",
+            service_id=service_id,
             actor_id=source_member.user_id,
             operation="submit",
             idempotency_key="capture-request-001",
@@ -129,6 +132,11 @@ async def test_mounted_capture_requires_preparation_and_current_product_rights(
         )
     )
     await db_session.commit()
+    foreign_service = "transform" if service_id == "security" else "security"
+    foreign = GatewayAdmissionSourceClient(db_session, source_member, grant.id, verified, "submit", "capture-request-001", service_id=foreign_service)
+    with pytest.raises(HTTPException) as foreign_scope:
+        await foreign.pin_source(grant.product_id, grant.project_id, request.model_dump(mode="json"), idempotency_key="foreign-capture")
+    assert foreign_scope.value.status_code == 404 and capture.await_count == 0
     first = await selected.pin_source(grant.product_id, grant.project_id, request.model_dump(mode="json"), idempotency_key="capture-once")
     await db_session.commit()
     assert first["source_ref"] == request.source_ref.model_dump()

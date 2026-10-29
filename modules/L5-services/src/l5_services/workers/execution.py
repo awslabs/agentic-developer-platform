@@ -37,7 +37,7 @@ async def execute_once(sessions, envelope, transition, publish=None, *, now=None
         from l5_services.dispatcher import dispatch_work
 
         try:
-            await dispatch_work(sessions, claim.tenant_id, next_id, publish, now=clock())
+            await dispatch_work(sessions, claim.tenant_id, next_id, publish, now=clock(), service_id=service_id)
         except Exception:
             LOGGER.exception("Post-commit publication failed; SQL work remains owed")
     return True

@@ -16,7 +16,7 @@ devops-worker = ["boto3==1.43.111"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-l5_services = ["contracts/v1/*.json", "contracts/v1/*.tsv", "contracts/v1/*.md", "migrations/versions/*.py"]
+l5_services = ["certs/*.pem", "contracts/v1/*.json", "contracts/v1/*.tsv", "contracts/v1/*.md", "migrations/versions/*.py"]
 
 [tool.pytest.ini_options]
 pythonpath = ["../gateway", "../gateway/src"]

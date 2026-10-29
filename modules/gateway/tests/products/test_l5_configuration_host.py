@@ -22,6 +22,7 @@ from src.admin.membership_revocation import revoke_membership
 from src.auth.dependencies import get_current_user
 from src.products.models import Product, ProductChange, ProductProjectBinding, Project
 from src.shared.models.organization import Organization, User
+from src.shared.models.vault import UserCredential
 from tests.products.membership import add_team_member
 from tests.products.test_i05 import REQUEST
 
@@ -46,6 +47,204 @@ async def l5_owner(app, db_session, valid_token_context, monkeypatch):
     monkeypatch.setattr(l5_integration, "require_native_launch_session", AsyncMock())
     app.dependency_overrides[get_current_user] = lambda: valid_token_context
     return valid_token_context
+
+
+@pytest.mark.asyncio
+async def test_mounted_options_map_authorized_product_bindings(test_client, test_engine, l5_owner, monkeypatch):
+    from src import l5_integration
+    from src.products import source_routes
+
+    async with test_engine.begin() as connection:
+        await connection.run_sync(L5Base.metadata.create_all)
+    created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "options_product_00001"})
+    assert created.status_code == 201, created.text
+    product_id, project_id = created.json()["product_id"], created.json()["project_id"]
+    repository = {
+        "tenant_id": l5_owner.org_id,
+        "project_id": project_id,
+        "source_connection_id": "fixture-repository",
+        "record_type": "repository",
+        "record_id": "example/repository",
+        "record_revision": "source-revision-1",
+    }
+    environment = {
+        "tenant_id": l5_owner.org_id,
+        "project_id": project_id,
+        "source_connection_id": "fixture-aws",
+        "record_type": "environment",
+        "record_id": "us-east-1",
+        "record_revision": "version-1",
+    }
+    allowed = {("fixture-repository", "example/repository"), ("fixture-aws", "us-east-1")}
+    rights = AsyncMock(side_effect=lambda *_: allowed.copy())
+    monkeypatch.setattr(source_routes, "permitted_source_refs", rights)
+    monkeypatch.setattr(l5_integration, "permitted_source_refs", rights)
+    credential = UserCredential(id="fixture-aws", service="aws", credential_type="aws_role", aws_verified_version_id="version-1")
+
+    async def connections(*_):
+        return [
+            ({"connection_ref": {"kind": "github_installation", "id": "fixture-repository"}, "provider": "github"}, None),
+            ({"connection_ref": {"kind": "credential", "id": "fixture-aws"}, "provider": "aws"}, credential),
+        ]
+
+    monkeypatch.setattr(l5_integration, "authorized_connections", connections)
+    monkeypatch.setattr(l5_integration, "verified_connection_evidence", lambda selected: selected.aws_verified_version_id)
+    path = f"/v1/products/{product_id}/projects/{project_id}"
+    patched = await test_client.patch(
+        f"{path}/configuration",
+        json={
+            "configuration": {
+                "basic": {"repositories": [repository]},
+                "advanced": {"environments": [environment]},
+                "selected_capabilities": [
+                    {"capability": "code_review", "ownership_mode": "managed"},
+                    {"capability": "devops", "ownership_mode": "managed"},
+                    {"capability": "finops", "ownership_mode": "managed"},
+                    {"capability": "refactor", "ownership_mode": "managed"},
+                ],
+            }
+        },
+        headers={"Idempotency-Key": "options_profile_00001", "If-Profile-Revision": "1"},
+    )
+    assert patched.status_code == 200, patched.text
+    selected = {
+        "tenant_id": l5_owner.org_id,
+        "project_id": project_id,
+        "source_connection_id": "fixture-aws",
+        "record_type": "connection",
+        "record_id": "fixture-aws",
+        "record_revision": "version-1",
+    }
+    for service_id in ("security", "devops", "finops", "transform", "well_architected"):
+        response = await test_client.get(f"{path}/services/{service_id}/configuration/options")
+        assert response.status_code == 200, response.text
+        options = response.json()
+        assert options["regions"] == ["us-east-1"]
+        assert options["connections"] == [selected]
+        if service_id == "devops":
+            assert options["sources"] == [environment]
+        elif service_id == "finops":
+            assert options["sources"] == []
+        else:
+            assert options["sources"] == [repository]
+    drafted = await test_client.put(
+        f"{path}/services/security/configuration",
+        json={"capabilities": ["code_review"]},
+        headers={"Idempotency-Key": "options_security_draft_00001", "If-None-Match": "*"},
+    )
+    assert drafted.status_code == 201, drafted.text
+    assert drafted.json()["settings"]["source_refs"] == [repository]
+    from l5_services.run_input import RunInput
+
+    with pytest.raises(ValueError, match="source type does not match capability"):
+        RunInput.model_validate({"configuration_revision": 1, "binding_id": "selected-binding", "capability": "code_review", "sources": [repository]})
+    credential.aws_verified_version_id = "version-2"
+    stale = await test_client.get(f"{path}/services/security/configuration/options")
+    assert stale.status_code == 200
+    assert stale.json()["regions"] == []
+    allowed.clear()
+    credential.aws_verified_version_id = None
+    denied = await test_client.get(f"{path}/services/security/configuration/options")
+    assert denied.status_code == 200
+    assert denied.json()["connections"] == []
+    assert denied.json()["sources"] == []
+    assert denied.json()["regions"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service_id", ["security", "devops", "finops", "transform", "well_architected"])
+async def test_project_verified_aws_reference_reaches_configuration_and_setup(db_session, l5_owner, monkeypatch, service_id):
+    from src import l5_integration
+
+    project_id = "example-project"
+    reference = {
+        "tenant_id": l5_owner.org_id,
+        "project_id": project_id,
+        "source_connection_id": "selected-aws",
+        "record_type": "connection",
+        "record_id": "selected-aws",
+        "record_revision": "verified-version",
+    }
+    credential = UserCredential(
+        id="selected-aws",
+        user_id=l5_owner.user_id,
+        org_id=l5_owner.org_id,
+        service="aws",
+        credential_type="aws_role",
+        aws_verified_version_id="verified-version",
+        scopes={"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected"},
+    )
+    backend = l5_integration.GatewayConfigurationBackend(db_session, l5_owner)
+    rights = {("selected-aws", "us-east-1")}
+    backend.source_rights = AsyncMock(side_effect=lambda *_: rights.copy())
+
+    async def connections(*_):
+        return [({"provider": "aws", "connection_ref": {"kind": "credential", "id": "selected-aws"}}, credential)]
+
+    monkeypatch.setattr(l5_integration, "authorized_connections", connections)
+    monkeypatch.setattr(l5_integration, "verified_connection_evidence", lambda selected: selected.aws_verified_version_id)
+    monkeypatch.setattr(db_session, "get", AsyncMock(return_value=credential))
+    selected = {"connection_ref": reference, "region": "us-east-1"}
+    settings = {"visibility": "only_me", **selected}
+    if service_id == "transform":
+        settings = {"visibility": "only_me", "transform": selected}
+    elif service_id in {"devops", "well_architected"}:
+        settings[service_id] = {"hosting_connection_ref": reference}
+    await backend.authorize_settings(settings, project_id)
+    for changed in ({**reference, "project_id": "foreign-project"}, {**reference, "record_revision": "old-version"}):
+        denied = (
+            {**settings, "connection_ref": changed}
+            if service_id != "transform"
+            else {**settings, "transform": {**selected, "connection_ref": changed}}
+        )
+        with pytest.raises(HTTPException) as refusal:
+            await backend.authorize_settings(denied, project_id)
+        assert refusal.value.status_code == 404
+
+    if service_id in {"security", "finops", "transform"}:
+        configuration = SimpleNamespace(
+            configuration_id="config-one",
+            tenant_id=l5_owner.org_id,
+            product_id="product-one",
+            project_id=project_id,
+            relationship_revision="1",
+            owner_id=l5_owner.user_id,
+            handoff_state="linked",
+        )
+        version = SimpleNamespace(revision=1, settings=settings, state="ready", inherited_fields=[], gaps=[], hash="a" * 64)
+        backend.current = AsyncMock(return_value=(configuration, version))
+        grant = SimpleNamespace(
+            id="delegation-one", revision=1, operations=["credential:session"], sources=[{**reference, "record_type": "credential"}]
+        )
+        monkeypatch.setattr(db_session, "scalar", AsyncMock(return_value=grant))
+        _, verified = await backend.binding_authority("product-one", project_id, service_id)
+        assert verified["connection_ref"] == reference
+        assert verified["authorization"]["delegation_id"] == grant.id
+        assert verified["account_id"] == "123456789012"
+        rights.clear()
+        if service_id == "finops":
+            await backend.authorize_settings(settings, project_id, service_id)
+            with monkeypatch.context() as non_aws:
+                non_aws.setattr(
+                    l5_integration,
+                    "authorized_connections",
+                    AsyncMock(return_value=[({"provider": "github", "connection_ref": {"id": "selected-aws"}}, credential)]),
+                )
+                with pytest.raises(HTTPException) as refusal:
+                    await backend.authorize_settings(settings, project_id, service_id)
+                assert refusal.value.status_code == 404
+            with pytest.raises(HTTPException) as refusal:
+                await backend.authorize_settings(
+                    {**settings, "source_refs": [{**reference, "record_type": "repository", "record_id": "foreign-repository"}]},
+                    project_id,
+                    service_id,
+                )
+            assert refusal.value.status_code == 404
+            assert (await backend.binding_authority("product-one", project_id, service_id))[1]["connection_ref"] == reference
+            monkeypatch.setattr(l5_integration, "authorized_connections", AsyncMock(return_value=[]))
+        with pytest.raises(HTTPException) as refusal:
+            await backend.binding_authority("product-one", project_id, service_id)
+        assert refusal.value.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -652,11 +851,9 @@ async def test_product_outage_preserves_saved_version_and_recovers(
     assert first.status_code == 201, first.text
     assert first.json()["handoff_state"] == "unavailable"
     assert calls == ["product-conditional-patch"]
-    assert (await test_client.post(f"{path}/check")).json() == {
-        "ready": False,
-        "gaps": first.json()["gaps"],
-        "provider_contacted": False,
-    }
+    checked = (await test_client.post(f"{path}/check")).json()
+    assert checked["ready"] is False and checked["provider_contacted"] is False
+    assert "configuration_not_linked" in checked["gaps"]
     db_session.expire_all()
     stored = await db_session.scalar(select(Configuration))
     initial_version = await db_session.get(ConfigurationVersion, (l5_owner.org_id, first.json()["configuration_id"], 1))
