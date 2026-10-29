@@ -1,0 +1,856 @@
+{
+  "version": 2,
+  "issue": 8890,
+  "updated_at": "2026-10-29T07:01:47.451Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s03",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "p1",
+      "title": "Collect complete, authorized source populations and seal their evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "AC-01-t4",
+        "AC-01-t5"
+      ],
+      "completed": 7,
+      "total": 11
+    },
+    {
+      "id": "p2",
+      "title": "Compare both tools without inventing measurements or relationships",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 6,
+      "total": 8
+    },
+    {
+      "id": "p3",
+      "title": "Preserve batch history and stop stale or revoked collection",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c3",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "AC-03-t4",
+        "AC-03-c4",
+        "AC-03-t5",
+        "AC-03-c5",
+        "AC-03-t6",
+        "AC-03-t7",
+        "F5-t1",
+        "CI-retention-t1"
+      ],
+      "completed": 13,
+      "total": 17
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Admit bounded two-source jobs only with current flags, grants, binding, cell and migration receipt",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py"
+      ],
+      "note": "Prior completion retained; unchanged by this migration repair.",
+      "planStep": {
+        "id": "p1",
+        "title": "Collect complete, authorized source populations and seal their evidence"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this migration repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Classify and reconcile each native record or explicit exclusion before raw persistence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/connectors/devlake/sourceapi/records.go"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "p1",
+        "title": "Collect complete, authorized source populations and seal their evidence"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect the Insights worker to provider libraries and cell-scoped migration-guarded storage",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/gateway.go"
+      ],
+      "note": "Prior completion retained; worker implementation unchanged.",
+      "planStep": {
+        "id": "p1",
+        "title": "Collect complete, authorized source populations and seal their evidence"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; worker implementation unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run worker unit fixtures for admitted two-source backfill and sealed readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/main_test.go"
+      ],
+      "note": "Prior validation retained; not rerun in this migration-only repair.",
+      "planStep": {
+        "id": "p1",
+        "title": "Collect complete, authorized source populations and seal their evidence"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained; not rerun in this migration-only repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject omitted pages, unmigrated scopes and private records in negative worker fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/main_test.go"
+      ],
+      "note": "Prior validation retained.",
+      "planStep": {
+        "id": "p1",
+        "title": "Collect complete, authorized source populations and seal their evidence"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reconcile deployed native fixtures against workspace and sealed bytes with DML-only roles",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance owned by the source engineer; not run.",
+      "planStep": {
+        "id": "p1",
+        "title": "Collect complete, authorized source populations and seal their evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance owned by the source engineer; not run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the bounded first-run and new-scope backfill selector to the collector entry point",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Named wrapper remains unwired; unchanged by this repair.",
+      "planStep": {
+        "id": "p1",
+        "title": "Collect complete, authorized source populations and seal their evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Named wrapper remains unwired; unchanged by this repair."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local first-run and new-scope selector with pinned mock native fixtures",
+      "status": "open",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Named selector remains unfinished.",
+      "planStep": {
+        "id": "p1",
+        "title": "Collect complete, authorized source populations and seal their evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Named selector remains unfinished."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run automatic deployed backfill selector with independent native oracle",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance owned by the source engineer; not run.",
+      "planStep": {
+        "id": "p1",
+        "title": "Collect complete, authorized source populations and seal their evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance owned by the source engineer; not run."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Go admission unit fixtures and offline worker-packaging test",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s03.py"
+      ],
+      "note": "Prior validation retained; not rerun.",
+      "planStep": {
+        "id": "p1",
+        "title": "Collect complete, authorized source populations and seal their evidence"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained; not rerun."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Go pre-write native reconciliation and policy-denial unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior validation retained.",
+      "planStep": {
+        "id": "p1",
+        "title": "Collect complete, authorized source populations and seal their evidence"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Normalize overlapping entities with native provenance and compute bounded PR metrics",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "p2",
+        "title": "Compare both tools without inventing measurements or relationships"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose a shared two-source query and field-fit report from collected cell records",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/domain_query.go"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "p2",
+        "title": "Compare both tools without inventing measurements or relationships"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Compare normalized query and exact UTC PR metrics to independent unit source fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/domain_query_test.go"
+      ],
+      "note": "Prior validation retained; not rerun.",
+      "planStep": {
+        "id": "p2",
+        "title": "Compare both tools without inventing measurements or relationships"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained; not rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Compare deployed common-domain query and PR metrics against native source oracle",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance owned by the source engineer; not run.",
+      "planStep": {
+        "id": "p2",
+        "title": "Compare both tools without inventing measurements or relationships"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance owned by the source engineer; not run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire normalized query and metric oracle to the two-source scenario selector",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "p2",
+        "title": "Compare both tools without inventing measurements or relationships"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run pinned local two-source normalization and metric selector",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained, not reverified. Previously reported standalone-wrapper skip remains.",
+      "planStep": {
+        "id": "p2",
+        "title": "Compare both tools without inventing measurements or relationships"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, not reverified. Previously reported standalone-wrapper skip remains."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run automatic deployed normalization selector against independent source samples",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance owned by the source engineer; not run.",
+      "planStep": {
+        "id": "p2",
+        "title": "Compare both tools without inventing measurements or relationships"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance owned by the source engineer; not run."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run Go two-tool provenance and exact UTC PR metric unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior validation retained.",
+      "planStep": {
+        "id": "p2",
+        "title": "Compare both tools without inventing measurements or relationships"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Fence workspace writes and provider retries with current generation, authority and flags",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; collection authorization unchanged.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; collection authorization unchanged."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Seal exact bounded payloads, links and policy atomically and replay immutable batches",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/gateway.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+      ],
+      "note": "Prior F4 repair and validation retained; implementation unchanged.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior F4 repair and validation retained; implementation unchanged."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Checkpoint incremental edits and deletions without duplicate identities or invented links",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/incremental_checkpoint.go"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run incremental unit fixtures for distinct B1/B2 digests, crash recovery and disable fencing",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/main_test.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/recovery_test.go",
+        "modules/gateway/tests/products/test_collection_jobs.py"
+      ],
+      "note": "Prior validation retained. Cross-language recovery was skipped in the preceding fixture-only rerun; not rerun here.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained. Cross-language recovery was skipped in the preceding fixture-only rerun; not rerun here."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject duplicate and heuristic links, collided tool IDs, revoked pages and stale writes",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_jobs.py",
+        "modules/gateway/tests/products/test_collection_broker.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/main_test.go"
+      ],
+      "note": "Prior validation retained.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify deployed B1/B2 readback, throttle/revocation barriers and flag transitions",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance owned by the source engineer; not run.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance owned by the source engineer; not run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire crash, replay, collision and disable barriers to the incremental scenario selector",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Named wrapper remains unfinished; unchanged by this repair.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Named wrapper remains unfinished; unchanged by this repair."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run local pinned incremental selector including revoked and throttled negative paths",
+      "status": "open",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Named selector remains unfinished.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Named selector remains unfinished."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run automatic deployed incremental replay selector and reconcile sealed digests",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance owned by the source engineer; not run.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance owned by the source engineer; not run."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run Go fenced-provider and transactional-workspace unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior validation retained; Go fixtures were not rerun.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained; Go fixtures were not rerun."
+    },
+    {
+      "id": "AC-03-c4",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Prepare bounded exact-content batches and verifiable manifest digests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/batch.go"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run Go immutable batch-content and digest unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c4"
+      ],
+      "files": [],
+      "note": "Prior validation retained.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained."
+    },
+    {
+      "id": "AC-03-c5",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Plan incremental changes without inferring deletion from incomplete coverage",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-03-t6",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run Go incremental planner unit fixtures for incomplete coverage and collision denials",
+      "status": "done",
+      "covers": [
+        "AC-03-c5"
+      ],
+      "files": [],
+      "note": "Prior validation retained.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior validation retained."
+    },
+    {
+      "id": "AC-03-t7",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SQL-adapter fixtures for sealed readback, rollback and immutable replay",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_collection_schema_postgres.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/main_test.go"
+      ],
+      "note": "Prior collection PostgreSQL validation retained; this run tested gateway migrations instead.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior collection PostgreSQL validation retained; this run tested gateway migrations instead."
+    },
+    {
+      "id": "F5-t1",
+      "kind": "test",
+      "criterion": "F5",
+      "title": "Restore credential-only lease-expiry regression coverage",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_credential_session.py"
+      ],
+      "note": "Prior one-line fixture repair and passing lease-expiry validation retained; not rerun here.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior one-line fixture repair and passing lease-expiry validation retained; not rerun here."
+    },
+    {
+      "id": "CI-retention-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Restore compatible downgrade refusal and verify retained history",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/169_merge_collection.py",
+        "modules/gateway/tests/migrations/test_165_l5_source_retention.py",
+        "modules/gateway/tests/migrations/test_169_merge_collection.py"
+      ],
+      "note": "Mechanical compatibility repair. New regression failed before and passed after restoring the established message. All 76 selected migration tests pass, including PostgreSQL preservation and merge-parent checks; lint and formatting pass.",
+      "planStep": {
+        "id": "p3",
+        "title": "Preserve batch history and stop stale or revoked collection"
+      },
+      "started_at": "2026-10-29T07:01:47.451Z",
+      "finished_at": "2026-10-29T07:01:47.451Z",
+      "run_id": "f2e8034d-1729-5571-8299-95d43df2d8c5",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical compatibility repair. New regression failed before and passed after restoring the established message. All 76 selected migration tests pass, including PostgreSQL preservation and merge-parent checks; lint and formatting pass."
+    }
+  ]
+}

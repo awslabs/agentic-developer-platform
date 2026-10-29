@@ -245,20 +245,19 @@ separate integration step; these local checks are not evidence of live grants.
 
 Current POC database-client inventory: the migration transaction and schema
 receipt reader each start a new `psql` process and request a fresh IAM token
-immediately beforehand. The packaged collector worker only verifies its build
-inventory and has no database connection path yet; the collection Deployment
-has zero replicas. No exporter or Grafana database client is installed by
+immediately beforehand. The packaged collector accepts a gateway-admitted job
+and uses renewable IAM writer/reader pools; see the
+[worker contract](../../../../docs/engineering-insights/devlake-poc/collector-worker.md).
+The collection Deployment still has zero replicas. No exporter or Grafana database client is installed by
 these optional roots. A controlled-clock fixture checks distinct tokens on
 new receipt-reader connections more than fifteen minutes apart, but cannot
 prove a running worker or exporter renews credentials or a real database
 rejects an expired static token. Those integrations and live checks remain
 open; do not configure a static password or token as their fallback.
 
-The published S09 schema manifest currently has no staging tables or generation
-guards. The entry point therefore rejects an enabled install with
-`migration_required` before it reads images or initializes Terraform. The
-partial SQL migration draft explicitly refuses to create a receipt; a complete
-pinned schema, executable migration/grant transaction and S01 target
-authorization are still prerequisites. Local tests of synthetic ready-schema
-fixtures do not establish database privileges. A zero-replica Pod definition
-is not a running collector.
+The current schema-v2 manifest inventories migration-owned staging tables and
+generation guards. Collection requires an exact receipt for the registered
+cell/resource and current image manifest. Local PostgreSQL contract tests verify
+DML-only writes and immutable sealing, not deployed privileges or source access.
+S01 target authorization remains a prerequisite for live work. A zero-replica Pod
+definition is not a running collector.

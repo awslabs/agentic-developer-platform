@@ -403,11 +403,15 @@ class CredentialWorkspaceDelegation(Base, TenantMixin):
 
 class CredentialServiceDelegation(Base):
     __tablename__ = "credential_service_delegations"
-    __table_args__ = (Index("ix_service_delegations_principal", "service_id", "tenant_id", "product_id", "project_id"),)
+    __table_args__ = (
+        Index("ix_service_delegations_principal", "service_id", "tenant_id", "product_id", "project_id"),
+        CheckConstraint("(credential_id IS NOT NULL) != (installation_id IS NOT NULL)", name="ck_service_delegation_source"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    credential_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_credentials.id", ondelete="CASCADE"), nullable=False)
+    credential_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_credentials.id", ondelete="CASCADE"))
+    installation_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("channel_tenant_map.id", ondelete="CASCADE"))
     service_id: Mapped[str] = mapped_column(String(255), nullable=False)
     product_id: Mapped[str] = mapped_column(String(36), nullable=False)
     project_id: Mapped[str] = mapped_column(String(255), nullable=False)

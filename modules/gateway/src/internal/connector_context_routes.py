@@ -27,6 +27,7 @@ from src.products.models import (
     ConnectorModuleAdmission,
     ConnectorOperationContext,
     ConnectorPolicyRealm,
+    ProductOperation,
     ProductSourceBinding,
 )
 from src.products.routes import scoped_product
@@ -78,6 +79,15 @@ async def _set_module_enabled(db: AsyncSession, tenant_id: str, admission: Conne
         admission.enabled = enabled
         admission.changed_at = now
     if not enabled:
+        await db.execute(
+            update(ProductOperation)
+            .where(
+                ProductOperation.tenant_id == tenant_id,
+                ProductOperation.operation.in_(("collectConnectorSources", "collectConnectorSource")),
+                ProductOperation.state.in_(("pending", "running")),
+            )
+            .values(state="cancelled")
+        )
         await db.execute(
             update(ConnectorOperationContext)
             .where(ConnectorOperationContext.tenant_id == tenant_id, ConnectorOperationContext.revoked_at.is_(None))

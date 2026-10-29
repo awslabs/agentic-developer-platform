@@ -22,7 +22,10 @@ The existing IAM/TLS migrator applies schema and cell grants in one transaction,
 then independently reads back the exact manifest digest with a fresh IAM token.
 The v2 readiness marker means the checked migration is available; a worker still
 requires a matching receipt from its actual registered cell database. Existing
-v1 receipts or incompatible digests are refused. Migration ownership, writer DML
+v1 receipts or incompatible digests are refused. The removal-capable migration
+also accepts the explicitly pinned preceding v2 manifest, updates its receipt
+transactionally, and leaves existing sealed payloads and manifests unchanged.
+Migration ownership, writer DML
 and exporter SELECT remain separate. No database is created by these checks.
 
 The writer can read generations/checkpoints and execute only these control
@@ -57,6 +60,38 @@ Workspace changes in later generations cannot alter these rows.
 `next_cursor` fields. `expected_cursor: null` means no prior checkpoint. S03 must
 encode the complete source identity in `source_key`. Cursor advancement occurs
 only with a successful seal; exact active-generation replay is idempotent.
+
+### Non-native removals and empty results
+
+A removal is an explicit control record, not an upstream observation. Its
+`BatchItem` retains the previously observed `NativeKey` and the current policy,
+field-map and schema versions, and sets `RemovalReason` to either
+`absent_in_complete_source` or `policy_excluded`. It has no revision, native
+payload, normalized payload or evidence links. Both Go preparation and SQL
+sealing reject removals that contain such data. Incomplete enumeration never
+implies a removal.
+
+`PrepareIncrementalItems` converts verified delta plans into native upserts and
+non-native removals. `PrepareSourceBatch` binds the selected sources into the
+exact manifest bytes as canonical, sorted `SourceKeys`. SQL requires those keys
+to match the atomically submitted checkpoints and rejects foreign source items.
+A source-bound batch can contain zero items: it records a completed empty change
+set without fabricating a native record. An empty change set does not erase
+existing records; explicit removals are required for that.
+
+The shared query verifies the manifest and item digests before applying the
+latest per-native-key record. A latest removal hides that identity from current
+results and metrics without modifying its earlier history. Source-bound empty
+manifests distinguish an observed empty population from missing coverage.
+Sealed readback still returns and verifies the original B1 bytes after B2 removes
+the corresponding current records.
+
+The collection-contract CI check compiles the pinned Go collection test binary
+and runs it against disposable PostgreSQL writer and reader roles. It exercises
+the actual Go planning, sealing, query and checkpoint adapters, including revoked
+authority rollback, immutable B1/B2 readback and empty-result sealing. Separate SQL
+tests cover interrupted transactions, conflicting replay and the recognized v2
+upgrade. These are local database checks, not provider or live-worker acceptance.
 
 ## Current collection work authority
 

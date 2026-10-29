@@ -506,7 +506,7 @@ def active_grant(
         or permit.lease_fence < 1
         or permit.binding_generation < 1
         or (permit.tenant_id, permit.product_id, permit.project_id, permit.source_connection_id, permit.operation_id, permit.attempt_id)
-        != (grant.tenant_id, grant.product_id, grant.project_id, grant.credential_id, body.operation_id, body.attempt_id)
+        != (grant.tenant_id, grant.product_id, grant.project_id, grant.installation_id or grant.credential_id, body.operation_id, body.attempt_id)
     ):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     deadline = min(expiry, work_expiry)

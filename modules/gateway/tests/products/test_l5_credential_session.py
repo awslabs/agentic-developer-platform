@@ -36,6 +36,7 @@ def test_grant_expiry_preserves_bounded_short_leases_and_default_session_minimum
     grant = SimpleNamespace(
         **scope,
         credential_id="connection-example",
+        installation_id=None,
         operation_id="operation-example",
         attempt_id="attempt-example",
         lease_fence=2,

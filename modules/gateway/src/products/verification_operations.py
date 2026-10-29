@@ -116,7 +116,7 @@ async def run_verification(
     else:
         from src.shared.models.vault import ChannelTenantMap
 
-        result = await observe(binding, installation if isinstance(installation, ChannelTenantMap) else None)
+        result = await observe(binding, installation if isinstance(installation, ChannelTenantMap) or binding.provider == "jira" else None)
     db.expire_all()
     locked = await db.scalar(
         select(ProductOperation)

@@ -9,7 +9,7 @@ from src.products.models import Product
 from src.shared.identity import workspaces
 from src.shared.models.base import utcnow
 from src.shared.models.organization import TeamMembership, User
-from src.shared.models.vault import CredentialServiceDelegation, UserCredential
+from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation, UserCredential
 from src.shared.schemas.auth import TokenContext
 
 
@@ -101,8 +101,8 @@ async def service_product_scope(
     if (
         grant is None
         or grant.service_id != actor.agent_registry_id
-        or credential is None
-        or credential.org_id != grant.tenant_id
+        or (credential is None and grant.installation_id is None)
+        or (credential is not None and credential.org_id != grant.tenant_id)
         or (credential_expiry is not None and credential_expiry <= utcnow())
         or grant.product_id != product_id
         or grant.project_id != project_id
@@ -125,6 +125,25 @@ async def service_product_scope(
             "is_admin": False,
         }
     )
+    if grant.installation_id is not None:
+        from src.admin.installations.resolver import InstallationOwnershipError, assert_installation_owned_by
+
+        installation = await db.get(ChannelTenantMap, grant.installation_id, populate_existing=True)
+        if (
+            grant.credential_id is not None
+            or installation is None
+            or installation.org_id != grant.tenant_id
+            or installation.provider != "github"
+            or installation.ownership_disputed
+            or not installation.installation_id
+            or (installation.provider_scope_id.startswith("personal:") and installation.installed_by_user_id != member.id)
+        ):
+            return None
+        try:
+            await assert_installation_owned_by(grant.tenant_id, int(installation.installation_id), db=db)
+        except (InstallationOwnershipError, ValueError):
+            return None
+        return grant
     visible = _visible_credential_filter(owner)
     if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == credential.id, or_(*visible))):
         return None

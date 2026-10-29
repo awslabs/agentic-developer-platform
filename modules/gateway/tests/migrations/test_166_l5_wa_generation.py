@@ -15,7 +15,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
 
 def test_generation_bridge_extends_retention_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["168_merge_security_wa"]
+    assert scripts.get_heads() == ["169_merge_collection"]
     assert scripts.get_revision("166_l5_wa_generation").down_revision == "165_l5_source_retention"
     assert all(len(revision.revision) <= 32 for revision in scripts.walk_revisions())
 
@@ -130,7 +130,7 @@ def test_gateway_upgrade_preserves_attempts_and_collection_checkpoints(pg_url):
         assert refused.returncode != 0
         assert "retains work history" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "168_merge_security_wa"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_merge_collection"
             assert dict(connection.execute(select(WorkerAttempt)).mappings().one()) == attempt_saved
             assert dict(connection.execute(select(GenerationCollection)).mappings().one()) == collection_saved
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before

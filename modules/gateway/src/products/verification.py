@@ -30,6 +30,31 @@ async def observe_binding(
     now: datetime | None = None,
 ) -> dict:
     """Return observed metadata only after a live read proves both native IDs."""
+    if binding.provider == "jira" and binding.kind == "tracker" and binding.credential_id is not None:
+        from src.auth.vault_routes import get_secrets_manager
+        from src.internal.connector_source_broker import jira_boards
+        from src.shared.models.vault import UserCredential
+
+        if not isinstance(installation, UserCredential) or installation.id != binding.credential_id or installation.org_id != binding.tenant_id:
+            return denied()
+        try:
+            rows, _, coverage = await jira_boards(installation, get_secrets_manager(), board_id=binding.native_id)
+            if coverage != "complete" or len(rows) != 1 or rows[0]["namespace"] != binding.namespace:
+                return denied()
+            observed_at = now or datetime.now(UTC)
+            return {
+                "coverage": "complete",
+                "status": "healthy",
+                "observed": {
+                    "observed_at": observed_at.isoformat(),
+                    "stale_after": (observed_at + OBSERVATION_LIFETIME).isoformat(),
+                    "source_revision": rows[0]["source_revision"],
+                    "native_id": binding.native_id,
+                    "namespace": binding.namespace,
+                },
+            }
+        except HTTPException:
+            return unavailable("jira_read_unavailable")
     if binding.kind == "document" and binding.provider == "github" and binding.installation_id is not None:
         from src.product_onboarding.financial_documents import read_document
 

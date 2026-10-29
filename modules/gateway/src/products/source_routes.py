@@ -373,6 +373,17 @@ async def list_sources(
             source.update(resources=resources, coverage=coverage)
             if continuation:
                 source["resource_cursor"] = continuation
+        elif source["provider"] == "jira" and connection_kind == "credential":
+            from src.internal.connector_source_broker import jira_boards
+
+            if resource_cursor is not None and (
+                not resource_cursor.isascii() or not resource_cursor.isdecimal() or not 1 <= int(resource_cursor) <= 5
+            ):
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            resources, continuation, coverage = await jira_boards(connection, secrets_manager, page=int(resource_cursor or 1), limit=limit)
+            source.update(resources=resources, coverage=coverage)
+            if continuation:
+                source["resource_cursor"] = continuation
         elif source["provider"] == "aws" and connection_kind == "credential":
             if resource_cursor is not None:
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
@@ -496,6 +507,8 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
                 if expiry <= utcnow():
                     continue
         else:
+            if grant.installation_id is not None and grant.installation_id != binding.installation_id:
+                continue
             mapping = await db.scalar(
                 select(ChannelTenantMap).where(ChannelTenantMap.id == binding.installation_id).execution_options(populate_existing=True)
             )
