@@ -6,10 +6,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from tests.internal.test_domain_bootstrap_retry import acquisition_row, registrar_row
 from tests.internal.test_domain_bootstrap_retry import bootstrap_interrupted as bootstrap_interrupted
 from tests.internal.test_domain_bootstrap_retry import denied_bootstrap as denied_bootstrap
 from tests.internal.test_domain_bootstrap_retry import unstarted_bootstrap as unstarted_bootstrap
+from tests.internal.test_domain_bootstrap_retry_registrar import acquisition_row, registrar_row
 from tests.internal.test_domain_bootstrap_runtime import amendment, review
 from tests.internal.test_domain_dispatch_reauthorization import recovery as recovery
 from tests.internal.test_paid_domain_operation_postgres import kubernetes as kubernetes
