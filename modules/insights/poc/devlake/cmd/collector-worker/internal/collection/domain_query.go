@@ -212,11 +212,12 @@ func selectManifest(batchID string, sources []Source, generation, itemCount int6
 		return nil, ErrBatch
 	}
 	var manifest struct {
-		BatchID     string
-		CellID      string
-		Generation  int64
-		ItemDigests []BatchDigest
-		SourceKeys  []string `json:",omitempty"`
+		BatchID        string
+		CellID         string
+		Generation     int64
+		ItemDigests    []BatchDigest
+		SourceKeys     []string                      `json:",omitempty"`
+		SourceBindings map[string]ObservationBinding `json:",omitempty"`
 	}
 	if json.Unmarshal(payload, &manifest) != nil || manifest.BatchID != batchID ||
 		manifest.CellID != sources[0].CellID || manifest.Generation != generation ||

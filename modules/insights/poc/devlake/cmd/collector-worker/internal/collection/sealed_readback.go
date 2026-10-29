@@ -88,6 +88,7 @@ func LoadSealedBatch(ctx context.Context, reader *sql.DB, cellID, batchID string
 		Generation      int64
 		ItemDigests     []BatchDigest
 		SourceKeys      []string
+		SourceBindings  map[string]ObservationBinding
 	}
 	if len(manifest) > 104857600 || json.Unmarshal(manifest, &identity) != nil || identity.BatchID != batchID || identity.CellID != cellID {
 		return PreparedBatch{}, ErrBatch
@@ -121,7 +122,7 @@ func LoadSealedBatch(ctx context.Context, reader *sql.DB, cellID, batchID string
 	if rows.Err() != nil {
 		return PreparedBatch{}, ErrBatch
 	}
-	batch, err := prepareSourceBatch(batchID, cellID, identity.Generation, items, identity.SourceKeys)
+	batch, err := prepareSourceBatch(batchID, cellID, identity.Generation, items, identity.SourceKeys, identity.SourceBindings)
 	if err != nil || !bytes.Equal(manifest, batch.ManifestPayload) || hex.EncodeToString(digest) != batch.ContentSHA256 {
 		return PreparedBatch{}, ErrBatch
 	}

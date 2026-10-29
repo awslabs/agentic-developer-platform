@@ -243,6 +243,42 @@ func TestSealPreparedBatchUsesExactBytesAndTwoSourceAuthority(t *testing.T) {
 	}
 }
 
+func TestSealPreparedBatchAuthenticatesBindingSnapshot(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	batch, sources, state, database := exportFixture(t)
+	for index := range sources {
+		sources[index].GrantID, sources[index].Consumer = "grant", "worker"
+	}
+	updates := []CheckpointUpdate{{SourceKey: SourceCheckpointKey(sources[0]), NextCursor: "first"},
+		{SourceKey: SourceCheckpointKey(sources[1]), NextCursor: "first"}}
+	for _, edit := range []func(*Source){
+		func(source *Source) { source.BindingID = "replacement-binding" },
+		func(source *Source) { source.BindingGeneration++ },
+		func(source *Source) { source.BindingRevision++ },
+	} {
+		changed := append([]Source(nil), sources...)
+		edit(&changed[0])
+		if _, err := SealPreparedBatch(context.Background(), database, changed, &fixtureAuthority{}, batch, updates); !errors.Is(err, ErrBatch) || state.commits != 0 {
+			t.Fatalf("binding snapshot sealed under a different current binding: %v", err)
+		}
+	}
+	if _, err := SealPreparedBatch(context.Background(), database, sources, &fixtureAuthority{}, batch, updates); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadSealedBatch(context.Background(), database, batch.CellID, batch.BatchID)
+	if err != nil || !bytes.Equal(loaded.ManifestPayload, batch.ManifestPayload) ||
+		loaded.SourceBindings[SourceCheckpointKey(sources[0])] != (ObservationBinding{"github-binding", 3, 2}) {
+		t.Fatalf("sealed binding snapshot lost on reload: %v", err)
+	}
+	stored := state.stored[batch.BatchID]
+	stored.manifest = bytes.Replace(stored.manifest, []byte("github-binding"), []byte("forged-binding"), 1)
+	state.stored[batch.BatchID] = stored
+	if _, err := LoadSealedBatch(context.Background(), database, batch.CellID, batch.BatchID); !errors.Is(err, ErrBatch) {
+		t.Fatalf("tampered stored binding snapshot loaded: %v", err)
+	}
+}
+
 func TestSealReadbackReplayAndEdits(t *testing.T) {
 	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
 	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")

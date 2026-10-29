@@ -278,3 +278,19 @@ func (gateway *Gateway) Finish(ctx context.Context, state string, receipt Result
 	var result map[string]any
 	return gateway.call(ctx, "POST", gateway.JobPath+"/finish", body, &result)
 }
+
+func (gateway *Gateway) DeriveEvidence(ctx context.Context, source collection.Source, root collection.QualifiedRef) (collection.ExportPolicyEnvelope, error) {
+	current, exists := gateway.Contexts[source]
+	if !exists || current.Handle == "" || root.TenantID != source.TenantID ||
+		root.ProjectID != source.ProjectID || root.SourceConnectionID != source.ConnectionID {
+		return collection.ExportPolicyEnvelope{}, ErrWork
+	}
+	var result struct {
+		PolicyEnvelope collection.ExportPolicyEnvelope `json:"policy_envelope"`
+	}
+	path := "/internal/v1/connector-contexts/" + url.PathEscape(current.Handle) + "/derive"
+	if err := gateway.call(ctx, "POST", path, map[string]any{"root": root}, &result); err != nil {
+		return collection.ExportPolicyEnvelope{}, err
+	}
+	return result.PolicyEnvelope, nil
+}

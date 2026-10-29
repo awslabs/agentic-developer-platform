@@ -48,10 +48,11 @@ type PreparedBatch struct {
 	ManifestPayload []byte
 	ContentSHA256   string
 	SourceKeys      []string
+	SourceBindings  map[string]ObservationBinding
 }
 
 func PrepareBatch(batchID, cellID string, generation int64, items []BatchItem) (PreparedBatch, error) {
-	return prepareSourceBatch(batchID, cellID, generation, items, nil)
+	return prepareSourceBatch(batchID, cellID, generation, items, nil, nil)
 }
 
 func PrepareSourceBatch(batchID, cellID string, generation int64, items []BatchItem, sources []Source) (PreparedBatch, error) {
@@ -59,16 +60,18 @@ func PrepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 		return PreparedBatch{}, ErrBatch
 	}
 	keys := make([]string, 0, len(sources))
+	bindings := make(map[string]ObservationBinding, len(sources))
 	for _, source := range sources {
 		if source.CellID != cellID || source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID {
 			return PreparedBatch{}, ErrBatch
 		}
 		keys = append(keys, SourceCheckpointKey(source))
+		bindings[SourceCheckpointKey(source)] = ObservationBinding{source.BindingID, source.BindingGeneration, source.BindingRevision}
 	}
-	return prepareSourceBatch(batchID, cellID, generation, items, keys)
+	return prepareSourceBatch(batchID, cellID, generation, items, keys, bindings)
 }
 
-func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchItem, sourceKeys []string) (PreparedBatch, error) {
+func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchItem, sourceKeys []string, bindings map[string]ObservationBinding) (PreparedBatch, error) {
 	if !batchIDPattern.MatchString(batchID) || cellID == "" || generation < 1 ||
 		len(items) == 0 && len(sourceKeys) == 0 || len(items) > 100000 {
 		return PreparedBatch{}, ErrBatch
@@ -79,6 +82,18 @@ func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 	for index, sourceKey := range prepared.SourceKeys {
 		if !validSourceKey(sourceKey, cellID) || index > 0 && sourceKey == prepared.SourceKeys[index-1] {
 			return PreparedBatch{}, ErrBatch
+		}
+	}
+	if len(bindings) > 0 {
+		if len(bindings) != len(prepared.SourceKeys) {
+			return PreparedBatch{}, ErrBatch
+		}
+		prepared.SourceBindings = make(map[string]ObservationBinding, len(bindings))
+		for key, binding := range bindings {
+			if !containsSourceKey(prepared.SourceKeys, key) || binding.ID == "" || binding.Generation < 1 || binding.Revision < 1 {
+				return PreparedBatch{}, ErrBatch
+			}
+			prepared.SourceBindings[key] = binding
 		}
 	}
 	prepared.ItemDigests = make([]BatchDigest, 0, len(items))
@@ -132,12 +147,13 @@ func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 		prepared.ItemDigests = append(prepared.ItemDigests, BatchDigest{item.Key, hex.EncodeToString(digest[:])})
 	}
 	manifest, _ := json.Marshal(struct {
-		BatchID     string
-		CellID      string
-		Generation  int64
-		ItemDigests []BatchDigest
-		SourceKeys  []string `json:",omitempty"`
-	}{batchID, cellID, generation, prepared.ItemDigests, prepared.SourceKeys})
+		BatchID        string
+		CellID         string
+		Generation     int64
+		ItemDigests    []BatchDigest
+		SourceKeys     []string                      `json:",omitempty"`
+		SourceBindings map[string]ObservationBinding `json:",omitempty"`
+	}{batchID, cellID, generation, prepared.ItemDigests, prepared.SourceKeys, prepared.SourceBindings})
 	prepared.ManifestPayload = bytes.Clone(manifest)
 	digest := sha256.Sum256(manifest)
 	prepared.ContentSHA256 = hex.EncodeToString(digest[:])
@@ -145,7 +161,7 @@ func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 }
 
 func VerifyPreparedBatch(batch PreparedBatch) error {
-	actual, err := prepareSourceBatch(batch.BatchID, batch.CellID, batch.Generation, batch.Items, batch.SourceKeys)
+	actual, err := prepareSourceBatch(batch.BatchID, batch.CellID, batch.Generation, batch.Items, batch.SourceKeys, batch.SourceBindings)
 	if err != nil || len(batch.ItemDigests) != len(actual.ItemDigests) ||
 		len(batch.ItemPayloads) != len(actual.ItemPayloads) ||
 		!bytes.Equal(batch.ManifestPayload, actual.ManifestPayload) || batch.ContentSHA256 != actual.ContentSHA256 {

@@ -261,3 +261,20 @@ cell/resource and current image manifest. Local PostgreSQL contract tests verify
 DML-only writes and immutable sealing, not deployed privileges or source access.
 S01 target authorization remains a prerequisite for live work. A zero-replica Pod
 definition is not a running collector.
+
+## Scoped observation export (S04)
+
+New source-batch manifests include `SourceBindings`, a snapshot of each source's
+binding ID, generation and revision. Sealing checks that snapshot against current
+collection authority, and the manifest digest protects it on readback. Export
+uses the sealed snapshot for historical provenance while checking current export
+grants separately. Rotating a binding therefore does not rewrite an observation.
+Legacy manifests without a binding snapshot remain readable for collection, but
+observation export rejects them rather than inventing historical provenance.
+
+Authorized page limits cover the complete JSON response, including policy
+descriptors. A smaller fitting prefix retains manifest order and a cursor for the
+last returned item. A verified empty batch completes with empty items and policies;
+it still requires source coverage, binding snapshots and current export authority.
+These source-side contracts do not provide durable Insights admission or replay
+checkpoints.

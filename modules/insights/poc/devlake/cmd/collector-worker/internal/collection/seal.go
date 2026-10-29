@@ -51,6 +51,10 @@ func PersistAndSealPreparedBatch(ctx context.Context, db *sql.DB, sources []Sour
 			return "", ErrBatch
 		}
 		checkpointKeys[checkpoints[index].SourceKey] = true
+		if len(batch.SourceBindings) > 0 && batch.SourceBindings[checkpoints[index].SourceKey] !=
+			(ObservationBinding{source.BindingID, source.BindingGeneration, source.BindingRevision}) {
+			return "", ErrBatch
+		}
 		allowed[NativeKey{CellID: source.CellID, TenantID: source.TenantID, ProjectID: source.ProjectID,
 			Tool: source.Tool, ConnectionID: source.ConnectionID, Scope: source.Scope}] = true
 		if err := currentSource(ctx, source, authority); err != nil {
