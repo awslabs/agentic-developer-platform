@@ -73,6 +73,7 @@ def collect(
     historical_archives=None,
     installer=None,
     archive_read_session=None,
+    historical_environment=None,
 ):
     schema, boundary = contract(), source_contract()
     authority = schema.validate(enrollment["authority"])
@@ -135,6 +136,14 @@ def collect(
         )
 
     enrolled()
+    environment_history = None
+    if historical_environment is not None:
+        from .bootstrap_environment_history import HistoricalEnvironment
+
+        require(historical_archives is None)
+        environment_history = HistoricalEnvironment(
+            installer, enrollment, original, descriptor, session, historical_environment
+        )
     namespace = environment["namespace"]
 
     def obj(kind, name):
@@ -187,6 +196,7 @@ def collect(
         management_region=region,
         historical_bootstrap=context is not None,
         bootstrap_diagnostics=True,
+        environment_history=environment_history,
     )
     worker = pod["spec"]["containers"][0]
     image = worker["image"]
@@ -238,6 +248,8 @@ def collect(
         )
     }
     enrolled()
+    if environment_history is not None:
+        environment_history.finish()
     if context is not None:
         require(
             qualify(
