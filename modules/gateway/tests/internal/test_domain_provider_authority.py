@@ -127,6 +127,30 @@ def context(monkeypatch):
     return SimpleNamespace(value=value, store=store, db=db, sm=sm, identity=identity, user=user, secret=secret)
 
 
+def test_transport_reuse_does_not_cache_active_provider_authority(context, monkeypatch):
+    from src.internal import domain_operation_store
+
+    domain_operation_store._aws_client.cache_clear()
+    clients = []
+
+    def client(*args, **kwargs):
+        clients.append(context.store)
+        return context.store
+
+    monkeypatch.setattr(domain_operation_store.boto3, "client", client)
+    monkeypatch.setattr(authority, "aws_client", domain_operation_store.aws_client)
+    try:
+        assert authority.read(context.value["credential_id"])["status"] == "active"
+        context.value["status"] = "revoked"
+        with pytest.raises(HTTPException) as refused:
+            authority.read(context.value["credential_id"])
+        assert refused.value.status_code == 403
+        assert context.store.reads == 2
+        assert len(clients) == 1
+    finally:
+        domain_operation_store._aws_client.cache_clear()
+
+
 @pytest.mark.parametrize(
     "change",
     [

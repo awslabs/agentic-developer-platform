@@ -178,7 +178,20 @@ def provision(store, binding, identity, operation, generation, *, allow_retry=Fa
     if must_exist and store._read(key["pk"]["S"], key["sk"]["S"]) is None:
         raise BootstrapRefusedError("paid execution mapping unavailable")
     now = datetime.now(UTC)
-    runtime_seconds = min(operation["max_runtime_seconds"], 3600)
+    runtime_ceiling = 3600
+    if (
+        binding.domain == "superplane"
+        and identity["mode"] == "execution"
+        and operation.get("action") == "provision"
+        and not operation.get("reauthorization_id")
+        and not operation.get("provider_recovery_proof")
+        and "runtime_config_sha256" in harness("identity").decode_payload(operation["request_payload"]).parameters
+    ):
+        # Native lifecycle admissions already carry their paid runtime envelope.
+        # Match the native worker's ceiling while preserving that approval and
+        # its expiry; recovery keeps its separate runtime amendment checks below.
+        runtime_ceiling = 10800
+    runtime_seconds = min(operation["max_runtime_seconds"], runtime_ceiling)
     runtime_deadline = None
     if identity["mode"] == "execution" and operation.get("provider_recovery_proof"):
         try:
