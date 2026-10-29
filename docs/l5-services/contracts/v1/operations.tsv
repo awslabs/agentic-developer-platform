@@ -24,6 +24,7 @@ reconcileRun	POST	/runs/{run_id}/reconcile	Reason	Run	mutate	Recover uncertain o
 retryRun	POST	/runs/{run_id}/retry	Reason	Run	mutate	Security-only retry after definitive no-effect proof; DevOps run retry is unavailable	retry	l5___retry_run
 listResults	GET	/results	-	ResultList	read	Results	results	l5___list_results
 getResult	GET	/results/{result_id}	-	Result	read	Result detail and coverage	result show	l5___get_result
+getResultPublicationStatus	GET	/results/{result_id}/publication-status	-	ResultPublicationStatus	read	Publication debt and acknowledged consumer receipts for one result revision	result publication	l5___get_result_publication_status
 listFindings	GET	/results/{result_id}/findings	-	FindingList	read	Findings	findings	l5___list_findings
 setTriage	PUT	/results/{result_id}/findings/{finding_id}/triage	TriageInput	Triage	conditional	Human triage	triage set	l5___set_triage
 listTriage	GET	/results/{result_id}/findings/{finding_id}/triage	-	TriageList	read	Triage history	triage history	l5___list_triage

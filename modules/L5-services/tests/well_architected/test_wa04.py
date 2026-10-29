@@ -476,10 +476,12 @@ async def test_gateway_requires_matching_wa_authority_after_profile_readback(tmp
         await engine.dispose()
 
 
-async def test_ac_01(tmp_path, monkeypatch):
+async def accepted_review_journey(tmp_path, monkeypatch):
+    import importlib.util
     import io
     import json
     import zipfile
+    from pathlib import Path
     from hashlib import sha256
 
     import httpx
@@ -492,7 +494,12 @@ async def test_ac_01(tmp_path, monkeypatch):
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fictional")
     monkeypatch.setenv("BG_TOKEN_SECRET_KEY", "fictional-test-key-0123456789abcdef")
     from src.l5_integration import GatewayConfigurationBackend
+    from src.internal import tools_l5
     from l5_services.api.router import create_router
+
+    monkeypatch.setattr(tools_l5, "files", lambda package: Path(__file__).resolve().parents[4] / "docs/l5-services")
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
     from l5_services.models.binding import Binding
     from l5_services.models.configuration import Configuration
     from l5_services.models.evidence import AssessmentResult, ProviderObservation
@@ -690,6 +697,12 @@ async def test_ac_01(tmp_path, monkeypatch):
                     "Idempotency-Key": "example-review-00001"})
             assert response.status_code == 202, response.text
             run_id = response.json()["run_id"]
+            mcp = await tools_l5.dispatch_l5("l5___submit_run", {
+                "product_id": SCOPE["product_id"], "project_id": SCOPE["project_id"],
+                "service_id": "well_architected", "input": request,
+                "idempotency_key": "example-review-00001"}, backend)
+            assert mcp["structuredContent"]["data"]["run_id"] == run_id
+            assert mcp["structuredContent"]["http_status"] == 202
             assert len(published) == 1 and published[0][1] == 0 and native.starts == 0
         async with sessions() as session:
             receipt = await session.scalar(select(RunReceipt).where(RunReceipt.run_id == run_id))
@@ -701,6 +714,8 @@ async def test_ac_01(tmp_path, monkeypatch):
             assert (queued.kind, queued.work_id) == ("execute", published[0][0]["work_id"])
             holds = (await session.scalars(select(SourceRetention).where(SourceRetention.run_id == run_id))).all()
             assert len(holds) == 2
+            assert len((await session.scalars(select(RunReceipt))).all()) == 1
+            assert len((await session.scalars(select(Work))).all()) == 1
         worker = ExecutionService(sessions, SourceClient(), None, publish, authorize,
                                   archive_store=ArchiveStore(),
                                   well_architected_adapter=GenerationAdapter(ProviderReader()),
@@ -723,6 +738,40 @@ async def test_ac_01(tmp_path, monkeypatch):
         assert native.reads == 1
         assert await worker.execute(published.pop(0)[0])
         assert native.starts == 1 and native.recommendation_reads == 1
+        queued_before_replay = len(published)
+        cli_path = Path(__file__).resolve().parents[3] / "gateway/cli/adp-service.py"
+        spec = importlib.util.spec_from_file_location("wa_replay_client", cli_path)
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        run_input_path = tmp_path / "replayed-review.json"
+        run_input_path.write_text(json.dumps(request))
+        loop = asyncio.get_running_loop()
+
+        class CliClient:
+            def request(self, method, path, body=None, **options):
+                assert method == "POST" and path.endswith("/services/well_architected/runs")
+
+                async def send():
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                        return await client.post(path, json=body, headers=options["extra_headers"])
+
+                result = asyncio.run_coroutine_threadsafe(send(), loop).result()
+                assert result.status_code == 202
+                return result.json()
+
+        cli_args = cli.parser().parse_args([
+            "run", "--input", str(run_input_path), "--idempotency-key", "example-review-00001",
+            "--product", SCOPE["product_id"], "--project", SCOPE["project_id"],
+            "--service", "well_architected", "--json"])
+        replayed = await asyncio.to_thread(cli.execute, cli_args, CliClient())
+        assert replayed["status"] == "accepted" and replayed["detail"]["run_id"] == run_id
+        assert native.starts == 1 and len(published) == queued_before_replay
+        assert events.count("native_start") == events.count("source_pin") == 1
+        async with sessions() as session:
+            assert len((await session.scalars(select(RunReceipt))).all()) == 1
+            assert len((await session.scalars(select(Run))).all()) == 1
+            assert len((await session.scalars(select(Work).where(Work.kind == "execute"))).all()) == 1
+            assert len((await session.scalars(select(WorkerAttempt))).all()) == 1
         assert await worker.execute(published.pop(0)[0])
         assert events.index("source_pin") < events.index("provider_source_receipt") < events.index("native_start")
         assert native.request["profileArn"] == PROFILE["record_id"]
@@ -763,7 +812,13 @@ async def test_ac_01(tmp_path, monkeypatch):
             assert prepared.request_hash == native.request["additionalContext"]["requestHash"]
             assert len((await session.scalars(select(Run))).all()) == 1
     finally:
+        tools_l5.l5_tool_catalogue.cache_clear()
+        tools_l5.l5_operations.cache_clear()
         await engine.dispose()
+
+
+async def test_ac_01(tmp_path, monkeypatch):
+    await accepted_review_journey(tmp_path, monkeypatch)
 
 
 async def test_reconciled_request_recovers_only_the_sql_prepared_generation(tmp_path):

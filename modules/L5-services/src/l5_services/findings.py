@@ -330,15 +330,21 @@ class ResultStore:
         return record[0].payload
 
     async def finops_publication_status(self, result_id):
+        return await self._result_publication_status(result_id, "finops_cost_inquiry", "finops_cost_result")
+
+    async def well_architected_publication_status(self, result_id):
+        return await self._result_publication_status(result_id, "well_architected_result", "well_architected_result")
+
+    async def _result_publication_status(self, result_id, result_kind, publication_kind):
         detail = await self.get(result_id)
-        if detail.get("kind") != "finops_cost_inquiry":
+        if detail.get("kind") != result_kind:
             raise HTTPException(404, detail={"code": "not_found"})
         destinations = ("product-context", "engineering-insights")
         publications = (await self.session.scalars(select(Publication).where(
             Publication.tenant_id == next(iter(self.runs.values())).tenant_id,
             Publication.result_id == result_id, Publication.result_version == detail["revision"],
             Publication.destination.in_(destinations),
-            Publication.payload["kind"].as_string() == "finops_cost_result",
+            Publication.payload["kind"].as_string() == publication_kind,
         ))).all()
         by_destination = {publication.destination: publication for publication in publications}
         consumers = []

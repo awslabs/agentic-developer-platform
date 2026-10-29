@@ -24,7 +24,7 @@ def parser():
         leaf = group.add_parser(name)
         leaf.add_argument("--product", required=True)
         leaf.add_argument("--project", required=True)
-        leaf.add_argument("--service", choices=("security", "devops", "finops", "transform"), default="security")
+        leaf.add_argument("--service", choices=("security", "devops", "finops", "transform", "well_architected"), default="security")
         if target:
             leaf.add_argument("--" + target.replace("_", "-"), required=True)
         if input_file:
@@ -63,7 +63,7 @@ def parser():
     wait = groups.add_parser("wait")
     wait.add_argument("--product", required=True)
     wait.add_argument("--project", required=True)
-    wait.add_argument("--service", choices=("security", "devops", "finops", "transform"), default="security")
+    wait.add_argument("--service", choices=("security", "devops", "finops", "transform", "well_architected"), default="security")
     wait.add_argument("--run-id", required=True)
     wait.add_argument("--wait-seconds", type=int, required=True)
     wait.add_argument("--poll-seconds", type=int, default=5)
@@ -71,6 +71,7 @@ def parser():
     for name in ("cancel", "reconcile", "retry"):
         command(groups, name, target="run_id", input_file=True, key=True)
     result = groups.add_parser("result").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
+    command(result, "publication", target="result_id")
     command(result, "show", target="result_id")
     command(binding, "events", target="binding_id")
     triage = groups.add_parser("triage").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
@@ -221,12 +222,13 @@ def wait_for_run(args, client, path):
             if not isinstance(receipt, dict) or receipt.get("run_id") != args.run_id or not isinstance(receipt.get("state"), str):
                 raise common.CliError("The server returned an invalid run receipt.", "invalid_response", 5)
             state = receipt["state"]
-            if args.service in {"finops", "transform"}:
+            ensure_review_scope(args, receipt)
+            if args.service in {"finops", "transform", "well_architected"}:
                 scope = receipt.get("scope")
                 if (state not in FINOPS_RUN_STATES or not isinstance(scope, dict)
                         or scope.get("product_id") != args.product or scope.get("project_id") != args.project):
                     raise common.CliError("The server returned an invalid scoped run receipt.", "invalid_response", 5)
-            if args.service == "transform" and (state == "outcome_unknown" or receipt.get("provider_state") == "unknown"):
+            if args.service in {"transform", "well_architected"} and (state == "outcome_unknown" or receipt.get("provider_state") == "unknown"):
                 response = common.envelope("unknown", "service wait", receipt,
                                            "Read status or reconcile the same run ID; do not submit again.")
                 response["error"] = {"code": "run_outcome_unknown", "message": "The run outcome is unknown."}
@@ -299,6 +301,30 @@ def download_artifact(args, client, path):
     return {"path": str(destination), "sha256": expected, "bytes": size}
 
 
+def ensure_review_scope(args, payload):
+    if args.service != "well_architected":
+        return
+    is_history = args.category == "config" and args.verb == "history"
+    is_collection = args.category in {"runs", "results"} or is_history or (args.category == "binding" and args.verb == "list")
+    is_detail = args.category in {"run", "status", "wait", "cancel", "reconcile", "result"} or (
+        args.category == "config" and not is_history) or (args.category == "binding" and args.verb == "show")
+    if not is_collection and not is_detail:
+        return
+
+    def scoped(item):
+        scope = item.get("scope") if isinstance(item, dict) else None
+        return (isinstance(scope, dict) and isinstance(scope.get("tenant_id"), str) and bool(scope["tenant_id"])
+                and scope.get("product_id") == args.product and scope.get("project_id") == args.project)
+
+    if is_collection:
+        items = payload.get("items") if isinstance(payload, dict) else None
+        valid = isinstance(items, list) and all(scoped(item) for item in items)
+    else:
+        valid = scoped(payload)
+    if not valid:
+        raise common.CliError("The server returned a mismatched Product review scope.", "invalid_response", 5)
+
+
 def execute(args, client):
     base = "/v1/products/" + identifier(args.product) + "/projects/" + identifier(args.project)
     path = base + ("/services" if args.category == "list" else "/services/" + args.service)
@@ -344,7 +370,7 @@ def execute(args, client):
         if args.category == "run":
             path += "/runs"
             method, body = "POST", input_json(args.input)
-            if args.service in {"devops", "finops", "transform"} and body.get("service_id") != args.service:
+            if args.service in {"devops", "finops", "transform", "well_architected"} and body.get("service_id") != args.service:
                 raise common.CliError("Run input service_id must match --service.", "usage_error", 2)
         elif args.category == "runs":
             path += "/runs" + page(args)
@@ -359,6 +385,17 @@ def execute(args, client):
             path += "/results" + page(args)
         elif args.category == "result":
             path += "/results/" + identifier(args.result_id)
+            if args.verb == "publication":
+                detail = client.request("GET", path)
+                if not isinstance(detail, dict) or detail.get("result_id") != args.result_id:
+                    raise common.CliError("The server returned an invalid result.", "invalid_response", 5)
+                ensure_review_scope(args, detail)
+                status = client.request("GET", path + "/publication-status")
+                if (not isinstance(status, dict) or status.get("result_id") != args.result_id
+                        or status.get("revision") != detail.get("revision")
+                        or not isinstance(status.get("consumers"), list)):
+                    raise common.CliError("The server returned a mismatched publication status.", "invalid_response", 5)
+                return common.envelope("ok", "service result publication", status)
         elif args.category == "findings":
             path += "/results/" + identifier(args.result_id) + "/findings"
         elif args.category == "triage":
@@ -401,6 +438,7 @@ def execute(args, client):
               client.request(method, path))
     if not isinstance(result, dict):
         raise common.CliError("The server returned an invalid service response.", "invalid_response", 5)
+    ensure_review_scope(args, result)
     etag = getattr(client, "last_etag", None)
     if hasattr(client, "last_etag") and (
         args.category == "config" and args.verb != "history"
@@ -408,13 +446,15 @@ def execute(args, client):
         or args.category == "triage"
     ) and not etag:
         raise common.CliError("The server omitted the required resource ETag.", "invalid_response", 5)
-    if args.service == "transform" and args.category == "run":
+    if args.service in {"transform", "well_architected"} and args.category == "run":
         scope = result.get("scope")
         if (not isinstance(result.get("run_id"), str) or not isinstance(scope, dict)
                 or scope.get("product_id") != args.product or scope.get("project_id") != args.project):
             raise common.CliError("The server returned an invalid scoped run receipt.", "invalid_response", 5)
-    response = common.envelope("accepted" if args.service == "transform" and args.category == "run" else "ok",
+    response = common.envelope("accepted" if args.service in {"transform", "well_architected"} and args.category == "run" else "ok",
                                "service " + args.category + (" " + args.verb if hasattr(args, "verb") else ""), result,
+                               "Run accepted, not verified. Use service status or wait to read the original run."
+                               if args.service == "well_architected" and args.category == "run" else
                                "Run accepted, not verified. Use service wait for independent checks."
                                if args.service == "transform" and args.category == "run" else None)
     if etag:

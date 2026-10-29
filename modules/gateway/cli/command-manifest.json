@@ -12454,6 +12454,42 @@
       ]
     },
     {
+      "command": "adp service result publication",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}",
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/publication-status"
+        ],
+        "schema": "Scoped L5 service v1; authorized result and revision-bound publication status readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Revision-bound result publication status in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_well_architected_service.py"
+      ]
+    },
+    {
       "command": "adp service binding events",
       "helper": "adp-service.py",
       "status": "shipped",

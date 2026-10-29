@@ -82,14 +82,15 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return result
 
-    @router.get("/results/{result_id}/publication-status", operation_id="getFinopsPublicationStatus")
-    async def get_finops_publication_status(product_id: str, project_id: str, service_id: str,
+    @router.get("/results/{result_id}/publication-status", operation_id="getResultPublicationStatus")
+    async def get_result_publication_status(product_id: str, project_id: str, service_id: str,
                                             result_id: str, response: Response,
                                             backend=Depends(backend_dependency)):
-        if service_id != "finops":
+        if service_id not in {"finops", "well_architected"}:
             raise HTTPException(404, detail={"code": "not_found"})
         store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
-        status = await store.finops_publication_status(result_id)
+        status = (await store.well_architected_publication_status(result_id)
+                  if service_id == "well_architected" else await store.finops_publication_status(result_id))
         response.headers["Cache-Control"] = "no-store"
         return status
 

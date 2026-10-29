@@ -32152,6 +32152,142 @@
     "x-http-operation": "getResult"
   },
   {
+    "name": "l5___get_result_publication_status",
+    "description": "Publication debt and acknowledged consumer receipts for one result revision",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "result_id"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/ResultPublicationStatus"
+        },
+        "http_status": {
+          "const": 200
+        },
+        "etag": {
+          "$ref": "#/$defs/ETag"
+        }
+      },
+      "required": [
+        "data",
+        "http_status"
+      ],
+      "$defs": {
+        "ETag": {
+          "type": "string",
+          "pattern": "^\"[!#-~]+\"$",
+          "maxLength": 128
+        },
+        "ResultPublicationStatus": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "result_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "consumers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ResultPublicationConsumer"
+              }
+            }
+          },
+          "required": [
+            "result_id",
+            "revision",
+            "consumers"
+          ]
+        },
+        "ResultPublicationConsumer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "destination": {
+              "type": "string",
+              "enum": [
+                "product-context",
+                "engineering-insights"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "minLength": 1
+            },
+            "projection_verified_on_ack": {
+              "type": "boolean"
+            },
+            "publication_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "last_error": {
+              "type": "string"
+            },
+            "receipt_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "consumer_revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "destination",
+            "state",
+            "projection_verified_on_ack"
+          ]
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getResultPublicationStatus"
+  },
+  {
     "name": "l5___list_findings",
     "description": "Findings",
     "inputSchema": {

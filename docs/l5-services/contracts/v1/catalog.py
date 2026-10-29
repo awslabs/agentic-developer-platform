@@ -518,6 +518,14 @@ def schemas():
     definitions["Result"] = {"oneOf": [ref("LegacyResult"), ref("TransformResult"), ref("FinopsResult")]}
     definitions["Publication"] = obj({"publication_id": ref("Id"), "result_id": ref("Id"), "state": enum("pending", "publishing", "published", "retry_wait", "unavailable", "invalidation_pending", "invalidated"), "contribution_hash": ref("Hash"), "receipt_id": ref("Id"), "consumer_revision": ref("Revision"), "invalidation_watermark": {"type": "integer", "minimum": 0}}, optional=("receipt_id", "consumer_revision"))
     definitions["Publication"]["allOf"] = [{"if": {"properties": {"state": {"const": "published"}}}, "then": {"required": ["receipt_id", "consumer_revision"]}}]
+    definitions["ResultPublicationConsumer"] = obj({
+        "destination": enum("product-context", "engineering-insights"), "state": {"type": "string", "minLength": 1},
+        "projection_verified_on_ack": {"type": "boolean"}, "publication_id": ref("Id"),
+        "last_error": {"type": "string"}, "receipt_id": ref("Id"),
+        "consumer_revision": {"type": "string"},
+    }, optional=("publication_id", "last_error", "receipt_id", "consumer_revision"))
+    definitions["ResultPublicationStatus"] = obj({"result_id": ref("Id"), "revision": ref("Version"),
+                                                    "consumers": {"type": "array", "items": ref("ResultPublicationConsumer")}})
     definitions["Contribution"] = obj({"schema_version": {"const": "1.0"}, "contribution_id": ref("Id"), "scope": ref("Scope"), "result_ref": ref("RecordRef"), "run_id": ref("Id"), "native_job_ref": ref("RecordRef"), "manifest_ref": ref("ArtifactRef"), "source_refs": array(ref("RecordRef")), "classification": enum("public", "internal", "confidential", "restricted"), "validation": enum("candidate", "supported", "contradicted", "unverified"), "observed_at": ref("Instant"), "causal_origin": ref("Id"), "evidence": array(ref("ArtifactRef")), "invalidation_watermark": {"type": "integer", "minimum": 0}})
     definitions["Contribution"]["properties"]["claims"] = array(obj({
         "finding_id": ref("Id"), "native_id": ref("Id"), "kind": enum("candidate_threat", "static_finding"),
@@ -668,6 +676,7 @@ OPERATIONS = [
     ("retryRun", "post", "/runs/{run_id}/retry", "Reason", "Run", "mutate", "retry", "Security-only retry after definitive no-effect proof; DevOps run retry is unavailable"),
     ("listResults", "get", "/results", None, "ResultList", "read", "results", "Results"),
     ("getResult", "get", "/results/{result_id}", None, "Result", "read", "result show", "Result detail and coverage"),
+    ("getResultPublicationStatus", "get", "/results/{result_id}/publication-status", None, "ResultPublicationStatus", "read", "result publication", "Publication debt and acknowledged consumer receipts for one result revision"),
     ("listFindings", "get", "/results/{result_id}/findings", None, "FindingList", "read", "findings", "Findings"),
     ("setTriage", "put", "/results/{result_id}/findings/{finding_id}/triage", "TriageInput", "Triage", "conditional", "triage set", "Human triage"),
     ("listTriage", "get", "/results/{result_id}/findings/{finding_id}/triage", None, "TriageList", "read", "triage history", "Triage history"),
@@ -715,6 +724,8 @@ def artifacts():
         status = "202" if effect in {"mutate", "binding"} else "200"
         operation = {"operationId": name, "summary": ui, "parameters": parameters, "x-effect": effect,
                      "responses": {status: {"description": "Durable accepted intent" if status == "202" else "Authorized result", "headers": {"ETag": {"schema": schema["$defs"]["ETag"], "description": "Opaque strong token copied verbatim into MCP etag. Required for Configuration, Binding, Triage and TriageList; triage history uses the current triage head, including its empty initial state."}}, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{response}"}}}}}}
+        if name == "getResultPublicationStatus":
+            operation["responses"][status].pop("headers")
         if name == "saveConfiguration":
             operation["responses"]["201"] = operation["responses"]["200"]
         if request:

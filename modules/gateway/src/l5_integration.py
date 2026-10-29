@@ -1805,7 +1805,7 @@ async def call_l5_mcp_tool(
     db: AsyncSession = Depends(get_db),
 ):
     arguments = body.arguments
-    if arguments.get("service_id") not in {"security", "devops", "finops"}:
+    if arguments.get("service_id") not in {"security", "devops", "finops", "well_architected"}:
         raise HTTPException(404, detail={"code": "not_found"})
     if body.tool not in {tool["name"].replace(".", "___", 1) for tool in available_l5_catalogue()["tools"]}:
         raise HTTPException(503, "L5 tool operation unavailable")

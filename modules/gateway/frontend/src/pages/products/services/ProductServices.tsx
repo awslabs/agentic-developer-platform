@@ -7,8 +7,9 @@ import SecurityResults from './SecurityResults';
 import DevOpsServiceTab from './DevOpsServiceTab';
 import FinOpsServiceTab from './FinOpsServiceTab';
 import TransformServiceTab from './TransformServiceTab';
+import WellArchitectedServiceTab from './WellArchitectedServiceTab';
 
-type Service = 'security' | 'devops' | 'finops' | 'transform';
+type Service = 'security' | 'devops' | 'finops' | 'transform' | 'well_architected';
 interface Props { productId: string; projectId: string; tenantId: string; activeService?: Service; onServiceChange?: (service: Service) => void }
 
 export default function ProductServices({ productId, projectId, tenantId, activeService, onServiceChange }: Props) {
@@ -30,8 +31,9 @@ export default function ProductServices({ productId, projectId, tenantId, active
       <button type="button" aria-current={service === 'devops' ? 'page' : undefined} onClick={() => chooseService('devops')}>DevOps</button>
       <button type="button" aria-current={service === 'finops' ? 'page' : undefined} onClick={() => chooseService('finops')}>FinOps</button>
       <button type="button" aria-current={service === 'transform' ? 'page' : undefined} onClick={() => chooseService('transform')}>Transform</button>
+      <button type="button" aria-current={service === 'well_architected' ? 'page' : undefined} onClick={() => chooseService('well_architected')}>Well-Architected</button>
     </nav>
-    {service === 'transform' ? <TransformServiceTab key={`${tenantId}:${productId}:${projectId}`} productId={productId} projectId={projectId} tenantId={tenantId} /> : service === 'finops' ? <FinOpsServiceTab key={`${tenantId}:${productId}:${projectId}`} productId={productId} projectId={projectId} tenantId={tenantId} /> : service === 'devops' ? <DevOpsServiceTab productId={productId} projectId={projectId} tenantId={tenantId} /> : <>
+    {service === 'well_architected' ? <WellArchitectedServiceTab key={`${tenantId}:${productId}:${projectId}`} productId={productId} projectId={projectId} tenantId={tenantId} /> : service === 'transform' ? <TransformServiceTab key={`${tenantId}:${productId}:${projectId}`} productId={productId} projectId={projectId} tenantId={tenantId} /> : service === 'finops' ? <FinOpsServiceTab key={`${tenantId}:${productId}:${projectId}`} productId={productId} projectId={projectId} tenantId={tenantId} /> : service === 'devops' ? <DevOpsServiceTab productId={productId} projectId={projectId} tenantId={tenantId} /> : <>
     {revoked ? <div role="alert">Security access is unavailable. Previously shown details have been removed.
       <button type="button" onClick={() => { setConfiguration(null); setAccessEpoch(current => current + 1); accessDenied.current = false; setRevoked(false); }}>Refresh Security access</button>
     </div> : <div key={accessEpoch} className="space-y-5">

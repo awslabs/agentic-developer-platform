@@ -43,6 +43,39 @@ export interface SecurityConfiguration {
 
 export interface Versioned<T> { value: T; etag: string }
 
+export interface WellArchitectedSettings {
+  review_mode: 'source_only';
+  pillars: ('COST_OPTIMIZATION' | 'SECURITY' | 'RESILIENCE' | 'PERFORMANCE' | 'OPERATIONAL_EXCELLENCE')[];
+  goal_refs: RecordReference[];
+  execution_role_ref?: RecordReference;
+  source_store_ref?: RecordReference;
+}
+export interface WellArchitectedOptions extends Omit<SecurityOptions, 'capabilities'> {
+  capabilities: 'architecture_review'[];
+}
+export type WellArchitectedConfiguration = Omit<SecurityConfiguration, 'settings'> & {
+  settings: SecuritySettings & { service_id: 'well_architected'; capabilities: 'architecture_review'[];
+    well_architected: WellArchitectedSettings; purpose?: string; classification?: string };
+};
+export const wellArchitectedPath = (productId: string, projectId: string) =>
+  `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/services/well_architected`;
+export const getWellArchitectedOptions = (productId: string, projectId: string) =>
+  apiClient.get<WellArchitectedOptions>(`${wellArchitectedPath(productId, projectId)}/configuration/options`);
+export const getWellArchitectedConfiguration = (productId: string, projectId: string) =>
+  apiClient.requestWithEtag<WellArchitectedConfiguration>(`${wellArchitectedPath(productId, projectId)}/configuration`);
+export const checkWellArchitectedConfiguration = (productId: string, projectId: string) =>
+  apiClient.post<{ ready: boolean; gaps: string[] }>(`${wellArchitectedPath(productId, projectId)}/configuration/check`);
+export const saveWellArchitectedConfiguration = (
+  productId: string, projectId: string, choices: { service_id: 'well_architected'; capabilities: ['architecture_review']; enabled: boolean;
+    source_refs?: RecordReference[]; connection_ref?: RecordReference; region?: string;
+    well_architected: WellArchitectedSettings; overrides?: SecuritySettings['overrides'] },
+  etag?: string, receipt = productReceipt(),
+) => apiClient.requestWithEtag<WellArchitectedConfiguration>(`${wellArchitectedPath(productId, projectId)}/configuration`, {
+  method: 'PUT', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body: choices,
+});
+
+export const listWellArchitectedBindings = (productId: string, projectId: string) => apiClient.get<{ items: SecurityBinding[] }>(`${wellArchitectedPath(productId, projectId)}/bindings`);
+
 export interface TransformOptions extends Omit<SecurityOptions, 'capabilities'> {
   service_id: 'transform';
   capabilities: ('refactor' | 'dependency_upgrade')[];
@@ -315,6 +348,7 @@ export interface SecurityRunMonitoring {
   poll_attempts: number;
   consecutive_poll_errors: number;
   last_poll_attempt_at?: string;
+  last_poll_error?: { code: string };
   last_successful_poll_at?: string;
   next_poll_at?: string;
   last_progress_at?: string;
@@ -510,3 +544,45 @@ export const getFinOpsResult = (productId: string, projectId: string, resultId: 
   apiClient.requestWithEtag<FinOpsResult>(`${finOpsPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`);
 export const getFinOpsPublication = (productId: string, projectId: string, publicationId: string) =>
   apiClient.get<SecurityPublication>(`${finOpsPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}`);
+export const listWellArchitectedRuns = (productId: string, projectId: string) => apiClient.get<{ items: SecurityRun[] }>(`${wellArchitectedPath(productId, projectId)}/runs`);
+export const startWellArchitectedBinding = (productId: string, projectId: string, revision: number, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<SecurityBindingOperation>(`${wellArchitectedPath(productId, projectId)}/binding-operations`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { action: 'create', configuration_revision: revision },
+  });
+export const getWellArchitectedBindingOperation = (productId: string, projectId: string, operationId: string) =>
+  apiClient.get<SecurityBindingOperation>(`${wellArchitectedPath(productId, projectId)}/binding-operations/${encodeURIComponent(operationId)}`);
+export const getWellArchitectedRun = (productId: string, projectId: string, runId: string) =>
+  apiClient.requestWithEtag<SecurityRun>(`${wellArchitectedPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
+export const submitWellArchitectedRun = (productId: string, projectId: string, bindingId: string, revision: number, sources: RecordReference[], receipt = productReceipt()) =>
+  apiClient.requestWithEtag<SecurityRun>(`${wellArchitectedPath(productId, projectId)}/runs`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { service_id: 'well_architected', capability: 'architecture_review',
+      configuration_revision: revision, binding_id: bindingId, sources },
+  });
+export type WellArchitectedResult = Omit<SecurityResult, 'coverage'> & {
+  service_id?: 'well_architected'; review_mode?: 'source_only';
+  coverage: string | Record<string, unknown>[]; pillars?: string[]; goals?: string[];
+  limitations?: string[]; recommendations?: {
+    native_id?: string; generation_id?: string; pillar?: string | null;
+    title?: string | null; description?: string | null;
+    comparison?: { status: string; explanation?: string };
+  }[];
+  comparison_state?: string; coverage_mode?: string;
+};
+export interface WellArchitectedPublicationStatus {
+  result_id: string; revision: number;
+  consumers: { destination: string; state: string; publication_id?: string; last_error?: string;
+    projection_verified_on_ack: boolean; receipt_id?: string; consumer_revision?: string }[];
+}
+export const listWellArchitectedResults = (productId: string, projectId: string) =>
+  apiClient.get<{ items: WellArchitectedResult[] }>(`${wellArchitectedPath(productId, projectId)}/results`);
+export const getWellArchitectedResult = (productId: string, projectId: string, resultId: string) =>
+  apiClient.requestWithEtag<WellArchitectedResult>(`${wellArchitectedPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`);
+export interface WellArchitectedComparison {
+  baseline_result_id: string; candidate_result_id: string;
+  comparability: 'comparable' | 'not_comparable'; reasons: string[];
+}
+export const compareWellArchitectedResults = (productId: string, projectId: string, baselineId: string, candidateId: string) =>
+  apiClient.post<WellArchitectedComparison>(`${wellArchitectedPath(productId, projectId)}/comparisons`,
+    { baseline_result_id: baselineId, candidate_result_id: candidateId });
+export const getWellArchitectedPublicationStatus = (productId: string, projectId: string, resultId: string) =>
+  apiClient.get<WellArchitectedPublicationStatus>(`${wellArchitectedPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/publication-status`);

@@ -1,11 +1,37 @@
 """Bounded one-minute repair sweep; it never invokes a provider."""
 
-from l5_services.dispatcher import repair_owed_work
+from fastapi import HTTPException
+
 from l5_services.adapters.well_architected.results import repair_wa_comparisons
+from l5_services.dispatcher import repair_owed_work
 from l5_services.events.recovery import repair_committed_events, repair_pending_events
+from l5_services.events.schedules import receive_schedule_tick
+from l5_services.events.sources import admit_source_receipt
 from l5_services.models.setup import SetupWork
-from l5_services.publication.recovery import (activate_wa_publications, repair_due_invalidations,
-                                               repair_due_publications)
+from l5_services.publication.recovery import (
+    activate_wa_publications,
+    repair_due_invalidations,
+    repair_due_publications,
+)
+
+
+async def receive_schedule_event(service, *, tenant_id, product_id, project_id, service_id,
+                                 trigger_id, scheduled_at, now=None):
+    now = now or service.clock()
+    async with service.sessions() as session:
+        receipt = await receive_schedule_tick(
+            session, tenant_id=tenant_id, product_id=product_id, project_id=project_id,
+            service_id=service_id, trigger_id=trigger_id, scheduled_at=scheduled_at, now=now,
+        )
+        if receipt.state == "rejected":
+            return receipt
+        if not callable(getattr(service, "verify_event_target", None)):
+            raise HTTPException(503, detail={"code": "work_authority_unavailable"})
+        await admit_source_receipt(
+            session, service.sessions, receipt, service.verify_event_target, service.publish,
+            now=now, budget_guard=getattr(service, "budget_guard", None),
+        )
+        return receipt
 
 
 async def repair_once(service, *, now=None, limit=50):
