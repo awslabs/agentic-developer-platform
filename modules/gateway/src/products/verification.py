@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from src.admin.connections.github_client import GitHubAppClient, github_account_id
 from src.products.models import ProductSourceBinding
-from src.shared.models.vault import ChannelTenantMap
+from src.shared.models.vault import ChannelTenantMap, UserCredential
 
 OBSERVATION_LIFETIME = timedelta(minutes=15)
 OBSERVATION_TIMEOUT = 30
@@ -24,12 +24,16 @@ def denied() -> dict:
 
 async def observe_binding(
     binding: ProductSourceBinding,
-    installation: ChannelTenantMap | None,
+    installation: ChannelTenantMap | UserCredential | None,
     *,
     github_client: GitHubAppClient | None = None,
     now: datetime | None = None,
 ) -> dict:
     """Return observed metadata only after a live read proves both native IDs."""
+    if binding.kind == "environment" and binding.provider == "aws" and binding.credential_id is not None:
+        from src.products.aws_environment_verification import observe_aws_environment
+
+        return await observe_aws_environment(binding, installation, now=now)
     if binding.provider == "jira" and binding.kind == "tracker" and binding.credential_id is not None:
         from src.auth.vault_routes import get_secrets_manager
         from src.internal.connector_source_broker import jira_boards

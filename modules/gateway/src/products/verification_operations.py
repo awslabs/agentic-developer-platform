@@ -111,12 +111,17 @@ async def run_verification(
         return operation_view(operation)
     await db.commit()
     installation = await connection_access(db, actor, binding)
+    aws_authority = None
     if installation is None:
         result = {"coverage": "denied", "status": "revoked", "reason": "source_access_denied"}
     else:
         from src.shared.models.vault import ChannelTenantMap
 
-        result = await observe(binding, installation if isinstance(installation, ChannelTenantMap) or binding.provider == "jira" else None)
+        if binding.provider == "aws":
+            from src.auth.aws_connection_authority import verified_connection_evidence
+
+            aws_authority = verified_connection_evidence(installation)
+        result = await observe(binding, installation if isinstance(installation, ChannelTenantMap) or binding.provider in {"jira", "aws"} else None)
     db.expire_all()
     locked = await db.scalar(
         select(ProductOperation)
@@ -138,6 +143,9 @@ async def run_verification(
         and current.unlinked_at is None
         and await connection_access(db, actor, current) is not None
     )
+    if can_finish and aws_authority is not None:
+        connection = await connection_access(db, actor, current, lock=True)
+        can_finish = connection is not None and verified_connection_evidence(connection) == aws_authority
     if _aware(locked.expires_at) <= finished_at:
         locked.state = "cancelled"
         locked.receipt = {"coverage": "unavailable", "reason": "operation_expired"}
