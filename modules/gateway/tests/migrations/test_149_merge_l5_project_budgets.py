@@ -74,9 +74,9 @@ def test_join_retains_project_attribution_and_unattributed_history(pg_url, previ
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "145_conversation_list_indexes")
         assert refused.returncode != 0
-        assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
+        assert "The delivery release retains task history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "171_l5_linked_draft_owners"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
             assert dict(connection.execute(select(UsageLog)).mappings().one()) == usage_after
             if attributed:
                 assert dict(connection.execute(select(ProjectRun)).mappings().one()) == run_before

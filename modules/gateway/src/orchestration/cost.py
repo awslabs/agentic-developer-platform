@@ -160,6 +160,7 @@ class UnknownReason(StrEnum):
     NOT_STARTED = "not_started"  # Node has not run yet
     NOT_COSTABLE = "not_costable"  # Gate/eval node with no model calls to bill
     NON_GATEWAY_PATH = "non_gateway_path"  # ADP_BEDROCK_VIA=direct: no row
+    REFRESH_UNAVAILABLE = "cost_refresh_unavailable"  # Bounded display read could not finish
 
 
 class JoinKeyError(ValueError):

@@ -1105,6 +1105,32 @@ class TestStatusChips:
 class TestDeliveryCost:
     """Cost per flow, three-valued, one ledger query for the page."""
 
+    async def test_busy_cost_read_keeps_progress_visible_and_recovers(self, session, app_with_router, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        from src.orchestration import routes
+        from src.orchestration.cost_cache import DisplayCostRefreshUnavailable
+
+        flow = await seed_flow(session, slug="delivery-loop", created_offset=0)
+        await seed_node(session, flow, node_ref="n1")
+        await seed_usage(session, address="delivery-loop/epic-1/wave-1/n1", cost_usd=Decimal("1.50"))
+        original = routes.get_display_costs
+        monkeypatch.setattr(routes, "get_display_costs", AsyncMock(side_effect=DisplayCostRefreshUnavailable()))
+        response = client_for(app_with_router).get(ROUTE)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 1
+        assert data["flows"][0]["total_nodes"] == 1
+        cost = data["flows"][0]["delivery_cost"]
+        assert cost["status"] == "unknown"
+        assert cost["amount_usd"] is None
+        assert cost["reason"] == "cost_refresh_unavailable"
+
+        monkeypatch.setattr(routes, "get_display_costs", original)
+        recovered = client_for(app_with_router).get(ROUTE).json()["flows"][0]["delivery_cost"]
+        assert recovered["status"] == "known"
+        assert Decimal(recovered["amount_usd"]) == Decimal("1.50")
+
     async def test_a_flows_spend_is_summed_from_its_address_prefix(self, session, app_with_router):
         flow = await seed_flow(session, slug="delivery-loop", created_offset=0)
         await seed_node(session, flow, node_ref="n1")

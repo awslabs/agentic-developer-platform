@@ -56,9 +56,9 @@ def test_upgrade_installs_scoped_results_and_retains_knowledge(pg_url):
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "147_merge_l5_list_indexes")
         assert refused.returncode != 0
-        assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
+        assert "The delivery release retains task history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "171_l5_linked_draft_owners"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
             assert dict(connection.execute(select(publications)).mappings().one()) == before
             for model in models:
                 assert inspect(connection).has_table(model.__tablename__)

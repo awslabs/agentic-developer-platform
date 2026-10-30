@@ -465,8 +465,13 @@ async def test_graph_ends_relational_snapshot_before_optional_activity(monkeypat
         assert not active
         return {}
 
+    async def insights(*_args, **_kwargs):
+        assert active
+        return {}
+
     monkeypatch.setattr(routes, "_flow_read_snapshot", snapshot)
     monkeypatch.setattr(routes, "_flow_graph_core", AsyncMock(return_value=response))
+    monkeypatch.setattr(routes, "current_story_run_insights", insights)
     monkeypatch.setattr(routes, "load_story_execution", provider)
     access = SimpleNamespace(check_permission=AsyncMock())
     result = await routes.get_flow_graph("flow", SimpleNamespace(org_id="org-alpha"), access, object())
@@ -1224,16 +1229,24 @@ async def test_activity_scope_and_attempt(activity_session, activity_app_with_ro
     assert body["flow_id"] == flow.id
     assert datetime.fromisoformat(body["observed_at"].replace("Z", "+00:00")).utcoffset().total_seconds() == 0
     assert body["items"] == [
-        {"node_id": unavailable.id, "attempt": 1, "run_id": "server-b", "availability": "unavailable", "execution_history": None},
-        {"node_id": changed.id, "attempt": 2, "run_id": None, "availability": "not_started", "execution_history": None},
+        {
+            "node_id": unavailable.id,
+            "attempt": 1,
+            "run_id": "server-b",
+            "availability": "unavailable",
+            "execution_history": None,
+            "run_insight": None,
+        },
+        {"node_id": changed.id, "attempt": 2, "run_id": None, "availability": "not_started", "execution_history": None, "run_insight": None},
         {
             "node_id": available.id,
             "attempt": 1,
             "run_id": "server-a",
             "availability": "available",
             "execution_history": StoryExecution(run_id="server-a").model_dump(),
+            "run_insight": None,
         },
-        {"node_id": pending.id, "attempt": 1, "run_id": None, "availability": "not_started", "execution_history": None},
+        {"node_id": pending.id, "attempt": 1, "run_id": None, "availability": "not_started", "execution_history": None, "run_insight": None},
     ]
 
 

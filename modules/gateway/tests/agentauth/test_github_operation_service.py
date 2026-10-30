@@ -159,14 +159,15 @@ async def authorize(session, assignment, operation=GitHubOperation.PUBLISH_COMMI
 # --- The refusal this story unblocks, without weakening it -------------------
 
 
-async def test_commit_is_authorized_while_merge_stays_human_only(session, assignment):
+@pytest.mark.parametrize("operation", [GitHubOperation.PUBLISH_COMMIT, GitHubOperation.RECONCILE_WORK_BRANCH])
+async def test_commit_is_authorized_while_merge_stays_human_only(session, assignment, operation):
     """The whole point: the SAME assignment can publish a commit and cannot merge.
 
     A `contents: write` token could not express this, which is why the work was
     refused. Mediation expresses it because the capability never leaves the
     gateway and merge is a separately authorized operation.
     """
-    authorized = await authorize(session, assignment, GitHubOperation.PUBLISH_COMMIT)
+    authorized = await authorize(session, assignment, operation)
     assert authorized.assignment.branch == f"agent/issue-{ISSUE}"
     assert authorized.assignment.repository_id == REPOSITORY_ID
 

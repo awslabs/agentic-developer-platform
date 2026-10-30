@@ -160,6 +160,6 @@ def test_postgres_upgrade_repairs_only_verified_placement_and_retains_replay(pg_
             assert connection.scalar(select(Configuration.owner_id)) == "owner-example"
             assert dict(connection.execute(select(ConfigurationVersion)).mappings().one()) == before_version
             assert dict(connection.execute(select(ConfigurationReceipt)).mappings().one()) == {**before_receipt, "principal_id": "owner-example"}
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "171_l5_linked_draft_owners"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
     finally:
         engine.dispose()

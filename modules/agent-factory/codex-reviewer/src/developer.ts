@@ -6,6 +6,7 @@ import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { run } from "./process.js";
+import { prepareStoryBranch } from "./branch-reconciliation.js";
 import { runDeveloperStream, type DeveloperReporter } from "./developer-stream.js";
 import { ModelExecutionBudget } from "./model-budget.js";
 import { acceptanceIds, attributeCommits, boardComplete, breakdownWarnings, carryCommits, checkpointIdentity, describeTask, isBoardCommit, kindMismatch,
@@ -232,7 +233,7 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
   if (!prepared) {
     await mkdir(resolve(workspace, ".."), { recursive: true });
     await run("gh", ["repo", "clone", task.repository, workspace, ...(task.baseBranch ? ["--", "--branch", task.baseBranch] : [])]);
-    await run("git", ["switch", "-c", `agent/codex-issue-${task.issue}`], { cwd: workspace });
+    await prepareStoryBranch(workspace, task.issue, task.baseBranch);
   }
   const git = async (...args: string[]) => (await run("git", args, { cwd: workspace })).stdout.trim();
   const branch = await git("branch", "--show-current");
@@ -263,7 +264,9 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
   };
   const control = reporter?.control ? [reporter.control.signal] : [];
   const criteria = acceptanceIds(issue.body);
-  const prompt = developerPrompt(task, issue, branch, "") + (criteria.length
+  const prompt = developerPrompt(task, issue, branch, "")
+    + "\n\nStartup preserves the story branch and incorporates its current base. Inspect git status first. Resolve any pending base-merge conflicts while retaining both the story intent and newer base behavior, then run affected checks before publication. Never reset the branch to main or force-push to discard another writer's work."
+    + (criteria.length
     ? `\n\nAcceptance IDs found in the issue — the task board must serve each of them (see the task-breakdown rule): ${criteria.join(", ")}.`
     : "");
 

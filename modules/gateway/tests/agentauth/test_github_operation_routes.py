@@ -190,6 +190,15 @@ class StubProvider:
         self.calls.append(f"pr:{title}")
         return {"number": 7, "url": "https://github.test/pr/7", "created": True}
 
+    async def inspect_work_branch(self):
+        self.calls.append("inspect")
+        return {"status": "needs_merge", "head_revision": HEAD, "base_revision": NEW_COMMIT}
+
+    async def reconcile_work_branch(self, *, reauthorize):
+        await reauthorize()
+        self.calls.append("reconcile")
+        return {"status": "merged", "head_revision": NEW_COMMIT, "branch": self.assignment.branch}
+
     async def publish_review(self, *, pull_number, body, event, reauthorize):
         await reauthorize()
         self.calls.append(f"review:{pull_number}:{event}")
@@ -310,6 +319,31 @@ def test_the_route_is_not_shadowed_and_publishes_a_commit(harness):
     assert payload["branch"] == BRANCH
     assert payload["idempotency_key"]
     assert StubProvider.instances[0].calls == [f"commit:1:fix the thing:{HEAD}"]
+
+
+def test_reconcile_keeps_credentials_at_gateway_and_reauthorizes(harness, stubs):
+    client, _ = harness()
+    response = client.post(PATH, json={"operation": "reconcile_work_branch"}, headers=headers())
+    assert response.status_code == 200
+    assert response.json()["reconciliation"]["head_revision"] == NEW_COMMIT
+    assert [p.calls for p in StubProvider.instances] == [["inspect"], ["reconcile"]]
+    assert stubs.authorizations >= 3
+    assert stubs.minted[0]["contents"] == "read"
+    assert stubs.minted[1]["contents"] == stubs.minted[1]["workflows"] == "write"
+    assert "provider-token-value" not in response.text
+
+
+def test_current_story_needs_no_write_token(harness, stubs, monkeypatch):
+    async def current(self):
+        return {"status": "up_to_date", "head_revision": HEAD}
+
+    monkeypatch.setattr(StubProvider, "inspect_work_branch", current)
+    client, _ = harness()
+    response = client.post(PATH, json={"operation": "reconcile_work_branch"}, headers=headers())
+    assert response.status_code == 200
+    assert response.json()["reconciliation"]["status"] == "up_to_date"
+    assert len(stubs.minted) == 1 and stubs.minted[0]["contents"] == "read"
+    assert "workflows" not in stubs.minted[0]
 
 
 def test_the_server_refuses_the_complete_wire_body_before_authorization(harness, stubs, monkeypatch):

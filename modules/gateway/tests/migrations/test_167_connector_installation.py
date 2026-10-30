@@ -12,7 +12,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT
 
 def test_installation_delegation_preserves_one_migration_head():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["171_l5_linked_draft_owners"]
+    assert scripts.get_heads() == ["172_story_task_board"]
     assert scripts.get_revision("167_connector_installation").down_revision == "166_l5_wa_generation"
 
 
