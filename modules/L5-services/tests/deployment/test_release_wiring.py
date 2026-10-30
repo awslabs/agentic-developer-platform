@@ -43,6 +43,8 @@ def selected(patterns, path):
         "modules/L5-services/scripts/build-package.sh",
         "modules/L5-services/scripts/stage-gateway.sh",
         "modules/gateway/scripts/stage-l5-wheel.sh",
+        "modules/gateway/scripts/stage-common-wheel.sh",
+        "libs/python/adp-common/src/adp_platform_common/l5_contributions/http.py",
         "docs/l5-services/contracts/v1/capabilities.tsv",
         "docs/l5-services/contracts/v1/schemas.json",
     ],
@@ -328,6 +330,9 @@ def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):
     scripts.mkdir(parents=True)
     (gateway.parent / "L5-services").mkdir()
     shutil.copy2(ROOT / "modules/gateway/scripts/stage-l5-wheel.sh", scripts)
+    shutil.copy2(ROOT / "modules/gateway/scripts/stage-common-wheel.sh", scripts)
+    shutil.copytree(ROOT / "libs/python/adp-common", tmp_path / "libs/python/adp-common",
+                    ignore=shutil.ignore_patterns("__pycache__", "dist"))
     wheels = []
     for name in ("old.whl", "current.whl"):
         artifact = tmp_path / name
@@ -350,6 +355,9 @@ def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):
     assert sorted(path.name for path in staged.iterdir()) == ["current.whl", "wheel.sha256"]
     assert (staged / "current.whl").read_bytes() == wheels[1].read_bytes()
     assert (staged / "wheel.sha256").read_bytes() == wheels[1].with_suffix(".whl.sha256").read_bytes()
+    common = gateway / "common-wheel"
+    assert len(list(common.glob("adp_common-*.whl"))) == 1
+    subprocess.run(["sha256sum", "-c", "wheel.sha256"], cwd=common, check=True, capture_output=True)
     wheels[0].write_bytes(b"changed")
     rejected = subprocess.run(
         [str(scripts / "stage-l5-wheel.sh"), str(wheels[0])], capture_output=True
