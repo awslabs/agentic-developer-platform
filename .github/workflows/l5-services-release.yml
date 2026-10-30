@@ -339,7 +339,8 @@ jobs:
           PRIVATE_FIXTURE="$RUNNER_TEMP/l5-services-qualification/security/fixture.json"
           PRIVATE_EVIDENCE_DIR="$RUNNER_TEMP/l5-services-qualification/security/evidence"
           export PRIVATE_FIXTURE PRIVATE_EVIDENCE_DIR
-          export L5_FIXTURE_DIGEST="$(sha256sum "$PRIVATE_FIXTURE" | cut -d ' ' -f1)"
+          L5_FIXTURE_DIGEST="$(sha256sum "$PRIVATE_FIXTURE" | cut -d ' ' -f1)"
+          export L5_FIXTURE_DIGEST
           test -n "$PRIVATE_FIXTURE" && test -n "$PRIVATE_EVIDENCE_DIR"
           test -n "$ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON"
           test -x modules/L5-services/scripts/qualify-security-readbacks.py
@@ -420,7 +421,8 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -euo pipefail
-          export ACCOUNT_ID="$(cut -d: -f5 <<< "$L5_MUTATION_ROLE_ARN")"
+          ACCOUNT_ID="$(cut -d: -f5 <<< "$L5_MUTATION_ROLE_ARN")"
+          export ACCOUNT_ID
           python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence \
             "$RUNNER_TEMP/l5-published-reports/delivery-evidence/delivery-evidence.json"
 
@@ -563,6 +565,7 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -euo pipefail
-          export ACCOUNT_ID="$(cut -d: -f5 <<< "$L5_MUTATION_ROLE_ARN")"
+          ACCOUNT_ID="$(cut -d: -f5 <<< "$L5_MUTATION_ROLE_ARN")"
+          export ACCOUNT_ID
           python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence \
             "$RUNNER_TEMP/l5-published-reports/delivery-evidence/delivery-evidence.json"
