@@ -22,6 +22,26 @@ URL = "/internal/v1/agent/report"
 PR = PullRequestIdentity(42, "PR_known", "org/repo", 52, "a" * 40)
 
 
+async def test_task_board_is_scoped_monotonic_and_retained_after_failure(reports):
+    board = {"generation": 1, "sequence": 2, "observed_at": "2026-10-30T10:00:00Z", "text": "- ☐ `test` T1 — Verify"}
+    client, headers = reports.client, reports.headers
+    assert (await client.post(URL + "/task-board", headers=headers, json=board)).status_code == 409
+    async with reports.sessions() as session:
+        row = await session.get(OrchestrationRunReport, reports.envelope["message_id"])
+        row.worker_receipt = {"run_id": row.run_id, "attempt": 1}
+        await session.commit()
+    assert (await client.post(URL + "/task-board", headers=headers, json=board)).status_code == 200
+    assert (await client.post(URL + "/task-board", headers=headers, json={**board, "sequence": 1, "text": "old"})).status_code == 200
+    assert (await client.post(URL + "/task-board", headers=headers, json={**board, "run_id": "another"})).status_code == 422
+    assert (await client.post(URL + "/task-board", headers={"X-Adp-Report-Credential": "bad"}, json=board)).status_code == 404
+    assert (await client.post(URL + "/terminal", headers=headers, json={"outcome": "failed"})).status_code == 200
+    assert (await client.post(URL + "/task-board", headers=headers, json={**board, "sequence": 3})).status_code == 409
+    async with reports.sessions() as session:
+        row = await session.get(OrchestrationRunReport, reports.envelope["message_id"])
+        assert row.task_board_snapshot["text"] == board["text"]
+        assert row.terminal_receipt["outcome"] == "failed"
+
+
 @pytest.fixture
 async def reports(db_session_factory, monkeypatch):
     monkeypatch.setenv("AGENT_AUTHORITY_ENABLED", "false")

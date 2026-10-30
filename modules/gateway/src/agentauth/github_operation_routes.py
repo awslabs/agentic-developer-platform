@@ -327,8 +327,24 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
     the control, not an omission.
     """
     assignment = authorized.assignment
+    if body.operation is GitHubOperation.RECONCILE_WORK_BRANCH:
+        # A first start or an already-current branch needs no write credential,
+        # especially for installations that do not grant workflow editing.
+        token = await installation_token(
+            org_id=assignment.tenant_id,
+            installation_id=assignment.installation_id,
+            repository=assignment.repository,
+            permissions=operation_permissions(GitHubOperation.READ_REPOSITORY),
+        )
+        async with GitHubProvider(token=token, assignment=assignment) as provider:
+            reconciliation = await provider.inspect_work_branch()
+        if await authorize() != authorized:
+            raise OperationRefusedError("the protected assignment changed during reconciliation")
+        if reconciliation["status"] != "needs_merge":
+            return {"reconciliation": reconciliation}
     if authorized.operations_repair and body.operation in {
         GitHubOperation.VALIDATE_REPAIR_EDIT,
+        GitHubOperation.RECONCILE_WORK_BRANCH,
         GitHubOperation.PUBLISH_COMMIT,
         GitHubOperation.UPSERT_PULL_REQUEST,
         GitHubOperation.MERGE_PULL_REQUEST,
@@ -430,6 +446,8 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
         if body.operation is GitHubOperation.READ_REPOSITORY:
             return {"repository": await provider.read_repository(), "branch": assignment.branch, "idempotency_key": key}
 
+        if body.operation is GitHubOperation.RECONCILE_WORK_BRANCH:
+            return {"reconciliation": await provider.reconcile_work_branch(reauthorize=reauthorize), "idempotency_key": key}
         if body.operation is GitHubOperation.FETCH_REPOSITORY_ARCHIVE:
             # Base64 in JSON keeps one response shape for every operation, so the
             # worker's transport, signing and error handling stay identical rather

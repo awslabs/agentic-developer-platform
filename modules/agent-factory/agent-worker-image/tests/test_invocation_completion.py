@@ -227,6 +227,7 @@ def worker(delivery, monkeypatch, tmp_path):
         MagicMock(return_value={"id": 1, "html_url": "https://example.test/check"}),
     )
     monkeypatch.setattr(entrypoint, "update_check_run", MagicMock())
+    monkeypatch.setattr("lib.branch_reconciliation.reconcile_git_branch", MagicMock(return_value={"status": "up_to_date"}))
     monkeypatch.setattr(
         entrypoint, "run_cmd", MagicMock(return_value=MagicMock(stdout="", returncode=0))
     )

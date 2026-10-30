@@ -21,6 +21,7 @@ from src.orchestration.run_reports import (
     reviewer_artifact_assignment,
     validate_spool_document,
 )
+from src.orchestration.story_run_insights import TaskBoardSnapshot
 
 router = APIRouter(prefix="/internal/v1/agent/report", tags=["agent-reports"], dependencies=[Depends(require_agent_transport)])
 
@@ -50,6 +51,23 @@ async def read_report(request: Request):
     async with _sessions()() as session:
         row = await _authenticate(session, request, current=False)
         return report_snapshot(row)
+
+
+@router.post("/task-board")
+async def record_task_board(body: TaskBoardSnapshot, request: Request):
+    """Observe the existing live board; it is never delivery evidence."""
+    async with _sessions()() as session:
+        row = await _authenticate(session, request)
+        if row.terminal_receipt or not row.worker_receipt:
+            raise HTTPException(409, "task_board_run_not_active")
+        previous = row.task_board_snapshot
+        version = (body.generation, body.sequence)
+        if previous and version <= (previous["generation"], previous["sequence"]):
+            # Lost acknowledgments are harmless; old snapshots cannot roll back progress.
+            return {"contract_version": 1, "run_id": row.run_id, "attempt": row.attempt, "recorded": True}
+        row.task_board_snapshot = body.model_dump(mode="json")
+        await session.commit()
+        return {"contract_version": 1, "run_id": row.run_id, "attempt": row.attempt, "recorded": True}
 
 
 def _spool_view(row) -> dict:

@@ -44,7 +44,15 @@ TRIGGER = {"trigger_id": "review-weekly", "kind": "schedule", "enabled": True,
 
 
 @pytest.fixture
-async def review_store(tmp_path):
+async def review_store(tmp_path, monkeypatch):
+    # The worker runs at TICK; admission must use the same simulated instant.
+    # Otherwise the fixed retention window expires against the host's clock.
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return TICK.astimezone(tz) if tz is not None else TICK.replace(tzinfo=None)
+
+    monkeypatch.setattr("l5_services.admission.datetime", FixedClock)
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'wa-schedule.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with engine.begin() as connection:

@@ -13,7 +13,7 @@ def test_join_preserves_both_revision_histories():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["171_l5_linked_draft_owners"]
+    assert scripts.get_heads() == ["172_story_task_board"]
     assert scripts.get_revision("152_merge_gitlab_prevention").down_revision == (
         "151_merge_gitlab_l5_runs",
         "151_l5_devops_prevention_obs",
@@ -77,7 +77,7 @@ def test_upgrade_preserves_prevention_receipts_and_product_homes(pg_url, prior_r
         upgrade(pg_url)
         upgrade(pg_url)
         with engine.connect() as connection:
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["171_l5_linked_draft_owners"]
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["172_story_task_board"]
             after = dict(connection.execute(text("SELECT * FROM l5_devops_space_intents")).mappings().one())
             assert {key: after[key] for key in before} == before
             for field in ("prevention_observation", "prevention_policy", "prevention_operation_id"):

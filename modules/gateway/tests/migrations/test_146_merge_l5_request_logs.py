@@ -96,9 +96,9 @@ def test_merge_preserves_receipts_and_request_logs_from_either_head(pg_url, prev
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "141_normalize_environments")
         assert refused.returncode != 0
-        assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
+        assert "The delivery release retains task history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "171_l5_linked_draft_owners"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
             for name, table in tables.items():
                 assert dict(connection.execute(select(table)).mappings().one()) == snapshots[name]
     finally:

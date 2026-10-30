@@ -34,8 +34,10 @@ SNAPSHOT_STARTED = "flow_display_snapshot_started"
 CACHE_SECONDS = 10
 REDIS_SECONDS = 0.25
 WAIT_SECONDS = 2
-LOAD_SECONDS = 3
-LEASE_MS = 5000
+# A full page's indexed ledger read can take over four seconds on a live tenant.
+# Keep it bounded, with the lease longer than the read and freshness unchanged.
+LOAD_SECONDS = 6
+LEASE_MS = 8000
 MAX_ENTRY_BYTES = 256 * 1024
 EVENTS = Counter("bedrock_gateway_flow_cost_cache_total", "Display cost cache outcomes", ["outcome"])
 REFRESH_SECONDS = Histogram("bedrock_gateway_flow_cost_cache_refresh_seconds", "Display cost ledger refresh duration")
@@ -60,6 +62,13 @@ Loader = Callable[[list[str]], Awaitable[list[NodeCost]]]
 
 class RefreshBusyError(Exception):
     """A bounded display refresh cannot finish; never invent a zero cost."""
+
+
+class DisplayCostRefreshUnavailable(HTTPException):
+    """An optional display cost could not be refreshed within its bounded read."""
+
+    def __init__(self):
+        super().__init__(503, "Flow cost summary refresh is busy; retry shortly", headers={"Retry-After": "1"})
 
 
 class CacheUnavailableError(Exception):
@@ -313,7 +322,7 @@ async def get_display_costs(db: AsyncSession, *, org_id: str, address_prefixes: 
     try:
         return await cache.get(org_id=org_id, prefixes=address_prefixes, load=load, snapshot_started=started)
     except RefreshBusyError as exc:
-        raise HTTPException(503, "Flow cost summary refresh is busy; retry shortly", headers={"Retry-After": "1"}) from exc
+        raise DisplayCostRefreshUnavailable() from exc
 
 
 async def get_display_flow_cost(db: AsyncSession, *, org_id: str, flow: OrchestrationFlow, nodes: list[OrchestrationNode]):

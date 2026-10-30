@@ -132,9 +132,9 @@ def test_gateway_upgrade_preserves_admission_and_enables_native_identity(pg_url,
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "149_merge_l5_project_budgets")
         assert refused.returncode != 0
-        assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
+        assert "The delivery release retains task history and cannot safely be reversed" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "171_l5_linked_draft_owners"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
             assert dict(connection.execute(select(Run).where(Run.run_id == "admitted-run")).mappings().one()) == after
             assert dict(connection.execute(select(RunReceipt)).mappings().one()) == receipt_before
             assert dict(connection.execute(select(NativeRunIdentity)).mappings().one()) == identity

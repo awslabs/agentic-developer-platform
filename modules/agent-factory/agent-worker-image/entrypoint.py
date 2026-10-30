@@ -2461,6 +2461,11 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         os.environ["OTEL_RESOURCE_ATTRIBUTES"] = merged
 
     # Step 5: Acquire the repository
+    from lib.branch_reconciliation import (
+        reconcile_git_branch, reconcile_mediated_branch, reconciles_story_branch, verify_reconciled_snapshot,
+    )
+
+    reconcile_story = reconciles_story_branch(persona, review_cycle=cycle_input is not None)
     WORK_DIR.parent.mkdir(parents=True, exist_ok=True)
     if WORK_DIR.exists():
         shutil.rmtree(WORK_DIR)
@@ -2482,6 +2487,9 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         try:
             from lib import mediated_github
 
+            if reconcile_story:
+                reconciliation = reconcile_mediated_branch()
+                logger.info("Story base reconciliation: %s", json.dumps(reconciliation))
             _materialized = mediated_github.materialize_repository(
                 str(WORK_DIR),
                 repository=repo,
@@ -2492,6 +2500,8 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
                     else "adp-agent[bot]@users.noreply.github.com",
                 ),
             )
+            if reconcile_story:
+                verify_reconciled_snapshot(reconciliation, _materialized)
         except Exception as exc:
             bootstrap_log.step_error(5, "mediated_materialize", exc)
             # No fallback to a clone. Reaching for the installation token here would
@@ -2768,6 +2778,17 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
                 wip_sha = sha_result.stdout.strip()
             except Exception:
                 pass
+
+    if reconcile_story and not _mediated_run:
+        # Shared by Claude and every branch-writing Codex persona. Never run the
+        # model after an unknown fetch/merge failure on an outdated base.
+        try:
+            reconciliation = reconcile_git_branch(WORK_DIR)
+        except Exception as exc:
+            _fail_bootstrap_status(message_id, arrived_at, f"story base reconciliation failed: {exc}")
+            bootstrap_log.close()
+            raise
+        logger.info("Story base reconciliation: %s", json.dumps(reconciliation))
 
     # Create GitHub Check Run (best-effort — failure must NOT fail the pod)
     # Use the WIP commit sha so the check attaches to the agent branch.
@@ -3124,7 +3145,12 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
                 report_file = Path(diagnostic_dir) / "operations-report.json"
                 report_file.touch(mode=0o600)
                 agent_env["ADP_OPERATIONS_REPORT_FILE"] = str(report_file)
-            result = run_agent(command, **run_options)
+            from lib.task_board_reporter import TaskBoardReporter
+
+            board_file = Path(diagnostic_dir) / "task-board.json"
+            agent_env["ADP_TASK_BOARD_SNAPSHOT_FILE"] = str(board_file)
+            with TaskBoardReporter(board_file, message_id):
+                result = run_agent(command, **run_options)
             if operations_story:
                 try:
                     with report_file.open("r", encoding="utf-8") as source:
