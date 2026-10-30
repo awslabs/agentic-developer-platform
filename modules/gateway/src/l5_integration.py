@@ -1753,6 +1753,14 @@ class GatewayConfigurationBackend:
         async def wa_source_authority(run):
             return run in await self.run_source_rights(project_id, [run])
 
+        async def task_authority(run, task_id, actor_id):
+            from src.l5_consumer_authority import task_authorized
+
+            if actor_id != self.actor.user_id or self.actor.account_type != "human":
+                return False
+            async with self.sessions() as current:
+                return await task_authorized(current, self.actor, run, task_id)
+
         return ResultStore(
             self.db,
             runs,
@@ -1764,6 +1772,7 @@ class GatewayConfigurationBackend:
             wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
             wa_context_client=consumers.get("product-context"),
             wa_insights_client=consumers.get("engineering-insights"),
+            task_authority=task_authority if service_id == "well_architected" else None,
             artifact_authority={"tenant_id": self.actor.org_id, "actor_id": self.actor.user_id, "product_id": product_id, "project_id": project_id}
             if service_id == "transform"
             else None,
