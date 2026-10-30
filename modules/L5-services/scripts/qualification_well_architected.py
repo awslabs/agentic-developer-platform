@@ -268,7 +268,7 @@ def observe_selection(selected, fixture):
                          session_factory=ProductNativeSession)
 
 
-def observe_release(selected, fixture, *, read_only=False):
+def observe_release(selected, fixture, *, read_only=False, preflight=False):
     """Collect real native/runtime readbacks and explicitly selected clients."""
     import qualification_well_architected_clients as clients
 
@@ -286,7 +286,11 @@ def observe_release(selected, fixture, *, read_only=False):
                     "result_revision": case["result_revision"],
                     "runtime": native[case["run_id"]].get("runtime", {})}
         if "qualification_clients" in case:
-            evidence["clients"] = clients.collect(case, product_connection, read_only=read_only)
+            client_case = case
+            if preflight:
+                client_case = {**case, "qualification_clients": {key: value for key, value in case["qualification_clients"].items()
+                                                                if key != "design_task_id"}}
+            evidence["clients"] = clients.collect(client_case, product_connection, read_only=read_only)
         observations.append(evidence)
     return cases, observations
 
