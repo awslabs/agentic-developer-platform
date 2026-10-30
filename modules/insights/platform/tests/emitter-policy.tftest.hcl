@@ -102,7 +102,7 @@ run "service_writes_are_prefix_limited" {
   }
   assert {
     condition = (jsondecode(aws_iam_role_policy.service["emitter"].policy).Statement[3].Action == ["s3:GetObject"] &&
-      jsondecode(aws_iam_role_policy.service["emitter"].policy).Statement[3].Resource == "arn:aws:s3:::adp-dev-insights-evidence/assurance/v1/l5/insights/contributions/*")
+    jsondecode(aws_iam_role_policy.service["emitter"].policy).Statement[3].Resource == "arn:aws:s3:::adp-dev-insights-evidence/assurance/v1/l5/insights/contributions/*")
     error_message = "L5 readback must be limited to the emitter's own contribution objects."
   }
   assert {
@@ -140,11 +140,11 @@ run "services_satisfy_restricted_pod_security" {
     error_message = "Both service identities must use regional STS to reach the platform's private endpoint."
   }
   assert {
-    condition = alltrue([for deployment in kubernetes_deployment_v1.service : tonumber(deployment.spec[0].replicas) == 0])
+    condition     = alltrue([for deployment in kubernetes_deployment_v1.service : tonumber(deployment.spec[0].replicas) == 0])
     error_message = "Installation must leave unqualified consumers stopped."
   }
   assert {
-    condition = kubernetes_service_v1.l5_emitter[0].spec[0].type == "ClusterIP" && length(kubernetes_network_policy_v1.l5_emitter_ingress.spec[0].ingress[0].from) == 1
+    condition     = kubernetes_service_v1.l5_emitter[0].spec[0].type == "ClusterIP" && length(kubernetes_network_policy_v1.l5_emitter_ingress.spec[0].ingress[0].from) == 1
     error_message = "The receiver must be private and ingress must use one combined namespace/pod peer."
   }
   assert {

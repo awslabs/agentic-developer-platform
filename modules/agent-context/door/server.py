@@ -39,6 +39,7 @@ from .acl import (
 )
 from .browse_backend import browse, _safe_name_index
 from .config import config
+from .l5_contributions import router as l5_contribution_router
 from .metrics import record_query, setup_door_metrics
 from .project_filter import (
     ProjectFilterError,
@@ -397,8 +398,6 @@ class _NoOpBackend:
 
 
 app = FastAPI(title="Context MCP Server", lifespan=lifespan)
-
-from .l5_contributions import router as l5_contribution_router
 
 app.include_router(l5_contribution_router(state))
 
