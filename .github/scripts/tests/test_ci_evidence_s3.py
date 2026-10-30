@@ -194,6 +194,19 @@ def test_archive_conflicts_and_combined_size_bound(tmp_path, monkeypatch):
         uploader.collect_paths('one/\ntwo/', tmp_path, tmp_path)
 
 
+def test_service_receipt_glob_keeps_service_paths_and_excludes_private_inputs(tmp_path):
+    for service in ['foundation', 'security']:
+        directory = tmp_path / 'receipts' / service
+        directory.mkdir(parents=True)
+        (directory / 'receipt.json').write_text('{}')
+        (directory / 'inputs.tfvars.json').write_text('private input')
+        (directory / 'terraform.log').write_text('private log')
+    (tmp_path / 'receipts' / 'security' / 'failure-receipt.json').write_text('{}')
+    files, missing = uploader.collect_paths('receipts/*/*receipt.json', tmp_path, tmp_path)
+    assert missing == 0
+    assert [name for _, name in files] == ['foundation/receipt.json', 'security/failure-receipt.json', 'security/receipt.json']
+
+
 def test_uploader_uses_runner_irsa_without_changing_parent_credentials(tmp_path):
     env = dict(os.environ, AWS_ACCESS_KEY_ID='deployment-key', AWS_SECRET_ACCESS_KEY='deployment-secret',
                AWS_SESSION_TOKEN='deployment-session', AWS_PROFILE='deployment',

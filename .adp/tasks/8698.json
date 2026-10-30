@@ -1,8 +1,8 @@
 {
   "version": 2,
   "issue": 8698,
-  "updated_at": "2026-10-27T20:02:02.763Z",
-  "node_address": "l5-security-8682/epic-8682/w02-lifecycle/sa15-build",
+  "updated_at": "2026-10-28T13:05:03.300Z",
+  "node_address": "l5-security-8682/epic-8682/w04-release-qualification/sa15-production-integration",
   "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
   "plan": [
     {
@@ -95,16 +95,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion retained. This repair changes queue selection, not packaging.",
+      "note": "Previously implemented and covered by offline packaging checks.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained. This repair changes queue selection, not packaging."
+      "checkpoint_note": "Previously implemented and covered by offline packaging checks."
     },
     {
       "id": "AC-01-c3",
@@ -114,16 +114,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior migration and runtime-readback verification retained. Current L5 gateway host integration tests pass; deployed readback remains unverified.",
+      "note": "Previously implemented; deployed readback remains pending.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior migration and runtime-readback verification retained. Current L5 gateway host integration tests pass; deployed readback remains unverified."
+      "checkpoint_note": "Previously implemented; deployed readback remains pending."
     },
     {
       "id": "AC-01-c-wire",
@@ -133,16 +133,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior implementation retained. Release-wiring checks passed on the resolved tree.",
+      "note": "Previously implemented and retained.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior implementation retained. Release-wiring checks passed on the resolved tree."
+      "checkpoint_note": "Previously implemented and retained."
     },
     {
       "id": "AC-01-t1",
@@ -157,16 +157,16 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "Prior completion retained. Current release-wiring and gateway integration checks pass; dedicated packaging suites were not rerun.",
+      "note": "Prior evidence retained; focused release checks passed in this run.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained. Current release-wiring and gateway integration checks pass; dedicated packaging suites were not rerun."
+      "checkpoint_note": "Prior evidence retained; focused release checks passed in this run."
     },
     {
       "id": "AC-01-t2",
@@ -181,7 +181,7 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "Deferred to the delivery owner and implementer pending an authorized private target, release and bounded fixtures. Outside this merge decision.",
+      "note": "deployed-target: delivery owner and implementer need an approved private target, exact role, release authority, bounded fixtures and working credential-broker access.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
@@ -190,7 +190,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Deferred to the delivery owner and implementer pending an authorized private target, release and bounded fixtures. Outside this merge decision."
+      "checkpoint_note": "deployed-target: delivery owner and implementer need an approved private target, exact role, release authority, bounded fixtures and working credential-broker access."
     },
     {
       "id": "AC-01-t3",
@@ -202,16 +202,16 @@
         "AC-01-c1"
       ],
       "files": [],
-      "note": "Prior completion retained; dedicated packaging and isolated-worker archive checks were not rerun.",
+      "note": "Prior completion retained; focused package checks passed in this run.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained; dedicated packaging and isolated-worker archive checks were not rerun."
+      "checkpoint_note": "Prior completion retained; focused package checks passed in this run."
     },
     {
       "id": "AC-01-t5",
@@ -223,16 +223,16 @@
         "AC-01-c3"
       ],
       "files": [],
-      "note": "Prior verification retained. These unchanged paths were not rerun.",
+      "note": "Prior completion retained; focused release identity checks passed in this run.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior verification retained. These unchanged paths were not rerun."
+      "checkpoint_note": "Prior completion retained; focused release identity checks passed in this run."
     },
     {
       "id": "AC-01-c4",
@@ -241,19 +241,17 @@
       "title": "Reconcile release-package changes with the updated default branch",
       "status": "done",
       "covers": [],
-      "files": [
-        "modules/gateway/src/l5_integration.py"
-      ],
-      "note": "Resolved both conflict regions in the gateway integration against e81c1e6f7fc7474381ee9634364eb0a2e8a15c0a. Preserved Security queue publication and incoming DevOps ingress through service-specific publisher selection. Only this conflict resolution was staged; all prepared index entries remain unchanged.",
+      "files": [],
+      "note": "Previously merged; no reconciliation edit was needed.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Resolved both conflict regions in the gateway integration against e81c1e6f7fc7474381ee9634364eb0a2e8a15c0a. Preserved Security queue publication and incoming DevOps ingress through service-specific publisher selection. Only this conflict resolution was staged; all prepared index entries remain unchanged."
+      "checkpoint_note": "Previously merged; no reconciliation edit was needed."
     },
     {
       "id": "AC-01-t6",
@@ -265,16 +263,16 @@
         "AC-01-c4"
       ],
       "files": [],
-      "note": "Prior completion retained. Current release-wiring checks pass; dedicated isolated-import suites were not rerun.",
+      "note": "Focused isolated-import checks passed with both package dependencies installed.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained. Current release-wiring checks pass; dedicated isolated-import suites were not rerun."
+      "checkpoint_note": "Focused isolated-import checks passed with both package dependencies installed."
     },
     {
       "id": "AC-01-c5",
@@ -283,19 +281,17 @@
       "title": "Keep the gateway migration bridge compatible with the current L5 package",
       "status": "done",
       "covers": [],
-      "files": [
-        "modules/gateway/alembic/versions/149_merge_l5_project_budgets.py"
-      ],
-      "note": "The previous no-op migration joining L5 and Project-budget histories remains unchanged.",
+      "files": [],
+      "note": "Previously implemented and retained.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "The previous no-op migration joining L5 and Project-budget histories remains unchanged."
+      "checkpoint_note": "Previously implemented and retained."
     },
     {
       "id": "AC-01-t7",
@@ -306,21 +302,17 @@
       "covers": [
         "AC-01-c5"
       ],
-      "files": [
-        "modules/gateway/tests/migrations/test_143_merge_l5_conversations.py",
-        "modules/gateway/tests/migrations/test_146_merge_l5_request_logs.py",
-        "modules/gateway/tests/migrations/test_149_merge_l5_project_budgets.py"
-      ],
-      "note": "Prior 23 focused migration/readback tests and 35 migration regressions remain the verification record. These suites were not rerun.",
+      "files": [],
+      "note": "Prior migration verification retained; not rerun in this run.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior 23 focused migration/readback tests and 35 migration regressions remain the verification record. These suites were not rerun."
+      "checkpoint_note": "Prior migration verification retained; not rerun in this run."
     },
     {
       "id": "AC-01-t8",
@@ -333,16 +325,16 @@
         "AC-01-c5"
       ],
       "files": [],
-      "note": "Prior completion retained. The repair adds no documentation edits; specification and public-doc checks were not rerun.",
+      "note": "Prior verification retained; not rerun in this run.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained. The repair adds no documentation edits; specification and public-doc checks were not rerun."
+      "checkpoint_note": "Prior verification retained; not rerun in this run."
     },
     {
       "id": "CI-t1",
@@ -352,16 +344,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior repair and verification retained unchanged. These fixture suites were not rerun.",
+      "note": "Prior repair and verification retained.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior repair and verification retained unchanged. These fixture suites were not rerun."
+      "checkpoint_note": "Prior repair and verification retained."
     },
     {
       "id": "CI-t2",
@@ -370,19 +362,17 @@
       "title": "Make delegated Activity authorization tests independent of wall-clock timing",
       "status": "done",
       "covers": [],
-      "files": [
-        "modules/gateway/tests/agentauth/test_chat_activity_work.py"
-      ],
-      "note": "The clock-fixture repair and its prior 73-test verification remain unchanged. Those suites were not rerun for this queue-integration conflict.",
+      "files": [],
+      "note": "Prior repair and verification retained.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "The clock-fixture repair and its prior 73-test verification remain unchanged. Those suites were not rerun for this queue-integration conflict."
+      "checkpoint_note": "Prior repair and verification retained."
     },
     {
       "id": "AC-01-c2",
@@ -391,19 +381,17 @@
       "title": "Add durable queues, Lambda workers and prompt delayed dispatch",
       "status": "done",
       "covers": [],
-      "files": [
-        "modules/gateway/src/l5_integration.py"
-      ],
-      "note": "Retained Security publication through its configured queue while integrating the separate DevOps publisher. No queue infrastructure changed; live dispatch remains unverified.",
+      "files": [],
+      "note": "Previously implemented; live dispatch remains unverified.",
       "planStep": {
         "id": "dispatch",
         "title": "Start queued work promptly and keep its infrastructure durable"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Retained Security publication through its configured queue while integrating the separate DevOps publisher. No queue infrastructure changed; live dispatch remains unverified."
+      "checkpoint_note": "Previously implemented; live dispatch remains unverified."
     },
     {
       "id": "AC-01-t4",
@@ -414,19 +402,17 @@
       "covers": [
         "AC-01-c2"
       ],
-      "files": [
-        "modules/gateway/tests/l5/test_work_queue_routing.py"
-      ],
-      "note": "All 16 new queue-selection cases and three transport tests pass. Cases cover either queue alone, both queues, missing queues, unknown services, delayed opaque messages and incident receipt scope. Prior Terraform verification retained; Terraform was not rerun.",
+      "files": [],
+      "note": "Prior Terraform verification retained; focused offline dispatch checks passed in this run.",
       "planStep": {
         "id": "dispatch",
         "title": "Start queued work promptly and keep its infrastructure durable"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "All 16 new queue-selection cases and three transport tests pass. Cases cover either queue alone, both queues, missing queues, unknown services, delayed opaque messages and incident receipt scope. Prior Terraform verification retained; Terraform was not rerun."
+      "checkpoint_note": "Prior Terraform verification retained; focused offline dispatch checks passed in this run."
     },
     {
       "id": "AC-02-c1",
@@ -436,16 +422,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior implementation retained. No live fault injection or activation occurred.",
+      "note": "Previously implemented; live recovery remains unverified.",
       "planStep": {
         "id": "recovery",
         "title": "Restore failed delivery without repeating work or losing history"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior implementation retained. No live fault injection or activation occurred."
+      "checkpoint_note": "Previously implemented; live recovery remains unverified."
     },
     {
       "id": "AC-02-c2",
@@ -455,16 +441,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion retained unchanged. No live publication, rollback or teardown occurred.",
+      "note": "Previously implemented; no live rollout or rollback occurred in this run.",
       "planStep": {
         "id": "recovery",
         "title": "Restore failed delivery without repeating work or losing history"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained unchanged. No live publication, rollback or teardown occurred."
+      "checkpoint_note": "Previously implemented; no live rollout or rollback occurred in this run."
     },
     {
       "id": "AC-02-t1",
@@ -477,16 +463,16 @@
         "AC-02-c2"
       ],
       "files": [],
-      "note": "Prior completion retained. Current incoming DevOps investigation recovery, trigger-policy and signed-ingress checks pass; dedicated Security lifecycle suites were not rerun.",
+      "note": "Prior completion retained; focused worker lifecycle checks passed in this run.",
       "planStep": {
         "id": "recovery",
         "title": "Restore failed delivery without repeating work or losing history"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained. Current incoming DevOps investigation recovery, trigger-policy and signed-ingress checks pass; dedicated Security lifecycle suites were not rerun."
+      "checkpoint_note": "Prior completion retained; focused worker lifecycle checks passed in this run."
     },
     {
       "id": "AC-02-t2",
@@ -499,7 +485,7 @@
         "AC-02-c2"
       ],
       "files": [],
-      "note": "Deferred to the delivery owner and implementer pending an authorized consumer, compatible versions, fault injection and bounded deadlines. Outside this merge decision.",
+      "note": "deployed-target: delivery owner and implementer need an authorized consumer, compatible pinned versions, fault-injection authority and bounded deadlines.",
       "planStep": {
         "id": "recovery",
         "title": "Restore failed delivery without repeating work or losing history"
@@ -508,7 +494,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Deferred to the delivery owner and implementer pending an authorized consumer, compatible versions, fault injection and bounded deadlines. Outside this merge decision."
+      "checkpoint_note": "deployed-target: delivery owner and implementer need an authorized consumer, compatible pinned versions, fault-injection authority and bounded deadlines."
     },
     {
       "id": "AC-02-t3",
@@ -520,16 +506,16 @@
         "AC-02-c1"
       ],
       "files": [],
-      "note": "Prior completion retained; these dedicated checks were not rerun.",
+      "note": "Prior completion retained; focused recovery checks passed in this run.",
       "planStep": {
         "id": "recovery",
         "title": "Restore failed delivery without repeating work or losing history"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained; these dedicated checks were not rerun."
+      "checkpoint_note": "Prior completion retained; focused recovery checks passed in this run."
     },
     {
       "id": "AC-03-c1",
@@ -539,16 +525,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion retained. Queue selection preserves each configured destination without fallback; IAM grants are unchanged.",
+      "note": "Previously implemented; effective live permissions remain unverified.",
       "planStep": {
         "id": "scope",
         "title": "Limit runtime access and make cleanup independently auditable"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained. Queue selection preserves each configured destination without fallback; IAM grants are unchanged."
+      "checkpoint_note": "Previously implemented; effective live permissions remain unverified."
     },
     {
       "id": "AC-03-c2",
@@ -558,16 +544,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion retained unchanged. Operations dispatch still awaits authorized target and release pins.",
+      "note": "Previously implemented; live operations readback remains pending.",
       "planStep": {
         "id": "scope",
         "title": "Limit runtime access and make cleanup independently auditable"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained unchanged. Operations dispatch still awaits authorized target and release pins."
+      "checkpoint_note": "Previously implemented; live operations readback remains pending."
     },
     {
       "id": "AC-03-t1",
@@ -580,16 +566,16 @@
         "AC-03-c2"
       ],
       "files": [],
-      "note": "Prior IAM-policy verification retained. Current gateway tests pass for queue separation, signed incident scope, delegation checks, foreign scope and revoked access. Dedicated IAM suites were not rerun.",
+      "note": "Prior verification retained; focused offline scope checks passed in this run.",
       "planStep": {
         "id": "scope",
         "title": "Limit runtime access and make cleanup independently auditable"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior IAM-policy verification retained. Current gateway tests pass for queue separation, signed incident scope, delegation checks, foreign scope and revoked access. Dedicated IAM suites were not rerun."
+      "checkpoint_note": "Prior verification retained; focused offline scope checks passed in this run."
     },
     {
       "id": "AC-03-t2",
@@ -602,7 +588,7 @@
         "AC-03-c2"
       ],
       "files": [],
-      "note": "Deferred to the delivery owner and implementer pending private scope grants, authorized roles, native readback and bounded spend. Outside this merge decision.",
+      "note": "deployed-target: delivery owner and implementer need private Product grants, a verified scoped role, native readback and bounded authorized spend.",
       "planStep": {
         "id": "scope",
         "title": "Limit runtime access and make cleanup independently auditable"
@@ -611,7 +597,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Deferred to the delivery owner and implementer pending private scope grants, authorized roles, native readback and bounded spend. Outside this merge decision."
+      "checkpoint_note": "deployed-target: delivery owner and implementer need private Product grants, a verified scoped role, native readback and bounded authorized spend."
     },
     {
       "id": "AC-03-t3",
@@ -623,16 +609,16 @@
         "AC-03-c1"
       ],
       "files": [],
-      "note": "Prior completion retained; these dedicated policy checks were not rerun.",
+      "note": "Prior completion retained; focused offline policy checks passed in this run.",
       "planStep": {
         "id": "scope",
         "title": "Limit runtime access and make cleanup independently auditable"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained; these dedicated policy checks were not rerun."
+      "checkpoint_note": "Prior completion retained; focused offline policy checks passed in this run."
     },
     {
       "id": "SCN-01-c1",
@@ -642,16 +628,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion retained unchanged. Supplied-observation verification is not a live installation check.",
+      "note": "Previously implemented; synthetic checks are not live evidence.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained unchanged. Supplied-observation verification is not a live installation check."
+      "checkpoint_note": "Previously implemented; synthetic checks are not live evidence."
     },
     {
       "id": "SCN-01-t1",
@@ -663,7 +649,7 @@
         "SCN-01-c1"
       ],
       "files": [],
-      "note": "Deferred pending delivery-owner-approved private target, identity manifest and release authority. No live calls were made.",
+      "note": "deployed-target: delivery owner and implementer must supply an approved private target, identity manifest and release authority.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
@@ -672,7 +658,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Deferred pending delivery-owner-approved private target, identity manifest and release authority. No live calls were made."
+      "checkpoint_note": "deployed-target: delivery owner and implementer must supply an approved private target, identity manifest and release authority."
     },
     {
       "id": "SCN-02-c1",
@@ -682,16 +668,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion retained unchanged. Synthetic verification is not live recovery.",
+      "note": "Previously implemented; synthetic checks are not live evidence.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained unchanged. Synthetic verification is not live recovery."
+      "checkpoint_note": "Previously implemented; synthetic checks are not live evidence."
     },
     {
       "id": "SCN-02-t1",
@@ -703,7 +689,7 @@
         "SCN-02-c1"
       ],
       "files": [],
-      "note": "Deferred to the delivery owner and implementer pending authorized fault injection, compatible versions and isolated fixtures. No live rollback was attempted.",
+      "note": "deployed-target: delivery owner and implementer must authorize fault injection, compatible versions, isolated fixtures and bounded attempts.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
@@ -712,7 +698,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Deferred to the delivery owner and implementer pending authorized fault injection, compatible versions and isolated fixtures. No live rollback was attempted."
+      "checkpoint_note": "deployed-target: delivery owner and implementer must authorize fault injection, compatible versions, isolated fixtures and bounded attempts."
     },
     {
       "id": "SCN-03-c1",
@@ -722,16 +708,16 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior completion retained unchanged. No live permission or cleanup calls were made.",
+      "note": "Previously implemented; no live denied calls occurred.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained unchanged. No live permission or cleanup calls were made."
+      "checkpoint_note": "Previously implemented; no live denied calls occurred."
     },
     {
       "id": "SCN-03-t1",
@@ -743,7 +729,7 @@
         "SCN-03-c1"
       ],
       "files": [],
-      "note": "Deferred to the delivery owner and implementer pending scoped grants, reviewed policies, bounded spend and cleanup authority.",
+      "note": "deployed-target: delivery owner and implementer must provide scoped grants, reviewed policies, bounded spend and cleanup authority.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
@@ -752,7 +738,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Deferred to the delivery owner and implementer pending scoped grants, reviewed policies, bounded spend and cleanup authority."
+      "checkpoint_note": "deployed-target: delivery owner and implementer must provide scoped grants, reviewed policies, bounded spend and cleanup authority."
     },
     {
       "id": "SCN-01-t2",
@@ -764,16 +750,16 @@
         "SCN-01-c1"
       ],
       "files": [],
-      "note": "Prior completion retained; dedicated probe tests were not rerun. Synthetic observations do not establish live acceptance.",
+      "note": "Focused offline probe tests passed in this run.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained; dedicated probe tests were not rerun. Synthetic observations do not establish live acceptance."
+      "checkpoint_note": "Focused offline probe tests passed in this run."
     },
     {
       "id": "SCN-02-t2",
@@ -785,16 +771,16 @@
         "SCN-02-c1"
       ],
       "files": [],
-      "note": "Prior completion retained; dedicated probe tests were not rerun. No live recovery or rollback is claimed.",
+      "note": "Focused offline probe tests passed in this run.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained; dedicated probe tests were not rerun. No live recovery or rollback is claimed."
+      "checkpoint_note": "Focused offline probe tests passed in this run."
     },
     {
       "id": "SCN-03-t2",
@@ -806,16 +792,16 @@
         "SCN-03-c1"
       ],
       "files": [],
-      "note": "Prior completion retained; dedicated probe tests were not rerun. Existing observations are synthetic, not native live calls.",
+      "note": "Focused offline probe tests passed in this run.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
       },
-      "started_at": "2026-10-27T20:02:02.763Z",
-      "finished_at": "2026-10-27T20:02:02.763Z",
-      "run_id": "8345f183-204f-5da9-952c-3a76b7294c28",
+      "started_at": "2026-10-28T13:05:03.300Z",
+      "finished_at": "2026-10-28T13:05:03.300Z",
+      "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
-      "checkpoint_note": "Prior completion retained; dedicated probe tests were not rerun. Existing observations are synthetic, not native live calls."
+      "checkpoint_note": "Focused offline probe tests passed in this run."
     }
   ]
 }

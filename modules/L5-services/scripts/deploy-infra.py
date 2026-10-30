@@ -104,13 +104,35 @@ def review_plan(plan):
             for change in plan.get("resource_changes", []) if change["change"]["actions"] != ["no-op"]]
 
 
+def failure_diagnosis(output):
+    """Describe the failure without copying private provider error messages."""
+    actions = sorted(set(re.findall(r"not authorized to perform:\s*([a-z0-9-]+:[A-Za-z0-9]+)", output)))[:8]
+    if actions or re.search(r"AccessDenied|UnauthorizedOperation|not authorized", output):
+        return {"category": "access_denied", "actions": actions,
+                "next_action": "Check the selected deployment role and its permissions boundary for the denied APIs."}
+    if "prevent_destroy" in output:
+        return {"category": "retained_resource", "actions": [],
+                "next_action": "Review the proposed replacement against the retained state; preserve the resource until migration is approved."}
+    if "Error acquiring the state lock" in output:
+        return {"category": "state_locked", "actions": [],
+                "next_action": "Check the active deployment owning the state lock before retrying; do not force-unlock an active run."}
+    return {"category": "terraform_failed", "actions": [],
+            "next_action": "Inspect the private Terraform log for this service and stage before retrying."}
+
+
 def terraform(service, args, private_dir, environment):
     command = ["terraform", f"-chdir={INFRA / service}", *args]
     result = subprocess.run(command, env=environment, text=True, capture_output=True)
     with (private_dir / "terraform.log").open("a") as log:
         log.write(result.stdout + result.stderr)
     if result.returncode:
-        raise RuntimeError(f"Terraform {args[0]} failed for {service}; see private deployment log")
+        diagnosis = failure_diagnosis(result.stdout + result.stderr)
+        receipt = {"schema_version": 1, "phase": "infrastructure", "service": service,
+                   "stage": args[0], "result": "failed", "qualification": "not_run", **diagnosis}
+        (private_dir / "failure-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        denied = ": " + ", ".join(diagnosis["actions"]) if diagnosis["actions"] else ""
+        raise RuntimeError(f"Terraform {args[0]} failed for {service} ({diagnosis['category']}{denied}). "
+                           f"{diagnosis['next_action']} Private log: {service}/terraform.log")
     return result.stdout
 
 

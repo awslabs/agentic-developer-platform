@@ -51,6 +51,28 @@ def test_runtime_reason_and_report_survive_without_becoming_acceptance():
     assert result.outcome == "failed"
 
 
+@pytest.mark.parametrize("persona", ["operations", "agent-codex-operations"])
+def test_clean_operations_exit_keeps_blocker_when_delivery_failed(persona):
+    item = row(persona=persona, node_state="failed")
+    item.terminal_receipt = {"contract_version": 1, "run_id": "run", "attempt": 1, "outcome": "complete"}
+    item.operations_report_receipt["report"] = "Stopped: native_console_automation_disabled; qualification not produced."
+    result = project_insight(item, may_read_board=True)
+    assert result.outcome == "complete"
+    assert result.failure.code == "runtime_unverified"
+    assert "console" in result.failure.suggested_fix
+    assert "qualification not produced" in result.failure.report_text
+    restricted = project_insight(item, may_read_board=False)
+    assert restricted.failure.report_text is None
+    assert restricted.failure.code == "runtime_unverified"
+
+
+@pytest.mark.parametrize("state,persona", [("passed", "operations"), ("running", "operations"), ("failed", "developer")])
+def test_clean_exit_is_not_mislabeled_outside_failed_operations(state, persona):
+    item = row(persona=persona, node_state=state)
+    item.terminal_receipt = {"contract_version": 1, "run_id": "run", "attempt": 1, "outcome": "complete"}
+    assert project_insight(item, may_read_board=True).failure is None
+
+
 def test_restricted_reader_gets_no_board_or_model_prose():
     result = project_insight(row(), may_read_board=False)
     assert result.board_access == "restricted" and result.task_board is None
@@ -118,5 +140,25 @@ async def test_latest_current_assignment_only_and_owner_boundary(session, monkey
     node.attempts = 2
     await session.flush()
     assert await current_story_run_insights(session, current_user=actor, flow_id=flow.id) == {}
+
+
+async def test_live_read_projects_engine_failure_after_clean_operations_exit(session, monkeypatch):  # noqa: F811
+    flow, node, report = await seed(session)
+    node.state = "failed"
+    report.persona = "operations"
+    report.terminal_receipt = terminal(report, "complete")
+    report.operations_report_receipt = {
+        "run_id": report.run_id,
+        "attempt": report.attempt,
+        "recorded": True,
+        "report": "Repair blocked: branch_not_mergeable: dirty",
+    }
+    await session.flush()
+    monkeypatch.setattr("src.admin.access_control.AccessControl.check_permission", AsyncMock())
+    actor = SimpleNamespace(org_id=flow.org_id, user_id="owner")
+    insight = (await current_story_run_insights(session, current_user=actor, flow_id=flow.id))[node.id]
+    assert insight.failure.code == "runtime_unverified"
+    assert "repair branch" in insight.failure.reported_blocker
+    assert "branch_not_mergeable" in insight.failure.report_text
     actor.org_id = "another-tenant"
     assert await current_story_run_insights(session, current_user=actor, flow_id=flow.id) == {}

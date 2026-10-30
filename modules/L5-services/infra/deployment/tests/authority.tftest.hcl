@@ -27,6 +27,22 @@ run "bounded_release_authority" {
   command = apply
 
   assert {
+    condition = one([for g in local.deployment_grants : g if g.Sid == "DescribeQueueParameters"]) == {
+      Sid       = "DescribeQueueParameters", Effect = "Allow", Action = ["ssm:DescribeParameters"], Resource = ["*"],
+      Condition = { StringEquals = { "aws:RequestedRegion" = "us-east-1" } }
+    }
+    error_message = "Terraform must read parameter metadata in the selected region without granting unrelated parameter values."
+  }
+
+  assert {
+    condition = (one([for g in local.deployment_grants : g.Resource if g.Sid == "CreateGroupsInSelectedVpc"]) == [local.vpc] &&
+      !can(one([for g in local.deployment_grants : g if g.Sid == "CreateGroupsInSelectedVpc"]).Condition) &&
+      one([for g in local.deployment_grants : g.Resource if g.Sid == "CreateServiceGroups"]) == ["arn:aws:ec2:us-east-1:000000000000:security-group/*"] &&
+    one([for g in local.deployment_grants : g.Condition.StringEquals["aws:RequestTag/adp:module"] if g.Sid == "CreateServiceGroups"]) == "L5-services")
+    error_message = "Security group creation must separately authorize the existing VPC and require tags on each new group."
+  }
+
+  assert {
     condition = alltrue([
       for policy in concat([aws_iam_policy.deployment.policy, aws_iam_policy.worker_boundary.policy], [for p in aws_iam_policy.grants : p.policy]) : length(policy) <= 6144
     ])
@@ -185,5 +201,28 @@ run "selected_transform_cluster_discovery" {
       for policy in concat([aws_iam_policy.deployment.policy, aws_iam_policy.worker_boundary.policy], [for p in aws_iam_policy.grants : p.policy]) : length(policy) <= 6144
     ]) && length(flatten(values(local.grant_groups))) == length(local.deployment_grants)
     error_message = "Selected-cluster policies must remain complete and fit AWS policy size limits."
+  }
+}
+
+run "encrypted_registry" {
+  command = apply
+  variables {
+    agent_registry_kms_key_arn = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000001"
+    transform_cluster_name     = "example-cluster"
+    gateway_role_name          = "example-gateway-with-a-long-role-name-to-check-policy-size"
+  }
+  assert {
+    condition = alltrue([for policy in [aws_iam_policy.deployment.policy, aws_iam_policy.grants["storage"].policy] :
+      one([for s in jsondecode(policy).Statement : s if contains(s.Action, "kms:Decrypt")]).Resource == [var.agent_registry_kms_key_arn]
+      ]) && one([for s in jsondecode(aws_iam_policy.grants["storage"].policy).Statement : s if s.Sid == "RegistryKey"]).Condition.StringEquals == {
+      "kms:ViaService"                               = "dynamodb.us-east-1.amazonaws.com",
+      "kms:CallerAccount"                            = "000000000000",
+      "kms:EncryptionContext:aws:dynamodb:tableName" = "example-registry"
+    }
+    error_message = "Registry decryption must match the selected key in both policies and the table, account and DynamoDB service in the identity policy."
+  }
+  assert {
+    condition     = alltrue([for policy in concat([aws_iam_policy.deployment.policy], [for p in aws_iam_policy.grants : p.policy]) : length(policy) <= 6144])
+    error_message = "Encrypted registry support must fit the IAM document limits (boundary: ${length(aws_iam_policy.deployment.policy)})."
   }
 }
