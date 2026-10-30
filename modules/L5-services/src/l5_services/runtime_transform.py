@@ -11,6 +11,7 @@ from l5_services.adapters.transform.kubernetes import TransformKubernetesAPI
 from l5_services.adapters.transform.pod_control import TransformPodControl
 from l5_services.adapters.transform.source import ProductSealedSource
 from l5_services.workers.execution import ExecutionService
+from l5_services.publication.installed import installed_publication_client
 
 
 def factory():
@@ -43,4 +44,8 @@ def factory():
         return await work_authority(run, claim, operation)
 
     return ExecutionService(sessions, sources, adapter, publish, authorize, archive_store=archive,
+                            transform_context_client=installed_publication_client(service_kind="transform",
+                                destination="product-context", transport=transport, sessions=sessions),
+                            transform_insights_client=installed_publication_client(service_kind="transform",
+                                destination="engineering-insights", transport=transport, sessions=sessions),
                             transform_adapter=adapter, service_id="transform")

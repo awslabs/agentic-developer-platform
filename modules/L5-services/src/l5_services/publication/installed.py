@@ -68,13 +68,17 @@ class InstalledPublicationClient:
         async with self.sessions() as session:
             run = await session.get(Run, (publication.tenant_id, publication.payload["run_id"]))
             scope = publication.payload["scope"]
+            expected_sources = ((run.manifest or {}).get("sources")
+                                if run is not None and self.service_kind == "devops"
+                                and run.input.get("capability") == "release_readiness"
+                                else run.input.get("sources", []) if run is not None else None)
             if (run is None or run.service_id != self.service_kind
                     or any(scope[field] != getattr(run, field)
                            for field in ("tenant_id", "product_id", "project_id"))
-                    or run.admission.get("scope") != scope
+                    or not isinstance(run.admission, dict) or run.admission.get("scope") != scope
                     or not run.admission.get("delegation_id")
                     or ("source_refs" in publication.payload
-                        and run.input.get("sources", []) != publication.payload["source_refs"])):
+                        and expected_sources != publication.payload["source_refs"])):
                 raise ValueError("publication does not match durable Product work")
             delegation = run.admission["delegation_id"]
         kwargs = {"scope": {key: scope[key] for key in ("tenant_id", "product_id", "project_id")},
