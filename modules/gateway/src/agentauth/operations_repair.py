@@ -11,7 +11,7 @@ import yaml
 from src.orchestration.execution_policy import Action
 
 from .actions_logs import redact_text
-from .github_operations import OperationRefusedError, escalating_paths
+from .github_operations import OperationRefusedError, RepairScopeMissingError, escalating_paths
 from .github_provider import ProviderBranchRulesUnavailableError, ProviderConflictError
 
 
@@ -152,7 +152,9 @@ async def ensure_repair_readiness(authorized, reauthorize):
 def check_paths(paths, authorized):
     scope = set(getattr(authorized.policy, "repair_paths", ()))
     repository_scope = getattr(authorized.policy, "repair_scope", None) == "repository"
-    if not (scope or repository_scope) or not paths:
+    if not (scope or repository_scope):
+        raise RepairScopeMissingError("repair paths are not accepted")
+    if not paths:
         raise OperationRefusedError("repair paths are not accepted")
     for path in paths:
         if (

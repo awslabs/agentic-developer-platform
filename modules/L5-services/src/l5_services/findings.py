@@ -113,7 +113,7 @@ class ResultStore:
     def __init__(self, session, runs, *, actor_id=None, clock=None,
                  transform_artifact_store=None, artifact_authority=None, service_id=None,
                  wa_source_authority=None, wa_context_client=None, wa_insights_client=None,
-                 finops_answer_reader=None):
+                 finops_answer_reader=None, contribution_authority=None):
         self.session = session
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
@@ -125,6 +125,15 @@ class ResultStore:
         self.wa_source_authority = wa_source_authority
         self.wa_context_client = wa_context_client
         self.wa_insights_client = wa_insights_client
+        self.contribution_authority = contribution_authority
+
+    async def _authorize_contribution(self, run, publication):
+        # The initial run list is only a selection snapshot. The host must check
+        # current authority and the durable publication again before releasing a copy.
+        if (not isinstance(self.actor_id, str) or not self.actor_id
+                or not callable(self.contribution_authority)
+                or await self.contribution_authority(run, publication) is not True):
+            raise HTTPException(404, detail={"code": "not_found"})
 
     @property
     def wa_reader_ready(self):
@@ -396,7 +405,8 @@ class ResultStore:
         from l5_services.models.publication import Publication
 
         detail = await self.get(result_id)
-        if detail.get("kind") != "finops_cost_inquiry" or destination not in {
+        run = self.runs.get(detail.get("run_id"))
+        if run is None or run.service_id != "finops" or detail.get("kind") != "finops_cost_inquiry" or destination not in {
                 "product-context", "engineering-insights"}:
             raise HTTPException(404, detail={"code": "not_found"})
         publication = await self.session.scalar(select(Publication).where(
@@ -417,13 +427,14 @@ class ResultStore:
                 or sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
                 != publication.contribution_hash):
             raise HTTPException(404, detail={"code": "not_found"})
+        await self._authorize_contribution(run, publication)
         return {**payload, "contribution_hash": publication.contribution_hash,
                 "citation": {"result_ref": payload["result_ref"],
                              "evidence_refs": payload["evidence_refs"]}}
 
     @property
     def transform_contribution_reader_ready(self):
-        return self.actor_id is not None
+        return self.actor_id is not None and callable(self.contribution_authority)
 
     async def transform_contribution(self, result_id, destination):
         if not self.transform_contribution_reader_ready or destination not in {
@@ -472,6 +483,7 @@ class ResultStore:
                 or sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
                 != publication.contribution_hash):
             raise HTTPException(404, detail={"code": "not_found"})
+        await self._authorize_contribution(run, publication)
         return {**payload, "contribution_hash": publication.contribution_hash,
                 "citation": {"result_ref": payload["result_ref"],
                              "evidence_refs": payload["evidence_refs"]}}

@@ -1,4 +1,6 @@
 import hashlib
+import io
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -70,6 +72,27 @@ def test_gateway_refusal_prevents_local_edit(tmp_path, monkeypatch):
     monkeypatch.setattr(repair.github, '_request', refuse)
     with pytest.raises(repair.github.MediatedRefused):
         repair.invoke('repair_write', {'path': 'app.py', 'content': 'changed', 'expected_sha256': hashlib.sha256(b'original').hexdigest()})
+    assert (tmp_path / 'app.py').read_text() == 'original'
+
+
+@pytest.mark.parametrize('agent_type', ['operations', 'agent-codex-operations'])
+def test_both_stacks_receive_scope_diagnosis_without_editing_workspace(tmp_path, monkeypatch, capsys, agent_type):
+    (tmp_path / 'app.py').write_text('original')
+    monkeypatch.setenv('ADP_ENGINE_OPERATIONS_STORY', 'true')
+    monkeypatch.setenv('AGENT_TYPE', agent_type)
+    monkeypatch.setenv('WORK_DIR', str(tmp_path))
+    monkeypatch.setattr(repair.github, 'read_repository', lambda: {'repository': {'repository': 'example/service', 'default_branch_head': 'a'*40}})
+    message = 'repair_scope_not_accepted: Ask the flow owner to accept a plan amendment and reapprove invalidated limits.'
+    def refuse(body):
+        assert body['operation'] == 'validate_repair_edit'
+        raise repair.github.MediatedRefused(message)
+    monkeypatch.setattr(repair.github, '_request', refuse)
+    monkeypatch.setattr(sys, 'argv', ['operations_repair', 'repair_write'])
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(json.dumps({
+        'path': 'app.py', 'content': 'changed', 'expected_sha256': hashlib.sha256(b'original').hexdigest(),
+    })))
+    repair.main()
+    assert json.loads(capsys.readouterr().out) == {'error': message}
     assert (tmp_path / 'app.py').read_text() == 'original'
 
 

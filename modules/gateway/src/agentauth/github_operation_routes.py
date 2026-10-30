@@ -37,8 +37,9 @@ adopted. There is no method field, no URL field, and no way to name another run.
 
 Refusals collapse to one 404 for the same reason as the rest of this router: a
 caller able to tell "not authorized" from "does not exist" learns what exists.
-Conflicts are the exception — a 409 is information the worker needs to reconcile,
-and it is only reachable after full authorization.
+Conflicts and missing repair scope are exceptions reachable only after full
+authorization. Missing scope is a fixed diagnostic about the caller's own
+accepted plan, reauthorized again before disclosure; it grants no write access.
 """
 
 from __future__ import annotations
@@ -63,6 +64,7 @@ from src.agentauth.github_operations import (
     MAX_OPERATION_REQUEST_BYTES,
     GitHubOperation,
     OperationRefusedError,
+    RepairScopeMissingError,
     idempotency_key,
     request_hash,
 )
@@ -265,7 +267,28 @@ async def perform_github_operation(
                 )
 
         authorized = await authorize()
-        result = await _perform(body, authorized, authorize, now=now)
+        try:
+            result = await _perform(body, authorized, authorize, now=now)
+        except RepairScopeMissingError:
+            # An own-assignment policy prerequisite is actionable, but a stale,
+            # revoked or foreign assignment must still look exactly like 404.
+            # Reauthorize before returning only gateway-owned static guidance.
+            current = await authorize()
+            if current != authorized or not current.operations_repair:
+                raise OperationRefusedError("repair authority changed before diagnosis") from None
+            raise HTTPException(
+                403,
+                detail={
+                    "code": "repair_scope_not_accepted",
+                    "message": "The accepted plan has neither repair_paths nor repair_scope='repository'.",
+                    "next_action": (
+                        "Ask the flow owner to review and accept a supported plan amendment with explicit repair paths "
+                        "(or reviewed repository scope). Review approval changes and reapprove any invalidated budget/limit "
+                        "supplements before retrying. Retrying unchanged cannot resolve this."
+                    ),
+                },
+                headers={"Cache-Control": "no-store"},
+            ) from None
         if authorized.operations_repair and body.operation is GitHubOperation.READ_REPOSITORY and body.pull_number is not None:
             from src.orchestration.operations_tasks import record_repair_pr
 

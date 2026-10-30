@@ -29,7 +29,7 @@ from src.agentauth import github_operation_routes as gor
 from src.agentauth import routes
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionRecord, ExecutionStatus
-from src.agentauth.github_operations import OperationAssignment, OperationRefusedError
+from src.agentauth.github_operations import OperationAssignment, OperationRefusedError, RepairScopeMissingError
 from src.agentauth.github_provider import PublishedCommit
 from src.agentauth.grants import AUTHORITY_GATE_DECISION, AuthorityReference
 from src.agentauth.workload import VerifiedPod, WorkloadRefusedError
@@ -226,10 +226,18 @@ def stubs(monkeypatch):
         generation_error=None,
         assignment=_assignment(),
         policy=SimpleNamespace(permits=lambda action: False),
+        operations_repair=False,
         minted=[],
     )
 
     monkeypatch.setattr(gor, "GitHubProvider", StubProvider)
+
+    async def repair_readiness(authorized, reauthorize):
+        # Provider branch-rule qualification has its own integration suite.
+        # Keep the real content scope check under test in this route suite.
+        return None
+
+    monkeypatch.setattr("src.agentauth.operations_repair.ensure_repair_readiness", repair_readiness)
 
     class Session:
         async def __aenter__(self):
@@ -255,7 +263,7 @@ def stubs(monkeypatch):
             operation=kwargs["operation"],
             policy=state.policy,
             plan_version=2,
-            operations_repair=False,
+            operations_repair=state.operations_repair,
             workflow_allowlist=frozenset(),
         )
 
@@ -496,6 +504,77 @@ def test_a_refusal_is_indistinguishable_from_a_missing_route(harness, stubs):
     assert response.status_code == 404
     assert response.json() == {"detail": "not found"}
     assert StubProvider.instances == []
+
+
+def repair_edit_body():
+    return {"operation": "validate_repair_edit", "changes": [{"path": "src/service.py", "content_base64": "eA=="}]}
+
+
+def test_own_repair_without_accepted_scope_has_actionable_nonretryable_diagnosis(harness, stubs):
+    stubs.operations_repair = True
+    client, _ = harness()
+    response = client.post(PATH, json=repair_edit_body(), headers=headers())
+    assert response.status_code == 403
+    assert response.headers["cache-control"] == "no-store"
+    detail = response.json()["detail"]
+    assert detail["code"] == "repair_scope_not_accepted"
+    assert "repair_paths" in detail["message"] and "repair_scope='repository'" in detail["message"]
+    assert "plan amendment" in detail["next_action"]
+    assert "reapprove any invalidated budget/limit supplements" in detail["next_action"]
+    assert "Retrying unchanged cannot resolve this" in detail["next_action"]
+    assert stubs.authorizations == 2  # Recheck current ownership before disclosure.
+    assert stubs.minted == [] and StubProvider.instances == []
+
+
+@pytest.mark.parametrize("stage", ["generation", "authorization"])
+@pytest.mark.parametrize("error", [OperationRefusedError("foreign or unknown assignment"), RepairScopeMissingError("private reason")])
+def test_no_scope_diagnosis_is_disclosed_before_own_assignment_authorization(harness, stubs, stage, error):
+    stubs.operations_repair = True
+    setattr(stubs, "generation_error" if stage == "generation" else "authorize_error", error)
+    client, _ = harness()
+    response = client.post(PATH, json=repair_edit_body(), headers=headers())
+    assert response.status_code == 404
+    assert response.json() == {"detail": "not found"}
+    assert stubs.minted == [] and StubProvider.instances == []
+
+
+@pytest.mark.parametrize("change", ["revoked", "assignment", "plan", "workload"])
+def test_scope_diagnosis_rechecks_current_authority_and_hides_changed_assignment(harness, stubs, monkeypatch, change):
+    stubs.operations_repair = True
+    original = gor.authorize_operation
+    calls = 0
+
+    async def changing(session, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2 and change == "revoked":
+            raise OperationRefusedError("revoked")
+        if calls == 2 and change == "workload":
+            raise WorkloadRefusedError("workload replaced")
+        result = await original(session, **kwargs)
+        if calls == 2 and change == "assignment":
+            result.assignment = _assignment(invocation_id="run-b")
+        if calls == 2 and change == "plan":
+            result.plan_version += 1
+        return result
+
+    monkeypatch.setattr(gor, "authorize_operation", changing)
+    client, _ = harness()
+    response = client.post(PATH, json=repair_edit_body(), headers=headers())
+    assert response.status_code == 404
+    assert response.json() == {"detail": "not found"}
+    assert calls == 2
+    assert stubs.minted == [] and StubProvider.instances == []
+
+
+def test_unapproved_path_with_existing_scope_remains_generic(harness, stubs):
+    stubs.operations_repair = True
+    stubs.policy.repair_paths = ["src/other.py"]
+    client, _ = harness()
+    response = client.post(PATH, json=repair_edit_body(), headers=headers())
+    assert response.status_code == 404
+    assert response.json() == {"detail": "not found"}
+    assert stubs.minted == [] and StubProvider.instances == []
 
 
 def test_lost_work_ownership_refuses_before_any_provider_call(harness, stubs):

@@ -109,6 +109,7 @@ __all__ = [
     "GitHubOperation",
     "OperationAssignment",
     "OperationRefusedError",
+    "RepairScopeMissingError",
     "assigned_branch",
     "escalating_paths",
     "idempotency_key",
@@ -150,11 +151,21 @@ _OPERATION_KEY_VERSION = "adpgho1"
 class OperationRefusedError(Exception):
     """A mediated operation could not be authorized or could not be represented.
 
-    One exception type, and the message never distinguishes "unknown assignment"
-    from "not permitted for this action" — the same rule
+    Ordinary refusals never disclose "unknown assignment" versus "not permitted
+    for this action" to callers — the same rule
     :class:`~src.agentauth.run_credential.CredentialError` follows, for the same
     reason: an authorizer that reports *which* check failed tells a caller whether
     its asserted input at least had a plausible shape, and lets it probe from there.
+    A typed own-assignment prerequisite may expose fixed guidance only after the
+    route separately rechecks current authorization.
+    """
+
+
+class RepairScopeMissingError(OperationRefusedError):
+    """No repair paths or repository scope were accepted for this assignment.
+
+    Only disclose the static diagnostic after reauthorizing the caller's own
+    operation. This type grants no authority and carries no provider details.
     """
 
 

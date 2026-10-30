@@ -38,6 +38,7 @@ from l5_services.findings import ResultStore
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.devops_space import DevopsSpaceIntent
+from l5_services.models.publication import Publication
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
 from l5_services.models.setup import SetupWork
@@ -68,6 +69,7 @@ from src.products.models import ProductProjectBinding
 from src.products.source_routes import permitted_source_refs, service_visible_bindings
 from src.shared.config import get_settings
 from src.shared.database import get_db
+from src.shared.identity.product_scope import current_l5_parent
 from src.shared.models.budget import BudgetConfig, BudgetUsage
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 from src.shared.schemas.auth import TokenContext
@@ -1671,6 +1673,58 @@ class GatewayConfigurationBackend:
         store = await self.run_store(product_id, project_id, service_id)
         return await self.run_source_rights(project_id, await store.list(cursor=cursor))
 
+    async def contribution_authority(self, run, publication):
+        """Recheck a copied result using a fresh session, never the selection cache.
+
+        This authorizes only the existing human metadata reader. It grants no
+        consumer admission, service-account access or later-task qualification.
+        """
+        if self.actor.account_type != "human" or run.service_id not in {"finops", "transform"} or run.tenant_id != self.actor.org_id:
+            return False
+        async with self.sessions() as current:
+            backend = GatewayConfigurationBackend(current, self.actor)
+            latest = await backend.get_run(run.product_id, run.project_id, run.service_id, run.run_id)
+            if any(
+                getattr(latest, field) != getattr(run, field)
+                for field in (
+                    "tenant_id",
+                    "product_id",
+                    "project_id",
+                    "service_id",
+                    "binding_id",
+                    "binding_generation",
+                    "configuration_id",
+                    "configuration_revision",
+                    "scope",
+                    "input",
+                    "admission",
+                )
+            ):
+                return False
+            grant = await current.get(CredentialServiceDelegation, (latest.admission or {}).get("delegation_id"))
+            if grant is None or not await current_l5_parent(current, grant):
+                return False
+            stored = await current.get(Publication, (run.tenant_id, publication.publication_id))
+            return (
+                stored is not None
+                and stored.state == "published"
+                and stored.invalidation_watermark == 0
+                and stored.receipt is not None
+                and all(
+                    getattr(stored, field) == getattr(publication, field)
+                    for field in (
+                        "result_id",
+                        "result_version",
+                        "destination",
+                        "schema_version",
+                        "contribution_hash",
+                        "payload",
+                        "receipt",
+                        "revision",
+                    )
+                )
+            )
+
     async def result_store(self, product_id, project_id, service_id):
         if service_id == "transform" and not self.transform_result_reader_ready:
             raise HTTPException(503, detail={"code": "capability_unavailable"})
@@ -1700,6 +1754,7 @@ class GatewayConfigurationBackend:
             actor_id=self.actor.user_id if self.actor.account_type == "human" else None,
             transform_artifact_store=self.transform_artifact_store if service_id == "transform" else None,
             finops_answer_reader=self.finops_answer_reader if service_id == "finops" else None,
+            contribution_authority=self.contribution_authority if service_id in {"finops", "transform"} else None,
             service_id=service_id,
             wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
             wa_context_client=consumers.get("product-context"),
