@@ -1,9 +1,15 @@
 name: L5 Services Release
-run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || 'L5 artifact publication' }}
+run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || inputs.operation == 'install' && 'L5 installation (consumers disabled)' || 'L5 release and qualification' }}
 
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Full release qualification, or standalone installation with consumers disabled
+        required: true
+        type: choice
+        default: release
+        options: [release, install]
       reviewed_source_sha:
         description: Reviewed main source for standalone publication; engine runs use adp_source_revision
         required: false
@@ -44,6 +50,7 @@ permissions:
 
 env:
   ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
+  L5_RELEASE_OPERATION: ${{ inputs.operation || 'release' }}
 
 concurrency:
   # All services use the same package and target; serialize their publication.
@@ -100,10 +107,13 @@ jobs:
           test -n "$RELEASE_BUCKET"
           test -n "$L5_RELEASE_ROLE_ARN"
           # Validate selected protected inputs before publication or installation.
-          python3 modules/L5-services/scripts/check-release-prerequisites.py "$L5_SERVICE" "$SOURCE_SHA"
+          python3 modules/L5-services/scripts/check-release-prerequisites.py "$L5_SERVICE" "$SOURCE_SHA" --operation "$L5_RELEASE_OPERATION"
           # UI and management-console access are separate protected policies.
-          python3 modules/L5-services/scripts/qualification-dispatch.py check-browser-policy "$L5_SERVICE"
-          python3 modules/L5-services/scripts/qualification-dispatch.py check-console-policy "$L5_SERVICE"
+          # A standalone install has no browser, native work or acceptance stage.
+          if [[ "$L5_RELEASE_OPERATION" == release ]]; then
+            python3 modules/L5-services/scripts/qualification-dispatch.py check-browser-policy "$L5_SERVICE"
+            python3 modules/L5-services/scripts/qualification-dispatch.py check-console-policy "$L5_SERVICE"
+          fi
           # Refuse an incomplete service package before publication or Terraform.
           python3 modules/L5-services/scripts/qualification-dispatch.py check-driver "$L5_SERVICE"
           L5_CHECKOUT_REVISION="$(git rev-parse HEAD)"
@@ -257,7 +267,7 @@ jobs:
             --source-sha "$L5_CHECKOUT_REVISION" --wheel-sha256 "$WHEEL_DIGEST" \
             --manifest-version "$MANIFEST_VERSION" --receipt-dir "$RUNNER_TEMP/l5-infrastructure/receipts"
       - name: Roll out selected service workers without enabling consumers
-        if: inputs.service != 'security'
+        if: inputs.service != 'security' || inputs.operation == 'install'
         run: |
           set -euo pipefail
           python3 modules/L5-services/scripts/release_context.py --check-aws > /dev/null
@@ -279,7 +289,7 @@ jobs:
 
   qualify-security:
     name: L5 release and live qualification
-    if: github.ref == 'refs/heads/main' && inputs.service == 'security'
+    if: github.ref == 'refs/heads/main' && inputs.service == 'security' && inputs.operation != 'install'
     needs: [publish, install]
     runs-on: arc-runner-org
     timeout-minutes: 120
@@ -416,7 +426,7 @@ jobs:
 
   qualify-selected:
     name: L5 release and live qualification
-    if: github.ref == 'refs/heads/main' && inputs.service != 'security'
+    if: github.ref == 'refs/heads/main' && inputs.service != 'security' && inputs.operation != 'install'
     needs: [publish, install]
     runs-on: arc-runner-org
     timeout-minutes: 120

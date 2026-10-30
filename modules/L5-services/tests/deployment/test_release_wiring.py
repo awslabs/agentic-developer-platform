@@ -89,6 +89,26 @@ def test_console_policy_precedes_publication_credentials_and_browser_setup():
                 assert check < i
 
 
+def test_standalone_install_cannot_reach_native_resume_or_delivery_emission():
+    release = workflow("l5-services-release")
+    operation = release["on"]["workflow_dispatch"]["inputs"]["operation"]
+    assert operation["default"] == "release" and operation["options"] == ["release", "install"]
+    native_jobs = set()
+    for name, job in release["jobs"].items():
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        if any(call in commands for call in ("worker-lifecycle.py resume", "publish-release-reports.py",
+                                             "emit-security-qualification.py")):
+            native_jobs.add(name)
+            assert "inputs.operation != 'install'" in job["if"]
+    assert native_jobs == {"qualify-security", "qualify-selected"}
+    install_commands = "\n".join(step.get("run", "") for step in release["jobs"]["install"]["steps"])
+    assert "deploy-infra.py apply" in install_commands and "worker-lifecycle.py rollout" in install_commands
+    preflight = next(step["run"] for step in release["jobs"]["publish"]["steps"]
+                     if "check-release-prerequisites.py" in step.get("run", ""))
+    assert '--operation "$L5_RELEASE_OPERATION"' in preflight
+    assert 'if [[ "$L5_RELEASE_OPERATION" == release ]]' in preflight
+
+
 def test_dev_box_migration_checks_install_l5_alongside_gateway():
     steps = workflow("dev-box-ci")["jobs"]["module"]["steps"]
     lifecycle = next(
