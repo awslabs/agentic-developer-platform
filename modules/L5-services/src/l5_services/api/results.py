@@ -105,6 +105,17 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return status
 
+    @router.get("/results/{result_id}/design-usage/{task_id}", operation_id="getWellArchitectedResultUsage")
+    async def read_well_architected_result_usage(product_id: str, project_id: str, service_id: str,
+                                                result_id: str, task_id: str, response: Response,
+                                                backend=Depends(backend_dependency)):
+        if service_id != "well_architected" or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task_id) is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        store = await scoped(backend, product_id, project_id, service_id)
+        result = await store.use_wa_result(result_id, task_id, read_only=True)
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
     @router.get("/results/{result_id}/cost-contributions/{destination}",
                 operation_id="getCostContribution")
     async def get_cost_contribution(product_id: str, project_id: str, service_id: str, result_id: str,
