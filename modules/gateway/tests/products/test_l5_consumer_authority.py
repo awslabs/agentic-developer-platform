@@ -12,7 +12,9 @@ from src.l5_consumer_authority import authorize_assertion, claims_for, current
 from src.products.models import ProductProjectBinding, ProductSourceBinding
 from src.shared.models.organization import TeamMembership
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
-from tests.products.test_l5_contribution_authority import contribution as contribution
+from tests.products.test_l5_contribution_authority import contribution as _contribution
+
+contribution = _contribution
 
 
 @pytest.mark.parametrize("revoke", ["membership", "relationship", "binding", "grant", "parent", "publication", "source"])
@@ -33,9 +35,11 @@ async def test_current_callback_denies_independent_revocation(contribution, revo
         elif revoke == "binding":
             await db.execute(update(Binding).values(generation=2))
         elif revoke in {"grant", "parent"}:
-            await db.execute(update(CredentialServiceDelegation).where(
-                CredentialServiceDelegation.id == (selected.grant.id if revoke == "grant" else selected.parent.id)
-            ).values(revoked_at=datetime.now(UTC)))
+            await db.execute(
+                update(CredentialServiceDelegation)
+                .where(CredentialServiceDelegation.id == (selected.grant.id if revoke == "grant" else selected.parent.id))
+                .values(revoked_at=datetime.now(UTC))
+            )
         elif revoke == "publication":
             await db.execute(update(Publication).values(state="invalidation_pending", invalidation_watermark=1))
         else:
@@ -46,16 +50,31 @@ async def test_current_callback_denies_independent_revocation(contribution, revo
 
 async def test_registered_producer_can_admit_only_its_current_durable_publication(contribution):
     selected = contribution
-    actor = selected.actor.model_copy(update={"account_type": "service", "auth_source": "iam",
-        "scope": "internal", "agent_registry_id": selected.grant.service_id})
+    actor = selected.actor.model_copy(
+        update={"account_type": "service", "auth_source": "iam", "scope": "internal", "agent_registry_id": selected.grant.service_id}
+    )
     async with selected.sessions() as db:
-        db.add(UserCredential(id="fixture-connection", user_id=selected.actor.user_id, org_id=selected.actor.org_id,
-                              service="aws", credential_type="api_key", label="fixture", secret_arn="fixture-secret"))
+        db.add(
+            UserCredential(
+                id="fixture-connection",
+                user_id=selected.actor.user_id,
+                org_id=selected.actor.org_id,
+                service="aws",
+                credential_type="api_key",
+                label="fixture",
+                secret_arn="fixture-secret",
+            )
+        )
         await db.execute(update(CredentialServiceDelegation).values(operations=["credential:session", "product:read", "source:read"]))
         await db.execute(update(Publication).values(state="pending", receipt=None))
         await db.commit()
-    arguments = dict(tenant_id=selected.run.tenant_id, contribution_id=selected.publication.publication_id,
-                     destination="product-context", action="admit", delegation_id=selected.grant.id)
+    arguments = dict(
+        tenant_id=selected.run.tenant_id,
+        contribution_id=selected.publication.publication_id,
+        destination="product-context",
+        action="admit",
+        delegation_id=selected.grant.id,
+    )
     async with selected.sessions() as db:
         run, publication = await current(db, actor, **arguments)
         assert run.run_id == selected.run.run_id and publication.state == "pending"
@@ -71,15 +90,24 @@ async def test_registered_producer_can_admit_only_its_current_durable_publicatio
 
 async def test_revoked_producer_can_only_apply_exact_durable_tombstone(contribution):
     selected = contribution
-    actor = selected.actor.model_copy(update={"account_type": "service", "auth_source": "iam",
-        "scope": "internal", "agent_registry_id": selected.grant.service_id})
+    actor = selected.actor.model_copy(
+        update={"account_type": "service", "auth_source": "iam", "scope": "internal", "agent_registry_id": selected.grant.service_id}
+    )
     async with selected.sessions() as db:
         await db.execute(update(CredentialServiceDelegation).values(revoked_at=datetime.now(UTC)))
-        await db.execute(update(Publication).values(state="invalidation_pending", invalidation_watermark=1,
-            invalidation={"reason": "source_revoked", "source_refs": []}))
+        await db.execute(
+            update(Publication).values(
+                state="invalidation_pending", invalidation_watermark=1, invalidation={"reason": "source_revoked", "source_refs": []}
+            )
+        )
         await db.commit()
-    arguments = dict(tenant_id=selected.run.tenant_id, contribution_id=selected.publication.publication_id,
-                     destination="product-context", action="invalidate", delegation_id=selected.grant.id)
+    arguments = dict(
+        tenant_id=selected.run.tenant_id,
+        contribution_id=selected.publication.publication_id,
+        destination="product-context",
+        action="invalidate",
+        delegation_id=selected.grant.id,
+    )
     async with selected.sessions() as db:
         _, publication = await current(db, actor, **arguments)
         assert publication.invalidation_watermark == 1

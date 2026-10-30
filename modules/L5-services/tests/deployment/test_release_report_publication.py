@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import hashlib
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +25,7 @@ from src.orchestration.repository_evaluation_contract import Predicate, predicat
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPTS = ROOT / "modules/L5-services/scripts"
+sys.path.insert(0, str(SCRIPTS))
 SPEC = importlib.util.spec_from_file_location("publish_release_reports", SCRIPTS / "publish-release-reports.py")
 publisher = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(publisher)
@@ -307,7 +309,7 @@ def test_workflow_uploads_only_staged_files_from_this_attempt():
         assert "uses" not in delivery and not delivery.get("continue-on-error")
         assert delivery["env"] == {"ADP_WORKFLOW_REVISION": "${{ github.workflow_sha }}",
                                    "ENVIRONMENT": "${{ inputs.environment }}"}
-        assert 'export ACCOUNT_ID="$(cut -d: -f5 <<< "$L5_MUTATION_ROLE_ARN")"' in delivery["run"]
+        assert 'ACCOUNT_ID="$(cut -d: -f5 <<< "$L5_MUTATION_ROLE_ARN")"\nexport ACCOUNT_ID' in delivery["run"]
         assert "python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence" in delivery["run"]
         assert '"$RUNNER_TEMP/l5-published-reports/delivery-evidence/delivery-evidence.json"' in delivery["run"]
         assert "*" not in delivery["run"]

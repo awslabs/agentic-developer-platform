@@ -360,7 +360,10 @@ def test_exact_case_host_filters():
 
 
 def invoke_gateway_filter(workspace, filename, script):
-    repo = workspace / filename.replace("/", "-").replace(".", "-")
+    # Preserve distinct casing on case-insensitive development filesystems.
+    import hashlib
+
+    repo = workspace / hashlib.sha256(filename.encode()).hexdigest()
     repo.mkdir()
 
     def git(*arguments):

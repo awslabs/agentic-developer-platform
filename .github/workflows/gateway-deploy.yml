@@ -806,6 +806,7 @@ jobs:
           [ "$ADP_CHAT_SANDBOX_CA_CONFIGMAP" != "None" ] || ADP_CHAT_SANDBOX_CA_CONFIGMAP=""
           ADP_CHAT_DATA_URL=""
           [ -z "$ADP_CHAT_SANDBOX_CA_CONFIGMAP" ] || ADP_CHAT_DATA_URL="https://chat-sandbox-gateway.adp-gateway.svc:8443"
+          PLATFORM_OPERATOR_ROLE_ARNS=$(python3 modules/gateway/scripts/platform-operator-roles.py "$ENVIRONMENT" "$AWS_REGION" "$EFFECTIVE_ACCOUNT")
           # Crew proxy tuning and checkpoints (#7902): gateway-infra SSM parameters
           # (chief-of-staff-flags.tf, crew-checkpoints.tf); same parameters and defaults as
           # deploy-all.sh Step 4. Malformed numbers fall back to the code's defaults; the
@@ -859,7 +860,6 @@ jobs:
           fi
           echo "Crew proxy for ${ENVIRONMENT}: keepalive=${CREW_PROXY_KEEPALIVE_SECONDS}s max_conn_per_user=${CREW_PROXY_MAX_CONN_PER_USER} checkpoints=${ADP_CREW_CHECKPOINTS_ENABLED} bucket_set=$([ -n "$ADP_CREW_CHECKPOINT_BUCKET" ] && echo yes || echo no) agentcore_memory=$([ "$memory_values_set" -eq 4 ] && echo on || echo off)"
 
-          PLATFORM_OPERATOR_ROLE_ARNS=$(python3 modules/gateway/scripts/platform-operator-roles.py "$ENVIRONMENT" "$AWS_REGION" "$EFFECTIVE_ACCOUNT")
           sed -e "s|__AWS_REGION__|${AWS_REGION}|g" \
               -e "s|__ENVIRONMENT__|${ENVIRONMENT}|g" \
               -e "s|__ATLASSIAN_CONFIG_REF__|${ATLASSIAN_CONFIG_REF}|g" \

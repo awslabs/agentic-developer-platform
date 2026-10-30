@@ -37,10 +37,13 @@ async def task_authorized(db, actor, run, task_id):
         return False
     admission = run.admission or {}
     source_ids = {run.run_id, run.trigger_id, admission.get("task_id"), run.input.get("task_id")}
-    if (task.task_id in source_ids or task.invocation_id in source_ids
-            or (task.external_reference is not None and task.external_reference in source_ids)
-            or (task.product_id, task.project_id) != (run.product_id, run.project_id)
-            or task.tenant_id != run.tenant_id):
+    if (
+        task.task_id in source_ids
+        or task.invocation_id in source_ids
+        or (task.external_reference is not None and task.external_reference in source_ids)
+        or (task.product_id, task.project_id) != (run.product_id, run.project_id)
+        or task.tenant_id != run.tenant_id
+    ):
         return False
     try:
         created = datetime.fromisoformat(task.created_at.replace("Z", "+00:00"))
@@ -51,16 +54,47 @@ async def task_authorized(db, actor, run, task_id):
 
 
 def snapshot(run, publication):
-    return digest({"run": {field: getattr(run, field) for field in (
-        "tenant_id", "product_id", "project_id", "service_id", "run_id", "binding_id",
-        "binding_generation", "configuration_id", "configuration_revision", "input", "admission", "scope")},
-        "publication": {field: getattr(publication, field) for field in (
-            "publication_id", "result_id", "result_version", "destination", "schema_version",
-            "payload", "contribution_hash", "state", "revision", "invalidation_watermark", "invalidation", "receipt")}})
+    return digest(
+        {
+            "run": {
+                field: getattr(run, field)
+                for field in (
+                    "tenant_id",
+                    "product_id",
+                    "project_id",
+                    "service_id",
+                    "run_id",
+                    "binding_id",
+                    "binding_generation",
+                    "configuration_id",
+                    "configuration_revision",
+                    "input",
+                    "admission",
+                    "scope",
+                )
+            },
+            "publication": {
+                field: getattr(publication, field)
+                for field in (
+                    "publication_id",
+                    "result_id",
+                    "result_version",
+                    "destination",
+                    "schema_version",
+                    "payload",
+                    "contribution_hash",
+                    "state",
+                    "revision",
+                    "invalidation_watermark",
+                    "invalidation",
+                    "receipt",
+                )
+            },
+        }
+    )
 
 
-async def current(db, actor, *, tenant_id, contribution_id, destination, action,
-                  delegation_id=None, task_id=None):
+async def current(db, actor, *, tenant_id, contribution_id, destination, action, delegation_id=None, task_id=None):
     from src.l5_integration import GatewayConfigurationBackend
     from src.l5_service_identity import worker_id
 
@@ -68,58 +102,88 @@ async def current(db, actor, *, tenant_id, contribution_id, destination, action,
     if publication is None or publication.destination != destination:
         raise denied()
     run = await db.get(Run, (tenant_id, publication.payload.get("run_id")), populate_existing=True)
-    if (run is None or publication.schema_version != "1.0"
-            or kind_of(publication.payload) != {"security": "security_result", "devops": "devops_result",
-                "finops": "finops_cost_result", "transform": "transform_result", "well_architected": "well_architected_result"}.get(run.service_id)
-            or publication.payload.get("scope") != (run.admission or {}).get("scope")
-            or publication.payload.get("contribution_id") != publication.publication_id
-            or publication.contribution_hash != digest(publication.payload)
-            or publication.result_id != publication.payload.get("result_ref", {}).get("record_id")
-            or str(publication.result_version) != publication.payload.get("result_ref", {}).get("record_revision")):
+    if (
+        run is None
+        or publication.schema_version != "1.0"
+        or kind_of(publication.payload)
+        != {
+            "security": "security_result",
+            "devops": "devops_result",
+            "finops": "finops_cost_result",
+            "transform": "transform_result",
+            "well_architected": "well_architected_result",
+        }.get(run.service_id)
+        or publication.payload.get("scope") != (run.admission or {}).get("scope")
+        or publication.payload.get("contribution_id") != publication.publication_id
+        or publication.contribution_hash != digest(publication.payload)
+        or publication.result_id != publication.payload.get("result_ref", {}).get("record_id")
+        or str(publication.result_version) != publication.payload.get("result_ref", {}).get("record_revision")
+    ):
         raise denied()
     admission = run.admission or {}
     grant = await db.get(CredentialServiceDelegation, admission.get("delegation_id"), populate_existing=True)
-    if (grant is None or grant.tenant_id != tenant_id or grant.service_id != worker_id(run.service_id)
-            or (grant.product_id, grant.project_id) != (run.product_id, run.project_id)
-            or any(publication.payload["scope"].get(key) != getattr(run, key)
-                   for key in ("tenant_id", "product_id", "project_id"))):
+    if (
+        grant is None
+        or grant.tenant_id != tenant_id
+        or grant.service_id != worker_id(run.service_id)
+        or (grant.product_id, grant.project_id) != (run.product_id, run.project_id)
+        or any(publication.payload["scope"].get(key) != getattr(run, key) for key in ("tenant_id", "product_id", "project_id"))
+    ):
         raise denied()
     if action == "invalidate":
         # Revocation must not prevent removing an already copied result. Only the
         # exact registered producer may apply the durable, producer-owned tombstone.
-        if (actor.account_type != "service" or actor.auth_source != "iam"
-                or actor.agent_registry_id != grant.service_id or delegation_id != grant.id
-                or publication.state != "invalidation_pending" or publication.invalidation is None
-                or publication.invalidation_watermark <= 0):
+        if (
+            actor.account_type != "service"
+            or actor.auth_source != "iam"
+            or actor.agent_registry_id != grant.service_id
+            or delegation_id != grant.id
+            or publication.state != "invalidation_pending"
+            or publication.invalidation is None
+            or publication.invalidation_watermark <= 0
+        ):
             raise denied()
         return run, publication
     if publication.state not in {"pending", "publishing", "retry_wait", "published"} or publication.invalidation_watermark:
         raise denied()
-    sources = ((run.manifest or {}).get("sources", [])
-               if run.service_id == "devops" and run.input.get("capability") == "release_readiness"
-               else run.input.get("sources", []))
-    if (not isinstance(sources, list) or any(source not in grant.sources for source in sources)
-            or (sources and "source:read" not in grant.operations)
-            or run.input.get("capability") not in grant.capabilities
-            or ("source_refs" in publication.payload and publication.payload["source_refs"] != sources)):
+    sources = (
+        (run.manifest or {}).get("sources", [])
+        if run.service_id == "devops" and run.input.get("capability") == "release_readiness"
+        else run.input.get("sources", [])
+    )
+    if (
+        not isinstance(sources, list)
+        or any(source not in grant.sources for source in sources)
+        or (sources and "source:read" not in grant.operations)
+        or run.input.get("capability") not in grant.capabilities
+        or ("source_refs" in publication.payload and publication.payload["source_refs"] != sources)
+    ):
         raise denied()
     binding = await db.get(Binding, (tenant_id, run.binding_id), populate_existing=True)
-    if (binding is None or binding.state != "ready" or binding.generation != run.binding_generation
-            or grant.binding_generation != binding.generation
-            or grant.revision != admission.get("delegation_version")
-            or binding.service_id != run.service_id
-            or (binding.product_id, binding.project_id) != (run.product_id, run.project_id)
-            or not await current_l5_parent(db, grant)):
+    if (
+        binding is None
+        or binding.state != "ready"
+        or binding.generation != run.binding_generation
+        or grant.binding_generation != binding.generation
+        or grant.revision != admission.get("delegation_version")
+        or binding.service_id != run.service_id
+        or (binding.product_id, binding.project_id) != (run.product_id, run.project_id)
+        or not await current_l5_parent(db, grant)
+    ):
         raise denied()
     if actor.account_type == "service":
-        if (delegation_id != grant.id or actor.agent_registry_id != worker_id(run.service_id)
-                or action not in {"admit", "read"}
-                or await service_product_scope(db, actor, grant.id, run.product_id, run.project_id, "product:read") is None):
+        if (
+            delegation_id != grant.id
+            or actor.agent_registry_id != worker_id(run.service_id)
+            or action not in {"admit", "read"}
+            or await service_product_scope(db, actor, grant.id, run.product_id, run.project_id, "product:read") is None
+        ):
             raise denied()
         # Current human visibility constrains the already-authorized delegation;
         # this identity never leaves this scope or authorizes execution.
-        reader = actor.model_copy(update={"account_type": "human", "user_id": grant.created_by,
-            "org_id": tenant_id, "is_admin": False, "scope": "", "cognito_username": ""})
+        reader = actor.model_copy(
+            update={"account_type": "human", "user_id": grant.created_by, "org_id": tenant_id, "is_admin": False, "scope": "", "cognito_username": ""}
+        )
     elif actor.account_type == "human" and actor.org_id == tenant_id and action in {"read", "use"}:
         if publication.state != "published" or publication.receipt is None:
             raise denied()
@@ -141,18 +205,26 @@ async def current(db, actor, *, tenant_id, contribution_id, destination, action,
 
 
 def claims_for(actor, run, publication, *, action, delegation_id=None, usage=None):
-    claims = {"actor": actor.model_dump(mode="json"), "tenant_id": run.tenant_id,
-              "scope": publication.payload["scope"], "result_ref": publication.payload["result_ref"],
-              "contribution_id": publication.publication_id, "contribution_hash": publication.contribution_hash,
-              "kind": kind_of(publication.payload), "run_id": run.run_id,
-              "destination": publication.destination, "action": action,
-              "delegation_id": delegation_id, "snapshot": snapshot(run, publication),
-              "watermark": publication.invalidation_watermark,
-              "storage_key": storage_key(publication.payload["scope"], publication.payload["result_ref"],
-                                         publication.destination, publication.schema_version)}
+    claims = {
+        "actor": actor.model_dump(mode="json"),
+        "tenant_id": run.tenant_id,
+        "scope": publication.payload["scope"],
+        "result_ref": publication.payload["result_ref"],
+        "contribution_id": publication.publication_id,
+        "contribution_hash": publication.contribution_hash,
+        "kind": kind_of(publication.payload),
+        "run_id": run.run_id,
+        "destination": publication.destination,
+        "action": action,
+        "delegation_id": delegation_id,
+        "snapshot": snapshot(run, publication),
+        "watermark": publication.invalidation_watermark,
+        "storage_key": storage_key(
+            publication.payload["scope"], publication.payload["result_ref"], publication.destination, publication.schema_version
+        ),
+    }
     if usage is not None:
-        claims.update(usage=usage, task_id=usage["task_id"], actor_id=actor.user_id,
-                      source_task_id=(run.admission or {}).get("task_id"))
+        claims.update(usage=usage, task_id=usage["task_id"], actor_id=actor.user_id, source_task_id=(run.admission or {}).get("task_id"))
     return claims
 
 
@@ -162,9 +234,16 @@ async def authorize_assertion(claims, sessions):
         return False
     async with sessions() as db:
         try:
-            run, publication = await current(db, actor, tenant_id=claims["tenant_id"],
-                contribution_id=claims["contribution_id"], destination=claims["destination"],
-                action=claims["action"], delegation_id=claims.get("delegation_id"), task_id=claims.get("task_id"))
+            run, publication = await current(
+                db,
+                actor,
+                tenant_id=claims["tenant_id"],
+                contribution_id=claims["contribution_id"],
+                destination=claims["destination"],
+                action=claims["action"],
+                delegation_id=claims.get("delegation_id"),
+                task_id=claims.get("task_id"),
+            )
         except HTTPException:
             return False
         return snapshot(run, publication) == claims["snapshot"]

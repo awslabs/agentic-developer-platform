@@ -28,16 +28,16 @@ async def selected(actor, product_id, project_id, service_id, contribution_id):
 
 
 @router.get("/contributions/{contribution_id}/consumer/{operation}")
-async def read_consumer(product_id: str, project_id: str, service_id: str, contribution_id: str,
-                        operation: str, actor=Depends(get_current_user)):
+async def read_consumer(product_id: str, project_id: str, service_id: str, contribution_id: str, operation: str, actor=Depends(get_current_user)):
     publication = await selected(actor, product_id, project_id, service_id, contribution_id)
     result = await human_consumer_request(actor, publication, operation=operation)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.api_route("/contributions/{contribution_id}/consumer/tasks/{task_id}", methods=["GET", "POST"])
-async def use_consumer(product_id: str, project_id: str, service_id: str, contribution_id: str,
-                       task_id: str, request: Request, actor=Depends(get_current_user)):
+async def use_consumer(
+    product_id: str, project_id: str, service_id: str, contribution_id: str, task_id: str, request: Request, actor=Depends(get_current_user)
+):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task_id) or await request.body() not in {b"", b"{}"}:
         raise denied()
     publication = await selected(actor, product_id, project_id, service_id, contribution_id)
