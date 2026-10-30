@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8698,
-  "updated_at": "2026-10-28T13:05:03.300Z",
+  "updated_at": "2026-10-30T15:15:58.040199+00:00",
   "node_address": "l5-security-8682/epic-8682/w04-release-qualification/sa15-production-integration",
   "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
   "plan": [
@@ -181,7 +181,7 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer need an approved private target, exact role, release authority, bounded fixtures and working credential-broker access.",
+      "note": "deployed-target: delivery owner and implementer need an approved private target, exact role, release authority, bounded fixtures and working credential-broker access. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
@@ -190,7 +190,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer need an approved private target, exact role, release authority, bounded fixtures and working credential-broker access."
+      "checkpoint_note": "deployed-target: delivery owner and implementer need an approved private target, exact role, release authority, bounded fixtures and working credential-broker access. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI."
     },
     {
       "id": "AC-01-t3",
@@ -485,7 +485,7 @@
         "AC-02-c2"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer need an authorized consumer, compatible pinned versions, fault-injection authority and bounded deadlines.",
+      "note": "deployed-target: delivery owner and implementer need an authorized consumer, compatible pinned versions, fault-injection authority and bounded deadlines. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI.",
       "planStep": {
         "id": "recovery",
         "title": "Restore failed delivery without repeating work or losing history"
@@ -494,7 +494,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer need an authorized consumer, compatible pinned versions, fault-injection authority and bounded deadlines."
+      "checkpoint_note": "deployed-target: delivery owner and implementer need an authorized consumer, compatible pinned versions, fault-injection authority and bounded deadlines. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI."
     },
     {
       "id": "AC-02-t3",
@@ -588,7 +588,7 @@
         "AC-03-c2"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer need private Product grants, a verified scoped role, native readback and bounded authorized spend.",
+      "note": "deployed-target: delivery owner and implementer need private Product grants, a verified scoped role, native readback and bounded authorized spend. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI.",
       "planStep": {
         "id": "scope",
         "title": "Limit runtime access and make cleanup independently auditable"
@@ -597,7 +597,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer need private Product grants, a verified scoped role, native readback and bounded authorized spend."
+      "checkpoint_note": "deployed-target: delivery owner and implementer need private Product grants, a verified scoped role, native readback and bounded authorized spend. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI."
     },
     {
       "id": "AC-03-t3",
@@ -649,7 +649,7 @@
         "SCN-01-c1"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer must supply an approved private target, identity manifest and release authority.",
+      "note": "deployed-target: delivery owner and implementer must supply an approved private target, identity manifest and release authority. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
@@ -658,7 +658,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer must supply an approved private target, identity manifest and release authority."
+      "checkpoint_note": "deployed-target: delivery owner and implementer must supply an approved private target, identity manifest and release authority. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI."
     },
     {
       "id": "SCN-02-c1",
@@ -689,7 +689,7 @@
         "SCN-02-c1"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer must authorize fault injection, compatible versions, isolated fixtures and bounded attempts.",
+      "note": "deployed-target: delivery owner and implementer must authorize fault injection, compatible versions, isolated fixtures and bounded attempts. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
@@ -698,7 +698,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer must authorize fault injection, compatible versions, isolated fixtures and bounded attempts."
+      "checkpoint_note": "deployed-target: delivery owner and implementer must authorize fault injection, compatible versions, isolated fixtures and bounded attempts. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI."
     },
     {
       "id": "SCN-03-c1",
@@ -729,7 +729,7 @@
         "SCN-03-c1"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer must provide scoped grants, reviewed policies, bounded spend and cleanup authority.",
+      "note": "deployed-target: delivery owner and implementer must provide scoped grants, reviewed policies, bounded spend and cleanup authority. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
@@ -738,7 +738,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer must provide scoped grants, reviewed policies, bounded spend and cleanup authority."
+      "checkpoint_note": "deployed-target: delivery owner and implementer must provide scoped grants, reviewed policies, bounded spend and cleanup authority. Operator recovery: the retained branch is reconciled with current main and PR #9331 is merged. Dedicated deployment-role repairs are applied and all seven scoped IAM simulations pass. Native acceptance has not run. The remaining prerequisite is an approved private Security fixture with two distinct tenant/Product scopes and separate credentials in the protected live configuration. After fixture validation, accept only the reviewed one-attempt retry supplement and resume with a fresh recovery revision. Do not repeat the resolved source/permission diagnosis or mark this live check complete from CI."
     },
     {
       "id": "SCN-01-t2",
