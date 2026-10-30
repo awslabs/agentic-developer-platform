@@ -164,6 +164,34 @@ def test_public_log_receives_sanitized_error_titles_only():
     assert MODULE.error_titles("terraform exited 1")[0].endswith("private deployment log")
 
 
+def test_private_receipt_records_the_installed_provenance(monkeypatch):
+    monkeypatch.setenv("L5_TARGET_REGION", "us-east-1")
+    monkeypatch.setenv("ADP_DEFINITION_REVISION", "d" * 40)
+    monkeypatch.setenv("ADP_CORRELATION", "orch:example")
+    monkeypatch.setenv("GITHUB_RUN_ID", "4242")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    recorded = MODULE.receipt(
+        "security", "dev", published(), "123456789012", True, {"plan_sha256": "e" * 64})
+    assert recorded["service"] == "security"
+    assert recorded["environment"] == "dev"
+    assert recorded["source_revision"] == SOURCE
+    assert recorded["definition_revision"] == "d" * 40
+    assert recorded["correlation"] == "orch:example"
+    assert recorded["run_id"] == "4242" and recorded["run_attempt"] == "1"
+    assert recorded["manifest"] == published()["manifest"]
+    assert recorded["artifacts"]["archive"]["version_id"] == "archive-version"
+    assert recorded["installed"] is True
+    assert recorded["plan_sha256"] == "e" * 64
+
+
+def test_blocked_receipt_retains_the_resources_that_were_not_removed():
+    recorded = MODULE.receipt(
+        "security", "dev", published(), "123456789012", False,
+        {"retained_resources": ["aws_sqs_queue.dead_letter"]})
+    assert recorded["installed"] is False
+    assert recorded["retained_resources"] == ["aws_sqs_queue.dead_letter"]
+
+
 def test_only_reviewed_services_are_installable():
     assert MODULE.DIRECTORIES["security"] == "modules/L5-services/infra/security"
     assert (ROOT / MODULE.DIRECTORIES["security"]).is_dir()
