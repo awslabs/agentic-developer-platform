@@ -765,7 +765,7 @@ def test_gateway_export_is_complete_and_has_no_startup_io(monkeypatch):
         assert dependency.bind_backend(second).__self__.backend is second
 
 
-async def test_exported_consumer_resolver_requires_delegation_and_scoped_peer_contracts(installed_wa, monkeypatch):
+async def test_exported_consumer_resolver_preserves_human_and_scoped_peer_contracts(installed_wa, monkeypatch):
     state = installed_wa
     resolver = state.backend.wa_consumer_resolver
     scope = {field: state.scope[field] for field in ("tenant_id", "product_id", "project_id")}
@@ -782,11 +782,12 @@ async def test_exported_consumer_resolver_requires_delegation_and_scoped_peer_co
         for destination, prefix, field in (("product-context", "context", "query_path"), ("engineering-insights", "insights", "usage_path"))
     }
     monkeypatch.setenv("L5_WA_PEER_CONTRACTS", json.dumps(contracts))
-    assert resolver(scope) == {}
-    state.backend.delegation_id = state.template.id
     consumers = resolver(scope)
     assert set(consumers) == set(contracts)
-    assert all(client.scope == scope and client.delegation_id == state.template.id and client.reuse_path for client in consumers.values())
+    assert all(client.scope == scope and client.actor is state.backend.actor and client.reuse_path for client in consumers.values())
+    # An execution delegation must not replace the human performing the read.
+    state.backend.delegation_id = state.template.id
+    assert all(client.actor is state.backend.actor for client in resolver(scope).values())
     monkeypatch.setenv("L5_WA_PEER_CONTRACTS", json.dumps({"product-context": contracts["product-context"]}))
     assert set(resolver(scope)) == {"product-context"}
     with pytest.raises(HTTPException):
