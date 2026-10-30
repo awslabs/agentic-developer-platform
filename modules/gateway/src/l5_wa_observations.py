@@ -283,8 +283,11 @@ def read_recommendations(provider, context, recommendations):
 
 
 async def read_native_observations(service, product_id, project_id, run_id):
+    from src.l5_wa_runtime_observations import read_runtime
+
     backend = service.backend
     run, version, credential, grant, result, context, fence = await read_authority(backend, product_id, project_id, run_id)
+    runtime = await read_runtime(backend.db, run, context)
 
     async def scoped_provider(policy):
         if len(json.dumps(policy, separators=(",", ":"))) > 2048:
@@ -317,6 +320,9 @@ async def read_native_observations(service, product_id, project_id, run_id):
             observed["recommendations"].extend(await run_in_threadpool(read_recommendations, provider, context, batch))
         if (await read_authority(backend, product_id, project_id, run_id))[-1] != fence:
             raise HTTPException(409, detail={"code": "native_observation_scope_changed"})
+        if await read_runtime(backend.db, run, context) != runtime:
+            raise HTTPException(409, detail={"code": "native_observation_scope_changed"})
+        observed["runtime"] = runtime
         return observed
     except HTTPException:
         raise

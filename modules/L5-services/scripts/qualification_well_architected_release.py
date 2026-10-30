@@ -12,6 +12,7 @@ import httpx
 
 import qualification_well_architected as driver
 import qualification_well_architected_bootstrap as bootstrap
+import qualification_well_architected_acceptance as acceptance
 from release_context import release_identity
 
 
@@ -63,15 +64,16 @@ def main(argv=None):
         else:
             resolved = None
             selection = selected
-        cases = driver.observe_selection(selection, fixture)
+        cases, evaluations = driver.observe_release(selection, fixture, read_only=options.action == "preflight")
         if options.action == "run":
             driver.write_private(destination, {
                 "schema_version": 1, "context": context, "observed_at": datetime.now(UTC).isoformat(),
                 "qualification_scope": SCOPE, "provider_coverage": "provider_coverage_unverified",
                 "limitations": LIMITATIONS, "cases": cases,
                 "resolved_selection": resolved,
+                "evaluations": evaluations,
             })
-        print("Well-Architected qualification " + options.action + " completed; live acceptance remains separate")
+        print("Well-Architected qualification " + options.action + " observations collected; acceptance is evaluated separately")
         return 0
     except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError):
         print("Well-Architected release qualification unavailable or incompatible", file=sys.stderr)
@@ -83,7 +85,7 @@ def emit(argv=None):
     try:
         selected, fixture, directory, context = selected_release(options)
         qualification_path = driver.private_output(directory / "qualification.json")
-        delivery_path = driver.private_output(directory / "delivery-evidence.json")
+        driver.private_output(directory / "delivery-evidence.json")
         observation_path = directory / "native-observations.json"
         observation = driver.private_json(observation_path)
         now = datetime.now(UTC)
@@ -97,25 +99,18 @@ def emit(argv=None):
         if any("bootstrap" in case for case in selected["cases"]):
             resolved = bootstrap.validate_resolved(selected["cases"], observation.get("resolved_selection"))
             selected = {**selected, "cases": resolved}
-        current_cases = driver.observe_selection(selected, fixture)
+        current_cases, evaluations = driver.observe_release(selected, fixture, read_only=True)
         if observation.get("cases") != json.loads(json.dumps(current_cases, default=str)):
             raise ValueError("native observations differ from current Product and provider readbacks")
-        report = {
-            "schema_version": 1, **context, "qualification_scope": SCOPE,
-            "observed_at": datetime.now(UTC).isoformat(), "outcome": "passed",
-            "limitations": LIMITATIONS, "live_acceptance": "not_evaluated",
-            "native_observation_sha256": sha256(observation_path.read_bytes()).hexdigest(),
-            "cases": current_cases,
-        }
+        if observation.get("evaluations") != json.loads(json.dumps(evaluations, default=str)):
+            raise ValueError("runtime/client observations changed; collect them again without repeating native work")
+        report = acceptance.evaluate(current_cases, evaluations, context)
+        report["native_observation_sha256"] = sha256(observation_path.read_bytes()).hexdigest()
+        report["cases"] = current_cases
         driver.write_private(qualification_path, report)
-        driver.write_private(delivery_path, {
-            "schema_version": 2, "component": "l5-well-architected", **context,
-            "qualification_scope": SCOPE, "qualification_artifact": qualification_path.name,
-            "qualification_sha256": sha256(qualification_path.read_bytes()).hexdigest(),
-            "required_checks": [{"name": SCOPE, "outcome": "passed", "evidence_verified": True}],
-            "limitations": LIMITATIONS, "live_acceptance": "not_evaluated",
-        })
-        print("Well-Architected source-bound readbacks emitted privately; live acceptance remains separate")
+        # The shared publisher alone creates delivery/v2 after every original
+        # criterion passes and the installed source is independently verified.
+        print("Well-Architected original acceptance catalog evaluated privately; incomplete cases block delivery")
         return 0
     except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError):
         print("Well-Architected qualification evidence unavailable or incompatible", file=sys.stderr)

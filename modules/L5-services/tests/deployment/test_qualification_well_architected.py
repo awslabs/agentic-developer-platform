@@ -485,7 +485,7 @@ def test_release_bootstrap_orders_setup_run_and_readback_without_repeating_effec
         assert entry_point(monkeypatch, emitter, arguments) == 0
         assert posts == before
         report = json.loads((prepared.selection_path.parent / "qualification.json").read_text())
-        assert report["live_acceptance"] == "not_evaluated"
+        assert report["live_acceptance"] == "incomplete"
     else:
         assert not (prepared.selection_path.parent / "native-observations.json").exists()
 
@@ -534,7 +534,7 @@ def test_real_release_entrypoints_use_https_product_reads_without_worker_cli(tmp
                                        env=environment, capture_output=True, text=True, timeout=30)
             assert completed.returncode == 0, completed.stderr
         report = json.loads((prepared.selection_path.parent / "qualification.json").read_text())
-        assert report["outcome"] == "passed" and report["live_acceptance"] == "not_evaluated"
+        assert report["outcome"] == "incomplete" and report["live_acceptance"] == "incomplete"
         assert "provider_source_coverage_unverified" in report["limitations"]
     finally:
         server.shutdown()
@@ -556,15 +556,20 @@ def test_shared_release_entry_points_use_real_product_native_and_emitter_checks(
     assert entry_point(monkeypatch, runner, ["run", *arguments]) == (0 if scenario == "valid" else 1)
     assert entry_point(monkeypatch, emitter, arguments) == (0 if scenario == "valid" else 1)
     if scenario == "valid":
-        for name in ("qualification.json", "delivery-evidence.json"):
+        for name in ("qualification.json",):
             path = directory / name
             report = json.loads(path.read_text())
             assert report["source_revision"] == prepared.source_sha
             assert report["definition_revision"] == "b" * 40
             assert report["workflow_path"] == ".github/workflows/l5-services-release.yml"
-            assert report["live_acceptance"] == "not_evaluated"
+            assert report["live_acceptance"] == "incomplete"
             assert "provider_source_coverage_unverified" in report["limitations"]
             assert path.stat().st_mode & 0o077 == 0
+        assert not (directory / "delivery-evidence.json").exists()
+        import qualification_well_architected_acceptance as acceptance
+        acceptance.validate_catalog(report)
+        assert len(report["story_criteria"]) == 26
+        assert all(row["outcome"] == "incomplete" for row in report["story_criteria"])
         assert len(prepared.paths) == 54
         assert prepared.evaluated == [True, True, True]
         before = len(prepared.native_calls)

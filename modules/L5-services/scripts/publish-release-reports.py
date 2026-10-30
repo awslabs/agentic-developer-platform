@@ -103,6 +103,10 @@ def normalized_report(raw, identity, digest):
             and raw.get("live_acceptance") == "not_evaluated"
             and raw.get("limitations") == ["provider_source_coverage_unverified", "full_live_acceptance_not_evaluated"]):
         return incomplete_readback(identity, digest, identity_verified=True)
+    if identity["service"] == "well_architected":
+        from qualification_well_architected_acceptance import validate_catalog
+
+        validate_catalog(raw)
     result = {"schema_version": 1, **expected, "workflow_path": WORKFLOW,
               "correlation_id": identity["correlation"], "contract_digest": identity["contract_digest"],
               "input_sha256": digest}
@@ -114,6 +118,15 @@ def normalized_report(raw, identity, digest):
     # Free-form diagnostics can contain native responses. Publish only hashes.
     result["unresolved"] = ["diagnostic-sha256:" + hashlib.sha256(
         json.dumps(item, sort_keys=True).encode()).hexdigest() for item in unresolved]
+    if identity["service"] == "well_architected":
+        from qualification_well_architected_acceptance import NEXT
+
+        # Only source-controlled explanations may be public. Ignore arbitrary
+        # next_action/native text in the private observation document.
+        incomplete = {item["id"] for item in raw["live_checks"] if item.get("outcome") != "passed"}
+        result["diagnostics"] = [{"code": identifier + ":not-observed", "next_action": NEXT[identifier]}
+                                 for identifier in sorted(incomplete) if identifier in NEXT]
+        result["unresolved"].extend(item["code"] for item in result["diagnostics"])
 
     def records(values, section):
         if not isinstance(values, list) or len(values) > 1024:

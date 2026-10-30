@@ -53,14 +53,27 @@ def native_report(identity):
             "outcome": "passed", "evidence_verified": True, "observation": "independent-live",
             "evidence_ref": "https://native.example.invalid?token=PRIVATE-TOKEN", "answer": "PRIVATE-ANSWER"}]
     report["portability"] = {"assertions": copy.deepcopy(report["live_checks"])}
+    if identity["service"] == "well_architected":
+        import qualification_well_architected_acceptance as wa
+
+        stories, report["requirements_revision"] = wa.catalog()
+        ids = {"epic_criteria": [f"EC-{index:02d}" for index in range(1, 9)],
+               "story_criteria": [name for name, _ in stories],
+               "scenarios": [name.replace("/AC-", "/SCN-") for name, _ in stories],
+               "live_checks": list(wa.LIVE_CHECKS)}
+        for section, identifiers in ids.items():
+            report[section] = [{**report[section][0], "id": identifier} for identifier in identifiers]
     return report
 
 
 @pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
 def test_published_metadata_passes_real_delivery_contract_and_record_predicates(environment, service):
+    import qualification_well_architected_acceptance as wa
+
     contract = DeliveryContract(schema_version=2, connection_id=TARGET["connection_id"],
         resource_kind=TARGET["resource_kind"], resource_id=TARGET["resource_id"],
-        definition_revision=DEFINITION, baseline_revision=SOURCE, required_checks=["native-result"], cleanup_required=True)
+        definition_revision=DEFINITION, baseline_revision=SOURCE,
+        required_checks=list(wa.LIVE_CHECKS) if service == "well_architected" else ["native-result"], cleanup_required=True)
     environment.update(L5_SERVICE=service, ADP_CONTRACT_DIGEST=contract.digest)
     identity = context.release_identity(environment)
     raw = native_report(identity)
@@ -121,6 +134,36 @@ def test_actual_revision_cannot_be_substituted_from_the_desired_revision(environ
     report = publisher.normalized_report(native_report(identity), identity, "d" * 64)
     with pytest.raises(ValueError, match="unverified"):
         publisher.delivery_evidence(report, identity, TARGET, "f" * 40, NOW)
+
+
+@pytest.mark.parametrize("change", ["missing", "duplicate", "revision", "invented"])
+def test_wa_original_catalog_cannot_be_omitted_or_replaced(environment, change):
+    environment["L5_SERVICE"] = "well_architected"
+    identity = context.release_identity(environment)
+    raw = native_report(identity)
+    if change == "missing":
+        raw["story_criteria"].pop()
+    elif change == "duplicate":
+        raw["scenarios"][-1] = raw["scenarios"][0]
+    elif change == "invented":
+        raw["live_checks"][0]["id"] = "invented-easy-check"
+    else:
+        raw["requirements_revision"] = "unknown-catalog"
+    with pytest.raises(ValueError, match="catalog|identifier"):
+        publisher.normalized_report(raw, identity, "d" * 64)
+
+
+def test_wa_incomplete_catalog_has_source_controlled_actionable_diagnostics(environment):
+    environment["L5_SERVICE"] = "well_architected"
+    identity = context.release_identity(environment)
+    raw = native_report(identity)
+    next(row for row in raw["live_checks"] if row["id"] == "owned-cleanup")["outcome"] = "incomplete"
+    raw["unresolved"] = [{"code": "owned-cleanup:not-observed", "next_action": "PRIVATE-CREDENTIAL"}]
+    report = publisher.normalized_report(raw, identity, "d" * 64)
+    assert report["diagnostics"] == [{"code": "owned-cleanup:not-observed", "next_action":
+        "Clean only explicitly selected terminal receipt-owned resources, then independently verify absence and adopted/result retention."}]
+    assert not publisher.complete(report)
+    assert "PRIVATE-" not in json.dumps(report)
 
 
 @pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
