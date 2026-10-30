@@ -4,7 +4,8 @@
 Security configurations through the Product API, CLI and MCP. It independently
 compares their configuration identity, revision, scope, settings and readiness
 gaps. Each of two dedicated tenant sessions must successfully read its own
-configuration and receive a nondisclosing denial for the other tenant.
+configuration and receive a nondisclosing denial for the other tenant through
+all three surfaces. Generic transport failures do not count as denied access.
 
 This path has no browser dependency and starts no provider jobs. It accepts a
 private `security_headless_progress` fixture with two distinct tenant, Product
@@ -42,3 +43,19 @@ The existing full acceptance fixture has additional real dependencies:
 Missing endpoints, provider results or independent reviews are unfinished
 implementation or live prerequisites. Do not populate them with fabricated
 URLs or receipts, or restart full qualification until they are usable.
+
+`modules/L5-services/tests/live/l5_configuration_headless.py` reuses these
+read-only checks for Security, DevOps and FinOps. Its separate fixture kind is
+`l5_configuration_headless_progress`, with an explicit `service_id`; it checks
+one service across both tenant cases under one deadline. All selected
+configurations must already exist and remain disabled. It allows only CLI
+`config show` and MCP `get_configuration`, and retains separate UI, provider,
+recovery and downstream acceptance as pending.
+
+DevOps and FinOps can save source-free disabled drafts after their capabilities
+are explicitly selected on the Product. This does not authorize provider
+connections or establish native readiness. Transform requires an authorized
+repository and connection, and Well-Architected requires pinned authorized
+sources even for disabled drafts. The source-free progress runner excludes
+those services; missing fixtures must not be replaced with invented sources
+or changes to service admission.

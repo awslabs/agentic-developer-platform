@@ -29,12 +29,12 @@ def private_path(value, *, directory=False):
     return path
 
 
-def load_fixture(filename, source_sha, *, now=None):
+def load_fixture(filename, source_sha, *, now=None, kind="security_headless_progress"):
     fixture = json.loads(private_path(filename).read_text())
     now = now or datetime.now(UTC)
     authorization = fixture.get("authorization", {})
     expiry = datetime.fromisoformat(authorization["expires_at"].replace("Z", "+00:00"))
-    if (fixture.get("schema_version") != 1 or fixture.get("kind") != "security_headless_progress"
+    if (fixture.get("schema_version") != 1 or fixture.get("kind") != kind
             or authorization.get("actions") != ACTIONS or authorization.get("source_sha") != source_sha
             or not re.fullmatch(r"[0-9a-f]{40}", source_sha) or not authorization.get("owner")
             or expiry.tzinfo is None or not now < expiry <= now + timedelta(hours=24)
@@ -84,6 +84,37 @@ def compare(case, independent, cli, mcp):
         raise AssertionError("CLI configuration ETag differs from independent API readback")
 
 
+def verify_client_denials(foreign, cli, mcp):
+    """Transport errors are not isolation evidence; reject resource disclosure."""
+    cli_exit, cli_body = cli
+    cli_error = cli_body.get("error") or {}
+    mcp_status, mcp_body = mcp
+    structured = mcp_body.get("structuredContent") or {}
+    mcp_error = structured.get("error") or {}
+    codes = {"not_found", "access_denied", "forbidden"}
+    if (cli_exit not in {3, 5} or cli_body.get("status") != "failed" or cli_body.get("command") != "service"
+            or set(cli_body) - {"status", "command", "detail", "next_action", "error"}
+            or cli_body.get("detail") != {} or cli_error.get("code") not in codes
+            or cli_error.get("http_status") not in {403, 404} or set(cli_error) - {"code", "message", "http_status"}):
+        raise AssertionError("foreign CLI configuration read did not return an explicit authorization denial")
+    if (mcp_status != 200 or mcp_body.get("isError") is not True
+            or structured.get("http_status") not in {403, 404}
+            or mcp_error.get("code") not in codes or set(structured) != {"http_status", "error"}
+            or set(mcp_body) != {"isError", "structuredContent", "content"}
+            or set(mcp_error) != {"code", "message", "retryable", "request_id"}
+            or mcp_error["message"] not in {"Resource not found", "Request failed"}
+            or mcp_error["retryable"] is not False):
+        raise AssertionError("foreign MCP configuration read did not return an explicit authorization denial")
+    content = mcp_body["content"]
+    if (not isinstance(content, list) or len(content) != 1 or set(content[0]) != {"type", "text"}
+            or content[0]["type"] != "text" or json.loads(content[0]["text"]) != structured):
+        raise AssertionError("foreign MCP denial content differs from its structured authorization error")
+    encoded = json.dumps([cli_body, mcp_body], sort_keys=True)
+    if any(value in encoded for value in [*foreign["scope"].values(), foreign["configuration_id"]]):
+        raise AssertionError("foreign CLI/MCP denial disclosed selected resource identifiers")
+    return {"cli": cli_error["code"], "mcp": structured["http_status"]}
+
+
 def inspect_case(case, foreign, driver):
     response = driver.api.get(driver.path + "/configuration", headers={"Cache-Control": "no-cache"},
                               timeout=driver.remaining())
@@ -97,7 +128,8 @@ def inspect_case(case, foreign, driver):
     compare(case, independent, cli, mcp)
     # Confirm successful own-scope reads before interpreting a foreign denial.
     path = ("/v1/products/" + foreign["scope"]["product_id"] + "/projects/"
-            + foreign["scope"]["project_id"] + "/services/security/configuration")
+            + foreign["scope"]["project_id"] + "/services/"
+            + getattr(driver, "service_id", "security") + "/configuration")
     response = driver.api.get(path, headers={"Cache-Control": "no-cache"}, timeout=driver.remaining())
     driver.remaining()
     payload = response.json()
@@ -105,10 +137,16 @@ def inspect_case(case, foreign, driver):
             {"detail": {"code": "not_found"}}, {"detail": {"code": "access_denied"}},
             {"detail": {"code": "forbidden"}})):
         raise AssertionError("foreign Product read did not return a nondisclosing denial")
+    cli_denial = driver.denied_cli_configuration(foreign)
+    driver.remaining()
+    mcp_denial = driver.denied_mcp_configuration(foreign)
+    driver.remaining()
+    denied = verify_client_denials(foreign, cli_denial, mcp_denial)
     return {"configuration_id": independent["configuration_id"],
             "configuration_revision": independent["revision"], "scope": case["scope"],
             "configuration_gaps": independent["gaps"], "foreign_denial_status": response.status_code,
-            "checks": ["api_cli_mcp_configuration_agree", "disabled_configuration", "foreign_tenant_denied"]}
+            "foreign_denials": {"api": response.status_code, **denied},
+            "checks": ["api_cli_mcp_configuration_agree", "disabled_configuration", "api_cli_mcp_foreign_tenant_denied"]}
 
 
 def run(fixture, *, driver_type=LiveSetupDriver):

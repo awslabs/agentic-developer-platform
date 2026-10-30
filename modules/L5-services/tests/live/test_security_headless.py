@@ -101,8 +101,26 @@ class Driver:
         assert name == "l5___get_configuration"
         return {**deepcopy(self.record), "revision": 2 if self.drift else 1}
 
+    def denied_cli_configuration(self, foreign):
+        return 5, cli_denial()
+
+    def denied_mcp_configuration(self, foreign):
+        return 200, mcp_denial()
+
     def close(self):
         self.closed = True
+
+
+def cli_denial():
+    return {"status": "failed", "command": "service", "detail": {},
+            "error": {"code": "not_found", "http_status": 404, "message": "Resource not found"}}
+
+
+def mcp_denial():
+    structured = {"http_status": 404, "error": {"code": "not_found", "message": "Resource not found",
+                                               "retryable": False, "request_id": "opaque-request"}}
+    return {"isError": True, "structuredContent": structured,
+            "content": [{"type": "text", "text": json.dumps(structured)}]}
 
 
 def test_partial_receipt_cannot_claim_ui_or_native_release(selected):
@@ -197,3 +215,29 @@ def test_fixture_cli_does_not_inherit_operator_tenant(selected, monkeypatch):
         driver.cli("config", "show")
     finally:
         driver.close()
+
+
+@pytest.mark.parametrize("surface,fault", [(surface, fault) for surface in ("cli", "mcp")
+                                        for fault in ("transport", "disclosure", "success")])
+def test_client_denial_must_be_explicit_and_nondisclosing(selected, monkeypatch, surface, fault):
+    foreign = selected[0]["cases"][1]
+    if surface == "cli":
+        response = cli_denial()
+        if fault == "transport":
+            response["error"]["code"] = "gateway_unavailable"
+        elif fault == "disclosure":
+            response["error"]["message"] = foreign["configuration_id"]
+        else:
+            response["status"] = "ok"
+        monkeypatch.setattr(Driver, "denied_cli_configuration", lambda self, foreign: (5, response))
+    else:
+        response = mcp_denial()
+        if fault == "transport":
+            response["structuredContent"]["http_status"] = 503
+        elif fault == "disclosure":
+            response["structuredContent"]["error"]["message"] = foreign["scope"]["tenant_id"]
+        else:
+            response["isError"] = False
+        monkeypatch.setattr(Driver, "denied_mcp_configuration", lambda self, foreign: (200, response))
+    with pytest.raises(AssertionError, match="denial|disclosed"):
+        headless.run(selected[0], driver_type=Driver)

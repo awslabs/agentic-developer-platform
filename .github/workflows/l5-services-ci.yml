@@ -50,6 +50,20 @@ jobs:
           if [[ -f modules/L5-services/pyproject.toml ]]; then
             python -m pip install -e 'modules/L5-services[dev]' -e 'modules/gateway[dev]'
           fi
+      # These explicitly selected unit tests use fakes only. Keep the broader
+      # live directory excluded below; no live runner or browser is invoked.
+      - name: Run offline headless configuration regressions
+        shell: bash
+        env:
+          PYTHONPATH: modules/L5-services/src:modules/L5-services/tests/live
+          AWS_EC2_METADATA_DISABLED: 'true'
+          AWS_ACCESS_KEY_ID: testing
+          AWS_SECRET_ACCESS_KEY: testing
+        run: |
+          python -m pytest -q \
+            modules/L5-services/tests/live/test_security_headless.py \
+            modules/L5-services/tests/live/test_l5_configuration_headless.py \
+            modules/L5-services/tests/live/test_scenarios.py
       - name: Run implemented offline module tests
         shell: bash
         env:

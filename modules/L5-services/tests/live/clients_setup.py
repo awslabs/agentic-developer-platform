@@ -20,6 +20,16 @@ ROOT = Path(__file__).resolve().parents[4]
 CLI = ROOT / "modules/gateway/cli/adp-service.py"
 
 
+def fixture_cli_environment(case):
+    """Bind a child to the fixture session, never the operator's tenant pin."""
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("ADP_TENANT_", "ADP_DEPLOYMENT_"))
+                   and key not in {"ADP_DEPLOYMENT", "BG_CONFIG_DIR", "ADP_STATE_DIR",
+                                   "ADP_RUNTIME_DIR", "ADP_LOG_DIR"}}
+    environment.update(ADP_HOME=case["cli_home"], ADP_DEPLOYMENT_ID=case["deployment_id"])
+    return environment
+
+
 class LiveSetupDriver:
     def __init__(self, case, page):
         self.case = case
@@ -66,13 +76,7 @@ class LiveSetupDriver:
             command.extend(("--if-match", match))
         if receipt:
             command.extend(("--idempotency-key", receipt))
-        # Each fixture owns its session. Never carry the operator's immutable
-        # tenant/deployment pin into a subprocess using another CLI home.
-        environment = {key: value for key, value in os.environ.items()
-                       if not key.startswith(("ADP_TENANT_", "ADP_DEPLOYMENT_"))
-                       and key not in {"ADP_DEPLOYMENT", "BG_CONFIG_DIR", "ADP_STATE_DIR",
-                                       "ADP_RUNTIME_DIR", "ADP_LOG_DIR"}}
-        environment.update(ADP_HOME=self.case["cli_home"], ADP_DEPLOYMENT_ID=self.case["deployment_id"])
+        environment = fixture_cli_environment(self.case)
         response = subprocess.run(command, env=environment, capture_output=True, text=True,
                                   timeout=self.remaining(), check=False)
         if response.returncode != 0:
@@ -85,6 +89,22 @@ class LiveSetupDriver:
     def cli_configuration(self):
         envelope = self.cli("config", "show")
         return {**envelope["detail"], "etag": envelope["etag"]}
+
+    def denied_cli_configuration(self, foreign):
+        command = [sys.executable, str(CLI), "config", "show", "--product", foreign["scope"]["product_id"],
+                   "--project", foreign["scope"]["project_id"], "--service", getattr(self, "service_id", "security"), "--json"]
+        response = subprocess.run(command, env=fixture_cli_environment(self.case), capture_output=True,
+                                  text=True, timeout=self.remaining(), check=False)
+        self.remaining()
+        return response.returncode, json.loads(response.stdout)
+
+    def denied_mcp_configuration(self, foreign):
+        response = self.mcp.post("/v1/l5/mcp/tools/call", json={"tool": "l5___get_configuration", "arguments": {
+            "product_id": foreign["scope"]["product_id"], "project_id": foreign["scope"]["project_id"],
+            "service_id": getattr(self, "service_id", "security"),
+        }}, timeout=self.remaining())
+        self.remaining()
+        return response.status_code, response.json()
 
     def cli_binding(self, binding_id):
         return self.cli("binding", "show", resource=("binding_id", binding_id))["detail"]
