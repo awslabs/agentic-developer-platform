@@ -1654,6 +1654,7 @@ print(json.dumps(v, separators=(",", ":")))')
   AGENT_TASK_SOURCE_EKS_CLUSTER=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-task-source-eks-cluster" "")
   AGENT_TASK_SOURCE_ISOLATION_CONFIRMED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-task-source-isolation-confirmed" "false")
 
+  PLATFORM_OPERATOR_ROLE_ARNS=$(python3 "${ROOT_DIR}/modules/gateway/scripts/platform-operator-roles.py" "$ENVIRONMENT" "$AWS_REGION" "$EFFECTIVE_ACCOUNT")
   CONFIGMAP_APPLY_RESULT=$(sed -e "s|__AWS_REGION__|${AWS_REGION}|g" \
       -e "s|__ENVIRONMENT__|${ENVIRONMENT}|g" \
       -e "s|__ATLASSIAN_CONFIG_REF__|${ATLASSIAN_CONFIG_REF}|g" \
@@ -1692,6 +1693,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__COGNITO_CLI_CLIENT_ID__|${COGNITO_CLI_CLIENT_ID}|g" \
       -e "s|__BEDROCK_ROUTING_SHADOW_MODE__|${BEDROCK_ROUTING_SHADOW_MODE}|g" \
       -e "s|__PLATFORM_BEDROCK_ACCOUNT_ID__|${EFFECTIVE_ACCOUNT}|g" \
+      -e "s|__PLATFORM_OPERATOR_ROLE_ARNS__|${PLATFORM_OPERATOR_ROLE_ARNS}|g" \
       -e "s|__PERSONA_MODEL_MAPPING_ENABLED__|${PERSONA_MODEL_MAPPING_ENABLED}|g" \
       -e "s|__MODEL_ALLOWED_MODELS_CONFIG__|${MODEL_ALLOWED_MODELS_CONFIG_SED}|g" \
       -e "s|__MODEL_PROBE_ENABLED__|${MODEL_PROBE_ENABLED}|g" \

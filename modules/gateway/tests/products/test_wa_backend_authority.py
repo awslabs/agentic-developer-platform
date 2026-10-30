@@ -556,18 +556,40 @@ async def test_runtime_observation_projects_only_authorized_durable_facts(comple
     state, now = completed_wa, datetime.now(UTC)
     identity = state.binding.provider_identity
     claim_key = _digest((identity["account_id"], identity["region"], state.native["arn"]))
-    db_session.add_all([
-        ProfileClaim(service_id="well_architected", native_identity_key=claim_key,
-            tenant_id=state.run.tenant_id, product_id=state.product_id,
-            project_id=state.project_id if claimed_project == "selected" else "foreign-project"),
-        WorkerAttempt(tenant_id=state.run.tenant_id, attempt_id="observed-attempt", run_id=state.run.run_id,
-            operation="start", first_work_id="observed-work", first_fence=3,
-            idempotency_token="PRIVATE-TOKEN", input_hash="a" * 64, started_at=now, status="completed",
-            native_job_ref=state.run.native_job_ref, prepared_request={"private": "PRIVATE-SOURCE"}),
-        GenerationCollection(tenant_id=state.run.tenant_id, run_id=state.run.run_id,
-            native_job_ref=state.run.native_job_ref, page_count=2, recommendations=[],
-            pending_recommendations=[], result_id="result-example"),
-    ])
+    db_session.add_all(
+        [
+            ProfileClaim(
+                service_id="well_architected",
+                native_identity_key=claim_key,
+                tenant_id=state.run.tenant_id,
+                product_id=state.product_id,
+                project_id=state.project_id if claimed_project == "selected" else "foreign-project",
+            ),
+            WorkerAttempt(
+                tenant_id=state.run.tenant_id,
+                attempt_id="observed-attempt",
+                run_id=state.run.run_id,
+                operation="start",
+                first_work_id="observed-work",
+                first_fence=3,
+                idempotency_token="PRIVATE-TOKEN",
+                input_hash="a" * 64,
+                started_at=now,
+                status="completed",
+                native_job_ref=state.run.native_job_ref,
+                prepared_request={"private": "PRIVATE-SOURCE"},
+            ),
+            GenerationCollection(
+                tenant_id=state.run.tenant_id,
+                run_id=state.run.run_id,
+                native_job_ref=state.run.native_job_ref,
+                page_count=2,
+                recommendations=[],
+                pending_recommendations=[],
+                result_id="result-example",
+            ),
+        ]
+    )
     await db_session.commit()
     response = await test_client.get(state.observation_path, headers=HEADERS)
     assert response.status_code == 200, response.text
@@ -576,14 +598,14 @@ async def test_runtime_observation_projects_only_authorized_durable_facts(comple
     assert runtime["run_id"] == state.run.run_id
     assert runtime["profile_claim_matches"] is (claimed_project == "selected")
     assert [attempt["attempt_id"] for attempt in runtime["attempts"]] == ["observed-attempt"]
-    assert runtime["collection"] == {"native_job_ref": state.run.native_job_ref, "page_count": 2,
-                                      "complete": True, "result_id": "result-example"}
+    assert runtime["collection"] == {"native_job_ref": state.run.native_job_ref, "page_count": 2, "complete": True, "result_id": "result-example"}
     assert runtime["limitations"] == ["fault_history_not_recorded", "provider_start_call_count_not_observed"]
     assert "PRIVATE-" not in response.text and "foreign-project" not in response.text
 
 
 async def test_runtime_projection_drift_after_native_read_is_rejected(completed_wa, test_client, db_session, monkeypatch):
     from l5_services.models.work import Work
+
     from src import l5_wa_observations
 
     state = completed_wa
