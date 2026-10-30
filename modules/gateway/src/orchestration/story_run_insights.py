@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 
+from .developer_personas import OPERATIONS_PERSONAS
 from .models import OrchestrationNode
 from .run_reports import FAILURE_CATEGORIES, OrchestrationRunReport
 
@@ -46,6 +47,11 @@ class StoryRunInsight(BaseModel):
 
 
 _FAILURES = {
+    "runtime_unverified": (
+        "The operations run ended without verified delivery evidence.",
+        "platform operator",
+        "Read the recorded blocker below and resolve it before resuming; a clean worker exit does not establish delivery.",
+    ),
     "unknown": (
         "The worker ended without a classified cause.",
         "platform operator",
@@ -123,10 +129,12 @@ _OPERATIONS = {
 }
 
 
-def failure_diagnosis(terminal, operations):
+def failure_diagnosis(terminal, operations, *, runtime_unverified=False):
     failure = terminal.get("failure") or {}
     code = failure.get("category") if isinstance(failure, dict) else None
     code = code if isinstance(code, str) and code in FAILURE_CATEGORIES else "unknown"
+    if runtime_unverified:
+        code = "runtime_unverified"
     description = _FAILURES.get(code, _FAILURES["unknown"])
     report = operations.get("report", "") if isinstance(operations, dict) else ""
     if isinstance(report, str) and report.startswith("Operations story ended without a success result ("):
@@ -155,6 +163,14 @@ def failure_diagnosis(terminal, operations):
             diagnosis.suggested_fix = (
                 "Ask the target-account IAM owner to check the failed request, role policy, permission boundary and SCPs. "
                 "Verify the required access before resuming."
+            )
+        elif "native_console_automation_disabled" in report:
+            diagnosis.reported_blocker = "The agent report identifies disabled AWS Console automation as a qualification prerequisite."
+            diagnosis.suggested_fix = "The target owner must authorize the required console tests or select an approved target before resuming."
+        elif re.search(r"mergeable_state.{0,10}dirty|branch_not_mergeable|repair workspace.{0,30}(behind|stale)", report, re.I):
+            diagnosis.reported_blocker = "The agent report identifies a stale or conflicting repair branch."
+            diagnosis.suggested_fix = (
+                "Reconcile the retained repair branch with current main, preserve its changes, and run checks on the resulting head."
             )
         elif re.search(r"FileNotFoundError|No such file or directory", report):
             diagnosis.reported_blocker = "The agent report includes a missing-file error."
@@ -193,7 +209,14 @@ def project_insight(row, *, may_read_board):
         and operations.get("recorded") is True
     ):
         operations = None
-    failure = failure_diagnosis(terminal, operations) if valid_terminal and terminal["outcome"] == "failed" else None
+    runtime_unverified = (
+        valid_terminal and terminal["outcome"] == "complete" and getattr(row, "node_state", None) == "failed" and row.persona in OPERATIONS_PERSONAS
+    )
+    failure = (
+        failure_diagnosis(terminal, operations, runtime_unverified=runtime_unverified)
+        if valid_terminal and (terminal["outcome"] == "failed" or runtime_unverified)
+        else None
+    )
     if failure and may_read_board and operations and isinstance(operations.get("report"), str):
         from .ci_failure_evidence import redact_details
 
@@ -222,6 +245,7 @@ async def current_story_run_insights(session, *, current_user, flow_id, node_ids
     ranked = (
         select(
             report.run_id,
+            node.state.label("node_state"),
             func.row_number().over(partition_by=report.node_id, order_by=(report.created_at.desc(), report.run_id.desc())).label("position"),
         )
         .join(node, node.id == report.node_id)
@@ -240,6 +264,7 @@ async def current_story_run_insights(session, *, current_user, flow_id, node_ids
         await session.execute(
             select(
                 report.run_id,
+                ranked.c.node_state,
                 report.node_id,
                 report.attempt,
                 report.persona,
