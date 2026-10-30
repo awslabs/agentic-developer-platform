@@ -39,6 +39,61 @@ DOCUMENT = {
 SCOPE = {"tenant_id": TENANT, "product_id": PRODUCT, "project_id": PROJECT, "relationship_revision": "1", "owner_id": OWNER, "visibility": "only_me"}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("boundary", ["current", "missing", "foreign_configuration", "other_actor", "failed", "other_change", "later_revision"])
+async def test_profile_revision_requires_exact_handoff_provenance(readiness, boundary):
+    configuration, version = readiness.configuration, readiness.version
+    reference = {
+        **version.settings["profile_ref"],
+        "record_type": "l5_configuration",
+        "record_id": configuration.configuration_id,
+        "record_revision": str(version.revision),
+    }
+    operation = ProductOperation(
+        tenant_id=TENANT,
+        id="handoff-operation",
+        product_id=PRODUCT,
+        project_id=PROJECT,
+        actor_id=OWNER,
+        operation="linkL5Configuration",
+        key_hash="c" * 64,
+        request_hash="d" * 64,
+        state="succeeded",
+        request={
+            "product_id": PRODUCT,
+            "project_id": PROJECT,
+            "expected_revision": 2,
+            "configuration_ref": reference,
+            "capabilities": version.settings["capabilities"],
+        },
+        receipt={"revision": 3},
+        expires_at=datetime.now(UTC) - timedelta(days=1),
+    )
+    change = ProductChange(
+        tenant_id=TENANT,
+        product_id=PRODUCT,
+        project_id=PROJECT,
+        revision=3,
+        actor_id=OWNER,
+        operation_id=operation.id,
+        changed_paths=["/project/configuration/selected_capabilities"],
+        snapshot={},
+    )
+    if boundary == "foreign_configuration":
+        operation.request = {**operation.request, "configuration_ref": {**reference, "record_id": "another-config"}}
+    elif boundary == "other_actor":
+        operation.actor_id = change.actor_id = "another-owner"
+    elif boundary == "failed":
+        operation.state = "failed"
+    elif boundary == "other_change":
+        change.changed_paths = ["/project/configuration/governance"]
+    if boundary != "missing":
+        readiness.db.add_all([operation, change])
+        await readiness.db.commit()
+    current = 4 if boundary == "later_revision" else 3
+    assert await l5_readiness.current_profile_revision(readiness.db, configuration, version, {"revision": current}) is (boundary == "current")
+
+
 @pytest.fixture
 async def readiness(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
@@ -153,7 +208,15 @@ async def readiness(monkeypatch):
         backend.profile = AsyncMock(return_value=profile)
         monkeypatch.setattr(l5_readiness, "verified_connection_evidence", lambda selected: selected.aws_verified_version_id)
         yield SimpleNamespace(
-            db=db, backend=backend, profile=profile, grant=grant, binding=binding, credential=credential, version=version, publisher=publisher
+            db=db,
+            backend=backend,
+            profile=profile,
+            grant=grant,
+            binding=binding,
+            credential=credential,
+            version=version,
+            configuration=configuration,
+            publisher=publisher,
         )
     await engine.dispose()
 
@@ -256,7 +319,7 @@ async def test_current_scope_change_refuses_readiness(readiness, change, reason)
     readiness.publisher.assert_not_awaited()
 
 
-def link_audit(revision, *, project=PROJECT):
+def link_audit(revision, *, project=PROJECT, configuration_id="example-config"):
     operation = ProductOperation(
         tenant_id=TENANT,
         id=f"link-operation-{revision}",
@@ -266,7 +329,17 @@ def link_audit(revision, *, project=PROJECT):
         operation="linkL5Configuration",
         key_hash=f"link-key-{revision}",
         request_hash="a" * 64,
-        request={},
+        request={
+            "product_id": PRODUCT,
+            "project_id": project,
+            "expected_revision": revision - 1,
+            "configuration_ref": {
+                "record_type": "l5_configuration",
+                "record_id": configuration_id,
+                "record_revision": "2",
+            },
+            "capabilities": ["threat_model"],
+        },
         receipt={"revision": revision},
         state="succeeded",
         expires_at=datetime.now(UTC) - timedelta(days=1),
@@ -288,7 +361,33 @@ def link_audit(revision, *, project=PROJECT):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("service_id", ["security", "finops", "well_architected"])
 async def test_only_service_links_advance_profile_without_invalidating_saved_inputs(readiness, service_id):
-    readiness.db.add_all([*link_audit(3), *link_audit(4, project="sibling-project")])
+    readiness.db.add_all(
+        [
+            Configuration(
+                tenant_id=TENANT,
+                product_id=PRODUCT,
+                project_id="sibling-project",
+                service_id="security",
+                configuration_id="sibling-config",
+                owner_id=OWNER,
+                relationship_revision="1",
+                current_revision=2,
+                handoff_state="linked",
+            ),
+            ConfigurationVersion(
+                tenant_id=TENANT,
+                configuration_id="sibling-config",
+                revision=2,
+                settings={"profile_ref": {"record_revision": "3"}, "capabilities": ["threat_model"]},
+                inherited_fields=[],
+                gaps=[],
+                state="ready",
+                hash="b" * 64,
+            ),
+            *link_audit(3),
+            *link_audit(4, project="sibling-project", configuration_id="sibling-config"),
+        ]
+    )
     readiness.profile["revision"] = 4
     await readiness.db.commit()
     configuration = readiness.backend.current.return_value[0]
@@ -303,7 +402,19 @@ async def test_only_service_links_advance_profile_without_invalidating_saved_inp
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "invalid",
-    ["missing_change", "missing_operation", "real_edit", "failed", "foreign_product", "foreign_tenant", "wrong_project", "other_paths"],
+    [
+        "missing_change",
+        "missing_operation",
+        "real_edit",
+        "failed",
+        "foreign_product",
+        "foreign_tenant",
+        "wrong_project",
+        "other_paths",
+        "missing_request",
+        "wrong_expected_revision",
+        "wrong_receipt",
+    ],
 )
 async def test_service_link_history_must_prove_every_intervening_revision(readiness, invalid):
     operation, change = link_audit(3)
@@ -321,6 +432,12 @@ async def test_service_link_history_must_prove_every_intervening_revision(readin
         operation.project_id = "other-project"
     elif invalid == "other_paths":
         change.changed_paths = ["/product/purpose"]
+    elif invalid == "missing_request":
+        operation.request = {}
+    elif invalid == "wrong_expected_revision":
+        operation.request = {**operation.request, "expected_revision": 1}
+    elif invalid == "wrong_receipt":
+        operation.receipt = {"revision": 4}
     if invalid != "missing_change":
         readiness.db.add(change)
     if invalid != "missing_operation":

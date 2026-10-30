@@ -27,6 +27,39 @@ from tests.orchestration.test_review_cycle import cycle, pg_server, pg_url, stor
 pytestmark = pytest.mark.integration
 
 
+@pytest.mark.parametrize("boundary", [None, "repository", "attempt", "run", "conclusion", "boolean", "shape"])
+async def test_recorded_terminal_receipt_retains_exact_dispatch_identity(boundary):
+    from src.orchestration.generic_delivery_recovery import _terminal_run
+
+    binding = SimpleNamespace(repo="example/repository", provider_repository_id=17)
+    terminal = {"run_id": 42, "run_attempt": 2, "conclusion": "failure"}
+    saved = {
+        "repo": binding.repo,
+        "provider_repository_id": 17,
+        "dispatch_revision": "a" * 40,
+        "workflow": ".github/workflows/release.yml",
+        "correlation": "selected-dispatch",
+        "run_id": 42,
+        "run_attempt": 1,
+        "terminal_run": terminal,
+    }
+    if boundary == "repository":
+        saved["provider_repository_id"] = 18
+    elif boundary == "attempt":
+        terminal["run_attempt"] = 1
+    elif boundary == "run":
+        terminal["run_id"] = 43
+    elif boundary == "conclusion":
+        terminal["conclusion"] = "in_progress"
+    elif boundary == "boolean":
+        terminal["run_id"] = True
+    elif boundary == "shape":
+        saved["terminal_run"] = []
+    provider = SimpleNamespace(request=AsyncMock(side_effect=AssertionError("stored receipt must not use the latest attempt")))
+    assert await _terminal_run(provider, binding, saved, "test-token", allow_success=True, reuse_terminal=True) == (None if boundary else terminal)
+    provider.request.assert_not_awaited()
+
+
 async def test_target_readback_returns_only_second_authorized_snapshot(monkeypatch):
     from contextlib import asynccontextmanager
 
@@ -531,7 +564,8 @@ async def test_concurrent_failure_observers_release_once(generic_job):
         "job_identity",
     ],
 )
-async def test_retired_successful_dispatch_releases_target_without_passing_runtime(generic_job, obstacle):
+@pytest.mark.parametrize("rerun", [False, True])
+async def test_retired_successful_dispatch_releases_target_without_passing_runtime(generic_job, obstacle, rerun):
     from src.orchestration.environment_leases import LeaseHolder, acquire_lease
     from src.orchestration.generic_delivery_recovery import reconcile_retired_target
     from src.orchestration.models import OrchestrationExecution, OrchestrationNode
@@ -550,6 +584,18 @@ async def test_retired_successful_dispatch_releases_target_without_passing_runti
         prior = await session.get(OrchestrationAction, generic_job.reservation["id"])
         saved = deepcopy(prior.detail)
         prior.detail = {**saved, "release_job": {"run_id": "42", "run_attempt": "1"}}
+        if rerun:
+            prior.detail = {**prior.detail, "terminal_run": {"run_id": 42, "run_attempt": 1, "conclusion": "failure"}}
+            latest = OrchestrationAction(
+                id="retired-rerun",
+                org_id=prior.org_id,
+                execution_id=prior.execution_id,
+                operation_key="retired-rerun",
+                kind=prior.kind,
+                status="succeeded",
+                detail={**saved, "run_id": 42, "run_attempt": 1, "release_job": {"run_id": "42", "run_attempt": "2"}},
+            )
+            session.add(latest)
         lease = await session.scalar(
             select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.owner_action_id == f"delivery:{old.id}")
         )
@@ -573,7 +619,7 @@ async def test_retired_successful_dispatch_releases_target_without_passing_runti
         await session.commit()
         run = {
             "id": 42,
-            "run_attempt": 2 if obstacle == "rerun" else 1,
+            "run_attempt": (2 if rerun else 1) + (1 if obstacle == "rerun" else 0),
             "status": "in_progress" if obstacle == "running" else "completed",
             "conclusion": "success",
             "event": "workflow_dispatch",
@@ -590,14 +636,18 @@ async def test_retired_successful_dispatch_releases_target_without_passing_runti
             with pytest.raises(CycleBlockedError, match="delivery_target_lease_changed"):
                 await reconcile_retired_target(session, **arguments)
         else:
-            assert await reconcile_retired_target(session, **arguments) == (0 if obstacle else 1)
+            assert await reconcile_retired_target(session, **arguments) == (0 if obstacle else (2 if rerun else 1))
         if obstacle:
-            assert lease.state == "held" and prior.detail.get("terminal_run") is None
+            assert lease.state == "held"
+            assert prior.detail.get("terminal_run") == ({"run_id": 42, "run_attempt": 1, "conclusion": "failure"} if rerun else None)
             if obstacle in {"active", "foreign_tenant", "foreign_repo", "pending_effect", "pending_action", "generation"}:
                 provider.request.assert_not_awaited()
         else:
             assert lease.state == "free" and lease.release_reason == "abandoned"
-            assert prior.detail["terminal_run"] == {"run_id": 42, "run_attempt": 1, "conclusion": "success"}
+            assert prior.detail["terminal_run"] == {"run_id": 42, "run_attempt": 1, "conclusion": "failure" if rerun else "success"}
+            if rerun:
+                assert latest.detail["terminal_run"] == {"run_id": 42, "run_attempt": 2, "conclusion": "success"}
+                assert provider.request.await_count == 1
             assert old.status == old.phase == "concluded" and node.state == "superseded"
             assert await session.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "deployment_verification")) is None
             # A different flow/execution can now acquire this authorized target.

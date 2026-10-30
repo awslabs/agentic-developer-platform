@@ -249,7 +249,8 @@ class SpaceLifecycle:
         verification_id = uuid.uuid4().hex
         pending = {"status": "verifying", "reason": "association_outcome_unknown",
                    "selection_hash": selection_hash, "configuration_revision": receipt.configuration_revision,
-                   "verification_id": verification_id}
+                   "verification_id": verification_id,
+                   **({"associations": previous["associations"]} if previous.get("associations") else {})}
         async with self.sessions() as session:
             claimed = await session.execute(update(DevopsSpaceIntent).where(
                 DevopsSpaceIntent.tenant_id == selection.tenant_id,
@@ -261,10 +262,25 @@ class SpaceLifecycle:
             await session.commit()
             if claimed.rowcount != 1:
                 raise ValueError("integration setup already in progress")
-        associations = await integration_adapter.reconcile(
-            selection.tenant_id, selection.product_id, selection.project_id, integrations,
-            receipt.native_space_id, operation_id, native, reconcile_only=bool(previous))
-        if previous.get("status") == "ready":
+        missing_registration = (previous.get("reason") == "native_registration_requires_consent"
+                                and not previous.get("associations"))
+        try:
+            associations = await integration_adapter.reconcile(
+                selection.tenant_id, selection.product_id, selection.project_id, integrations,
+                receipt.native_space_id, operation_id, native, reconcile_only=bool(previous) and not missing_registration)
+        except IntegrationAccessDenied as error:
+            if str(error) != "native_registration_requires_consent":
+                raise
+            blocked = {**pending, "status": "blocked", "reason": str(error)}
+            async with self.sessions() as session:
+                await session.execute(update(DevopsSpaceIntent).where(
+                    DevopsSpaceIntent.tenant_id == selection.tenant_id,
+                    DevopsSpaceIntent.operation_id == operation_id,
+                    DevopsSpaceIntent.integration_observation["verification_id"].as_string() == verification_id,
+                ).values(integration_observation=blocked))
+                await session.commit()
+            raise
+        if previous.get("associations"):
             for old, observed in zip(previous["associations"], associations, strict=True):
                 if any(old[field] != observed[field] for field in (
                         "registration_id", "association_id", "configuration")):

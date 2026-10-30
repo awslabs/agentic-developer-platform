@@ -74,6 +74,10 @@ async def test_normal_app_startup_registers_only_installed_service_exports(insta
 @pytest.mark.parametrize(
     ("service_id", "authority_field", "backend_field"),
     (
+        ("devops", "l5_devops_integration_observer", "devops_integration_observer"),
+        ("devops", "l5_devops_verification_reader", "verification_reader"),
+        ("devops", "l5_devops_release_authority", "release_authority"),
+        ("devops", "l5_devops_prevention_provider", "prevention_provider"),
         ("transform", "l5_transform_work_authority", "transform_work_authority"),
         ("finops", "l5_finops_authority", "finops_authority"),
         ("well_architected", "l5_wa_authority", "wa_authority"),

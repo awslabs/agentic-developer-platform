@@ -2,6 +2,7 @@
 
 import base64
 import csv
+import gzip
 import hashlib
 import io
 import json
@@ -71,6 +72,51 @@ def test_package_identity(tmp_path):
                         digest = base64.urlsafe_b64encode(hashlib.sha256(payload).digest()).decode().rstrip("=")
                         assert recorded_hash == "sha256=" + digest
                         assert int(size) == len(payload)
+
+
+def test_worker_archive_contains_devops_handlers_and_provider_model(tmp_path):
+    wheel = build_wheel(tmp_path / "devops-worker")
+    archive_path = tmp_path / "devops-worker.zip"
+    subprocess.run(["bash", str(MODULE / "scripts/build-workers.sh"), str(wheel),
+                    str(archive_path)], check=True)
+    with zipfile.ZipFile(archive_path) as archive:
+        names = set(archive.namelist())
+        assert {
+            "l5_services/workers/execution.py",
+            "l5_services/workers/recovery.py",
+            "l5_services/workers/devops_events.py",
+            "l5_services/workers/devops_readback.py",
+            "l5_services/adapters/devops/aws_access.py",
+            "l5_services/adapters/devops/investigations.py",
+            "l5_services/devops/results.py",
+            "boto3/__init__.py", "botocore/__init__.py", "sqlalchemy/__init__.py",
+            "asyncpg/__init__.py", "httpx/__init__.py",
+        } <= names
+        models = [name for name in names if name.startswith("botocore/data/devops-agent/")
+                  and name.endswith("/service-2.json.gz")]
+        assert len(models) == 1
+        operations = json.loads(gzip.decompress(archive.read(models[0])))["operations"]
+        assert {"GetAgentSpace", "GetBacklogTask", "CreateBacklogTask",
+                "ListBacklogTasks", "UpdateBacklogTask", "ListExecutions", "ListJournalRecords",
+                "ListRecommendations", "GetRecommendation"} <= set(operations)
+        archive.extractall(tmp_path / "isolated-runtime")
+    python = subprocess.run(["uv", "python", "find", "3.12"], check=True,
+                            capture_output=True, text=True).stdout.strip()
+    smoke = """import sys
+sys.path.insert(0, sys.argv[1])
+from l5_services.workers.execution import lambda_handler as execute
+from l5_services.workers.devops_events import lambda_handler as events
+from l5_services.workers.devops_readback import lambda_handler as readback
+from l5_services.adapters.devops.aws_access import AWSAccessAdapter
+from l5_services.adapters.devops.investigations import InvestigationAdapter
+import boto3
+assert all(handler.__module__.startswith('l5_services.') for handler in (execute, events, readback))
+assert AWSAccessAdapter.__module__ == 'l5_services.adapters.devops.aws_access'
+assert all(callable(getattr(InvestigationAdapter(), operation)) for operation in ('submit', 'reconcile_submit', 'observe', 'collect', 'cancel'))
+assert 'devops-agent' in boto3.Session().get_available_services()
+"""
+    subprocess.run([python, "-I", "-c", smoke, str(tmp_path / "isolated-runtime")],
+                   check=True, cwd=tmp_path)
 
 
 def test_gateway_imports_without_provider_sdk(tmp_path):

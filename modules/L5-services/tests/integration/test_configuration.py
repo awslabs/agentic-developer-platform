@@ -17,6 +17,147 @@ from src.shared.models.organization import Organization, User
 from tests.products.membership import add_team_member
 from tests.products.test_i05 import REQUEST
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("product_change", ["classification", "repository", "account"])
+async def test_sibling_service_handoffs_preserve_prior_profile_inputs(configuration_scenario, product_change):
+    from src.auth.aws_connection_authority import connection_binding
+    from src.l5_readiness import current_profile_revision
+    from src.shared.models.vault import UserCredential
+
+    scenario = configuration_scenario
+    actor = scenario["actors"][0]
+    product = await scenario["prepare"](actor, "shared-services", "internal",
+                                        ["code_review", "finops", "architecture_review", "devops", "refactor"])
+    client = scenario["client"]
+    connection_id = f"{actor.org_id}-connection-one"
+    scenario["typed_connections"].update({"enabled": True, "provider": "aws", "project_id": product["project_id"]})
+    scenario["permissions"][(actor.org_id, product["project_id"])].add((connection_id, connection_id))
+    connection = {"tenant_id": actor.org_id, "project_id": product["project_id"], "source_connection_id": connection_id,
+                  "record_type": "connection", "record_id": connection_id, "record_revision": "revision-1"}
+    async with scenario["sessions"]() as session:
+        credential = UserCredential(
+            id=connection_id, org_id=actor.org_id, user_id=actor.user_id, service="aws", credential_type="aws_role",
+            label="Fixture AWS role", secret_arn="arn:aws:secretsmanager:us-east-1:123456789012:secret:fixture",
+            strict=False, aws_external_id="example-external-id", aws_verified_at=scenario["fixed_time"],
+            aws_verification_attempt="example-attempt", aws_verified_version_id="revision-1",
+            scopes={"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Example", "status": "verified"},
+        )
+        credential.aws_verified_binding = connection_binding(credential)
+        session.add(credential)
+        await session.commit()
+    choices = {
+        "security": {"capabilities": ["code_review"]},
+        "finops": {"service_id": "finops", "capabilities": ["cost_inquiry"], "finops": {}},
+        "well_architected": {"service_id": "well_architected", "capabilities": ["architecture_review"],
+                             "well_architected": {"review_mode": "source_only", "pillars": ["SECURITY"]}},
+        "devops": {"service_id": "devops", "capabilities": ["investigation"], "enabled": False,
+                   "triggers": [], "devops": {"space_mode": "create", "accounts": [], "integrations": []}},
+        "transform": {"service_id": "transform", "capabilities": ["refactor"], "enabled": False,
+                      "source_refs": [product["references"][0]], "overrides": [
+                          {"field": "source_refs", "value": [product["references"][0]], "reason": "Select repository"}],
+                      "transform": {"connection_ref": connection, "region": "us-east-1",
+                                    "executor_binding_ref": {**connection, "record_type": "executor_binding", "record_id": "example-executor"},
+                                    "test_policy_ref": {**connection, "record_type": "test_policy", "record_id": "example-policy"},
+                                    "read_paths": ["src"], "write_paths": ["src/main.py"], "excluded_paths": [".git"],
+                                    "goal_defaults": {"kind": "refactor", "summary": "Simplify code"}}},
+    }
+    saved = {}
+    for service_id, body in choices.items():
+        path = product["path"].replace("/security/", f"/{service_id}/")
+        response = await client.put(path, json=body, headers={
+            "Idempotency-Key": f"shared_services_create_{service_id}", "If-None-Match": "*",
+        })
+        assert response.status_code == 201, response.text
+        assert response.json()["handoff_state"] == "linked"
+        saved[service_id] = response.json()
+        for prior in saved:
+            if prior in {"devops", "transform"}:
+                continue
+            checked = await client.post(product["path"].replace("/security/", f"/{prior}/") + "/check")
+            assert checked.status_code == 200, checked.text
+            assert "profile_revision_stale" not in checked.json()["gaps"], (service_id, prior, checked.json())
+        profile = (await client.get(product["profile_path"])).json()
+        async with scenario["sessions"]() as session:
+            for original in saved.values():
+                configuration = await session.get(Configuration, (actor.org_id, original["configuration_id"]))
+                version = await session.get(ConfigurationVersion, (actor.org_id, original["configuration_id"], 1))
+                assert await current_profile_revision(session, configuration, version, profile)
+    if product_change == "classification":
+        await scenario["revise_profile"](product, "restricted")
+    else:
+        profile = (await client.get(product["profile_path"])).json()
+        configuration = profile["configuration"]
+        if product_change == "repository":
+            configuration["basic"]["repositories"][0]["record_revision"] = "commit-2"
+        else:
+            configuration["advanced"] = {**(configuration.get("advanced") or {}), "environments": [
+                {**connection, "record_type": "environment", "record_id": "another-account-environment"}]}
+        changed = await client.patch(product["profile_path"] + "/configuration", json={"configuration": configuration}, headers={
+            "Idempotency-Key": f"shared_services_change_{product_change}", "If-Profile-Revision": str(profile["revision"]),
+        })
+        assert changed.status_code == 200, changed.text
+    profile = (await client.get(product["profile_path"])).json()
+    for service_id, original in saved.items():
+        path = product["path"].replace("/security/", f"/{service_id}/")
+        historical = await client.get(path + "/versions/1")
+        assert historical.json()["settings"] == original["settings"]
+        if service_id not in {"devops", "transform"}:
+            checked = await client.post(path + "/check")
+            assert "profile_revision_stale" in checked.json()["gaps"]
+        async with scenario["sessions"]() as session:
+            configuration = await session.get(Configuration, (actor.org_id, original["configuration_id"]))
+            version = await session.get(ConfigurationVersion, (actor.org_id, original["configuration_id"], 1))
+            assert not await current_profile_revision(session, configuration, version, profile)
+    assert scenario["provider_attempts"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("service_id", "capability", "selection"), [
+    ("security", "code_review", "code_review"),
+    ("finops", "cost_inquiry", "finops"),
+    ("well_architected", "architecture_review", "architecture_review"),
+])
+async def test_own_configuration_handoff_does_not_stale_profile(configuration_scenario, service_id, capability, selection):
+    scenario = configuration_scenario
+    product = await scenario["prepare"](scenario["actors"][0], service_id, "internal", [selection])
+    client = scenario["client"]
+    path = product["path"].replace("/security/", f"/{service_id}/")
+    choices = {"capabilities": [capability]}
+    if service_id != "security":
+        choices.update(service_id=service_id, **{service_id: {}})
+    if service_id == "well_architected":
+        choices[service_id] = {"review_mode": "source_only", "pillars": ["SECURITY"]}
+    created = await client.put(path, json=choices, headers={
+        "Idempotency-Key": "own_handoff_create_00001", "If-None-Match": "*",
+    })
+    assert created.status_code == 201, created.text
+    original = created.json()
+    assert original["handoff_state"] == "linked"
+    assert "profile_revision_stale" not in (await client.post(path + "/check")).json()["gaps"]
+    changed = await scenario["revise_profile"](product, "restricted")
+    assert "profile_revision_stale" in (await client.post(path + "/check")).json()["gaps"]
+    saved = created
+    for attempt in range(2):
+        profile = (await client.get(product["profile_path"])).json()
+        selected_ref = {**saved.json()["settings"]["profile_ref"], "record_revision": str(profile["revision"])}
+        saved = await client.post(path + "/refresh", json={"profile_ref": selected_ref}, headers={
+            "Idempotency-Key": f"own_handoff_refresh_0000{attempt}", "If-Match": saved.headers["etag"],
+        })
+        assert saved.status_code == 200, saved.text
+        current = (await client.get(product["profile_path"])).json()
+        assert current["revision"] == profile["revision"] + 1
+        assert saved.json()["settings"]["profile_ref"] == selected_ref
+        checked = await client.post(path + "/check")
+        assert checked.status_code == 200, checked.text
+        assert "profile_revision_stale" not in checked.json()["gaps"]
+        assert checked.json()["provider_contacted"] is False
+    historical = await client.get(path + "/versions/1")
+    assert historical.status_code == 200 and historical.json()["settings"] == original["settings"]
+    assert changed["configuration"]["governance"]["data_classification"] == "restricted"
+    assert scenario["provider_attempts"] == []
+
+
 @pytest.fixture
 async def configuration_scenario(app, test_client, test_engine, db_session, db_session_factory, valid_token_context, monkeypatch):
     from src import l5_integration

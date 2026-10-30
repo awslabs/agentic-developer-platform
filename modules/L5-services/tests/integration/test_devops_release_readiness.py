@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from l5_services.adapters.devops.release_readiness import ReleaseReadinessAdapter
+from l5_services.devops.release_prerequisites import INDEXING_UNAVAILABLE, release_association_matches, release_eligible
 from l5_services.admission import admit_run
 from l5_services.admission import reconcile_and_dispatch, submit_and_dispatch
 from l5_services.findings import ResultStore
@@ -157,11 +158,57 @@ async def _scenario(tmp_path):
     return engine, sessions, scope, reference, eligibility, request, verified, SourceClient(), ArchiveStore(), budget_guard
 
 
+def use_native_association(eligibility):
+    eligibility.update(source_indexing=dict(INDEXING_UNAVAILABLE), source_indexed=None, indexed_revisions=[],
+                       native_association={"agentSpaceId": "space-one", "associationId": "association-one",
+                           "status": "valid", "serviceId": "github-service-one",
+                           "configuration": {"github": {"owner": "other-team", "repoName": "portable-project"}},
+                           "capabilities": {"RELEASE_READINESS_REVIEW": {"enabled": True}}})
+
+
+@pytest.mark.parametrize("repository_id", ["other-team/portable-project", "12345"])
+def test_native_association_accepts_the_selected_repository_identity(repository_id):
+    eligibility = {}
+    use_native_association(eligibility)
+    association = eligibility["native_association"]
+    association["configuration"]["github"]["repoId"] = "12345"
+    assert release_association_matches(association, {"record_id": repository_id}, "space-one", "association-one")
+    assert not release_association_matches(association, {"record_id": "foreign"}, "space-one", "association-one")
+
+
+@pytest.mark.parametrize("change", [
+    lambda record: record.update(source_indexed=True),
+    lambda record: record.update(indexed_revisions=["base-123", "head-123"]),
+    lambda record: record["source_indexing"].update(source="unverified"),
+    lambda record: record["native_association"].update(agentSpaceId="foreign"),
+    lambda record: record["native_association"].update(associationId="foreign"),
+    lambda record: record["native_association"].update(status="invalid"),
+    lambda record: record["native_association"].update(status="pending-confirmation"),
+    lambda record: record["native_association"]["configuration"]["github"].update(owner="foreign"),
+    lambda record: record["native_association"]["capabilities"]["RELEASE_READINESS_REVIEW"].update(enabled=False),
+    lambda record: record.update(head_revision="foreign"),
+])
+async def test_unavailable_indexing_requires_matching_native_association(tmp_path, change):
+    engine, _, scope, _, eligibility, request, verified, *_ = await _scenario(tmp_path)
+    try:
+        use_native_association(eligibility)
+        arguments = (request["devops_input"], eligibility, scope,
+                     verified["connection_ref"], verified["native_space_ref"])
+        assert release_eligible(*arguments)
+        change(eligibility)
+        assert not release_eligible(*arguments)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("indexing_available", [True, False], ids=["legacy-indexed", "native-indexing-unavailable"])
 @pytest.mark.parametrize("malformed_citations", [None, 1, True],
                          ids=["valid", "numeric-citations", "boolean-citations"])
-async def test_release_review(tmp_path, malformed_citations):
+async def test_release_review(tmp_path, malformed_citations, indexing_available):
     engine, sessions, scope, reference, eligibility, request, verified, source_client, archive_store, budget_guard = (
         await _scenario(tmp_path))
+    if not indexing_available:
+        use_native_association(eligibility)
     messages = []
 
     async def publish(envelope, delay):
@@ -215,6 +262,10 @@ async def test_release_review(tmp_path, malformed_citations):
     class Provider:
         task = None
         calls = 0
+
+        def get_association(self, *, agentSpaceId, associationId):
+            assert (agentSpaceId, associationId) == ("space-one", "association-one")
+            return {"association": eligibility["native_association"]}
 
         def get_agent_space(self, *, agentSpaceId):
             return {"agentSpace": {"agentSpaceId": agentSpaceId}}
@@ -308,9 +359,12 @@ async def test_release_review(tmp_path, malformed_citations):
 
     await engine.dispose()
 
-async def test_native_permission_revoked_after_check(tmp_path):
-    engine, sessions, _, _, _, request, verified, source_client, archive_store, budget_guard = (
+@pytest.mark.parametrize("association_revoked", [False, True])
+async def test_native_permission_revoked_after_check(tmp_path, association_revoked):
+    engine, sessions, _, _, eligibility, request, verified, source_client, archive_store, budget_guard = (
         await _scenario(tmp_path))
+    if association_revoked:
+        use_native_association(eligibility)
     async with sessions() as session:
         run = await admit_run(session, source_client, request, verified, "qualified-before-denial-00001",
                               now=NOW, budget_guard=budget_guard)
@@ -321,6 +375,10 @@ async def test_native_permission_revoked_after_check(tmp_path):
 
     class RevokedProvider:
         calls = 0
+
+        def get_association(self, *, agentSpaceId, associationId):
+            assert (agentSpaceId, associationId) == ("space-one", "association-one")
+            return {"association": {**eligibility["native_association"], "status": "invalid"}}
 
         def get_agent_space(self, *, agentSpaceId):
             return {"agentSpace": {"agentSpaceId": agentSpaceId}}
@@ -345,7 +403,7 @@ async def test_native_permission_revoked_after_check(tmp_path):
         stored = await independent.get(Run, ("tenant-one", run.run_id))
         assert stored.state == "blocked" and stored.native_job_ref is None
         assert (await independent.scalars(select(AssessmentResult))).all() == []
-        assert provider.calls == 1 and len(messages) == 1
+        assert provider.calls == (0 if association_revoked else 1) and len(messages) == 1
     await engine.dispose()
 
 
@@ -490,6 +548,7 @@ async def test_release_review_recovery(tmp_path, failure):
         assert (await client.get(path + "/runs/" + run_id)).json()["state"] == "admitted"
     async with sessions() as session:
         run = await session.get(Run, ("tenant-one", run_id))
+    admitted_snapshots = run.admission["source_snapshots"]
 
     class Provider:
         task = None
@@ -608,6 +667,7 @@ async def test_release_review_recovery(tmp_path, failure):
         stored = await independent.get(Run, ("tenant-one", run.run_id))
         attempt = (await independent.scalars(select(WorkerAttempt))).one()
         assert stored.state == "running" and stored.native_job_ref["record_revision"] == "native-task-one"
+        assert stored.admission["source_snapshots"] == admitted_snapshots
         assert attempt.native_job_ref == stored.native_job_ref and attempt.status == "accepted"
         assert provider.calls == 1
         if failure == "crash":
@@ -680,9 +740,70 @@ async def test_release_review_recovery(tmp_path, failure):
         assert findings.json()["items"][0]["evidence"][0]["sha256"] == sha256(b"    return 2").hexdigest()
     assert await repair_once(worker(), now=current["value"]) == 0
     assert await worker().execute(submit_message) is False
+    async with sessions() as independent:
+        stored = await independent.get(Run, ("tenant-one", run.run_id))
+        assert stored.admission["source_snapshots"] == admitted_snapshots
+    assert provider.calls == 1 and source_client.pins == 2
     await engine.dispose()
 
 
 async def _first_work(sessions):
     async with sessions() as session:
         return (await session.scalars(select(Work))).one()
+
+
+@pytest.mark.parametrize("changed_record", ["admission", "manifest"])
+async def test_release_review_rejects_snapshot_drift_before_paid_effect(tmp_path, changed_record):
+    engine, sessions, _, _, _, request, verified, source_client, archive_store, budget_guard = (
+        await _scenario(tmp_path))
+    async with sessions() as session:
+        run = await admit_run(session, source_client, request, verified, "release-snapshot-fence-00001",
+                              now=NOW, budget_guard=budget_guard)
+    messages = []
+
+    async def publish(envelope, delay):
+        messages.append(envelope)
+
+    class Provider:
+        calls = 0
+
+        def get_agent_space(self, **kwargs):
+            self.calls += 1
+            raise AssertionError("snapshot drift must stop before provider access")
+
+    provider = Provider()
+
+    async def authorize(stored, claim, operation):
+        return SimpleNamespace(**verified["provider_identity"],
+                               client=lambda service: provider if service == "devops-agent" else None)
+
+    worker = ExecutionService(sessions, source_client, ReleaseReadinessAdapter(clock=lambda: NOW),
+                              publish, authorize, archive_store=archive_store, clock=lambda: NOW)
+    first = await _first_work(sessions)
+    assert await worker.execute({"schema_version": "1.0", "work_id": first.work_id, "generation": first.generation}) is True
+    assert len(messages) == 1 and source_client.pins == 2
+    async with sessions() as session:
+        persisted = await session.get(Run, ("tenant-one", run.run_id))
+        original_ids = persisted.manifest["source_snapshot_ids"]
+        original_snapshots = persisted.admission["source_snapshots"]
+        if changed_record == "admission":
+            changed_snapshots = [{**original_snapshots[0], "snapshot_id": "foreign-snapshot"}, original_snapshots[1]]
+            persisted.admission = {**persisted.admission, "source_snapshots": changed_snapshots}
+        else:
+            persisted.manifest = {**persisted.manifest, "source_snapshot_ids": ["foreign-snapshot", original_ids[1]]}
+        await session.commit()
+    with pytest.raises(ValueError, match="release review does not match pinned provider scope"):
+        await worker.execute(messages[0])
+    assert await worker.execute(messages[0]) is False
+    async with sessions() as session:
+        persisted = await session.get(Run, ("tenant-one", run.run_id))
+        attempts = (await session.scalars(select(WorkerAttempt))).all()
+        assert persisted.state == "queued" and persisted.native_job_ref is None
+        assert len(attempts) == 1 and attempts[0].status == "prepared"
+        assert (persisted.manifest["source_snapshot_ids"] if changed_record == "admission" else
+                [snapshot["snapshot_id"] for snapshot in persisted.admission["source_snapshots"]]) == original_ids
+        assert (persisted.manifest["admission_hash"] == sha256(json.dumps(
+            {**persisted.admission, "source_snapshots": original_snapshots},
+            sort_keys=True, separators=(",", ":")).encode()).hexdigest())
+    assert provider.calls == 0 and source_client.pins == 2 and len(messages) == 1
+    await engine.dispose()

@@ -307,7 +307,8 @@ async def setup_provider_session(intent, claim, transport, sessions, provider_fa
             intent.tenant_id, intent.configuration_id, intent.request["configuration_revision"]))
         if version is None:
             raise AuthorityRevoked("setup configuration unavailable")
-        connection = version.settings.get("connection_ref") or {}
+        selected = version.settings.get("devops", {}) if service_id == "devops" else version.settings
+        connection = selected.get("hosting_connection_ref" if service_id == "devops" else "connection_ref") or {}
     request = {"delegation_id": intent.authorization["delegation_id"],
                "delegation_revision": intent.authorization["delegation_revision"],
                "operation_id": intent.operation_id, "attempt_id": claim.work_id,

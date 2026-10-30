@@ -496,6 +496,14 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
         binding_generation=3,
         sources=[{**connection, "record_type": "credential"}],
     )
+
+    async def issue_child(*arguments, previous_id=None):
+        assert arguments[2] is grant
+        assert arguments[6] == [] and arguments[7] == "investigation"
+        assert previous_id is None
+        return SimpleNamespace(id="manual-work-grant", revision=1)
+
+    monkeypatch.setattr("src.l5_integration.issue_l5_work_delegation", issue_child)
     monkeypatch.setattr("src.l5_integration.verified_connection_evidence", lambda observed: observed is credential)
     queue = []
 
@@ -588,7 +596,7 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
             receipt = (await independent.scalars(select(RunReceipt))).one()
             work = (await independent.scalars(select(Work))).one()
             assert (run.run_id, receipt.run_id, work.run_id) == (submitted.json()["run_id"],) * 3
-            assert run.admission["scope"] == scope and run.admission["delegation_id"] == "grant-manual"
+            assert run.admission["scope"] == scope and run.admission["delegation_id"] == "manual-work-grant"
             assert run.input == request and queue == [({"schema_version": "1.0", "work_id": work.work_id, "generation": 1}, 0)]
         await session.rollback()
 

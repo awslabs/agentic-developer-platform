@@ -19,7 +19,7 @@ from .models import OrchestrationAction, OrchestrationEnvironmentLease, Orchestr
 from .review_cycle import CycleBlockedError
 
 
-async def _terminal_run(provider, binding, saved, token, *, allow_success=False):
+async def _terminal_run(provider, binding, saved, token, *, allow_success=False, reuse_terminal=False):
     """Prove one original dispatch finished; a partial listing proves nothing."""
     pinned = saved.get("dispatch_revision")
     workflow = saved.get("workflow", "")
@@ -31,6 +31,19 @@ async def _terminal_run(provider, binding, saved, token, *, allow_success=False)
         or not saved.get("correlation")
     ):
         return None
+    terminal = saved.get("terminal_run")
+    if reuse_terminal and terminal is not None:
+        if (
+            not isinstance(terminal, dict)
+            or type(terminal.get("run_id")) is not int
+            or terminal["run_id"] <= 0
+            or type(terminal.get("run_attempt")) is not int
+            or terminal["run_attempt"] != (saved.get("run_attempt") or 0) + 1
+            or terminal.get("conclusion") not in (TERMINAL_WORKFLOW_FAILURES | ({"success"} if allow_success else set()))
+            or (saved.get("run_id") is not None and terminal["run_id"] != saved["run_id"])
+        ):
+            return None
+        return terminal
     response = await provider.request(
         binding,
         "GET",
@@ -131,7 +144,7 @@ async def reconcile_retired_target(session, *, binding, target_key, provider, to
             or saved.get("claim_generation") != execution.claim_generation
         ):
             return 0
-        run = await _terminal_run(provider, binding, saved, token, allow_success=True)
+        run = await _terminal_run(provider, binding, saved, token, allow_success=True, reuse_terminal=action.status == "succeeded")
         if run is None:
             return 0
         job = saved.get("release_job")

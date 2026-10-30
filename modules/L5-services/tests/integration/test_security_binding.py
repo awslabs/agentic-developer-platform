@@ -138,7 +138,6 @@ async def test_mounted_security_setup_denied_broker_receipt_never_replays(uncert
     assert not await worker.execute(envelope)
     async with scenario["sessions"]() as session:
         work = await session.get(SetupWork, ("tenant-one", envelope["work_id"]))
-        operation = await session.get(BindingOperation, ("tenant-one", started.json()["operation_id"]))
 
 
 @pytest.mark.asyncio
@@ -161,7 +160,6 @@ async def test_uncertain_setup_revoked_on_redelivery_keeps_native_history(uncert
     async with scenario["sessions"]() as session:
         operation = await session.get(BindingOperation, ("tenant-one", operation_id))
         assert operation.state == "outcome_unknown" and operation.attempts == 1
-        history = (operation.revision, operation.gaps, operation.native_candidate_id, operation.reconcile_checks)
 
     async def revoked(intent, claim):
         raise AuthorityRevoked("current setup work unavailable")

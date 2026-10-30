@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import boto3
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from l5_services.adapters.finops.binding import binding_readback
-from l5_services.api.bindings import _intent_hash, view_binding
+from l5_services.api.bindings import _digest, _intent_hash, view_binding
 from l5_services.api.configuration import view as view_configuration
 from l5_services.configuration_readiness import assess_readiness
 from l5_services.models.attempt import WorkerAttempt
@@ -32,6 +32,8 @@ from src.auth.vault_service import _visible_credential_filter
 from src.internal.assume_role_routes import AssumeRoleRequestBody, assume_bound_role, get_secrets_manager
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.credential_binding import BindingResult
+from src.internal.l5_devops_policy import run_policy as devops_run_policy
+from src.internal.l5_devops_policy import setup_policy as devops_setup_policy
 from src.internal.l5_product_routes import service_actor
 from src.internal.service_authorization import require_service_operation
 from src.l5_service_identity import WORKER_IDS, service_for_worker
@@ -346,16 +348,18 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
     service_id = service_for_worker(grant.service_id)
     capabilities = {
         "security": {"code_review", "threat_model"},
+        "devops": {"investigation", "release_readiness", "prevention"},
         "finops": {"cost_inquiry"},
         "well_architected": {"architecture_review"},
     }.get(service_id, set())
     if (
         intent is None
-        or service_id not in {"security", "finops", "well_architected"}
+        or service_id not in {"security", "devops", "finops", "well_architected"}
         or intent.service_id != service_id
         or grant.revision != body.delegation_revision
         or (service_id == "finops" and intent.request.get("action") != "link")
-        or intent.binding_generation != grant.binding_generation
+        or (intent.authorization.get("binding_generation", intent.binding_generation) if intent.service_id == "devops" else intent.binding_generation)
+        != grant.binding_generation
         or operation is None
         or operation.state not in {"accepted", "running", "outcome_unknown", "waiting"}
         or operation.action != intent.request.get("action")
@@ -381,6 +385,8 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
     version = await db.get(ConfigurationVersion, (grant.tenant_id, intent.configuration_id, revision), populate_existing=True)
     selected = body.connection_ref.model_dump()
     connection = {**selected, "record_type": "connection"}
+    settings = version.settings if version is not None else {}
+    hosting = settings.get("devops", {}) if intent.service_id == "devops" else settings
     if (
         config is None
         or version is None
@@ -388,10 +394,15 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         or (config.product_id, config.project_id, config.owner_id, config.current_revision, config.handoff_state)
         != (grant.product_id, grant.project_id, grant.created_by, revision, "linked")
         or version.settings.get("enabled") is not True
-        or version.settings.get("connection_ref") != connection
-        or (service_id == "security" and version.settings.get("region") != "us-east-1")
-        or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", version.settings.get("region", ""))
+        or hosting.get("hosting_connection_ref" if intent.service_id == "devops" else "connection_ref") != connection
+        or (intent.service_id == "security" and hosting.get("region") != "us-east-1")
+        or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", hosting.get("region", ""))
         or view_configuration(config, version)["scope"] != intent.scope
+    ):
+        raise denied
+    if intent.service_id == "devops" and (
+        operation.action not in {"create", "link", "check"}
+        or not (set(grant.capabilities or []) & set(settings.get("capabilities") or []) & {"investigation", "release_readiness", "prevention"})
     ):
         raise denied
     binding = None
@@ -412,7 +423,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
     credential = await db.get(UserCredential, grant.credential_id, populate_existing=True)
     identity = (credential.scopes or {}) if credential is not None else {}
     account_id = identity.get("account_id")
-    region = version.settings["region"]
+    region = hosting.get("region")
     role_arn = identity.get("role_arn")
     if (
         selected["record_type"] != "credential"
@@ -484,7 +495,21 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         "region": region,
         "authorization": intent.authorization,
     }
-    if service_id == "finops":
+    if intent.service_id == "devops":
+        if operation.action == "link":
+            binding = await db.scalar(
+                select(Binding).where(
+                    Binding.tenant_id == grant.tenant_id,
+                    Binding.configuration_id == config.configuration_id,
+                    Binding.connection_key == _digest(connection),
+                    Binding.native_key == _digest(intent.request.get("native_resource_ref")),
+                )
+            )
+        from l5_services.devops.setup import setup_binding_id
+
+        verified["binding_id"] = binding.binding_id if binding is not None else setup_binding_id(intent)
+        policy = devops_setup_policy(intent, verified, expires_at, binding)
+    elif service_id == "finops":
         selection = version.settings.get("finops") or {}
         reference = intent.request.get("native_resource_ref") or {}
         if (
@@ -578,7 +603,10 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         or binding.gaps
         or (binding.product_id, binding.project_id, binding.service_id, binding.configuration_id, binding.generation)
         != (grant.product_id, grant.project_id, run.service_id, config.configuration_id, grant.binding_generation)
-        or binding.connection_ref != version.settings.get("connection_ref")
+        or binding.connection_ref
+        != (
+            version.settings.get("devops", {}).get("hosting_connection_ref") if run.service_id == "devops" else version.settings.get("connection_ref")
+        )
         or binding.connection_ref != run.admission.get("connection_ref")
         or binding.scope != run.admission.get("scope")
         or (
@@ -599,6 +627,7 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
                 != (run.tenant_id, run.project_id, binding.connection_ref.get("source_connection_id"))
                 or run.admission.get("native_space_ref") != binding.native_resource_ref
                 or run.admission.get("provider_identity") != binding.provider_identity
+                or (binding.provider_identity or {}).get("region") != version.settings.get("devops", {}).get("region")
             )
         )
         or run.input.get("capability") not in (grant.capabilities or [])
@@ -756,6 +785,8 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "threat_model"
         else _wa_session_policy(binding, run, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "well_architected"
+        else devops_run_policy(binding, run, expires_at)
+        if selected["record_type"] == "credential" and run.service_id == "devops"
         else _finops_session_policy(version.settings.get("finops") or {}, binding.provider_identity["account_id"], expires_at)
         if selected["record_type"] == "credential" and run.service_id == "finops"
         else None

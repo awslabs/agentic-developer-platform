@@ -20,6 +20,8 @@ from l5_services.runtime_support import (
 )
 from l5_services.workers.execution import AuthorityRevoked, ExecutionService
 
+__all__ = ["factory", "_ArchiveStore", "_SignedGateway", "_gateway_url", "_required"]
+
 
 def factory():
     """Fail closed without the mounted Gateway and explicit worker resources."""

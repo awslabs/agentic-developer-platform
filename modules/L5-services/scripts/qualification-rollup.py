@@ -150,7 +150,7 @@ def emit_record(record, identifier, section, reasons):
     return published
 
 
-def roll_up(bundle, context, expected, now, max_age_seconds):
+def roll_up(bundle, context, expected, now, max_age_seconds, *, component=COMPONENT):
     unresolved = []
     report = {
         "schema_version": 1,
@@ -163,7 +163,7 @@ def roll_up(bundle, context, expected, now, max_age_seconds):
         "contract_digest": context["contract_digest"],
         "workflow_path": WORKFLOW_PATH,
         "job": REQUIRED_JOB,
-        "component": COMPONENT,
+        "component": component,
     }
     if not isinstance(bundle, dict):
         unresolved.append("observations:unreadable")
@@ -253,10 +253,10 @@ def roll_up(bundle, context, expected, now, max_age_seconds):
     return report
 
 
-def delivery_evidence(report):
+def delivery_evidence(report, *, qualification_artifact="l5-security-qualification/qualification.json"):
     evidence = {
         "schema_version": 2,
-        "component": COMPONENT,
+        "component": report["component"],
         "workflow_path": WORKFLOW_PATH,
         "job": REQUIRED_JOB,
         "run_id": report["run_id"],
@@ -266,7 +266,7 @@ def delivery_evidence(report):
         "source_revision": report["source_revision"],
         "definition_revision": report["definition_revision"],
         "gateway_revision": report["gateway_revision"],
-        "qualification_artifact": "l5-security-qualification/qualification.json",
+        "qualification_artifact": qualification_artifact,
         "required_checks": [
             {"name": record["id"], "outcome": record["outcome"],
              "observation": record.get("observation"),

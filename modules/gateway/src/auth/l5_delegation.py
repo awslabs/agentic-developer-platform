@@ -15,8 +15,8 @@ from src.shared.identity.product_scope import owner_scope, product_member
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
 
-def required_l5_work_operations(service_id, sources):
-    if service_id == "finops" and not sources:
+def required_l5_work_operations(service_id, sources, capability=None):
+    if not sources and (service_id == "finops" or (service_id == "devops" and capability in {"investigation", "release_verification"})):
         return ["product:read", "credential:session"]
     return ["product:read", "source:pin", "source:read", "credential:session"]
 
@@ -47,7 +47,7 @@ async def issue_l5_work_delegation(
         or capability not in template.capabilities
         or operation not in {"submit", "retry"}
         or not idempotency_key
-        or not set(required_l5_work_operations(binding.service_id, sources)).issubset(template.operations)
+        or not set(required_l5_work_operations(binding.service_id, sources, capability)).issubset(template.operations)
     ):
         raise denied
     session_ref = {**connection, "record_type": "credential"}
@@ -89,7 +89,7 @@ async def issue_l5_work_delegation(
         product_id=template.product_id,
         project_id=template.project_id,
         created_by=member.id,
-        operations=required_l5_work_operations(binding.service_id, sources),
+        operations=required_l5_work_operations(binding.service_id, sources, capability),
         sources=[session_ref, *sources],
         capabilities=[capability],
         visibility=template.visibility,

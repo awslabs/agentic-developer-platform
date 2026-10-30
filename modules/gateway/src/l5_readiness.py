@@ -7,8 +7,9 @@ from fastapi import HTTPException
 from l5_services.api.bindings import view_binding
 from l5_services.configuration_readiness import assess_readiness
 from l5_services.models.binding import Binding
+from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.security_registration import current_model, current_registration
-from sqlalchemy import and_, func, select
+from sqlalchemy import select
 
 from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.l5_delegation import required_l5_work_operations
@@ -21,34 +22,77 @@ def _active(expiry):
     return expiry is not None and expiry.replace(tzinfo=expiry.tzinfo or UTC) > datetime.now(UTC)
 
 
-async def _profile_revision_current(db, configuration, pinned, current):
-    if not isinstance(pinned, str) or not re.fullmatch(r"[1-9][0-9]*", pinned) or type(current) is not int:
+async def current_profile_revision(db, configuration, version, profile):
+    reference = version.settings.get("profile_ref") or {}
+    saved_revision = reference.get("record_revision")
+    current_revision = profile.get("revision")
+    if saved_revision == str(current_revision):
+        return True
+    if (
+        not isinstance(saved_revision, str)
+        or not re.fullmatch(r"[1-9][0-9]*", saved_revision)
+        or type(current_revision) is not int
+        or current_revision <= int(saved_revision)
+    ):
         return False
-    prior = int(pinned)
-    if current <= prior:
-        return current == prior
-    # Linking a saved service configuration advances Product's revision without
-    # changing its inputs. Require a complete interval of successful, scoped
-    # link operations; a real edit, missing history or foreign receipt stays stale.
-    links = await db.scalar(
-        select(func.count(ProductChange.id))
-        .join(
-            ProductOperation,
-            and_(ProductOperation.tenant_id == ProductChange.tenant_id, ProductOperation.id == ProductChange.operation_id),
+    rows = (
+        await db.execute(
+            select(ProductOperation, ProductChange)
+            .join(
+                ProductChange,
+                (ProductChange.tenant_id == ProductOperation.tenant_id) & (ProductChange.operation_id == ProductOperation.id),
+            )
+            .where(
+                ProductChange.tenant_id == configuration.tenant_id,
+                ProductChange.product_id == configuration.product_id,
+                ProductChange.revision > int(saved_revision),
+                ProductChange.revision <= current_revision,
+            )
+            .order_by(ProductChange.revision)
         )
-        .where(
-            ProductChange.tenant_id == configuration.tenant_id,
-            ProductChange.product_id == configuration.product_id,
-            ProductChange.revision > prior,
-            ProductChange.revision <= current,
-            ProductChange.changed_paths == ["/project/configuration/selected_capabilities"],
-            ProductOperation.product_id == configuration.product_id,
-            ProductOperation.project_id == ProductChange.project_id,
-            ProductOperation.operation == "linkL5Configuration",
-            ProductOperation.state == "succeeded",
-        )
-    )
-    return links == current - prior
+    ).all()
+    if configuration.handoff_state != "linked" or len(rows) != current_revision - int(saved_revision):
+        return False
+    for expected_revision, (operation, change) in enumerate(rows, start=int(saved_revision) + 1):
+        request = operation.request or {}
+        linked_ref = request.get("configuration_ref") or {}
+        linked_revision = linked_ref.get("record_revision")
+        if (
+            change.revision != expected_revision
+            or operation.operation != "linkL5Configuration"
+            or operation.state != "succeeded"
+            or operation.actor_id != change.actor_id
+            or operation.product_id != configuration.product_id
+            or request.get("product_id") != configuration.product_id
+            or operation.project_id != change.project_id
+            or request.get("project_id") != change.project_id
+            or request.get("expected_revision") != expected_revision - 1
+            or operation.receipt != {"revision": expected_revision}
+            or change.changed_paths != ["/project/configuration/selected_capabilities"]
+            or not isinstance(linked_revision, str)
+            or not re.fullmatch(r"[1-9][0-9]*", linked_revision)
+        ):
+            return False
+        linked = await db.get(Configuration, (configuration.tenant_id, linked_ref.get("record_id")))
+        linked_version = await db.get(ConfigurationVersion, (configuration.tenant_id, linked_ref.get("record_id"), int(linked_revision)))
+        if (
+            linked is None
+            or linked_version is None
+            or linked.product_id != configuration.product_id
+            or linked.project_id != change.project_id
+            or linked.owner_id != operation.actor_id
+        ):
+            return False
+        expected_ref = {
+            **(linked_version.settings.get("profile_ref") or {}),
+            "record_type": "l5_configuration",
+            "record_id": linked.configuration_id,
+            "record_revision": str(linked_version.revision),
+        }
+        capabilities = [linked.service_id] if linked.service_id in {"devops", "finops"} else linked_version.settings.get("capabilities")
+        if linked_ref != expected_ref or not capabilities or request.get("capabilities") != capabilities:
+            return False
+    return True
 
 
 async def project_readiness(db, configuration, version, service_id, profile):
@@ -67,7 +111,7 @@ async def project_readiness(db, configuration, version, service_id, profile):
         gaps.append("configuration_not_linked")
     if settings.get("enabled") is not True:
         gaps.append("configuration_disabled")
-    if not await _profile_revision_current(db, configuration, settings.get("profile_ref", {}).get("record_revision"), profile.get("revision")):
+    if not await current_profile_revision(db, configuration, version, profile):
         gaps.append("profile_revision_stale")
     sources = settings.get("source_refs") or []
     repositories = [source for source in sources if isinstance(source, dict) and source.get("record_type") in {"repository", "repository_commit"}]

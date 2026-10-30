@@ -372,6 +372,15 @@ When a policy requires strict pre-admission, do not enable native actions that
 bypass it. Never describe cost observation or an application UI checkbox as an
 AWS hard spend cap. Recovery preserves prior spend and attempt history.
 
+The native task API currently does not expose per-task cost. Qualification must
+retain `cost_coverage=unavailable` with the task API and limitation as provenance;
+it must not substitute zero or attribute monthly account usage to an individual
+task. An estimate uses a separate amount and an explicit estimate reference.
+Measured amounts remain checked against the authorized cost bound. Request and
+duration bounds apply to every task regardless of billing coverage. Aggregated
+evidence retains unknown totals when any task cost is unavailable or estimated;
+ADP's own subsequent agent calls still require their measured platform usage.
+
 DA11 release-readiness results must identify the exact change and independently
 check claims against its diff.
 

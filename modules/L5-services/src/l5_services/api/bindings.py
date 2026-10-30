@@ -645,7 +645,7 @@ class BindingStore:
         ))
         connection = verified["connection_ref"]
         if existing is None:
-            existing = Binding(tenant_id=self.tenant_id, binding_id=str(uuid4()),
+            existing = Binding(tenant_id=self.tenant_id, binding_id=verified["binding_id"] if self.service_id == "devops" else str(uuid4()),
                                product_id=self.product_id, project_id=self.project_id, service_id=self.service_id,
                                configuration_id=intent.configuration_id, scope=intent.scope,
                                revision=1, generation=1, state=native["state"], ownership="customer_linked",
@@ -654,7 +654,11 @@ class BindingStore:
                                provider_identity=native["provider_identity"], readiness=native.get("readiness", []),
                                gaps=native.get("gaps", []))
             self.session.add(existing)
-        if self.service_id == "finops":
+        if self.service_id == "devops":
+            from l5_services.devops.setup import record_setup
+
+            await record_setup(self.session, intent, existing, native)
+        elif self.service_id == "finops":
             await claim_retained_agent_scope(self.session, tenant_id=self.tenant_id, product_id=self.product_id,
                                             project_id=self.project_id, binding_id=existing.binding_id,
                                             provider_identity=native["provider_identity"], native_resource_ref=reference)
@@ -778,7 +782,7 @@ class BindingStore:
             await self.session.commit()
             return operation
         if existing is None:
-            existing = Binding(tenant_id=self.tenant_id, binding_id=str(uuid4()),
+            existing = Binding(tenant_id=self.tenant_id, binding_id=verified["binding_id"] if self.service_id == "devops" else str(uuid4()),
                                product_id=self.product_id, project_id=self.project_id, service_id=self.service_id,
                                configuration_id=intent.configuration_id, scope=intent.scope,
                                revision=1, generation=1, state=native["state"], ownership="adp_created",
@@ -787,6 +791,10 @@ class BindingStore:
                                provider_identity=native["provider_identity"], creation_receipt=receipt,
                                readiness=native.get("readiness", []), gaps=native.get("gaps", []))
             self.session.add(existing)
+        if self.service_id == "devops":
+            from l5_services.devops.setup import record_setup
+
+            await record_setup(self.session, intent, existing, native)
         operation.binding_id = existing.binding_id
         operation.native_resource_ref = reference
         operation.creation_receipt = receipt
@@ -943,6 +951,10 @@ class BindingStore:
         work = await self.session.scalar(select(SetupWork).where(
             SetupWork.tenant_id == self.tenant_id, SetupWork.operation_id == operation_id))
         if changed.rowcount == 1:
+            if self.service_id == "devops" and action == "check":
+                from l5_services.devops.setup import record_setup
+
+                await record_setup(self.session, intent, binding, native)
             work.completed_at = datetime.now(UTC)
         else:
             work.blocked_at = datetime.now(UTC)

@@ -32,6 +32,10 @@ def _findings_bytes(findings):
 
 
 def normalize_result(run, result_id, version, collected, now):
+    if run.service_id == "devops" and run.input.get("capability") == "investigation":
+        from l5_services.devops.results import normalize_investigation_result
+
+        return normalize_investigation_result(run, result_id, version, collected, now)
     sources = (run.manifest.get("sources") or [] if run.service_id == "devops"
                and run.input.get("capability") == "release_readiness" else run.input.get("sources") or [])
     pinned = {_source_identity(source) for source in sources}
@@ -539,7 +543,8 @@ class ResultStore:
 
             result_id = artifact_id.removeprefix("readback-")
             result = await self.get(result_id)
-            reference = result.get("evidence_ref") if result.get("origin") == "native" else None
+            reference = result.get("evidence_ref") if (result.get("service_id") == "devops"
+                and result.get("origin") in {"native", "adp_submitted"}) else None
             if reference is None or reference["artifact_id"] != artifact_id:
                 raise HTTPException(404, detail={"code": "not_found"})
             raw = await self.session.get(AssessmentResult, (result["scope"]["tenant_id"], result_id))

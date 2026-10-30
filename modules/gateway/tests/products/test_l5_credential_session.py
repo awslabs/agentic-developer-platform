@@ -249,19 +249,34 @@ async def test_sibling_run_work_permit_requires_its_registered_grant_and_owned_s
     grant.service_id = worker_id("devops")
     grant.capabilities = ["investigation"]
     configuration.service_id = binding.service_id = run.service_id = "devops"
+    version.settings = {"enabled": True, "devops": {"hosting_connection_ref": connection_ref, "region": "us-east-1"}}
     binding.native_resource_ref = native_space
     run.input = {"capability": "investigation", "sources": []}
     run.admission = {**run.admission, "native_space_ref": native_space}
     await db_session.commit()
     devops_permit = await get_l5_work_authorizer(db_session)(grant, l5_credential_routes.CredentialSessionRequest.model_validate(body))
     assert (devops_permit.operation_id, devops_permit.attempt_id, devops_permit.lease_fence) == (run.run_id, work.work_id, work.fence)
-    assert devops_permit.session_policy is None
+    policy = json.loads(devops_permit.session_policy)
+    assert policy["Statement"][0]["Resource"] == "arn:aws:aidevops:us-east-1:123456789012:agentspace/space-one"
+    assert "aidevops:CreateBacklogTask" in policy["Statement"][0]["Action"]
+    assert "aidevops:DeleteAgentSpace" not in policy["Statement"][0]["Action"]
     assumed.assert_not_called()
+    service = service.model_copy(update={"user_id": "iam-agent:l5-devops-worker", "agent_registry_id": worker_id("devops")})
+    assumed.return_value = replace(assumed.return_value, region="us-east-1")
+    identity_assertion.return_value = {**identity_assertion.return_value, "region": "us-east-1"}
+    issued = await test_client.post("/internal/v1/l5/credential-session", json=body)
+    assert issued.status_code == 200, issued.text
+    assert issued.json()["provider_identity"]["region"] == "us-east-1"
+    assert json.loads(assumed.call_args.kwargs["session_policy"]) == policy
+    assert assumed.call_count == 1
     run.admission = {**run.admission, "native_space_ref": {**native_space, "record_id": "foreign-space"}}
     await db_session.commit()
     with pytest.raises(HTTPException) as changed_space:
         await get_l5_work_authorizer(db_session)(grant, l5_credential_routes.CredentialSessionRequest.model_validate(body))
     assert changed_space.value.status_code == 409
+    denied_space = await test_client.post("/internal/v1/l5/credential-session", json=body)
+    assert denied_space.status_code == 409
+    assert assumed.call_count == 1
     run.admission = {**run.admission, "native_space_ref": native_space, "source_snapshots": [{"snapshot_id": "foreign"}]}
     await db_session.commit()
     with pytest.raises(HTTPException) as forged_sources:
@@ -271,6 +286,7 @@ async def test_sibling_run_work_permit_requires_its_registered_grant_and_owned_s
     grant.service_id = worker_id("finops")
     grant.capabilities = ["cost_inquiry"]
     configuration.service_id = binding.service_id = run.service_id = "finops"
+    version.settings = {"enabled": True, "connection_ref": connection_ref}
     run.input = {"capability": "cost_inquiry"}
     await db_session.commit()
     run.service_id = "security"
@@ -285,7 +301,8 @@ async def test_sibling_run_work_permit_requires_its_registered_grant_and_owned_s
     with pytest.raises(HTTPException) as wrong_role:
         await get_l5_work_authorizer(db_session)(grant, l5_credential_routes.CredentialSessionRequest.model_validate(body))
     assert wrong_role.value.status_code == 409
-    assumed.assert_not_called()
+    assert assumed.call_count == 1
+    assumed.reset_mock()
 
     profile_arn = "arn:aws:wellarchitected:us-east-1:123456789012:agent-profile/OwnedProfile"
     profile_ref = {

@@ -16,6 +16,21 @@ staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
 uv pip install --target "$staging/site" --python-version 3.12 --python-platform x86_64-manylinux_2_28 --only-binary :all: --require-hashes -r "$module_dir/requirements-security.lock"
 uv pip install --target "$staging/site" --no-deps "$wheel"
+for required in \
+    l5_services/workers/devops_events.py \
+    l5_services/workers/devops_readback.py \
+    l5_services/adapters/devops/aws_access.py \
+    boto3/__init__.py botocore/__init__.py \
+    sqlalchemy/__init__.py asyncpg/__init__.py httpx/__init__.py; do
+    if [[ ! -f "$staging/site/$required" ]]; then
+        printf 'worker archive is missing %s\n' "$required" >&2
+        exit 1
+    fi
+done
+if ! compgen -G "$staging/site/botocore/data/devops-agent/*/service-2.json.gz" > /dev/null; then
+    printf 'worker archive is missing the pinned DevOps provider API model\n' >&2
+    exit 1
+fi
 WHEEL="$wheel" STAGING="$staging" OUTPUT="$output" python3 - <<'PY'
 import hashlib
 import csv

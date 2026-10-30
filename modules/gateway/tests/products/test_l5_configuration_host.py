@@ -1,28 +1,37 @@
 """Exercise the mounted L5 router and Product-owned conditional handoff."""
 
+import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 pytest.importorskip("l5_services")
 
 from l5_services.adapters.devops import federation
+from l5_services.adapters.devops.spaces import SpaceAdapter, SpaceSelection
+from l5_services.devops.lifecycle import SpaceLifecycle
 from l5_services.models.base import Base as L5Base
+from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationReceipt, ConfigurationVersion
+from l5_services.models.devops_space import DevopsSpaceIntent
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
 from l5_services.models.work import Work
 
 from src.admin.membership_revocation import revoke_membership
+from src.auth.aws_connection_authority import connection_binding
 from src.auth.dependencies import get_current_user
-from src.products.models import Product, ProductChange, ProductProjectBinding, Project
+from src.products.models import Product, ProductChange, ProductProjectBinding, ProductSourceBinding, Project
 from src.shared.models.organization import Organization, User
-from src.shared.models.vault import UserCredential
+from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 from tests.products.membership import add_team_member
 from tests.products.test_i05 import REQUEST
 
@@ -50,7 +59,7 @@ async def l5_owner(app, db_session, valid_token_context, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_mounted_options_map_authorized_product_bindings(test_client, test_engine, l5_owner, monkeypatch):
+async def test_mounted_options_map_authorized_product_bindings(test_client, test_engine, db_session, l5_owner, monkeypatch):
     from src import l5_integration
     from src.products import source_routes
 
@@ -79,12 +88,24 @@ async def test_mounted_options_map_authorized_product_bindings(test_client, test
     rights = AsyncMock(side_effect=lambda *_: allowed.copy())
     monkeypatch.setattr(source_routes, "permitted_source_refs", rights)
     monkeypatch.setattr(l5_integration, "permitted_source_refs", rights)
-    credential = UserCredential(id="fixture-aws", service="aws", credential_type="aws_role", aws_verified_version_id="version-1")
+    credential = UserCredential(
+        id="fixture-aws",
+        user_id=l5_owner.user_id,
+        org_id=l5_owner.org_id,
+        service="aws",
+        credential_type="aws_role",
+        aws_verified_version_id="version-1",
+        label="test",
+        secret_arn="arn:aws:secretsmanager:us-east-1:123456789012:secret:example",
+    )
+    db_session.add(credential)
+    await db_session.commit()
 
-    async def connections(*_):
+    async def connections(session, actor):
+        selected_credential = await session.get(UserCredential, credential.id)
         return [
             ({"connection_ref": {"kind": "github_installation", "id": "fixture-repository"}, "provider": "github"}, None),
-            ({"connection_ref": {"kind": "credential", "id": "fixture-aws"}, "provider": "aws"}, credential),
+            ({"connection_ref": {"kind": "credential", "id": "fixture-aws"}, "provider": "aws"}, selected_credential),
         ]
 
     monkeypatch.setattr(l5_integration, "authorized_connections", connections)
@@ -139,6 +160,7 @@ async def test_mounted_options_map_authorized_product_bindings(test_client, test
     with pytest.raises(ValueError, match="source type does not match capability"):
         RunInput.model_validate({"configuration_revision": 1, "binding_id": "selected-binding", "capability": "code_review", "sources": [repository]})
     credential.aws_verified_version_id = "version-2"
+    await db_session.commit()
     stale = await test_client.get(f"{path}/services/security/configuration/options")
     assert stale.status_code == 200
     assert stale.json()["regions"] == []
@@ -171,9 +193,13 @@ async def test_project_verified_aws_reference_reaches_configuration_and_setup(db
         org_id=l5_owner.org_id,
         service="aws",
         credential_type="aws_role",
+        label="test",
+        secret_arn="arn:aws:secretsmanager:us-east-1:123456789012:secret:example",
         aws_verified_version_id="verified-version",
         scopes={"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected"},
     )
+    db_session.add(credential)
+    await db_session.commit()
     backend = l5_integration.GatewayConfigurationBackend(db_session, l5_owner)
     rights = {("selected-aws", "us-east-1")}
     backend.source_rights = AsyncMock(side_effect=lambda *_: rights.copy())
@@ -1237,6 +1263,7 @@ async def test_native_browser_launch_without_configured_binding_fails_closed(tes
         ("expired", 401),
         ("throttled", 429),
         ("limiter_unavailable", 503),
+        ("foreign_origin", 403),
     ],
 )
 async def test_browser_launch_denials_precede_product_and_provider_work(
@@ -1269,6 +1296,8 @@ async def test_browser_launch_denials_precede_product_and_provider_work(
         limiter.side_effect = RuntimeError("offline limiter unavailable")
     monkeypatch.setattr(app.state.ratelimit_service, "consume_tool_rate_limit", limiter)
     headers = {} if case == "missing" else {"Authorization": "Bearer offline-placeholder"}
+    if case == "foreign_origin":
+        headers["Origin"] = "https://different.example.test"
     response = await test_client.post(
         "/v1/products/product/projects/project/services/devops/bindings/binding/browser-launch",
         json={"configuration_revision": 1},
@@ -1406,6 +1435,704 @@ async def test_logged_out_native_launch_is_denied_before_rate_or_provider(
     session.assert_awaited_once_with("Bearer offline-placeholder")
     limiter.assert_not_awaited()
     scope.assert_not_awaited()
+
+
+@pytest.fixture
+async def durable_devops_scope(test_client, test_engine, db_session, l5_owner):
+    async with test_engine.begin() as connection:
+        await connection.run_sync(L5Base.metadata.create_all)
+    created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "create_native_browser_scope_0001"})
+    assert created.status_code == 201, created.text
+    product_id, project_id = created.json()["product_id"], created.json()["project_id"]
+    product_path = f"/v1/products/{product_id}/projects/{project_id}"
+    selected = await test_client.patch(
+        product_path + "/configuration",
+        json={
+            "configuration": {"selected_capabilities": [{"capability": "devops", "ownership_mode": "integrated"}]},
+        },
+        headers={"Idempotency-Key": "select_native_browser_capability_0001", "If-Profile-Revision": "1"},
+    )
+    assert selected.status_code == 200, selected.text
+    relationship = await db_session.scalar(
+        select(ProductProjectBinding).where(ProductProjectBinding.product_id == product_id, ProductProjectBinding.project_id == project_id)
+    )
+    selection = SpaceSelection(l5_owner.org_id, product_id, project_id, "browser-binding", "123456789012", "us-east-1")
+    role = "arn:aws:iam::123456789012:role/hosting"
+    launcher = "arn:aws:iam::123456789012:role/launch"
+    operator = "arn:aws:iam::123456789012:role/operator"
+    credential = UserCredential(
+        id=str(uuid4()),
+        org_id=l5_owner.org_id,
+        user_id=l5_owner.user_id,
+        service="aws",
+        credential_type="aws_role",
+        label="selected",
+        secret_arn="arn:aws:secretsmanager:us-east-1:123456789012:secret:fixture",
+        aws_external_id="offline-external-id",
+        aws_verified_at=datetime.now(UTC),
+        aws_verification_attempt=str(uuid4()),
+        aws_verified_version_id="version-one",
+        scopes={"account_id": selection.account_id, "role_arn": role, "status": "verified"},
+    )
+    reference = {
+        "tenant_id": l5_owner.org_id,
+        "project_id": project_id,
+        "source_connection_id": credential.id,
+        "record_type": "connection",
+        "record_id": credential.id,
+        "record_revision": "version-one",
+    }
+    settings = {
+        "visibility": "only_me",
+        "devops": {
+            "hosting_connection_ref": reference,
+            "region": selection.region,
+            "authentication_mode": "scoped_iam_federation",
+            "browser_launch_policy": "scoped_session",
+            "permitted_native_actions": ["launchNativeBrowser"],
+            "launcher_role_arn": launcher,
+            "operator_role_arn": operator,
+        },
+    }
+    config_id = str(uuid4())
+    configuration = Configuration(
+        tenant_id=l5_owner.org_id,
+        configuration_id=config_id,
+        product_id=product_id,
+        project_id=project_id,
+        service_id="devops",
+        relationship_revision=str(relationship.relationship_revision),
+        owner_id=l5_owner.user_id,
+        current_revision=1,
+        handoff_state="linked",
+    )
+    scope = {
+        "tenant_id": l5_owner.org_id,
+        "product_id": product_id,
+        "project_id": project_id,
+        "relationship_revision": configuration.relationship_revision,
+        "owner_id": l5_owner.user_id,
+        "visibility": "only_me",
+    }
+    observed_at = datetime.now(UTC)
+    db_session.add_all(
+        [
+            credential,
+            configuration,
+            ProductSourceBinding(
+                tenant_id=l5_owner.org_id,
+                project_id=project_id,
+                kind="environment",
+                provider="aws",
+                credential_id=credential.id,
+                namespace=selection.account_id,
+                native_id=selection.region,
+                desired={
+                    "kind": "environment",
+                    "provider": "aws",
+                    "namespace": selection.account_id,
+                    "native_id": selection.region,
+                    "connection_ref": {"kind": "credential", "id": credential.id},
+                },
+                observed={
+                    "namespace": selection.account_id,
+                    "source_revision": "version-one",
+                    "observed_at": observed_at.isoformat(),
+                    "stale_after": (observed_at + timedelta(hours=1)).isoformat(),
+                },
+                status="healthy",
+            ),
+            ConfigurationVersion(
+                tenant_id=l5_owner.org_id,
+                configuration_id=config_id,
+                revision=1,
+                settings=settings,
+                inherited_fields=[],
+                gaps=[],
+                state="ready",
+                hash="fixture-hash",
+            ),
+            DevopsSpaceIntent(
+                tenant_id=l5_owner.org_id,
+                operation_id=str(uuid4()),
+                selection=vars(selection),
+                configuration_revision=1,
+                intent_hash="fixture-hash",
+                state="ready",
+                native_space_id="native-space",
+                ownership="adopted",
+                scope_fingerprint=selection.fingerprint(),
+            ),
+            Binding(
+                tenant_id=l5_owner.org_id,
+                binding_id=selection.binding_id,
+                configuration_id=config_id,
+                product_id=product_id,
+                project_id=project_id,
+                service_id="devops",
+                scope=scope,
+                revision=1,
+                generation=1,
+                state="ready",
+                ownership="adopted",
+                connection_ref=reference,
+                connection_key="connection-key",
+                native_resource_ref={"record_type": "agent_space", "source_connection_id": credential.id, "record_id": "native-space"},
+                native_key="native-key",
+                provider_identity={"account_id": selection.account_id, "region": selection.region, "role_arn": role},
+                readiness=[],
+                gaps=[],
+            ),
+            CredentialServiceDelegation(
+                tenant_id=l5_owner.org_id,
+                credential_id=credential.id,
+                service_id="l5-devops-worker",
+                product_id=product_id,
+                project_id=project_id,
+                created_by=l5_owner.user_id,
+                operations=["credential:session"],
+                capabilities=["native_ui"],
+                sources=[{**reference, "record_type": "credential"}],
+                visibility="only_me",
+                binding_generation=1,
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            ),
+        ]
+    )
+    await db_session.flush()
+    credential.aws_verified_binding = connection_binding(credential)
+    await db_session.commit()
+    return SimpleNamespace(
+        product_id=product_id,
+        project_id=project_id,
+        relationship=relationship,
+        selection=selection,
+        role=role,
+        launcher=launcher,
+        operator=operator,
+        credential=credential,
+        reference=reference,
+        settings=settings,
+        config_id=config_id,
+        scope=scope,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("setup_history", ["original", "checked", "checked_stale_delegation", "adopted", "adopted_legacy"])
+async def test_normal_mounted_devops_launch_uses_durable_product_scope(
+    test_client,
+    test_engine,
+    l5_owner,
+    app,
+    durable_devops_scope,
+    monkeypatch,
+    setup_history,
+):
+    from src import l5_integration
+
+    scope = durable_devops_scope
+    async with async_sessionmaker(test_engine, expire_on_commit=False)() as session:
+        from l5_services.api.bindings import BindingStore
+        from l5_services.devops.setup import record_setup
+
+        binding = await session.get(Binding, (l5_owner.org_id, scope.selection.binding_id))
+        grant = await session.scalar(
+            select(CredentialServiceDelegation).where(
+                CredentialServiceDelegation.credential_id == scope.credential.id,
+            )
+        )
+        if setup_history in {"checked", "checked_stale_delegation"}:
+            store = BindingStore(session, l5_owner.org_id, scope.product_id, scope.project_id, "devops")
+            verified = {
+                "configuration_id": scope.config_id,
+                "configuration_revision": 1,
+                "scope": scope.scope,
+                "connection_ref": scope.reference,
+                **binding.provider_identity,
+                "authorization": {"actor_id": l5_owner.user_id, "delegation_id": grant.id, "delegation_revision": grant.revision},
+            }
+            operation = await store.control(
+                {"action": "check", "configuration_revision": 1, "binding_id": binding.binding_id},
+                "check_before_browser_launch",
+                '"1"',
+                verified,
+            )
+            native = AsyncMock(
+                read=AsyncMock(
+                    return_value={
+                        "native_resource_ref": binding.native_resource_ref,
+                        "provider_identity": binding.provider_identity,
+                        "state": "ready",
+                        "readiness": [],
+                        "gaps": [],
+                        "prevention_observation": {
+                            "scope_fingerprint": scope.selection.fingerprint(),
+                            "configuration_revision": 1,
+                            "native_space_id": binding.native_resource_ref["record_id"],
+                        },
+                    }
+                )
+            )
+            await store.finish_control(operation.operation_id, verified, native)
+            await session.refresh(binding)
+            assert binding.revision == 3
+            if setup_history == "checked":
+                grant.binding_generation = binding.generation
+        elif setup_history in {"adopted", "adopted_legacy"}:
+            receipt = await session.scalar(
+                select(DevopsSpaceIntent).where(
+                    DevopsSpaceIntent.tenant_id == l5_owner.org_id,
+                    DevopsSpaceIntent.selection["binding_id"].as_string() == binding.binding_id,
+                )
+            )
+            if setup_history == "adopted":
+                await session.delete(receipt)
+            else:
+                receipt.scope_fingerprint = None
+            await session.flush()
+            intent = SimpleNamespace(
+                tenant_id=l5_owner.org_id,
+                product_id=scope.product_id,
+                project_id=scope.project_id,
+                operation_id=str(uuid4()),
+                request={"configuration_revision": 1},
+                intent_hash="adoption-hash",
+            )
+            await record_setup(
+                session,
+                intent,
+                binding,
+                {
+                    "prevention_observation": {
+                        "scope_fingerprint": scope.selection.fingerprint(),
+                        "configuration_revision": 1,
+                        "native_space_id": binding.native_resource_ref["record_id"],
+                    }
+                },
+            )
+            assert binding.ownership == "adopted" and binding.creation_receipt is None
+            store = BindingStore(session, l5_owner.org_id, scope.product_id, scope.project_id, "devops")
+            with pytest.raises(HTTPException) as denied:
+                await store.control(
+                    {"action": "cleanup", "configuration_revision": 1, "binding_id": binding.binding_id, "owned_cleanup_confirmed": True},
+                    "adopted_cleanup_denied",
+                    '"1"',
+                    {
+                        "configuration_id": scope.config_id,
+                        "configuration_revision": 1,
+                        "scope": scope.scope,
+                        "connection_ref": scope.reference,
+                        **binding.provider_identity,
+                        "authorization": {"actor_id": l5_owner.user_id},
+                    },
+                )
+            assert denied.value.status_code == 403
+            assert denied.value.detail == {"code": "ownership_required"}
+        await session.commit()
+    monkeypatch.setattr(app.state.ratelimit_service, "consume_tool_rate_limit", AsyncMock(return_value=SimpleNamespace(allowed=True)))
+    monkeypatch.setattr(l5_integration, "get_settings", lambda: SimpleNamespace(gateway_base_url="https://gateway.example.test"))
+    connection_session = AsyncMock(return_value=Mock())
+    monkeypatch.setattr(l5_integration.GatewayConfigurationBackend, "_devops_connection_session", connection_session)
+    provider = AsyncMock(
+        return_value={
+            "binding_id": scope.selection.binding_id,
+            "launch_url": "https://signin.aws.amazon.com/federation?ticket=fixture",
+            "expires_at": "2030-01-01T00:00:00Z",
+        }
+    )
+    monkeypatch.setattr(federation, "mint_browser_launch", provider)
+    path = f"/v1/products/{scope.product_id}/projects/{scope.project_id}"
+    profile = await test_client.get(path)
+    options = await test_client.get(path + "/services/devops/configuration/options")
+    assert options.status_code == 200, options.text
+    assert options.json()["connections"] == [scope.reference]
+    configured = await test_client.get(path + "/services/devops/configuration")
+    assert configured.status_code == 200, configured.text
+    assert configured.json()["settings"] == scope.settings
+    bindings = await test_client.get(path + "/services/devops/bindings")
+    assert bindings.status_code == 200, bindings.text
+    assert [binding["binding_id"] for binding in bindings.json()["items"]] == [scope.selection.binding_id]
+    launched = await test_client.post(
+        path + f"/services/devops/bindings/{scope.selection.binding_id}/browser-launch",
+        headers={"Authorization": "Bearer offline-placeholder"},
+        json={"configuration_revision": 1},
+    )
+    if setup_history == "checked_stale_delegation":
+        assert launched.status_code == 403, launched.text
+        assert launched.json() == {"detail": {"code": "delegation_denied"}}
+        connection_session.assert_not_awaited()
+        provider.assert_not_awaited()
+        return
+    assert profile.status_code == 200, profile.text
+    assert {"capability": "devops", "ownership_mode": "integrated"} in profile.json()["configuration"]["selected_capabilities"]
+    assert launched.status_code == 200, launched.text
+    assert launched.json() == provider.return_value
+    async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
+        product = await independent.get(Product, (l5_owner.org_id, scope.product_id))
+        project = await independent.get(Project, (l5_owner.org_id, scope.project_id))
+        version = await independent.get(ConfigurationVersion, (l5_owner.org_id, scope.config_id, 1))
+        stored_binding = await independent.get(Binding, (l5_owner.org_id, scope.selection.binding_id))
+        source = await independent.scalar(
+            select(ProductSourceBinding).where(
+                ProductSourceBinding.project_id == scope.project_id, ProductSourceBinding.credential_id == scope.credential.id
+            )
+        )
+        delegation = await independent.scalar(
+            select(CredentialServiceDelegation).where(CredentialServiceDelegation.credential_id == scope.credential.id)
+        )
+        assert product is not None and project is not None
+        assert version.state == stored_binding.state == "ready"
+        assert stored_binding.connection_ref == scope.reference
+        assert source.status == "healthy" and source.observed["source_revision"] == scope.reference["record_revision"]
+        assert delegation.binding_generation == stored_binding.generation == (2 if setup_history == "checked" else 1)
+    connection_session.assert_awaited_once()
+    provider.assert_awaited_once()
+    assert provider.await_args.args == (scope.selection,)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["unverified", "expired", "changed_authority", "new_version", "foreign_project", "removed_membership"])
+async def test_mounted_devops_configuration_rechecks_connection_authority(
+    test_client,
+    db_session,
+    l5_owner,
+    durable_devops_scope,
+    case,
+):
+    scope = durable_devops_scope
+    path = f"/v1/products/{scope.product_id}/projects/{scope.project_id}/services/devops"
+    configured = await test_client.get(path + "/configuration")
+    assert configured.status_code == 200, configured.text
+    if case == "unverified":
+        scope.credential.aws_verified_version_id = None
+    elif case == "expired":
+        scope.credential.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    elif case == "changed_authority":
+        scope.credential.scopes = {**scope.credential.scopes, "role_arn": "arn:aws:iam::123456789012:role/other"}
+    elif case == "new_version":
+        scope.credential.aws_verified_version_id = "version-two"
+    elif case == "foreign_project":
+        version = await db_session.get(ConfigurationVersion, (l5_owner.org_id, scope.config_id, 1))
+        version.settings = {
+            **scope.settings,
+            "devops": {**scope.settings["devops"], "hosting_connection_ref": {**scope.reference, "project_id": "foreign-project"}},
+        }
+    else:
+        await revoke_membership(db_session, org_id=l5_owner.org_id, user_id=l5_owner.user_id)
+    await db_session.commit()
+    denied = await test_client.get(path + "/configuration")
+    assert denied.status_code == 404, denied.text
+    bindings = await test_client.get(path + "/bindings")
+    assert bindings.status_code == 404, bindings.text
+    options = await test_client.get(path + "/configuration/options")
+    if case == "removed_membership":
+        assert options.status_code == 404, options.text
+    else:
+        assert options.status_code == 200, options.text
+        references = options.json()["connections"]
+        if case == "new_version":
+            assert references == [{**scope.reference, "record_revision": "version-two"}]
+        elif case == "foreign_project":
+            assert references == [scope.reference]
+        else:
+            assert references == []
+
+
+@pytest.fixture
+async def durable_devops_boundary(test_engine, durable_devops_scope, app, monkeypatch):
+    from src import l5_integration
+
+    scope = durable_devops_scope
+    monkeypatch.setattr(app.state.ratelimit_service, "consume_tool_rate_limit", AsyncMock(return_value=SimpleNamespace(allowed=True)))
+    connection_session = AsyncMock(return_value=Mock())
+    browser = AsyncMock(
+        return_value={
+            "binding_id": scope.selection.binding_id,
+            "launch_url": "https://signin.aws.amazon.com/federation?ticket=fixture",
+            "expires_at": "2030-01-01T00:00:00Z",
+        }
+    )
+    monkeypatch.setattr(l5_integration.GatewayConfigurationBackend, "_devops_connection_session", connection_session)
+    monkeypatch.setattr(l5_integration, "get_settings", lambda: SimpleNamespace(gateway_base_url="https://gateway.example.test"))
+    monkeypatch.setattr(federation, "mint_browser_launch", browser)
+
+    class NativeSpaces:
+        def __init__(self):
+            self.spaces = {}
+            self.creates = 0
+            self.lose_readback = False
+
+        def list_agent_spaces(self, **kwargs):
+            return {"agentSpaces": [item["agentSpace"] for item in self.spaces.values()]}
+
+        def create_agent_space(self, *, name, tags, **request):
+            assert set(request) == {"clientToken"}
+            assert request["clientToken"]
+            self.creates += 1
+            space_id = "recovered-space"
+            self.spaces[space_id] = {"agentSpace": {"agentSpaceId": space_id, "name": name}, "tags": tags}
+            return {"agentSpace": {"agentSpaceId": space_id}}
+
+        def get_agent_space(self, **request):
+            assert set(request) == {"agentSpaceId"}
+            if self.lose_readback:
+                raise ConnectionError("native response lost")
+            return self.spaces[request["agentSpaceId"]]
+
+    native = NativeSpaces()
+    selection = replace(scope.selection, binding_id="recovery-binding")
+    lifecycle = SpaceLifecycle(
+        async_sessionmaker(test_engine, expire_on_commit=False), SpaceAdapter(native, account_id=selection.account_id, region=selection.region)
+    )
+    operation_id = "durable-recovery-operation"
+    await lifecycle.prepare_create(selection, operation_id, 1)
+    return SimpleNamespace(
+        scope=scope,
+        native=native,
+        selection=selection,
+        lifecycle=lifecycle,
+        operation_id=operation_id,
+        browser=browser,
+        connection_session=connection_session,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denial", ["revoked_delegation", "stale_binding", "foreign_member"])
+async def test_mounted_devops_scope_denial_preserves_recovered_space(
+    test_client,
+    test_engine,
+    db_session,
+    l5_owner,
+    app,
+    durable_devops_boundary,
+    denial,
+):
+    boundary = durable_devops_boundary
+    selection, operation_id = boundary.selection, boundary.operation_id
+    with pytest.raises(ValueError, match="changed creation intent"):
+        await boundary.lifecycle.prepare_create(replace(selection, product_id="foreign-product"), operation_id, 1)
+    assert boundary.native.creates == 0
+    boundary.native.lose_readback = True
+    with pytest.raises(ConnectionError, match="native response lost"):
+        await boundary.lifecycle.execute_create(selection.tenant_id, operation_id)
+    async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
+        uncertain = await independent.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+        assert uncertain.state == "outcome_unknown" and uncertain.native_space_id is None
+    boundary.native.lose_readback = False
+    await boundary.lifecycle.prepare_create(selection, operation_id, 1)
+    observed = await boundary.lifecycle.execute_create(selection.tenant_id, operation_id)
+    replay = await boundary.lifecycle.execute_create(selection.tenant_id, operation_id)
+    assert replay == observed and observed.agent_space_id == "recovered-space"
+    assert boundary.native.creates == 1
+
+    scope = boundary.scope
+    if denial == "revoked_delegation":
+        grant = await db_session.scalar(select(CredentialServiceDelegation).where(CredentialServiceDelegation.credential_id == scope.credential.id))
+        grant.revoked_at = datetime.now(UTC)
+    elif denial == "stale_binding":
+        binding = await db_session.get(Binding, (l5_owner.org_id, scope.selection.binding_id))
+        binding.generation += 1
+    else:
+        outsider = l5_owner.model_copy(update={"org_id": "foreign-workspace", "user_id": "foreign-member"})
+        app.dependency_overrides[get_current_user] = lambda: outsider
+    await db_session.commit()
+    path = f"/v1/products/{scope.product_id}/projects/{scope.project_id}/services/devops/bindings/{scope.selection.binding_id}/browser-launch"
+    denied = await test_client.post(path, headers={"Authorization": "Bearer offline-placeholder"}, json={"configuration_revision": 1})
+    assert denied.status_code == (404 if denial == "foreign_member" else 403), denied.text
+    boundary.browser.assert_not_awaited()
+    boundary.connection_session.assert_not_awaited()
+    async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
+        receipt = await independent.get(DevopsSpaceIntent, (selection.tenant_id, operation_id))
+        version = await independent.get(ConfigurationVersion, (l5_owner.org_id, scope.config_id, 1))
+        assert receipt.state == "succeeded" and receipt.native_space_id == observed.agent_space_id
+        assert receipt.selection == vars(selection) and version.settings == scope.settings
+    assert boundary.native.creates == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "real_connection,case",
+    [
+        (False, "valid"),
+        (True, "valid"),
+        (False, "first_party_origin"),
+        (False, "foreign_connection_scope"),
+        (False, "stale_generation"),
+        (False, "revoked_delegation"),
+        (False, "expired_delegation"),
+        (False, "stale_receipt"),
+        (False, "removed_membership"),
+        (False, "db_stale_configuration"),
+        (False, "db_stale_relationship"),
+        (False, "db_expired_credential"),
+        (False, "db_archived_product"),
+        (False, "db_stale_receipt"),
+        (False, "db_unlinked_relationship"),
+    ],
+)
+async def test_selected_binding_mints_browser_handoff(
+    test_client,
+    db_session,
+    l5_owner,
+    app,
+    monkeypatch,
+    durable_devops_scope,
+    real_connection,
+    case,
+):
+    from src import l5_integration
+
+    fixture = durable_devops_scope
+    product_id, project_id = fixture.product_id, fixture.project_id
+    relationship, selection = fixture.relationship, fixture.selection
+    role, launcher, operator = fixture.role, fixture.launcher, fixture.operator
+    credential, reference, settings = fixture.credential, fixture.reference, fixture.settings
+    config_id = fixture.config_id
+    if case not in {"valid", "first_party_origin"}:
+        binding = await db_session.get(Binding, (l5_owner.org_id, selection.binding_id))
+        grant = await db_session.scalar(select(CredentialServiceDelegation).where(CredentialServiceDelegation.credential_id == credential.id))
+        if case == "foreign_connection_scope":
+            wrong_ref = {**reference, "tenant_id": "another-tenant"}
+            version = await db_session.get(ConfigurationVersion, (l5_owner.org_id, config_id, 1))
+            version.settings = {**settings, "devops": {**settings["devops"], "hosting_connection_ref": wrong_ref}}
+            binding.connection_ref = wrong_ref
+            grant.sources = [{**wrong_ref, "record_type": "credential"}]
+        elif case == "stale_generation":
+            binding.generation += 1
+        elif case == "revoked_delegation":
+            grant.revoked_at = datetime.now(UTC)
+        elif case == "expired_delegation":
+            grant.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        elif case == "stale_receipt":
+            receipt = await db_session.scalar(select(DevopsSpaceIntent).where(DevopsSpaceIntent.tenant_id == l5_owner.org_id))
+            receipt.selection = {**receipt.selection, "binding_id": "different-binding"}
+        elif case == "removed_membership":
+            await revoke_membership(db_session, org_id=l5_owner.org_id, user_id=l5_owner.user_id)
+        elif case == "db_stale_configuration":
+            await db_session.get(ConfigurationVersion, (l5_owner.org_id, config_id, 1))
+            await db_session.execute(
+                update(ConfigurationVersion).where(ConfigurationVersion.configuration_id == config_id).values(state="disabled"),
+                execution_options={"synchronize_session": False},
+            )
+        elif case == "db_stale_relationship":
+            await db_session.execute(
+                update(ProductProjectBinding)
+                .where(ProductProjectBinding.product_id == product_id)
+                .values(relationship_revision=relationship.relationship_revision + 1),
+                execution_options={"synchronize_session": False},
+            )
+        elif case == "db_expired_credential":
+            await db_session.execute(
+                update(UserCredential).where(UserCredential.id == credential.id).values(expires_at=datetime.now(UTC) - timedelta(seconds=1)),
+                execution_options={"synchronize_session": False},
+            )
+        elif case == "db_archived_product":
+            await db_session.get(Product, (l5_owner.org_id, product_id))
+            await db_session.execute(
+                update(Product).where(Product.id == product_id).values(archived_at=datetime.now(UTC)),
+                execution_options={"synchronize_session": False},
+            )
+        elif case == "db_stale_receipt":
+            await db_session.scalar(select(DevopsSpaceIntent).where(DevopsSpaceIntent.tenant_id == l5_owner.org_id))
+            await db_session.execute(
+                update(DevopsSpaceIntent).where(DevopsSpaceIntent.tenant_id == l5_owner.org_id).values(state="outcome_unknown"),
+                execution_options={"synchronize_session": False},
+            )
+        elif case == "db_unlinked_relationship":
+            await db_session.execute(
+                update(ProductProjectBinding).where(ProductProjectBinding.product_id == product_id).values(valid_to=datetime.now(UTC)),
+                execution_options={"synchronize_session": False},
+            )
+        await db_session.commit()
+    monkeypatch.setattr(app.state.ratelimit_service, "consume_tool_rate_limit", AsyncMock(return_value=SimpleNamespace(allowed=True)))
+    provider = AsyncMock(
+        return_value={
+            "binding_id": selection.binding_id,
+            "launch_url": "https://signin.aws.amazon.com/federation?ticket=fixture",
+            "expires_at": "2030-01-01T00:00:00Z",
+        }
+    )
+    monkeypatch.setattr(
+        l5_integration, "get_settings", lambda: SimpleNamespace(gateway_base_url="https://gateway.example.test", aws_region="us-east-1")
+    )
+    if real_connection:
+        secret = {"role_arn": role, "account_id": selection.account_id, "external_id": credential.aws_external_id}
+        monkeypatch.setenv("ADP_GATEWAY_ACCOUNT_ID", "999999999999")
+        helper = Mock(
+            current_version_id=Mock(return_value="version-one"), get_secret_at_version=Mock(return_value=(json.dumps(secret), "version-one"))
+        )
+        monkeypatch.setattr(l5_integration, "SecretsManagerHelper", Mock(return_value=helper))
+        hosting_assume = Mock(
+            return_value=SimpleNamespace(
+                access_key_id="offline-key-id",
+                secret_access_key="offline-secret",
+                session_token="offline-session",
+                assumed_role_arn="arn:aws:sts::123456789012:assumed-role/hosting/fixture",
+            )
+        )
+        monkeypatch.setattr(l5_integration, "assume_role", hosting_assume)
+        launcher_assume = Mock(
+            side_effect=lambda **kwargs: {
+                "AssumedRoleUser": {"Arn": f"arn:aws:sts::123456789012:assumed-role/launch/{kwargs['RoleSessionName']}"},
+                "Credentials": {"AccessKeyId": "temporary-id", "SecretAccessKey": "temporary-secret", "SessionToken": "temporary-token"},
+            }
+        )
+        aws_session = Mock()
+        aws_session.client.return_value = Mock(assume_role=launcher_assume)
+        monkeypatch.setattr(l5_integration.boto3, "Session", Mock(return_value=aws_session))
+        seen = []
+
+        def federation_response(request):
+            seen.append(request)
+            return httpx.Response(200, json={"SigninToken": "offline-ticket"})
+
+        async_client = httpx.AsyncClient
+        monkeypatch.setattr(l5_integration.httpx, "AsyncClient", lambda: async_client(transport=httpx.MockTransport(federation_response)))
+    else:
+        connection_session = AsyncMock(return_value=Mock())
+        monkeypatch.setattr(l5_integration.GatewayConfigurationBackend, "_devops_connection_session", connection_session)
+        monkeypatch.setattr(federation, "mint_browser_launch", provider)
+    path = f"/v1/products/{product_id}/projects/{project_id}/services/devops/bindings/{selection.binding_id}/browser-launch"
+    headers = {"Authorization": "Bearer offline-placeholder"}
+    if case == "first_party_origin":
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "https://console.example.test, https://secondary.example.test")
+        headers["Origin"] = "https://secondary.example.test"
+    response = await test_client.post(path, headers=headers, json={"configuration_revision": 1})
+    if case not in {"valid", "first_party_origin"}:
+        expected = 403 if case in {"stale_generation", "revoked_delegation", "expired_delegation"} else 404
+        assert response.status_code == (503 if case == "db_expired_credential" else expected), response.text
+        provider.assert_not_awaited()
+        connection_session.assert_not_awaited()
+        return
+    assert response.status_code == 200, response.text
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+    if real_connection:
+        assert response.json()["binding_id"] == selection.binding_id
+        assert "offline-ticket" in response.json()["launch_url"]
+        assert "temporary-secret" not in response.json()["launch_url"]
+        assert helper.current_version_id.call_count == 2
+        assert hosting_assume.call_args.kwargs["role_arn"] == role
+        assert hosting_assume.call_args.kwargs["external_id"] == credential.aws_external_id
+        assert hosting_assume.call_args.kwargs["agent_id"] == "l5-browser-launch"
+        assert launcher_assume.call_args.kwargs["RoleArn"] == launcher
+        assert len(seen) == 1 and seen[0].url.host == "signin.aws.amazon.com"
+    else:
+        assert response.json() == provider.return_value
+        connection_session.assert_awaited_once()
+        provider.assert_awaited_once()
+        assert provider.await_args.args == (selection,)
+        assert {
+            key: provider.await_args.kwargs[key] for key in ("native_space_id", "launcher_role_arn", "operator_role_arn", "user_id", "issuer")
+        } == {
+            "native_space_id": "native-space",
+            "launcher_role_arn": launcher,
+            "operator_role_arn": operator,
+            "user_id": l5_owner.user_id,
+            "issuer": "https://gateway.example.test",
+        }
 
 
 @pytest.mark.asyncio

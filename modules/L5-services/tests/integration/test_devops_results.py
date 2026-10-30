@@ -405,10 +405,17 @@ async def test_native_result_comparisons_are_incomparable(native_scenario, candi
                             project_id="project-one", service_id="devops", configuration_id="configuration-one",
                             configuration_revision=1, binding_id="binding-one", binding_generation=1,
                             trigger_id="manual", input={"service_id": "devops", "capability": "investigation"},
-                            admission={"scope": scope, "adapter_revision": "devops-investigation-v1"},
+                            admission={"scope": scope, "adapter_revision": "devops-investigation-v1",
+                                       "native_space_ref": binding.native_resource_ref},
                             state="succeeded", provider_state="completed", deadline_at=NOW + timedelta(days=1),
-                            native_job_ref={**baseline.native_job_ref, "record_id": "admitted-execution"})
-            raw = {"coverage": "unknown", "coverage_mode": "native_observation"}
+                            native_job_ref={**baseline.native_job_ref, "record_id": "admitted-execution",
+                                            "record_revision": "admitted-task"})
+            raw = {"kind": "devops_investigation", "native_job_ref": candidate.native_job_ref,
+                   "task": {"agentSpaceId": "space-one", "taskId": "admitted-task",
+                            "executionId": "admitted-execution", "status": "COMPLETED"},
+                   "execution": {"agentSpaceId": "space-one", "executionId": "admitted-execution"},
+                   "journal_records": [], "operational_recommendations": [],
+                   "costs": [{"kind": "unknown", "currency": "USD"}]}
             detail, findings = normalize_result(candidate, "admitted-result", 1, raw, NOW)
             assert findings == []
             session.add(candidate)

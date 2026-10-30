@@ -65,6 +65,28 @@ def _costs(task, reference):
     return costs
 
 
+def normalize_investigation_result(run, result_id, version, collected, now):
+    native = run.native_job_ref
+    task = collected.get("task") or {}
+    if (collected.get("kind") != "devops_investigation" or native is None
+            or collected.get("native_job_ref") != native or task.get("executionId") != native["record_id"]
+            or task.get("taskId") != native["record_revision"] or task.get("status") != "COMPLETED"
+            or task.get("agentSpaceId") != run.admission["native_space_ref"]["record_id"]):
+        raise ValueError("investigation result differs from accepted native task")
+    encoded = evidence_bytes(collected)
+    reference = {"artifact_id": f"readback-{result_id}", "version": str(version),
+                 "sha256": sha256(encoded).hexdigest(), "media_type": "application/json", "bytes": len(encoded)}
+    projection = {"result_id": result_id, "run_id": run.run_id, "scope": run.admission["scope"],
+                  "revision": version, "service_id": "devops", "origin": "adp_submitted",
+                  "admission": run.admission,
+                  "native_job_ref": native, "native_task_id": task["taskId"],
+                  "observed_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                  "coverage": "unknown", "coverage_mode": "native_observation",
+                  "provider_outcome": "completed", "finding_count": 0,
+                  "evidence_ref": reference, "costs": [{"kind": "unknown", "currency": "USD"}]}
+    return ResultDetail(tenant_id=run.tenant_id, result_id=result_id, payload=projection), []
+
+
 async def record_native_result(sessions, run: Run, task: dict, *, now):
     if run.origin != "native" or run.admission is not None or run.native_job_ref is None:
         raise ValueError("native readback requires a native-origin run")
