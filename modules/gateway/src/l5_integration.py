@@ -1684,7 +1684,7 @@ class GatewayConfigurationBackend:
         This authorizes only the existing human metadata reader. It grants no
         consumer admission, service-account access or later-task qualification.
         """
-        if self.actor.account_type != "human" or run.service_id not in {"finops", "transform"} or run.tenant_id != self.actor.org_id:
+        if self.actor.account_type != "human" or run.service_id not in {"devops", "finops", "transform"} or run.tenant_id != self.actor.org_id:
             return False
         async with self.sessions() as current:
             backend = GatewayConfigurationBackend(current, self.actor)
@@ -1759,7 +1759,7 @@ class GatewayConfigurationBackend:
             actor_id=self.actor.user_id if self.actor.account_type == "human" else None,
             transform_artifact_store=self.transform_artifact_store if service_id == "transform" else None,
             finops_answer_reader=self.finops_answer_reader if service_id == "finops" else None,
-            contribution_authority=self.contribution_authority if service_id in {"finops", "transform"} else None,
+            contribution_authority=self.contribution_authority if service_id in {"devops", "finops", "transform"} else None,
             service_id=service_id,
             wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
             wa_context_client=consumers.get("product-context"),

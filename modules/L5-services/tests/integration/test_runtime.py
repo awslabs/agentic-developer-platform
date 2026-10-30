@@ -332,3 +332,28 @@ def test_installed_probe_does_not_dispatch_or_scan_work():
     assert execute({"l5_runtime_probe": 1}, None, service=service) == {"service_id": "security"}
     assert recover({"l5_runtime_probe": 1}, None, service=service) == {"service_id": "security"}
     service.execute.assert_not_awaited()
+
+
+def test_security_factory_mounts_only_qualified_context_contract(monkeypatch):
+    import json
+    from l5_services.publication.installed import InstalledPublicationClient
+
+    transport, archive, publisher = AsyncMock(), AsyncMock(), AsyncMock()
+    sessions = lambda: object()
+    for name, value in {"_gateway_transport": transport, "_sessions": sessions,
+                        "_archive_store": archive, "_queue_publisher": publisher}.items():
+        monkeypatch.setattr(runtime, name, lambda value=value: value)
+    monkeypatch.setenv("L5_SERVICE_ID", "security")
+    monkeypatch.delenv("L5_CONSUMER_CONTRACTS", raising=False)
+    assert runtime.factory().context_client is None
+    contract = {"kind": "security_result", "schema_version": "1.0", "private_read_fencing": True,
+                "qualification_ref": "qualification-example", "path": "/internal/v1/context/l5-contributions"}
+    monkeypatch.setenv("L5_CONSUMER_CONTRACTS", json.dumps({"security": {"product-context": contract}}))
+    mounted = runtime.factory().context_client
+    assert isinstance(mounted, InstalledPublicationClient)
+    assert mounted.service_kind == "security" and mounted.destination == "product-context"
+    assert mounted.sessions is sessions and mounted.transport is transport
+    contract["private_read_fencing"] = False
+    monkeypatch.setenv("L5_CONSUMER_CONTRACTS", json.dumps({"security": {"product-context": contract}}))
+    with pytest.raises(ValueError, match="qualified exact peer contract"):
+        runtime.factory()

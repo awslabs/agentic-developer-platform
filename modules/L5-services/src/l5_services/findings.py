@@ -413,6 +413,43 @@ class ResultStore:
             consumers.append(status)
         return {"result_id": result_id, "revision": detail["revision"], "consumers": consumers}
 
+    async def devops_contribution(self, result_id, destination):
+        from l5_services.models.evidence import AssessmentResult
+        from l5_services.publication.contributions import create_devops_publications, validate_receipt
+
+        detail = await self.get(result_id)
+        run = self.runs.get(detail.get("run_id"))
+        if (run is None or run.service_id != "devops" or not isinstance(run.admission, dict)
+                or destination not in {"product-context", "engineering-insights"}):
+            raise HTTPException(404, detail={"code": "not_found"})
+        publication = await self.session.scalar(select(Publication).where(
+            Publication.tenant_id == run.tenant_id, Publication.result_id == result_id,
+            Publication.result_version == detail["revision"], Publication.destination == destination,
+            Publication.state == "published", Publication.invalidation_watermark == 0,
+            Publication.payload["kind"].as_string() == "devops_result"))
+        result = await self.session.get(AssessmentResult, (run.tenant_id, result_id))
+        stored_detail = await self.session.get(ResultDetail, (run.tenant_id, result_id))
+        if publication is None or result is None or stored_detail is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        findings = (await self.session.scalars(select(Finding).where(
+            Finding.tenant_id == run.tenant_id, Finding.result_id == result_id).order_by(Finding.finding_id))).all()
+        try:
+            candidates = create_devops_publications(run, result, stored_detail, findings, now=self.clock())
+            expected = next(row for row in candidates if row.destination == destination)
+            validate_receipt(publication, publication.receipt)
+            if (expected.state != "pending" or expected.payload != publication.payload
+                    or expected.contribution_hash != publication.contribution_hash
+                    or expected.publication_id != publication.publication_id):
+                raise ValueError("stored DevOps contribution differs from original result")
+        except (KeyError, ValueError, TypeError):
+            raise HTTPException(404, detail={"code": "not_found"}) from None
+        await self._authorize_contribution(run, publication)
+        return {**publication.payload, "contribution_hash": publication.contribution_hash,
+                "receipt": publication.receipt,
+                "citation": {"result_ref": publication.payload["result_ref"],
+                             "source_refs": publication.payload["source_refs"],
+                             "evidence_refs": publication.payload["evidence_refs"]}}
+
     async def cost_contribution(self, result_id, destination):
         from l5_services.models.publication import Publication
 

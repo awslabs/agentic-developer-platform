@@ -2,6 +2,7 @@
 
 from l5_services.adapters.devops.investigations import InvestigationAdapter
 from l5_services.adapters.devops.release_readiness import ReleaseReadinessAdapter
+from l5_services.publication.installed import installed_publication_client
 from l5_services.workers.execution import AuthorityRevoked, ExecutionService
 
 
@@ -59,4 +60,8 @@ def factory():
         return verified, DevopsBindingAdapter(client, identity, intent)
 
     return ExecutionService(sessions, sources, adapter, publish, authorize,
-                            archive_store=archive, service_id="devops", binding_authorize=binding_authorize)
+                            archive_store=archive, service_id="devops", binding_authorize=binding_authorize,
+                            devops_context_client=installed_publication_client(
+                                service_kind="devops", destination="product-context", transport=transport, sessions=sessions),
+                            devops_insights_client=installed_publication_client(
+                                service_kind="devops", destination="engineering-insights", transport=transport, sessions=sessions))

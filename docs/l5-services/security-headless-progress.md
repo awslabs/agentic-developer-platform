@@ -74,3 +74,9 @@ This readback does not establish Context acceptance by itself. Qualification
 still compares the consumer's independently stored receipt and projection,
 the later authorized agent's exact citations, and denied-scope observations.
 An installed endpoint or passing offline test does not complete SA16.
+
+The Security worker now mounts the installed per-run publication client when an
+exact qualified `L5_CONSUMER_CONTRACTS` entry is present. Without that contract,
+Context delivery remains disabled and the existing native worker can still load.
+The repair scan selects Security-owned contributions and resolves each original
+run's delegation; no global tenant or operator session grants publication access.

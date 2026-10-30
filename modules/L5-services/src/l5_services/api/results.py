@@ -116,6 +116,16 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return result
 
+    @router.get("/results/{result_id}/devops-contributions/{destination}", operation_id="getDevopsContribution")
+    async def get_devops_contribution(product_id: str, project_id: str, service_id: str, result_id: str,
+                                      destination: str, response: Response, backend=Depends(backend_dependency)):
+        if service_id != "devops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        store = await scoped(backend, product_id, project_id, service_id)
+        contribution = await store.devops_contribution(result_id, destination)
+        response.headers["Cache-Control"] = "no-store"
+        return contribution
+
     @router.get("/results/{result_id}/cost-contributions/{destination}",
                 operation_id="getCostContribution")
     async def get_cost_contribution(product_id: str, project_id: str, service_id: str, result_id: str,
