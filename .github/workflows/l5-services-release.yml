@@ -68,6 +68,7 @@ jobs:
       L5_SERVICE: ${{ inputs.service || 'security' }}
       # Protected target policy; never selected by a fixture or dispatch input.
       L5_AWS_CONSOLE_AUTOMATION: ${{ vars.ADP_L5_AWS_CONSOLE_AUTOMATION || 'disabled' }}
+      L5_BROWSER_AUTOMATION: ${{ vars.ADP_L5_BROWSER_AUTOMATION || 'disabled' }}
       L5_ENVIRONMENT: ${{ inputs.environment }}
       L5_RELEASE_ROLE_ARN: ${{ vars.ADP_L5_RELEASE_ROLE_ARN || vars.ADP_FOUNDATION_CONNECTION_ROLE_ARN }}
       L5_MUTATION_ROLE_ARN: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
@@ -86,6 +87,10 @@ jobs:
       - name: Verify reviewed source and private target
         env:
           SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
+          PRIVATE_FIXTURE_JSON: ${{ inputs.service == 'devops' && secrets.ADP_L5_DEVOPS_LIVE_CONFIG_JSON || inputs.service == 'finops' && secrets.ADP_L5_FINOPS_LIVE_CONFIG_JSON || inputs.service == 'transform' && secrets.ADP_L5_TRANSFORM_LIVE_CONFIG_JSON || (inputs.service == 'well_architected' || inputs.service == 'well-architected') && secrets.ADP_L5_WELL_ARCHITECTED_LIVE_CONFIG_JSON || (inputs.service == 'security' || inputs.service == '') && secrets.ADP_L5_SECURITY_LIVE_CONFIG_JSON || '' }}
+          ADP_L5_INFRA_CONFIG_JSON: ${{ secrets.ADP_L5_INFRA_CONFIG_JSON }}
+          ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON: ${{ secrets.ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON }}
+          ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON: ${{ secrets.ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -94,7 +99,10 @@ jobs:
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
           test -n "$RELEASE_BUCKET"
           test -n "$L5_RELEASE_ROLE_ARN"
-          # Stop console-dependent qualification before publication or installation.
+          # Validate selected protected inputs before publication or installation.
+          python3 modules/L5-services/scripts/check-release-prerequisites.py "$L5_SERVICE" "$SOURCE_SHA"
+          # UI and management-console access are separate protected policies.
+          python3 modules/L5-services/scripts/qualification-dispatch.py check-browser-policy "$L5_SERVICE"
           python3 modules/L5-services/scripts/qualification-dispatch.py check-console-policy "$L5_SERVICE"
           # Refuse an incomplete service package before publication or Terraform.
           python3 modules/L5-services/scripts/qualification-dispatch.py check-driver "$L5_SERVICE"
@@ -293,6 +301,7 @@ jobs:
       RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
       L5_ENVIRONMENT: ${{ inputs.environment }}
       L5_SERVICE: security
+      L5_BROWSER_AUTOMATION: ${{ vars.ADP_L5_BROWSER_AUTOMATION || 'disabled' }}
       SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
       WHEEL_DIGEST: ${{ needs.publish.outputs.wheel_digest }}
       ARCHIVE_DIGEST: ${{ needs.publish.outputs.archive_digest }}
@@ -314,6 +323,7 @@ jobs:
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
           export L5_CHECKOUT_REVISION="$SOURCE_SHA"
           echo "L5_CHECKOUT_REVISION=$SOURCE_SHA" >> "$GITHUB_ENV"
+          python3 modules/L5-services/scripts/qualification-dispatch.py check-browser-policy security
           python3 modules/L5-services/scripts/qualification-dispatch.py check-driver security
           python3 modules/L5-services/scripts/qualification-dispatch.py prepare security
           PRIVATE_FIXTURE="$RUNNER_TEMP/l5-services-qualification/security/fixture.json"
@@ -429,6 +439,7 @@ jobs:
       L5_ENVIRONMENT: ${{ inputs.environment }}
       L5_SERVICE: ${{ inputs.service }}
       L5_AWS_CONSOLE_AUTOMATION: ${{ vars.ADP_L5_AWS_CONSOLE_AUTOMATION || 'disabled' }}
+      L5_BROWSER_AUTOMATION: ${{ vars.ADP_L5_BROWSER_AUTOMATION || 'disabled' }}
       SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
       WHEEL_DIGEST: ${{ needs.publish.outputs.wheel_digest }}
       ARCHIVE_DIGEST: ${{ needs.publish.outputs.archive_digest }}
@@ -441,7 +452,7 @@ jobs:
           fetch-depth: 0
       - name: Select native driver and materialize private fixture before provider work
         env:
-          PRIVATE_FIXTURE_JSON: ${{ inputs.service == 'devops' && secrets.ADP_L5_DEVOPS_LIVE_CONFIG_JSON || inputs.service == 'finops' && secrets.ADP_L5_FINOPS_LIVE_CONFIG_JSON || inputs.service == 'transform' && secrets.ADP_L5_TRANSFORM_LIVE_CONFIG_JSON || secrets.ADP_L5_WELL_ARCHITECTED_LIVE_CONFIG_JSON }}
+          PRIVATE_FIXTURE_JSON: ${{ inputs.service == 'devops' && secrets.ADP_L5_DEVOPS_LIVE_CONFIG_JSON || inputs.service == 'finops' && secrets.ADP_L5_FINOPS_LIVE_CONFIG_JSON || inputs.service == 'transform' && secrets.ADP_L5_TRANSFORM_LIVE_CONFIG_JSON || (inputs.service == 'well_architected' || inputs.service == 'well-architected') && secrets.ADP_L5_WELL_ARCHITECTED_LIVE_CONFIG_JSON || '' }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -450,6 +461,7 @@ jobs:
           export L5_CHECKOUT_REVISION="$SOURCE_SHA"
           echo "L5_CHECKOUT_REVISION=$SOURCE_SHA" >> "$GITHUB_ENV"
           # Recheck target policy before credentials, browser setup or consumer resume.
+          python3 modules/L5-services/scripts/qualification-dispatch.py check-browser-policy "$L5_SERVICE"
           python3 modules/L5-services/scripts/qualification-dispatch.py check-console-policy "$L5_SERVICE"
           python3 modules/L5-services/scripts/qualification-dispatch.py check-driver "$L5_SERVICE"
           python3 modules/L5-services/scripts/qualification-dispatch.py prepare "$L5_SERVICE"

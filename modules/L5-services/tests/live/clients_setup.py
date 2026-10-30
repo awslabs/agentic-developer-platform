@@ -25,8 +25,9 @@ class LiveSetupDriver:
         self.case = case
         self.page = page
         self.deadline = time.monotonic() + case["deadline_seconds"]
-        self.page.set_default_timeout(min(20000, case["deadline_seconds"] * 1000))
-        self.page.set_default_navigation_timeout(min(20000, case["deadline_seconds"] * 1000))
+        if self.page is not None:
+            self.page.set_default_timeout(min(20000, case["deadline_seconds"] * 1000))
+            self.page.set_default_navigation_timeout(min(20000, case["deadline_seconds"] * 1000))
         scope = case["scope"]
         self.path = (f"/v1/products/{quote(scope['product_id'], safe='')}/projects/"
                      f"{quote(scope['project_id'], safe='')}/services/security")
@@ -65,9 +66,13 @@ class LiveSetupDriver:
             command.extend(("--if-match", match))
         if receipt:
             command.extend(("--idempotency-key", receipt))
-        environment = {**os.environ, "ADP_HOME": self.case["cli_home"],
-                       "ADP_DEPLOYMENT_ID": self.case["deployment_id"]}
-        environment.pop("ADP_DEPLOYMENT", None)
+        # Each fixture owns its session. Never carry the operator's immutable
+        # tenant/deployment pin into a subprocess using another CLI home.
+        environment = {key: value for key, value in os.environ.items()
+                       if not key.startswith(("ADP_TENANT_", "ADP_DEPLOYMENT_"))
+                       and key not in {"ADP_DEPLOYMENT", "BG_CONFIG_DIR", "ADP_STATE_DIR",
+                                       "ADP_RUNTIME_DIR", "ADP_LOG_DIR"}}
+        environment.update(ADP_HOME=self.case["cli_home"], ADP_DEPLOYMENT_ID=self.case["deployment_id"])
         response = subprocess.run(command, env=environment, capture_output=True, text=True,
                                   timeout=self.remaining(), check=False)
         if response.returncode != 0:
@@ -91,6 +96,8 @@ class LiveSetupDriver:
         return updated
 
     def ui_edit(self, region, reason):
+        if self.page is None:
+            raise AssertionError("browser work was not selected")
         self.remaining()
         self.record(self.case["ui_receipt"], "ui_edit", "prepared")
         destination = (self.case["ui_url"].rstrip("/") + "/products/"
@@ -123,7 +130,8 @@ class LiveSetupDriver:
 
     def mcp_call(self, name, arguments, status=200):
         self.remaining()
-        response = self.mcp.post("/v1/l5/mcp/tools/call", json={"tool": name, "arguments": arguments})
+        response = self.mcp.post("/v1/l5/mcp/tools/call", json={"tool": name, "arguments": arguments},
+                                 timeout=self.remaining())
         response.raise_for_status()
         payload = response.json()
         detail = payload["structuredContent"]
@@ -183,6 +191,8 @@ class LiveSetupDriver:
                 "run": self.mcp_call("l5___get_run", {**scope, "assessment_ref": run_id})}
 
     def ui_observations(self, binding_id, run_id):
+        if self.page is None:
+            raise AssertionError("browser work was not selected")
         def read(path):
             result = self.page.evaluate("""async path => {
                 const base = window.__ADP_CONFIG__?.VITE_API_URL || '/api';

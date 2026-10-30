@@ -9,12 +9,13 @@ import time
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
-from journey_driver import ENTRIES, FirstPartyDriver, validate_driver
+from journey_driver import ENTRIES, FirstPartyDriver, selected_entries, validate_driver
 from native_usage import TASK_API, UNAVAILABLE_REASON, verify_native_usage
 from qualification import timestamp
 
 
-def validate_installed_journeys(manifest):
+def validate_installed_journeys(manifest, *, entries=ENTRIES):
+    selected_entries(entries)
     selected = manifest.get("installed_journeys")
     if (not isinstance(selected, dict) or set(selected) - {"token_env", "tenant_id", "started_at", "runs"}
             or not re.fullmatch(r"[A-Z][A-Z0-9_]+", selected.get("token_env", ""))
@@ -31,8 +32,8 @@ def validate_installed_journeys(manifest):
     if os.environ[selected["token_env"]] in other_tokens:
         raise ValueError("installed journey observations need independent read credentials")
     if "runs" in selected:
-        validate_runs(selected["runs"])
-    validate_driver(manifest)
+        validate_runs(selected["runs"], entries=entries)
+    validate_driver(manifest, entries=entries)
     return selected
 
 
@@ -47,17 +48,19 @@ def release_readback_budget(manifest):
     return sum(limit["max_requests"] for limit in manifest["limits"].values()) if "installed_journeys" in manifest else 4
 
 
-def validate_runs(runs):
-    if (not isinstance(runs, dict) or set(runs) != set(ENTRIES)
+def validate_runs(runs, *, entries=ENTRIES):
+    selected_entries(entries)
+    if (not isinstance(runs, dict) or set(runs) != set(entries)
             or any(not isinstance(value, str) or not re.fullmatch(r"[\w-]{1,128}", value)
-                   for value in runs.values()) or len(set(runs.values())) != len(ENTRIES)):
-        raise ValueError("installed journeys require four distinct selected run identities")
+                   for value in runs.values()) or len(set(runs.values())) != len(entries)):
+        raise ValueError("installed journeys require distinct identities for all selected entries")
     return runs
 
 
 class InstalledJourneyReader(FirstPartyDriver):
-    def __init__(self, manifest, *, deadline, max_requests):
-        self.selection = validate_installed_journeys(manifest)
+    def __init__(self, manifest, *, deadline, max_requests, entries=ENTRIES):
+        self.entries = selected_entries(entries)
+        self.selection = validate_installed_journeys(manifest, entries=entries)
         config = {**manifest["journey_driver"], "api_token_env": self.selection["token_env"]}
         expires = timestamp(manifest["authorization"]["expires_at"])
         deadline = min(deadline, time.monotonic() + (expires - datetime.now(UTC)).total_seconds())
@@ -84,7 +87,7 @@ class InstalledJourneyReader(FirstPartyDriver):
         return super().read_task(space_id, task_id)
 
     def read(self, runs, *, now=None):
-        runs = validate_runs(runs)
+        runs = validate_runs(runs, entries=self.entries)
         started = timestamp(self.selection["started_at"])
         if not started <= (now or datetime.now(UTC)) < timestamp(self.manifest["authorization"]["expires_at"]):
             raise ValueError("installed journey authorization expired or has not started")
@@ -92,7 +95,7 @@ class InstalledJourneyReader(FirstPartyDriver):
         native_ids = set()
         used_requests = {}
         total_bound = self.max_requests
-        for entry in ENTRIES:
+        for entry in self.entries:
             self.entry = entry
             run_id = runs[entry]
             capability = self.driver["inputs"][entry]["capability"]

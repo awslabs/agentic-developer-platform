@@ -511,3 +511,27 @@ def test_wa_release_reuses_private_worker_factory_and_existing_gateway_triggers(
         assert selected(paths, "modules/L5-services/src/l5_services/migrations/versions/l5_wa_usage.py")
     assert selected(workflow("gateway-frontend-deploy")["on"]["push"]["paths"],
                     "modules/gateway/frontend/src/app.tsx")
+
+
+def test_selected_inputs_and_browser_policy_fail_before_publication_or_installation():
+    release = workflow("l5-services-release")
+    publish = release["jobs"]["publish"]["steps"]
+    check = next(i for i, step in enumerate(publish) if "check-release-prerequisites.py" in step.get("run", ""))
+    credentials = next(i for i, step in enumerate(publish) if step.get("uses") == "./.github/actions/trusted-deployment")
+    assert check < credentials
+    fixture = publish[check]["env"]["PRIVATE_FIXTURE_JSON"]
+    assert fixture.endswith("|| '' }}")
+    assert "(inputs.service == 'security' || inputs.service == '') && secrets.ADP_L5_SECURITY_LIVE_CONFIG_JSON" in fixture
+    for name in ("publish", "qualify-security", "qualify-selected"):
+        job = release["jobs"][name]
+        assert job["env"]["L5_BROWSER_AUTOMATION"] == "${{ vars.ADP_L5_BROWSER_AUTOMATION || 'disabled' }}"
+        steps = job["steps"]
+        policy = next(i for i, step in enumerate(steps) if "check-browser-policy" in step.get("run", ""))
+        for i, step in enumerate(steps):
+            if "playwright install" in step.get("run", "") or "worker-lifecycle.py resume" in step.get("run", ""):
+                assert policy < i
+    selected = release["jobs"]["qualify-selected"]["steps"]
+    selected_fixture = next(step["env"]["PRIVATE_FIXTURE_JSON"] for step in selected
+                            if "PRIVATE_FIXTURE_JSON" in step.get("env", {}))
+    assert selected_fixture.endswith("|| '' }}")
+    assert "&& secrets.ADP_L5_WELL_ARCHITECTED_LIVE_CONFIG_JSON" in selected_fixture

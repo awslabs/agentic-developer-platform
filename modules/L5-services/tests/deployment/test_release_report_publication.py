@@ -159,6 +159,73 @@ def test_incomplete_report_stages_diagnostics_without_a_delivery_artifact(enviro
     assert (tmp_path / "outputs").read_text() == "service=security\nqualification=staged\n"
 
 
+def limited_readback(service, identity):
+    if service == "transform":
+        return {"schema": "transform-release-qualification/v1", "source_revision": identity["source_revision"],
+                "status": "evaluated", "live_accepted": False, "runs": [{"private": "PRIVATE-OBSERVATION"}]}
+    return {"schema_version": 1, **identity, "workflow_path": publisher.WORKFLOW,
+            "qualification_scope": "selected_product_native_readback", "outcome": "passed",
+            "live_acceptance": "not_evaluated",
+            "limitations": ["provider_source_coverage_unverified", "full_live_acceptance_not_evaluated"],
+            "cases": [{"private": "PRIVATE-OBSERVATION"}]}
+
+
+@pytest.mark.parametrize("service", ["well_architected", "transform"])
+def test_limited_readback_stages_actionable_incomplete_diagnostics(environment, tmp_path, monkeypatch, capsys, service):
+    directory = tmp_path / "private-evidence"
+    environment.update(L5_SERVICE=service, RUNNER_TEMP=str(tmp_path), PRIVATE_EVIDENCE_DIR=str(directory),
+                       GITHUB_OUTPUT=str(tmp_path / "outputs"))
+    identity = context.release_identity(environment)
+    publisher.write_new(directory / "qualification.json", limited_readback(service, identity))
+    monkeypatch.setattr(publisher, "installed_revision", lambda *args: pytest.fail("incomplete readback cannot authorize delivery"))
+    monkeypatch.setattr(publisher, "authorize_engine", lambda *args, **kwargs: pytest.fail("incomplete readback cannot authorize delivery"))
+    with pytest.raises(ValueError, match="incomplete"):
+        publisher.main(environment)
+    stage = tmp_path / "l5-published-reports"
+    selected = service.replace("_", "-")
+    report = json.loads((stage / f"l5-{selected}-qualification/qualification.json").read_text())
+    assert report["live_acceptance"] == "not_evaluated" and report["outcome"] == "incomplete"
+    assert report["reported_attempt_identity_verified"] is (service == "well_architected")
+    assert all(report[section] == [] for section in publisher.SECTIONS)
+    assert report["cleanup"]["outcome"] == "incomplete" and not publisher.complete(report)
+    assert "acceptance_catalog_not_evaluated" in report["unresolved"]
+    assert all(issue["next_action"] for issue in report["diagnostics"])
+    assert "PRIVATE-" not in json.dumps(report)
+    assert not (stage / "delivery-evidence").exists()
+    assert (tmp_path / "outputs").read_text() == f"service={selected}\nqualification=staged\n"
+    printed = capsys.readouterr().out
+    assert "acceptance_catalog_not_evaluated" in printed and "PRIVATE-" not in printed
+    with pytest.raises(ValueError, match="Incomplete"):
+        publisher.delivery_evidence(report, identity, TARGET, SOURCE, NOW)
+
+
+@pytest.mark.parametrize("service", ["well_architected", "transform"])
+def test_limited_readback_from_another_source_cannot_be_staged(environment, service):
+    environment["L5_SERVICE"] = service
+    identity = context.release_identity(environment)
+    raw = limited_readback(service, identity)
+    raw["source_revision"] = "f" * 40
+    with pytest.raises(ValueError):
+        publisher.normalized_report(raw, identity, "d" * 64)
+
+
+@pytest.mark.parametrize("change", ["acceptance", "schema", "identity", "empty"])
+def test_transform_legacy_diagnostic_cannot_become_accepted_evidence(environment, change):
+    environment["L5_SERVICE"] = "transform"
+    identity = context.release_identity(environment)
+    raw = limited_readback("transform", identity)
+    if change == "acceptance":
+        raw["live_accepted"] = True
+    elif change == "schema":
+        raw["schema"] = "unknown"
+    elif change == "identity":
+        raw["run_id"] = "foreign-attempt"
+    else:
+        raw["runs"] = []
+    with pytest.raises(ValueError):
+        publisher.normalized_report(raw, identity, "d" * 64)
+
+
 def test_inputs_and_staging_refuse_symlinks_and_existing_outputs(tmp_path):
     target = tmp_path / "target.json"
     target.write_text("{}")

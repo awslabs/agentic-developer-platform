@@ -17,6 +17,15 @@ from native_usage import verify_native_usage
 from installed_results import read_investigation_result
 
 ENTRIES = ("product", "cli", "mcp", "ui")
+HEADLESS_ENTRIES = ("product", "cli", "mcp")
+
+
+def selected_entries(entries):
+    if entries not in (ENTRIES, HEADLESS_ENTRIES):
+        raise ValueError("journeys must select full acceptance or Product/CLI/MCP progress")
+    return entries
+
+
 TASK_TYPES = {"investigation": "INVESTIGATION", "release_readiness": "RELEASE_READINESS_REVIEW",
               "release_verification": "RELEASE_TESTING"}
 
@@ -33,7 +42,8 @@ def private_path(value, *, directory=False, executable=False):
     return path
 
 
-def validate_driver(manifest):
+def validate_driver(manifest, *, entries=ENTRIES):
+    selected_entries(entries)
     driver = manifest.get("journey_driver")
     if not isinstance(driver, dict):
         raise ValueError("first-party journeys need private client configuration")
@@ -45,12 +55,12 @@ def validate_driver(manifest):
     base = urlsplit(driver.get("gateway_url", ""))
     if (base.scheme != "https" or not base.hostname or base.username or base.password
             or base.query or base.fragment or base.path not in ("", "/")
-            or not re.fullmatch(r"[\w.-]+", driver.get("provider_hostname", ""))):
+            or ("ui" in entries and not re.fullmatch(r"[\w.-]+", driver.get("provider_hostname", "")))):
         raise ValueError("first-party clients need a private HTTPS gateway and native host")
     inputs = driver.get("inputs")
     receipts = driver.get("receipts")
-    if (not isinstance(inputs, dict) or set(inputs) != set(ENTRIES)
-            or not isinstance(receipts, dict) or set(receipts) != set(ENTRIES) - {"ui"}
+    if (not isinstance(inputs, dict) or set(inputs) not in (set(entries), set(ENTRIES))
+            or not isinstance(receipts, dict) or set(receipts) != set(entries) - {"ui"}
             or any(not isinstance(receipt, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", receipt)
                    for receipt in receipts.values()) or len(set(receipts.values())) != 3):
         raise ValueError("each first-party operation needs an input and unique reconciliation receipt")
@@ -66,14 +76,14 @@ def validate_driver(manifest):
         key = driver.get(name, "")
         if not isinstance(key, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]+", key) or not os.environ.get(key):
             raise ValueError("first-party operations need distinct private credentials")
-    selected = {os.environ[channel["token_env"]] for channel in manifest["readback_channels"].values()}
+    selected = {os.environ[channel["token_env"]] for channel in manifest.get("readback_channels", {}).values()}
     if "installed_journeys" in manifest:
         token = os.environ.get(manifest["installed_journeys"].get("token_env", ""))
         if not token:
             raise ValueError("installed journey observations need independent read credentials")
         selected.add(token)
     selected.update((os.environ[driver["api_token_env"]], os.environ[driver["mcp_token_env"]]))
-    if len(selected) != len(manifest["readback_channels"]) + 2 + int("installed_journeys" in manifest):
+    if len(selected) != len(manifest.get("readback_channels", {})) + 2 + int("installed_journeys" in manifest):
         raise ValueError("first-party action and independent readback credentials must differ")
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,62}", driver.get("cli_deployment", "")):
         raise ValueError("installed CLI needs an explicitly selected deployment")
@@ -81,8 +91,9 @@ def validate_driver(manifest):
     if not os.access(cli, os.X_OK) or hashlib.sha256(cli.read_bytes()).hexdigest() != driver.get("cli_sha256"):
         raise ValueError("installed CLI differs from the reviewed private pin")
     private_path(driver.get("cli_home"), directory=True)
-    private_path(driver.get("browser_storage_state"))
-    if manifest["ingress_policy"]["launch_path"] != (
+    if "ui" in entries:
+        private_path(driver.get("browser_storage_state"))
+    if "ui" in entries and manifest["ingress_policy"]["launch_path"] != (
             f"/api/v1/products/{scope['product_id']}/projects/{scope['project_id']}"
             f"/services/devops/bindings/{scope['binding_id']}/browser-launch"):
         raise ValueError("browser launch must match independently reviewed ingress")
@@ -336,15 +347,17 @@ def drive_journeys(manifest, directory, *, deadline, driver_factory=FirstPartyDr
         target.close()
 
 
-def verify_driven_journeys(manifest, observed, driven):
+def verify_driven_journeys(manifest, observed, driven, *, entries=ENTRIES):
+    selected_entries(entries)
     if (not isinstance(observed, list) or not isinstance(driven, dict)
-            or {item.get("entry_point") for item in observed if isinstance(item, dict)} != set(ENTRIES)
-            or set(driven) != set(ENTRIES)):
-        raise ValueError("four first-party journeys need independent native readbacks")
+            or {item.get("entry_point") for item in observed if isinstance(item, dict)} != set(entries)
+            or set(driven) != set(entries)):
+        raise ValueError("selected first-party journeys need independent native readbacks")
     spend = {}
     for item in observed:
         entry = item["entry_point"]
-        if (item.get("run_id") != driven[entry]["run_id"]
+        if (item.get("status") != "completed"
+                or item.get("run_id") != driven[entry]["run_id"]
                 or item.get("native_id") != driven[entry]["native_id"]
                 or item.get("scope") != manifest["journey_driver"]["scope"]):
             raise ValueError("first-party journey observation differs from native operation")

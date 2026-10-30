@@ -23,6 +23,18 @@ SECTIONS = ("epic_criteria", "story_criteria", "scenarios", "live_checks")
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./:-]{0,255}\Z")
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 OUTCOMES = {"passed", "failed", "skipped", "incomplete", "blocked", "not_evaluated"}
+READBACK_ACTIONS = {
+    "acceptance_catalog_not_evaluated":
+        "Extend the service driver to evaluate the accepted criteria, scenarios and live checks; retain their original IDs.",
+    "service_journey_not_evaluated":
+        "Complete authorized setup, client retrieval, recovery, cleanup and downstream reuse checks; selected-run readback alone does not complete delivery.",
+    "provider_source_coverage_unverified":
+        "Retain the selected source verification and explicitly resolve the provider ingestion evidence required by the accepted design.",
+    "release_attempt_identity_missing":
+        "Bind the service emitter to the validated workflow identity and fixture digest before treating its observations as evidence for this attempt.",
+    "transform_bootstrap_not_exercised":
+        "Run the bounded Product setup and execution journey and retain its original run/result identities; this driver only reads existing runs.",
+}
 
 
 def private_json(path):
@@ -45,14 +57,52 @@ def label(value):
     return value
 
 
+def incomplete_readback(identity, digest, *, identity_verified):
+    """Publish a diagnostic, never upgrade the limited service readback format.
+
+    Transform's original export has no workflow identity. Only its same-source,
+    explicitly non-accepted format may produce an unverified diagnostic. No run
+    contents or purported passed checks are copied into the release report.
+    """
+    reasons = ["acceptance_catalog_not_evaluated", "service_journey_not_evaluated"]
+    if identity["service"] == "transform":
+        reasons += ["release_attempt_identity_missing", "transform_bootstrap_not_exercised"]
+    else:
+        reasons.append("provider_source_coverage_unverified")
+    return {
+        "schema_version": 1,
+        **{key: identity[key] for key in ("source_revision", "definition_revision", "run_id", "run_attempt")},
+        "workflow_path": WORKFLOW, "correlation_id": identity["correlation"],
+        "contract_digest": identity["contract_digest"], "input_sha256": digest,
+        "qualification_scope": "selected_product_native_readback", "live_acceptance": "not_evaluated",
+        "reported_attempt_identity_verified": identity_verified, "outcome": "incomplete",
+        "unresolved": reasons, "cleanup": {"outcome": "incomplete"},
+        **{section: [] for section in SECTIONS},
+        "diagnostics": [{"code": reason, "next_action": READBACK_ACTIONS[reason]} for reason in reasons],
+    }
+
+
 def normalized_report(raw, identity, digest):
     """Retain evaluator fields, replacing private references with content hashes."""
+    if identity["service"] == "transform" and raw.get("schema") == "transform-release-qualification/v1":
+        if (set(raw) != {"schema", "source_revision", "status", "live_accepted", "runs"}
+                or raw.get("source_revision") != identity["source_revision"]
+                or raw.get("live_accepted") is not False
+                or raw.get("status") not in {"evaluated", "unresolved"}
+                or not isinstance(raw.get("runs"), list) or not 1 <= len(raw["runs"]) <= 10):
+            raise ValueError("Transform readback diagnostic is incompatible with this release")
+        return incomplete_readback(identity, digest, identity_verified=False)
     expected = {key: identity[key] for key in ("source_revision", "definition_revision", "run_id", "run_attempt")}
     if (raw.get("schema_version") != 1 or raw.get("workflow_path") != WORKFLOW
             or any(str(raw.get(key)) != str(value) for key, value in expected.items())
             or raw.get("correlation_id", raw.get("correlation")) != identity["correlation"]
             or raw.get("contract_digest") != identity["contract_digest"]):
         raise ValueError("Qualification belongs to another release attempt")
+    if (identity["service"] == "well_architected"
+            and raw.get("qualification_scope") == "selected_product_native_readback"
+            and raw.get("live_acceptance") == "not_evaluated"
+            and raw.get("limitations") == ["provider_source_coverage_unverified", "full_live_acceptance_not_evaluated"]):
+        return incomplete_readback(identity, digest, identity_verified=True)
     result = {"schema_version": 1, **expected, "workflow_path": WORKFLOW,
               "correlation_id": identity["correlation"], "contract_digest": identity["contract_digest"],
               "input_sha256": digest}
@@ -200,6 +250,8 @@ def main(environment=None):
     output_flag(environment, "service", service)
     output_flag(environment, "qualification")
     if not complete(report):
+        for issue in report.get("diagnostics", []):
+            print(f"{issue['code']}: {issue['next_action']}")
         raise ValueError("Native qualification remains incomplete; diagnostic metadata staged")
     if identity["correlation"] is not None:
         target = authorize_engine(environment, identity, target=True)
