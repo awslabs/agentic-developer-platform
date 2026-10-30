@@ -40,7 +40,7 @@ def catalog():
     return stories, "sha256:" + sha256(CATALOG.read_bytes()).hexdigest()
 
 
-def evaluate(cases, observations, context):
+def evaluate(cases, observations, context, integration=None):
     """Native cases have already passed independent source/provider verification.
 
     A current-state snapshot is deliberately insufficient evidence for a fault
@@ -64,6 +64,16 @@ def evaluate(cases, observations, context):
     # Even WA04/AC-01 requires dispatch timing and one native Start. A terminal
     # result and a durable attempt are useful progress, not that whole proof.
     passed_stories = set()
+    if integration is not None:
+        from qualification_well_architected_integrations import SELECTORS, selector_digest
+
+        if (integration.get("source_revision") != context["source_revision"]
+                or integration.get("selectors_sha256") != selector_digest()
+                or len(integration.get("criteria", [])) != len(SELECTORS)
+                or {row.get("id") for row in integration.get("criteria", [])} != set(SELECTORS)):
+            raise ValueError("integration evidence differs from the original selected source criteria")
+        passed_stories = {row["id"] for row in integration["criteria"]
+                          if row.get("outcome") == "passed" and row.get("evidence_verified") is True}
     stories, revision = catalog()
     unresolved = []
 
@@ -78,6 +88,9 @@ def evaluate(cases, observations, context):
 
     story_rows = [row(identifier, identifier in passed_stories) for identifier, _ in stories]
     scenario_rows = [row(identifier.replace("/AC-", "/SCN-"), identifier in passed_stories) for identifier, _ in stories]
+    for record in [*story_rows, *scenario_rows]:
+        if record["id"].replace("/SCN-", "/AC-") in passed_stories:
+            record.update(observation="executed-integration", verification_layer="source-integration", evidence_ref="integration-results.xml")
     epic_rows = []
     for number in range(1, 9):
         identifier = f"EC-{number:02d}"
@@ -107,11 +120,15 @@ def evaluate(cases, observations, context):
                          "collection_complete": item.get("runtime", {}).get("collection", {}).get("complete") is True
                             if isinstance(item.get("runtime", {}).get("collection"), dict) else False}
                         for item in observations]
+    completed = all(record["outcome"] == "passed" for record in [*epic_rows, *story_rows, *scenario_rows, *checks])
+    limitations = ["provider_source_coverage_unverified"]
+    if "ui-cli-mcp-parity" not in available:
+        limitations.append("ui_not_exercised")
     return {
         "schema_version": 1, **context, "requirements_revision": revision,
         "qualification_scope": SCOPE, "observed_at": datetime.now(UTC).isoformat(),
-        "outcome": "incomplete", "live_acceptance": "incomplete",
-        "limitations": ["provider_source_coverage_unverified", "ui_not_exercised"],
+        "outcome": "passed" if completed else "incomplete", "live_acceptance": "passed" if completed else "incomplete",
+        "limitations": limitations,
         "epic_criteria": epic_rows, "story_criteria": story_rows, "scenarios": scenario_rows,
         "live_checks": checks, "cleanup": {"outcome": "passed" if "owned-cleanup" in available else "incomplete"},
         "unresolved": unresolved, "client_progress": progress, "runtime_progress": runtime_progress,

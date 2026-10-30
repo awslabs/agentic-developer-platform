@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 
 import httpx
 
@@ -14,6 +15,7 @@ import qualification_well_architected as driver
 import qualification_well_architected_bootstrap as bootstrap
 import qualification_well_architected_acceptance as acceptance
 import qualification_well_architected_cleanup as cleanup
+import qualification_well_architected_integrations as integrations
 from qualification_well_architected_journal import Journal
 from release_context import release_identity
 
@@ -23,6 +25,7 @@ SCOPE = "selected_product_native_readback"
 LIMITATIONS = ["provider_source_coverage_unverified", "full_live_acceptance_not_evaluated"]
 FAILURE_ACTIONS = {
     "selection": "Verify the private fixture digest and selected workflow identity before retrying.",
+    "integration": "Inspect private integration-output.txt and integration-results.xml; fix the failed original criterion at the reviewed source before native submission.",
     "prerequisites": "Restore the selected Product configuration, source authority and provider delegation; no setup was submitted.",
     "bootstrap": "Inspect the private bootstrap-journal and original Product work. Preserve its request and idempotency key; do not submit a new generation.",
     "cleanup": "Inspect the private cleanup-journal and exact owned binding operation. Reconcile that operation; retain native observations and never replace its idempotency key.",
@@ -81,6 +84,9 @@ def main(argv=None):
         if not resume_cleanup:
             driver.private_output(destination)
         driver.private_output(directory / "delivery-evidence.json")
+        if options.action == "run" and selected.get("qualification_source_checks") is True:
+            stage = "integration"
+            integrations.collect(directory, context, driver)
         if resume_cleanup:
             observation = read_observation(destination, context, historical=True)
             resolved = (bootstrap.validate_resolved(selected["cases"], observation.get("resolved_selection"))
@@ -127,7 +133,7 @@ def main(argv=None):
                 driver.write_private(cleanup_path, cleanup_document)
         print("Well-Architected qualification " + options.action + " observations collected; acceptance is evaluated separately")
         return 0
-    except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError) as error:
+    except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError, subprocess.SubprocessError) as error:
         return failure(stage, error)
 
 
@@ -177,7 +183,8 @@ def emit(argv=None):
             if observation.get("evaluations") != json.loads(json.dumps(evaluations, default=str)):
                 raise ValueError("runtime/client observations changed; collect them again without repeating native work")
         stage = "acceptance"
-        report = acceptance.evaluate(current_cases, evaluations, context)
+        integration = integrations.read(directory, context, driver) if selected.get("qualification_source_checks") is True else None
+        report = acceptance.evaluate(current_cases, evaluations, context, integration)
         report["native_observation_sha256"] = sha256(observation_path.read_bytes()).hexdigest()
         report["cases"] = current_cases
         stage = "output"
