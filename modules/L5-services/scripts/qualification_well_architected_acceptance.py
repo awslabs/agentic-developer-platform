@@ -56,6 +56,11 @@ def evaluate(cases, observations, context):
     available = {"provider-eligibility-qualified", "source-only-profile", "exhaustive-source-coverage", "native-recommendations"}
     if all(item.get("runtime", {}).get("profile_claim_matches") is True for item in observations):
         available.add("native-profile-scope-claim")
+    if (any(item.get("cleanup", {}).get("owned_absent") is True
+            and item["cleanup"].get("source") == "independent-native-read"
+            and item["cleanup"].get("result_retained") is True for item in observations)
+            and any(item.get("adopted_profile_unchanged") is True for item in observations)):
+        available.add("owned-cleanup")
     # Even WA04/AC-01 requires dispatch timing and one native Start. A terminal
     # result and a durable attempt are useful progress, not that whole proof.
     passed_stories = set()
@@ -108,7 +113,7 @@ def evaluate(cases, observations, context):
         "outcome": "incomplete", "live_acceptance": "incomplete",
         "limitations": ["provider_source_coverage_unverified", "ui_not_exercised"],
         "epic_criteria": epic_rows, "story_criteria": story_rows, "scenarios": scenario_rows,
-        "live_checks": checks, "cleanup": {"outcome": "incomplete"},
+        "live_checks": checks, "cleanup": {"outcome": "passed" if "owned-cleanup" in available else "incomplete"},
         "unresolved": unresolved, "client_progress": progress, "runtime_progress": runtime_progress,
     }
 

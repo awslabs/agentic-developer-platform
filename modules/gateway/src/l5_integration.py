@@ -1644,6 +1644,12 @@ class GatewayConfigurationBackend:
 
         return await read_prerequisites(self, product_id, project_id)
 
+    async def wa_cleanup_observations(self, product_id, project_id, run_id):
+        from src.l5_backend_well_architected import WellArchitectedService
+        from src.l5_wa_cleanup_observations import read_cleanup_observations
+
+        return await read_cleanup_observations(WellArchitectedService(self), product_id, project_id, run_id)
+
     async def source_manifest(self, product_id, project_id, service_id, run_id):
         from src.products.l5_retained_sources import manifest_response
 

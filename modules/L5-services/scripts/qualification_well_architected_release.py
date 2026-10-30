@@ -13,6 +13,7 @@ import httpx
 import qualification_well_architected as driver
 import qualification_well_architected_bootstrap as bootstrap
 import qualification_well_architected_acceptance as acceptance
+import qualification_well_architected_cleanup as cleanup
 from qualification_well_architected_journal import Journal
 from release_context import release_identity
 
@@ -24,6 +25,7 @@ FAILURE_ACTIONS = {
     "selection": "Verify the private fixture digest and selected workflow identity before retrying.",
     "prerequisites": "Restore the selected Product configuration, source authority and provider delegation; no setup was submitted.",
     "bootstrap": "Inspect the private bootstrap-journal and original Product work. Preserve its request and idempotency key; do not submit a new generation.",
+    "cleanup": "Inspect the private cleanup-journal and exact owned binding operation. Reconcile that operation; retain native observations and never replace its idempotency key.",
     "observations": "Read the selected run, source retention, publication debt and client scope. Collect readbacks again after resolving drift; do not rerun native work.",
     "retained-evidence": "Verify the private observation belongs to this exact release and is still fresh; recollect readbacks without repeating setup.",
     "acceptance": "Resolve the original criterion's missing installed evidence before issuing delivery evidence.",
@@ -71,9 +73,21 @@ def main(argv=None):
     stage = "selection"
     try:
         selected, fixture, directory, context = selected_release(options)
-        destination = driver.private_output(directory / "native-observations.json")
+        wants_cleanup = any("qualification_cleanup" in case for case in selected["cases"])
+        for case in selected["cases"]:
+            cleanup.validate(case)
+        destination = directory / "native-observations.json"
+        resume_cleanup = wants_cleanup and options.action == "run" and destination.exists()
+        if not resume_cleanup:
+            driver.private_output(destination)
         driver.private_output(directory / "delivery-evidence.json")
-        if any("bootstrap" in case for case in selected["cases"]):
+        if resume_cleanup:
+            observation = read_observation(destination, context, historical=True)
+            resolved = (bootstrap.validate_resolved(selected["cases"], observation.get("resolved_selection"))
+                        if any("bootstrap" in case for case in selected["cases"]) else selected["cases"])
+            selection = {**selected, "cases": resolved}
+            cases, evaluations = observation["cases"], observation["evaluations"]
+        elif any("bootstrap" in case for case in selected["cases"]):
             if options.action == "preflight":
                 stage = "prerequisites"
                 bootstrap.preflight(selected["cases"], driver.product_connection)
@@ -86,10 +100,11 @@ def main(argv=None):
         else:
             resolved = None
             selection = selected
-        stage = "observations"
-        cases, evaluations = driver.observe_release(selection, fixture, read_only=options.action == "preflight",
-                                                    preflight=options.action == "preflight")
-        if options.action == "run":
+        if not resume_cleanup:
+            stage = "observations"
+            cases, evaluations = driver.observe_release(selection, fixture, read_only=options.action == "preflight",
+                                                        preflight=options.action == "preflight")
+        if options.action == "run" and not resume_cleanup:
             stage = "output"
             driver.write_private(destination, {
                 "schema_version": 1, "context": context, "observed_at": datetime.now(UTC).isoformat(),
@@ -98,10 +113,39 @@ def main(argv=None):
                 "resolved_selection": resolved,
                 "evaluations": evaluations,
             })
+        if options.action == "run" and wants_cleanup:
+            stage = "cleanup"
+            cleanup.execute(selection["cases"], directory, context, driver.product_connection)
+            fresh = cleanup.observe(selection["cases"], cases, evaluations, driver)
+            cleanup_path = directory / "cleanup-observations.json"
+            cleanup_document = {"schema_version": 1, "context": context,
+                "native_observation_sha256": sha256(destination.read_bytes()).hexdigest(), "evaluations": fresh}
+            if cleanup_path.exists():
+                if driver.private_json(cleanup_path) != cleanup_document:
+                    raise ValueError("cleanup observations changed since the retained readback")
+            else:
+                driver.write_private(cleanup_path, cleanup_document)
         print("Well-Architected qualification " + options.action + " observations collected; acceptance is evaluated separately")
         return 0
     except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError) as error:
         return failure(stage, error)
+
+
+def read_observation(path, context, *, historical=False):
+    observation = driver.private_json(path)
+    now = datetime.now(UTC)
+    observed_at = datetime.fromisoformat(observation["observed_at"].replace("Z", "+00:00"))
+    # Owned Profiles are intentionally absent after cleanup. Their historical
+    # native snapshot is bound to this release; current source/result/absence
+    # authority is still read again during emission.
+    age = timedelta(hours=24) if historical else timedelta(minutes=15)
+    if (observation.get("schema_version") != 1 or observation.get("context") != context
+            or observation.get("qualification_scope") != SCOPE
+            or observation.get("provider_coverage") != "provider_coverage_unverified"
+            or observation.get("limitations") != LIMITATIONS or observed_at.tzinfo is None
+            or not now - age <= observed_at <= now + timedelta(minutes=1)):
+        raise ValueError("native observations are stale or belong to another release")
+    return observation
 
 
 def emit(argv=None):
@@ -113,24 +157,25 @@ def emit(argv=None):
         driver.private_output(directory / "delivery-evidence.json")
         observation_path = directory / "native-observations.json"
         stage = "retained-evidence"
-        observation = driver.private_json(observation_path)
-        now = datetime.now(UTC)
-        observed_at = datetime.fromisoformat(observation["observed_at"].replace("Z", "+00:00"))
-        if (observation.get("schema_version") != 1 or observation.get("context") != context
-                or observation.get("qualification_scope") != SCOPE
-                or observation.get("provider_coverage") != "provider_coverage_unverified"
-                or observation.get("limitations") != LIMITATIONS or observed_at.tzinfo is None
-                or not now - timedelta(minutes=15) <= observed_at <= now + timedelta(minutes=1)):
-            raise ValueError("native observations are stale or belong to another release")
+        wants_cleanup = any("qualification_cleanup" in case for case in selected["cases"])
+        observation = read_observation(observation_path, context, historical=wants_cleanup)
         if any("bootstrap" in case for case in selected["cases"]):
             resolved = bootstrap.validate_resolved(selected["cases"], observation.get("resolved_selection"))
             selected = {**selected, "cases": resolved}
         stage = "observations"
-        current_cases, evaluations = driver.observe_release(selected, fixture, read_only=True)
-        if observation.get("cases") != json.loads(json.dumps(current_cases, default=str)):
-            raise ValueError("native observations differ from current Product and provider readbacks")
-        if observation.get("evaluations") != json.loads(json.dumps(evaluations, default=str)):
-            raise ValueError("runtime/client observations changed; collect them again without repeating native work")
+        if wants_cleanup:
+            current_cases = observation["cases"]
+            evaluations = cleanup.observe(selected["cases"], current_cases, observation["evaluations"], driver)
+            retained = driver.private_json(directory / "cleanup-observations.json")
+            if retained != {"schema_version": 1, "context": context,
+                    "native_observation_sha256": sha256(observation_path.read_bytes()).hexdigest(), "evaluations": evaluations}:
+                raise ValueError("cleanup readback changed or belongs to another release")
+        else:
+            current_cases, evaluations = driver.observe_release(selected, fixture, read_only=True)
+            if observation.get("cases") != json.loads(json.dumps(current_cases, default=str)):
+                raise ValueError("native observations differ from current Product and provider readbacks")
+            if observation.get("evaluations") != json.loads(json.dumps(evaluations, default=str)):
+                raise ValueError("runtime/client observations changed; collect them again without repeating native work")
         stage = "acceptance"
         report = acceptance.evaluate(current_cases, evaluations, context)
         report["native_observation_sha256"] = sha256(observation_path.read_bytes()).hexdigest()

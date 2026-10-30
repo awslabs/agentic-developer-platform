@@ -208,6 +208,8 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
 
         def get_agent_profile(self, **kwargs):
             state.calls.append("profile")
+            if getattr(state, "profile_error", None):
+                raise ClientError({"Error": {"Code": state.profile_error}}, "GetAgentProfile")
             return state.native
 
         def list_agent_contexts(self, **kwargs):

@@ -542,6 +542,79 @@ def test_real_release_entrypoints_use_https_product_reads_without_worker_cli(tmp
         server.server_close()
 
 
+@pytest.mark.parametrize("change", [None, "lost_ack", "result", "absence", "adopted"])
+def test_owned_cleanup_retains_native_evidence_and_emits_from_fresh_absence_and_retained_data(
+        tmp_path, monkeypatch, selected_review, change):
+    prepared = source_bound_release(tmp_path, monkeypatch, selected_review, "valid")
+    selected = prepared.selections[0]
+    option = {"owned_cleanup_confirmed": True, "idempotency_key": "owned-cleanup-stable-0001", "timeout_seconds": 30, "poll_seconds": 1}
+    document = json.loads(prepared.selection_path.read_text())
+    document["cases"][0]["qualification_cleanup"] = option
+    prepared.selection_path.write_text(json.dumps(document))
+    owned = prepared.records[0]["bindings/" + selected["binding_id"]]
+    owned["ownership"] = "adp_created"
+    prepared.records[1]["bindings/" + prepared.selections[1]["binding_id"]]["ownership"] = "customer_linked"
+    posts = []
+    original_respond = prepared.respond
+
+    def respond(request):
+        path = request.url.path
+        if request.method == "POST":
+            assert path.endswith("/binding-operations")
+            assert (prepared.selection_path.parent / "native-observations.json").is_file()
+            posts.append((request.content, request.headers["Idempotency-Key"], request.headers["If-Match"]))
+            assert json.loads(request.content) == {"action": "cleanup", "configuration_revision": selected["configuration_revision"],
+                "binding_id": selected["binding_id"], "owned_cleanup_confirmed": True}
+            owned.update(state="cleaned", revision=selected["binding_revision"] + 2)
+            if change == "lost_ack" and len(posts) == 1:
+                raise httpx.ReadTimeout("lost cleanup acknowledgement", request=request)
+            return httpx.Response(202, json={"operation_id": "cleanup-original", "state": "succeeded",
+                "binding_id": selected["binding_id"], "action": "cleanup"})
+        if path.endswith("/binding-operations/cleanup-original"):
+            return httpx.Response(200, json={"operation_id": "cleanup-original", "state": "succeeded",
+                "binding_id": selected["binding_id"], "action": "cleanup"})
+        if path.endswith("/cleanup-observations"):
+            run = prepared.records[0]["runs/" + selected["run_id"]]
+            return httpx.Response(200, json={"schema_version": 1,
+                **{field: selected[field] for field in ("run_id", "run_revision", "configuration_revision", "binding_id",
+                                                      "result_id", "result_revision", "provider_identity")},
+                "scope": {field: selected["scope"][field] for field in ("tenant_id", "product_id", "project_id")},
+                "binding_revision": owned["revision"], "native_job_ref": run["native_job_ref"],
+                "source_manifest": run["source_manifest"], "runtime": {},
+                "cleanup": {"owned_absent": change != "absence", "source": "independent-native-read",
+                            "result_retained": True, "native_profile_arn": run["native_job_ref"]["profile_arn"]}})
+        if owned["state"] == "cleaned":
+            assert not path.endswith("/runs/" + selected["run_id"] + "/native-observations")
+            if change == "result" and path.endswith("/results/" + selected["result_id"]):
+                return httpx.Response(200, json={"result_id": "foreign"})
+            if change == "adopted" and path.endswith("/bindings/" + prepared.selections[1]["binding_id"]):
+                return httpx.Response(200, json={"state": "changed"})
+        return original_respond(request)
+
+    monkeypatch.setattr(DRIVER, "product_connection", lambda case: prepared.client_type(
+        base_url=case["gateway_url"], transport=httpx.MockTransport(respond),
+        headers={"Authorization": "Bearer fictional-token"}))
+    args = release_environment(monkeypatch, prepared)
+    runner, emitter = "qualify-well-architected-release.py", "emit-well-architected-qualification.py"
+    assert entry_point(monkeypatch, runner, ["preflight", *args]) == 0
+    assert not posts
+    assert entry_point(monkeypatch, runner, ["run", *args]) == (0 if change is None else 1)
+    if change == "lost_ack":
+        assert entry_point(monkeypatch, runner, ["run", *args]) == 0
+        assert len(posts) == 2 and posts[0] == posts[1]
+    if change in {None, "lost_ack"}:
+        count = len(posts)
+        assert entry_point(monkeypatch, emitter, args) == 0
+        assert len(posts) == count
+        report = json.loads((prepared.selection_path.parent / "qualification.json").read_text())
+        assert report["cleanup"]["outcome"] == "passed"
+        assert next(row for row in report["live_checks"] if row["id"] == "owned-cleanup")["outcome"] == "passed"
+        assert report["outcome"] == "incomplete" and not (prepared.selection_path.parent / "delivery-evidence.json").exists()
+    else:
+        assert entry_point(monkeypatch, emitter, args) == 1
+        assert not (prepared.selection_path.parent / "qualification.json").exists()
+
+
 @pytest.mark.parametrize("scenario", ["valid", "fabricated_citation", "fabricated_quote", "missing_limitation",
                                      "wrong_revision", "native_source_drift", "native_bucket_drift"])
 def test_shared_release_entry_points_use_real_product_native_and_emitter_checks(

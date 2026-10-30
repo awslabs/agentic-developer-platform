@@ -63,12 +63,16 @@ class Journal:
         finally:
             os.close(descriptor)
 
-    def post(self, reader, selection, path, body, key):
+    def post(self, reader, selection, path, body, key, *, headers=None):
         if path not in {"binding-operations", "runs"}:
             raise ValueError("bootstrap journal supports only Product setup and admission")
         identity_field = "operation_id" if path == "binding-operations" else "run_id"
         descriptor = {"gateway_url": selection["gateway_url"], "scope": selection["scope"],
                       "path": path, "idempotency_key": key, "body": body}
+        if headers is not None:
+            if set(headers) != {"If-Match"} or not isinstance(headers["If-Match"], str):
+                raise ValueError("bootstrap journal permits only the selected binding revision header")
+            descriptor["headers"] = headers
         stem = sha256(encoded({"scope": selection["scope"], "path": path})).hexdigest()
         receipt = self.read(stem + "-ack.json")
         existing = self.read(stem + "-intent.json")
@@ -90,7 +94,8 @@ class Journal:
         # Token binding prevents a changed principal from getting a fresh actor-
         # scoped idempotency namespace after an uncertain response.
         self.retain(stem + "-intent.json", intent)
-        response = reader.client.post(reader.path + "/" + path, json=body, headers={"Idempotency-Key": key})
+        response = reader.client.post(reader.path + "/" + path, json=body,
+                                      headers={"Idempotency-Key": key, **(headers or {})})
         response.raise_for_status()
         value = response.json()
         identity = value.get(identity_field)

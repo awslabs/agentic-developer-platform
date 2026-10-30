@@ -914,6 +914,14 @@ class BindingStore:
                     absent = await provider.cleanup(binding.native_resource_ref, verified, intent.owned_resource_receipt)
                     if not absent:
                         raise ValueError("native_absence_unverified")
+                    if self.service_id == "well_architected":
+                        operation.cleanup_receipt = {
+                            "schema_version": 1, "source": "installed-worker", "absent": True,
+                            "operation_id": intent.operation_id, "intent_hash": intent.intent_hash,
+                            "creation_receipt": intent.owned_resource_receipt,
+                            "native_resource_ref": binding.native_resource_ref,
+                            "provider_identity": binding.provider_identity,
+                        }
                 target_state = "cleaned"
             elif action == "unlink":
                 target_state = "unlinked"

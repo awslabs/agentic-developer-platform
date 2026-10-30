@@ -49,7 +49,7 @@ async def read_prerequisites(backend, product_id, project_id):
     }
 
 
-async def read_authority(backend, product_id, project_id, run_id):
+async def read_authority(backend, product_id, project_id, run_id, *, cleaned=False):
     if backend.actor.account_type != "human":
         raise HTTPException(404, detail={"code": "not_found"})
     run = await backend.get_run(product_id, project_id, "well_architected", run_id)
@@ -79,12 +79,13 @@ async def read_authority(backend, product_id, project_id, run_id):
         or admission.get("configuration_hash") != version.hash
         or run not in await backend.run_source_rights(project_id, [run])
         or binding is None
-        or binding.state != "ready"
+        or binding.state != ("cleaned" if cleaned else "ready")
         or binding.configuration_id != configuration.configuration_id
         or binding.product_id != product_id
         or binding.project_id != project_id
         or binding.service_id != "well_architected"
-        or binding.generation != run.binding_generation
+        or (binding.generation <= run.binding_generation if cleaned else binding.generation != run.binding_generation)
+        or (cleaned and binding.ownership != "adp_created")
         or binding.connection_ref != connection
         or binding.native_resource_ref != admission.get("native_profile_ref")
         or native.get("profile_arn") != (binding.native_resource_ref or {}).get("record_id")
@@ -122,7 +123,7 @@ async def read_authority(backend, product_id, project_id, run_id):
             for candidate in grants
             if {"product:read", "source:read", "credential:session"} <= set(candidate.operations)
             and "architecture_review" in candidate.capabilities
-            and candidate.binding_generation == binding.generation
+            and candidate.binding_generation == run.binding_generation
             and all(source in candidate.sources for source in [{**connection, "record_type": "credential"}, *sources])
         ),
         None,
