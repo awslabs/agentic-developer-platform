@@ -7,15 +7,24 @@ import os
 import re
 import time
 from datetime import UTC, datetime
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from acceptance import verify_acceptance
 from portability import validate_projects, verify_portability
 from context import verify_context
 from qualification import load_manifest, verify_release
-from ingress_policy import read_ingress_policy, validate_policy_scope
-from selector import HTTPReader, authorize, save_evidence
+from ingress_policy import read_ingress_policy
+from selector import HTTPReader, PolicyIngressReader, authorize, save_evidence, selected_ingress_policy
+from installed_journeys import release_readback_budget, release_readback_tokens
+from installed_asset import read_installed_asset, validate_installed_asset
+from installed_sources import read_installed_source, validate_installed_sources
+from installed_portability import read_installed_access, validate_installed_access
+from installed_operations import submit_installed_operation, validate_installed_operations
+from installed_foreign_probe import probe_installed_foreign, validate_installed_foreign_probe
+from installed_configuration import InstalledConfiguration, validate_installed_configuration
+from installed_portability_assets import InstalledPortabilityAssets, validate_installed_assets
+from installed_native import InstalledNativeReader, validate_installed_native
+from selector_evidence import ReadbackRecorder
 
 CONTEXT_READS = ("result", "native_job", "source", "publication", "asset", "receipt",
                  "visibility", "baseline", "later", "usage", "denial")
@@ -34,6 +43,32 @@ def authorize_channels(manifest, source_sha, evidence_dir, scenario, *, now=None
                         set(PORTABILITY_ACTIONS) if scenario == "portability" else set())
     expected_reads = set(CONTEXT_READS if scenario == "context" else
                          PORTABILITY_READS if scenario == "portability" else ACCEPTANCE_READS)
+    installed_asset = scenario == "context" and "installed_asset" in selected
+    if installed_asset:
+        expected_reads.remove("asset")
+    installed_sources = scenario == "context" and "installed_sources" in selected
+    if installed_sources:
+        expected_reads.remove("source")
+    installed_access = scenario == "portability" and "installed_access" in selected
+    if installed_access:
+        expected_reads.remove("access")
+    installed_operations = scenario == "portability" and "installed_operations" in selected
+    if installed_operations:
+        expected_actions.remove("run_operation")
+    installed_foreign_probe = scenario == "portability" and "installed_foreign_probe" in selected
+    if installed_foreign_probe:
+        expected_actions.remove("probe_foreign")
+    installed_configuration = scenario == "portability" and "installed_configuration" in selected
+    if installed_configuration:
+        expected_actions.remove("configure")
+        expected_reads.remove("configuration")
+    installed_assets = scenario == "portability" and "installed_assets" in selected
+    if installed_assets:
+        expected_actions.remove("cleanup_owned")
+        expected_reads.remove("assets")
+    installed_native = scenario == "portability" and "installed_native" in selected
+    if installed_native:
+        expected_reads.remove("native")
     limits = selected.get("limits", {})
     minimum = 15 if scenario == "context" else 50 if scenario == "portability" else 75
     if (not isinstance(actions, dict) or set(actions) != expected_actions
@@ -46,7 +81,8 @@ def authorize_channels(manifest, source_sha, evidence_dir, scenario, *, now=None
                 type(limits.get("cleanup_grace_seconds")) is not int
                 or not 10 <= limits["cleanup_grace_seconds"] <= 60))):
         raise ValueError("selected scenario needs bounded actions and independent readbacks")
-    tokens = {os.environ[channel["token_env"]] for channel in manifest["readback_channels"].values()}
+    tokens = release_readback_tokens(manifest)
+    release_token_count = len(tokens)
     for channels in (actions, readbacks):
         for name, channel in channels.items():
             if not isinstance(channel, dict) or channel.get("source") != name:
@@ -58,8 +94,24 @@ def authorize_channels(manifest, source_sha, evidence_dir, scenario, *, now=None
                     or not os.environ.get(token_env)):
                 raise ValueError("private HTTPS action and observation credentials required")
             tokens.add(os.environ[token_env])
-    if len(tokens) != 4 + len(expected_actions) + len(expected_reads):
+    if len(tokens) != release_token_count + len(expected_actions) + len(expected_reads):
         raise ValueError("live action, release and readback channels must use distinct credentials")
+    if installed_asset:
+        validate_installed_asset(manifest)
+    if installed_sources:
+        validate_installed_sources(manifest)
+    if installed_access:
+        validate_installed_access(manifest)
+    if installed_operations:
+        validate_installed_operations(manifest)
+    if installed_foreign_probe:
+        validate_installed_foreign_probe(manifest)
+    if installed_configuration:
+        validate_installed_configuration(manifest)
+    if installed_assets:
+        validate_installed_assets(manifest)
+    if installed_native:
+        validate_installed_native(manifest)
     return directory
 
 
@@ -73,11 +125,24 @@ class HTTPSScopedTarget:
         self.release_reader = release_reader
         self.deadline, self.max_requests, self.calls = deadline, max_requests, 0
         self.cleanup_phase = False
+        self.general_cleanup_reserve = 4
         self.cleanup_grace = manifest[scenario]["limits"].get("cleanup_grace_seconds", 0)
+        self.asset_readers = ([InstalledPortabilityAssets(self, entry) for entry in validate_installed_assets(manifest)]
+                             if scenario == "portability" and "installed_assets" in manifest[scenario] else [])
         self.journal = (os.open(directory / f"devops-{self.run_id}-{scenario}.jsonl",
                                 os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
                         if scenario in {"context", "portability"} else None)
         self.client = httpx.Client(timeout=15, follow_redirects=False)
+
+    @property
+    def cleanup_reserve(self):
+        return self.general_cleanup_reserve + sum(reader.reserved for reader in self.asset_readers)
+
+    def _asset_reader(self, scope):
+        reader = next((reader for reader in self.asset_readers if reader.scope == scope), None)
+        if reader is None:
+            raise ValueError("installed assets requested foreign Product scope")
+        return reader
 
     def close(self):
         self.client.close()
@@ -86,9 +151,9 @@ class HTTPSScopedTarget:
         if self.release_reader is not None:
             self.release_reader.close()
 
-    def _journal(self, operation, phase, receipt):
+    def _journal(self, operation, phase, receipt, **details):
         entry = {"operation": operation, "run_id": self.run_id, "phase": phase,
-                 "receipt": receipt, "at": datetime.now(UTC).isoformat()}
+                 "receipt": receipt, "at": datetime.now(UTC).isoformat(), **details}
         os.write(self.journal, (json.dumps(entry, sort_keys=True) + "\n").encode())
         os.fsync(self.journal)
 
@@ -101,14 +166,18 @@ class HTTPSScopedTarget:
             elif action and channel == "cleanup_owned":
                 self.cleanup_phase = True
         remaining = self.deadline + (self.cleanup_grace if self.cleanup_phase else 0) - time.monotonic()
+        limit = self.max_requests - (self.cleanup_reserve - self.general_cleanup_reserve
+                                    if self.cleanup_phase else self.cleanup_reserve)
+        reserve_exceeded = self.calls > limit if self.cleanup_phase else self.calls >= limit
         if (remaining <= 0 or self.calls > self.max_requests
-                or (self.scenario == "portability" and not self.cleanup_phase
-                    and self.calls >= self.max_requests - 4)):
+                or (self.scenario == "portability" and reserve_exceeded)):
             raise ValueError("selected Context/acceptance request exceeded authorized bound")
         config = self.manifest[self.scenario]["action_channels" if action else "readback_channels"][channel]
         selection = {"target_ref": self.manifest["target_ref"], "qualification_run_id": self.run_id, **selection}
         if action:
             self._journal(channel, "prepared", receipt)
+        if self.asset_readers and self.cleanup_phase:
+            self.general_cleanup_reserve = max(0, self.general_cleanup_reserve - 1)
         try:
             with self.client.stream("POST" if action else "GET", config["url"],
                                     json=selection if action else None,
@@ -149,12 +218,16 @@ class HTTPSScopedTarget:
         return next(project for project in self.manifest["projects"] if project["scope"] == scope)
 
     def configure(self, project):
+        if self.scenario == "portability" and "installed_configuration" in self.manifest["portability"]:
+            return InstalledConfiguration(self, project["scope"]).confirm(project)
         result = self._request("configure", {"project": project}, action=True,
                                receipt=project["configuration_receipt"])
         if not isinstance(result, dict) or result.get("scope") != project["scope"]:
             raise ValueError("scoped project configuration was not acknowledged")
 
     def run_operation(self, scope, capability, limits):
+        if self.scenario == "portability" and "installed_operations" in self.manifest["portability"]:
+            return submit_installed_operation(self, scope, capability, limits)
         return self._request("run_operation", {"scope": scope, "capability": capability,
                               "limits": limits}, action=True, receipt=self._project(scope)["operation_receipt"])
 
@@ -163,6 +236,8 @@ class HTTPSScopedTarget:
                               "limits": limits}, action=True, receipt=self._project(scope)["context_receipt"])
 
     def probe_foreign(self, scope, foreign):
+        if self.scenario == "portability" and "installed_foreign_probe" in self.manifest["portability"]:
+            return probe_installed_foreign(self, scope, foreign)
         result = self._request("probe_foreign", {"scope": scope, "foreign_scope": foreign},
                                action=True, statuses={403, 404}, include_status=True)
         if not isinstance(result, dict):
@@ -170,6 +245,8 @@ class HTTPSScopedTarget:
         return result
 
     def cleanup_owned(self, scope, assets):
+        if self.asset_readers:
+            return self._asset_reader(scope).cleanup(scope, assets)
         self._request("cleanup_owned", {"scope": scope, "assets": assets}, action=True,
                       receipt=self._project(scope)["cleanup_receipt"], statuses={200, 204})
 
@@ -180,15 +257,23 @@ class HTTPSScopedTarget:
         return self._request("product", {"scope": scope})
 
     def read_assets(self, scope, assets):
+        if self.asset_readers:
+            return self._asset_reader(scope).read(scope, assets)
         return self._request("assets", {"scope": scope, "assets": assets})
 
     def read_configuration(self, scope):
+        if self.scenario == "portability" and "installed_configuration" in self.manifest["portability"]:
+            return InstalledConfiguration(self, scope).read()
         return self._request("configuration", {"scope": scope})
 
     def read_access(self, scope):
+        if self.scenario == "portability" and "installed_access" in self.manifest["portability"]:
+            return read_installed_access(self, scope)
         return self._request("access", {"scope": scope})
 
     def read_native(self, scope, run_id):
+        if self.scenario == "portability" and "installed_native" in self.manifest["portability"]:
+            return InstalledNativeReader(self, scope).read(run_id)
         return self._request("native", {"scope": scope, "run_id": run_id})
 
     def read_context(self, scope, run_id):
@@ -204,6 +289,8 @@ class HTTPSScopedTarget:
         return self._request("native_job", {"scope": scope, "job_id": job_id})
 
     def read_source(self, scope, source):
+        if self.scenario == "context" and "installed_sources" in self.manifest["context"]:
+            return read_installed_source(self, scope, source)
         observed = self._request("source", {"scope": scope, "source": source})
         if not isinstance(observed, dict) or not isinstance(observed.get("content_b64"), str):
             raise ValueError("source content needs an independent bounded readback")
@@ -217,6 +304,8 @@ class HTTPSScopedTarget:
         return self._request("publication", {"scope": scope, "publication_ref": publication_ref})
 
     def read_asset(self, scope, asset_ref):
+        if self.scenario == "context" and "installed_asset" in self.manifest["context"]:
+            return read_installed_asset(self, scope, asset_ref)
         return self._request("asset", {"scope": scope, "asset_ref": asset_ref})
 
     def read_receipt(self, scope, publication_ref):
@@ -269,16 +358,19 @@ class HTTPSScopedTarget:
 
 
 def qualify_context(source_sha, manifest_path, evidence_dir, *, target_factory=HTTPSScopedTarget,
-                    release_reader_factory=HTTPReader, now=None):
+                    release_reader_factory=HTTPReader, policy_reader=read_ingress_policy, now=None):
     manifest = load_manifest(manifest_path)
     directory = authorize_channels(manifest, source_sha, evidence_dir, "context", now=now)
     context = manifest["context"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", context.get("receipt", "")):
         raise ValueError("later operation needs a fresh owner-selected idempotency receipt")
+    policy = selected_ingress_policy(manifest, deadline=time.monotonic() + context["limits"]["deadline_seconds"],
+                                     max_requests=context["limits"]["max_requests"], policy_reader=policy_reader)
     reader = release_reader_factory(manifest, deadline=time.monotonic() + context["limits"]["deadline_seconds"],
-                                    max_requests=4)
+                                    max_requests=release_readback_budget(manifest))
+    recorded = ReadbackRecorder(PolicyIngressReader(reader, policy, manifest["target_ref"]))
     try:
-        verify_release(manifest, reader, now=now,
+        verify_release(manifest, recorded, now=now,
                        qualification_run_id=manifest["authorization"]["run_id"])
     finally:
         reader.close()
@@ -286,9 +378,9 @@ def qualify_context(source_sha, manifest_path, evidence_dir, *, target_factory=H
                             deadline=time.monotonic() + context["limits"]["deadline_seconds"],
                             max_requests=context["limits"]["max_requests"])
     try:
-        result = verify_context(manifest, target, target, now=now or datetime.now(UTC))
+        result = verify_context(manifest, target, ReadbackRecorder(target, recorded.records), now=now or datetime.now(UTC))
         result["authorization_run_id"] = manifest["authorization"]["run_id"]
-        save_evidence(directory, result["authorization_run_id"], "context", result)
+        save_evidence(directory, result["authorization_run_id"], "context", result, recorded.records)
         return result["authorization_run_id"]
     finally:
         target.close()
@@ -298,35 +390,33 @@ def qualify_acceptance(source_sha, manifest_path, evidence_dir, *, target_factor
                        release_reader_factory=HTTPReader, policy_reader=read_ingress_policy, now=None):
     manifest = load_manifest(manifest_path)
     directory = authorize_channels(manifest, source_sha, evidence_dir, "acceptance", now=now)
-    validate_policy_scope(manifest)
     limits = manifest["acceptance"]["limits"]
     deadline = time.monotonic() + limits["deadline_seconds"]
-    policy = policy_reader(manifest, deadline=deadline, max_requests=limits["max_requests"])
-    if (not isinstance(policy, dict) or policy.get("function_urls") != []
-            or policy.get("public_launchers") != [] or not policy.get("verified_functions")
-            or policy.get("aws_account") != manifest["ingress_policy"]["account_id"]):
-        raise ValueError("independent deployed ingress policy was not verified")
-    release_reader = release_reader_factory(manifest, deadline=deadline, max_requests=4)
+    policy = selected_ingress_policy(manifest, deadline=deadline, max_requests=limits["max_requests"],
+                                     policy_reader=policy_reader)
+    release_reader = release_reader_factory(manifest, deadline=deadline, max_requests=release_readback_budget(manifest))
     try:
-        target = target_factory(manifest, directory, "acceptance", release_reader=release_reader,
+        target = target_factory(manifest, directory, "acceptance", release_reader=PolicyIngressReader(
+                                    release_reader, policy, manifest["target_ref"]),
                                 deadline=time.monotonic() + limits["deadline_seconds"],
                                 max_requests=limits["max_requests"])
     except Exception:
         release_reader.close()
         raise
     try:
-        evidence = target.read_report()
-        result = verify_acceptance(manifest, evidence, target, now=now or datetime.now(UTC))
+        recorded = ReadbackRecorder(target)
+        evidence = recorded.read_report()
+        result = verify_acceptance(manifest, evidence, recorded, now=now or datetime.now(UTC))
         result["ingress_policy"] = policy
         result["authorization_run_id"] = manifest["authorization"]["run_id"]
-        save_evidence(directory, result["authorization_run_id"], "acceptance", result)
+        save_evidence(directory, result["authorization_run_id"], "acceptance", result, recorded.records)
         return result["authorization_run_id"]
     finally:
         target.close()
 
 
 def qualify_portability(source_sha, manifest_path, evidence_dir, *, target_factory=HTTPSScopedTarget,
-                        release_reader_factory=HTTPReader, now=None):
+                        release_reader_factory=HTTPReader, policy_reader=read_ingress_policy, now=None):
     manifest = load_manifest(manifest_path)
     directory = authorize_channels(manifest, source_sha, evidence_dir, "portability", now=now)
     validate_projects(manifest)
@@ -336,10 +426,13 @@ def qualify_portability(source_sha, manifest_path, evidence_dir, *, target_facto
             or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", receipt) for receipt in receipts)):
         raise ValueError("all project actions require unique private idempotency receipts")
     limits = manifest["portability"]["limits"]
+    policy = selected_ingress_policy(manifest, deadline=time.monotonic() + limits["deadline_seconds"],
+                                     max_requests=limits["max_requests"], policy_reader=policy_reader)
     reader = release_reader_factory(manifest, deadline=time.monotonic() + limits["deadline_seconds"],
-                                    max_requests=4)
+                                    max_requests=release_readback_budget(manifest))
+    recorded = ReadbackRecorder(PolicyIngressReader(reader, policy, manifest["target_ref"]))
     try:
-        verify_release(manifest, reader, now=now,
+        verify_release(manifest, recorded, now=now,
                        qualification_run_id=manifest["authorization"]["run_id"])
     finally:
         reader.close()
@@ -347,10 +440,10 @@ def qualify_portability(source_sha, manifest_path, evidence_dir, *, target_facto
                             deadline=time.monotonic() + limits["deadline_seconds"],
                             max_requests=limits["max_requests"])
     try:
-        result = verify_portability(manifest, target, target)
+        result = verify_portability(manifest, target, ReadbackRecorder(target, recorded.records))
         saved = {"authorization_run_id": manifest["authorization"]["run_id"],
                  "requirements_revision": manifest["requirements_revision"], "projects": result}
-        save_evidence(directory, saved["authorization_run_id"], "portability", saved)
+        save_evidence(directory, saved["authorization_run_id"], "portability", saved, recorded.records)
         return saved["authorization_run_id"]
     finally:
         target.close()

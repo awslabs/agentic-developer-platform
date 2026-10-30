@@ -128,7 +128,7 @@ async def authorized_connections(db, actor):
         )
     for credential in credentials:
         provider = credential.provider or credential.service
-        if provider not in ("gitlab", "github", "aws"):
+        if provider not in ("gitlab", "github", "aws", "jira"):
             continue
         expiry = credential.expires_at
         if expiry is not None and expiry.replace(tzinfo=expiry.tzinfo or UTC) <= utcnow():
@@ -140,7 +140,7 @@ async def authorized_connections(db, actor):
                     "provider": provider,
                     "label": safe_name(credential.label) or "[unavailable]",
                     "health": "unverified",
-                    "capabilities": ["environment"] if provider == "aws" else ["repository"],
+                    "capabilities": ["environment"] if provider == "aws" else ["tracker"] if provider == "jira" else ["repository"],
                 },
                 credential,
             )

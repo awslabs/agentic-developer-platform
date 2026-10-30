@@ -1802,6 +1802,8 @@ print(json.dumps(v, separators=(",", ":")))')
   fi
   L5_WORK_QUEUE_URL=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-work-queue-url" "")
   [[ "$L5_WORK_QUEUE_URL" =~ ^https://sqs\.[a-z0-9-]+\.amazonaws\.com/[0-9]{12}/adp-${ENVIRONMENT}-l5-work$ ]] || L5_WORK_QUEUE_URL=""
+  L5_FINOPS_ADMISSION_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-finops-admission-enabled" "false")
+  [[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"
   BG_PRODUCT_PROFILE_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" "false")
   BG_PRODUCT_ONBOARDING_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" "false")
   [[ "$BG_PRODUCT_PROFILE_ENABLED" == "true" ]] || BG_PRODUCT_PROFILE_ENABLED="false"
@@ -1839,7 +1841,9 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__FEATURE_AGENT_EXPLANATIONS_ENABLED__|${FEATURE_AGENT_EXPLANATIONS_ENABLED}|g" \
       -e "s|__FEATURE_AGENT_CONTROL_ENABLED__|${FEATURE_AGENT_CONTROL_ENABLED}|g" \
       -e "s|__FEATURE_NEW_UI_ENABLED__|${FEATURE_NEW_UI_ENABLED}|g" \
-      -e "s|__L5_WORK_QUEUE_URL__|${L5_WORK_QUEUE_URL}|g" \
+      -e "s|__L5_DEPLOYMENT_ENV__|${ENVIRONMENT}|g" \
+              -e "s|__L5_WORK_QUEUE_URL__|${L5_WORK_QUEUE_URL}|g" \
+      -e "s|__L5_FINOPS_ADMISSION_ENABLED__|${L5_FINOPS_ADMISSION_ENABLED}|g" \
       -e "s|__BG_PRODUCT_PROFILE_ENABLED__|${BG_PRODUCT_PROFILE_ENABLED}|g" \
       -e "s|__BG_INSIGHTS_RESULTS_BUCKET__|${BG_INSIGHTS_RESULTS_BUCKET}|g" \
       -e "s|__BG_PRODUCT_ONBOARDING_ENABLED__|${BG_PRODUCT_ONBOARDING_ENABLED}|g" \

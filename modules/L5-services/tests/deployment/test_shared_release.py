@@ -49,8 +49,8 @@ def environment():
     }
 
 
-@pytest.mark.parametrize("service", ["security", "devops"])
-def test_release_identity_accepts_both_services_and_provider_retry(environment, service):
+@pytest.mark.parametrize("service", ["security", "devops", "finops", "transform", "well_architected"])
+def test_release_identity_accepts_shared_services_and_provider_retry(environment, service):
     environment["L5_SERVICE"] = service
     identity = context.release_identity(environment)
     assert identity["source_revision"] == SOURCE
@@ -142,6 +142,46 @@ def test_authorization_refuses_bad_endpoints_and_foreign_roles_before_network(en
     assert not opener.requests
 
 
+@pytest.mark.parametrize("fault", ["accepted", "wrong_source", "wrong_run", "foreign_region",
+                                     "missing_connection", "extra_field", "denied"])
+def test_engine_target_requires_exact_signed_selected_identity(environment, fault):
+    selected = {"connection_id": "selected-connection", "resource_kind": "eks-namespace",
+                "resource_id": "example-cluster/example-namespace", "account_id": "123456789012",
+                "region": "us-east-1"}
+    response = {"authorized": True, "target": selected,
+                "source_revision": SOURCE, "contract_digest": environment["ADP_CONTRACT_DIGEST"],
+                "run_id": environment["GITHUB_RUN_ID"], "run_attempt": environment["GITHUB_RUN_ATTEMPT"]}
+    if fault == "wrong_source":
+        response["source_revision"] = DEFINITION
+    elif fault == "wrong_run":
+        response["run_attempt"] = "1"
+    elif fault == "foreign_region":
+        selected["region"] = "not-a-region"
+    elif fault == "missing_connection":
+        selected["connection_id"] = ""
+    elif fault == "extra_field":
+        response["extra"] = "untrusted"
+    elif fault == "denied":
+        response["authorized"] = False
+    opener = Opener(response)
+    if fault == "accepted":
+        assert context.authorize_engine(environment, context.release_identity(environment), opener=opener,
+                                        target=True) == selected
+        assert opener.requests[1].full_url.endswith("/orchestration/operations-release-job/target")
+    else:
+        with pytest.raises(ValueError):
+            context.authorize_engine(environment, context.release_identity(environment), opener=opener, target=True)
+
+
+def test_target_reader_rejects_a_supplied_release_identity(environment):
+    identity = context.release_identity(environment)
+    opener = Opener()
+    with pytest.raises(ValueError, match="identity changed"):
+        context.authorize_engine(environment, {**identity, "run_id": identity["run_id"] + 1},
+                                 opener=opener, target=True)
+    assert not opener.requests
+
+
 def test_actual_credential_must_be_the_selected_mutation_role(environment):
     principal = {"Account": "123456789012", "Arn": "arn:aws:sts::123456789012:assumed-role/adp-example-trusted-deployment/session"}
     context.verify_principal(environment, principal)
@@ -156,9 +196,32 @@ def published(tmp_path, environment, fault):
     with zipfile.ZipFile(wheel, "w") as package:
         package.writestr("l5_services/workers/execution.py", "# shared execution\n")
         package.writestr("l5_services/workers/recovery.py", "# shared recovery\n")
+        if environment["L5_SERVICE"] == "transform" and fault != "missing-transform":
+            for entry in ("adapters/transform/execution.py", "adapters/transform/retention.py",
+                          "migrations/versions/l5_transform_cleanup.py", "run_input.py"):
+                package.writestr(f"l5_services/{entry}", "# transform\n")
+        for name in ("adapters/finops/billing.py", "finops_reconciliation.py",
+                     "publication/contributions.py"):
+            if fault != "missing-finops-wheel" or name != "finops_reconciliation.py":
+                package.writestr(f"l5_services/{name}", "# shared finops\n")
+        if environment["L5_SERVICE"] == "well_architected":
+            for name in ("adapters/well_architected/binding.py",
+                         "adapters/well_architected/generation.py",
+                         "adapters/well_architected/results.py",
+                         "migrations/versions/l5_wa_usage.py", "migrations/retained_downgrade.py",
+                         "workers/relay.py", "run_input.py"):
+                if fault != "missing-wa-wheel" or name != "adapters/well_architected/generation.py":
+                    package.writestr(f"l5_services/{name}", "# shared WA\n")
     archive = tmp_path / "workers.zip"
     with zipfile.ZipFile(archive, "w") as workers:
         workers.writestr(f"release/{wheel.name}", wheel.read_bytes())
+        with zipfile.ZipFile(wheel) as package:
+            for name in package.namelist():
+                if (fault != "missing-finops-module" or name != "l5_services/finops_reconciliation.py") and (
+                        fault != "missing-wa-module" or name != "l5_services/adapters/well_architected/generation.py"):
+                    changed = ((fault == "changed-finops-module" and name == "l5_services/finops_reconciliation.py")
+                               or (fault == "changed-wa-module" and name == "l5_services/adapters/well_architected/generation.py"))
+                    workers.writestr(name, b"different" if changed else package.read(name))
         workers.writestr("release/wheel.json", json.dumps({
             "wheel_filename": wheel.name, "wheel_sha256": artifacts.digest(wheel)}))
     manifest = {"source_sha": SOURCE, "wheel_sha256": artifacts.digest(wheel),
@@ -187,7 +250,7 @@ def published(tmp_path, environment, fault):
     return wheel, archive, read, calls
 
 
-@pytest.mark.parametrize("service", ["security", "devops"])
+@pytest.mark.parametrize("service", ["security", "devops", "finops", "transform", "well_architected"])
 def test_readback_returns_pinned_shared_coordinates_without_live_success(tmp_path, environment, service):
     environment["L5_SERVICE"] = service
     wheel, archive, read, calls = published(tmp_path, environment, "")
@@ -198,6 +261,31 @@ def test_readback_returns_pinned_shared_coordinates_without_live_success(tmp_pat
     assert result["phase"] == "artifacts" and result["service"] == service
     assert len(calls) == 4
     assert not {"checks", "cleanup", "qualification", "epic_criteria"} & result.keys()
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ("missing-finops-wheel", "wheel lacks selected service entry points"),
+    ("missing-finops-module", "archive lacks selected worker modules"),
+    ("changed-finops-module", "differ from the selected shared wheel"),
+])
+def test_finops_readback_rejects_incompatible_installed_module(tmp_path, environment, fault, reason):
+    environment["L5_SERVICE"] = "finops"
+    wheel, archive, read, _ = published(tmp_path, environment, fault)
+    with pytest.raises(ValueError, match=reason):
+        artifacts.read_artifacts(wheel, archive, context.release_identity(environment), environment, read=read)
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ("missing-wa-wheel", "wheel lacks selected service entry points"),
+    ("missing-wa-module", "archive lacks selected worker modules"),
+    ("changed-wa-module", "differ from the selected shared wheel"),
+])
+def test_wa_readback_rejects_incompatible_worker_bytes(tmp_path, environment, fault, reason):
+    environment["L5_SERVICE"] = "well_architected"
+    wheel, archive, read, calls = published(tmp_path, environment, fault)
+    with pytest.raises(ValueError, match=reason):
+        artifacts.read_artifacts(wheel, archive, context.release_identity(environment), environment, read=read)
+    assert calls == []
 
 
 @pytest.mark.parametrize("fault", ["wrong-source", "missing-version", "changed-bytes", "changed-version"])
@@ -216,4 +304,12 @@ def test_stale_attempt_and_wrong_embedded_wheel_fail_before_storage(tmp_path, en
         workers.writestr(f"release/{wheel.name}", b"wrong wheel")
     with pytest.raises(ValueError, match="selected shared wheel"):
         artifacts.read_artifacts(wheel, archive, identity, environment, read=read)
+    assert not calls
+
+
+def test_transform_release_refuses_wheel_without_runtime_before_storage(tmp_path, environment):
+    environment["L5_SERVICE"] = "transform"
+    wheel, archive, read, calls = published(tmp_path, environment, "missing-transform")
+    with pytest.raises(ValueError, match="selected service entry points"):
+        artifacts.read_artifacts(wheel, archive, context.release_identity(environment), environment, read=read)
     assert not calls

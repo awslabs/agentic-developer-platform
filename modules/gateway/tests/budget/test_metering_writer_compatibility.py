@@ -15,11 +15,23 @@ from src.budget.settlement import settle_priced_usage, settle_usage
 from src.shared.schemas.budget import CostRecordRequest, EntityType
 from tests.budget.test_metering_person_scopes import activate_person_scopes, person_key, seed_person
 from tests.budget.test_metering_scope_admission import admission_for, context
+from tests.budget.test_metering_scope_admission import journal as base_journal
+from tests.budget.test_metering_scope_admission import metering_db as base_metering_db
 from tests.budget.test_metering_settlement_receipts import complete
 from tests.migrations.conftest_postgres import to_async_url
 
-pytest_plugins = ("tests.budget.test_metering_scope_admission",)
+pytest_plugins = ("tests.migrations.conftest_postgres",)
 support = importlib.import_module("tests.lambda.test_budget_usage_tracker")
+
+
+@pytest.fixture
+def metering_db(pg_head_url):
+    return base_metering_db.__wrapped__(pg_head_url)
+
+
+@pytest.fixture
+def journal():
+    yield from base_journal.__wrapped__()
 
 
 def deliver(pg_url, *, request_id="legacy", org_id="tenant-1", user_id="owner-1", account_type="service"):

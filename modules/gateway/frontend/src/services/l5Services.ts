@@ -43,6 +43,119 @@ export interface SecurityConfiguration {
 
 export interface Versioned<T> { value: T; etag: string }
 
+export interface WellArchitectedSettings {
+  review_mode: 'source_only';
+  pillars: ('COST_OPTIMIZATION' | 'SECURITY' | 'RESILIENCE' | 'PERFORMANCE' | 'OPERATIONAL_EXCELLENCE')[];
+  goal_refs: RecordReference[];
+  execution_role_ref?: RecordReference;
+  source_store_ref?: RecordReference;
+}
+export interface WellArchitectedOptions extends Omit<SecurityOptions, 'capabilities'> {
+  capabilities: 'architecture_review'[];
+}
+export type WellArchitectedConfiguration = Omit<SecurityConfiguration, 'settings'> & {
+  settings: SecuritySettings & { service_id: 'well_architected'; capabilities: 'architecture_review'[];
+    well_architected: WellArchitectedSettings; purpose?: string; classification?: string };
+};
+export const wellArchitectedPath = (productId: string, projectId: string) =>
+  `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/services/well_architected`;
+export const getWellArchitectedOptions = (productId: string, projectId: string) =>
+  apiClient.get<WellArchitectedOptions>(`${wellArchitectedPath(productId, projectId)}/configuration/options`);
+export const getWellArchitectedConfiguration = (productId: string, projectId: string) =>
+  apiClient.requestWithEtag<WellArchitectedConfiguration>(`${wellArchitectedPath(productId, projectId)}/configuration`);
+export const checkWellArchitectedConfiguration = (productId: string, projectId: string) =>
+  apiClient.post<{ ready: boolean; gaps: string[] }>(`${wellArchitectedPath(productId, projectId)}/configuration/check`);
+export const saveWellArchitectedConfiguration = (
+  productId: string, projectId: string, choices: { service_id: 'well_architected'; capabilities: ['architecture_review']; enabled: boolean;
+    source_refs?: RecordReference[]; connection_ref?: RecordReference; region?: string;
+    well_architected: WellArchitectedSettings; overrides?: SecuritySettings['overrides'] },
+  etag?: string, receipt = productReceipt(),
+) => apiClient.requestWithEtag<WellArchitectedConfiguration>(`${wellArchitectedPath(productId, projectId)}/configuration`, {
+  method: 'PUT', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body: choices,
+});
+
+export const listWellArchitectedBindings = (productId: string, projectId: string) => apiClient.get<{ items: SecurityBinding[] }>(`${wellArchitectedPath(productId, projectId)}/bindings`);
+
+export interface TransformOptions extends Omit<SecurityOptions, 'capabilities'> {
+  service_id: 'transform';
+  capabilities: ('refactor' | 'dependency_upgrade')[];
+  readiness: { capability: string; status: string; gaps: { code: string; field: string }[] }[];
+}
+export interface TransformSettings {
+  connection_ref: RecordReference;
+  executor_binding_ref?: RecordReference;
+  test_policy_ref?: RecordReference;
+  definition_ref?: RecordReference;
+  region: string;
+  read_paths: string[];
+  write_paths: string[];
+  excluded_paths: string[];
+  goal_defaults: { kind: 'refactor' | 'dependency_upgrade'; summary: string; target?: unknown };
+}
+export type TransformConfiguration = Omit<SecurityConfiguration, 'settings'> & {
+  settings: Omit<SecuritySettings, 'capabilities'> & {
+    service_id: 'transform';
+    capabilities: TransformOptions['capabilities'];
+    transform: TransformSettings;
+  };
+};
+export const transformPath = (productId: string, projectId: string) =>
+  `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/services/transform`;
+export const getTransformOptions = (productId: string, projectId: string) =>
+  apiClient.get<TransformOptions>(`${transformPath(productId, projectId)}/configuration/options`);
+export const getTransformConfiguration = (productId: string, projectId: string) =>
+  apiClient.requestWithEtag<TransformConfiguration>(`${transformPath(productId, projectId)}/configuration`);
+export const checkTransformConfiguration = (productId: string, projectId: string) =>
+  apiClient.post<{ ready: boolean; gaps: string[] }>(`${transformPath(productId, projectId)}/configuration/check`);
+export const getTransformConfigurationVersion = (productId: string, projectId: string, revision: number) =>
+  apiClient.requestWithEtag<TransformConfiguration>(`${transformPath(productId, projectId)}/configuration/versions/${revision}`);
+export const saveTransformConfiguration = (
+  productId: string, projectId: string, choices: { service_id: 'transform'; capabilities: TransformOptions['capabilities'];
+    enabled: boolean; transform: TransformSettings; source_refs?: RecordReference[]; overrides?: SecuritySettings['overrides'] },
+  etag?: string, receipt = productReceipt(),
+) => apiClient.requestWithEtag<TransformConfiguration>(`${transformPath(productId, projectId)}/configuration`, {
+  method: 'PUT', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body: choices,
+});
+
+export interface TransformRunInput {
+  service_id: 'transform'; configuration_revision: number; binding_id: string;
+  capability: TransformOptions['capabilities'][number];
+  sources: RecordReference[]; transform_input: { goal: TransformSettings['goal_defaults'] };
+}
+export type TransformRun = SecurityRun & { input?: TransformRunInput };
+export interface TransformCheck { name?: string; status: string; reason?: string; receipt?: { [key: string]: unknown } }
+export interface TransformArtifact { artifact_id: string; version: string; sha256: string; media_type: string; bytes: number; tenant_id: string; project_id: string; expires_at: string }
+export interface TransformResult {
+  service_id: 'transform'; scope: SecurityScope; result_id: string; run_id: string; revision: number;
+  observed_at: string; verification_status: string; provider_attribution?: { [key: string]: unknown };
+  original_patch: { sha256: string; bytes: number }; retained_artifacts: { original_patch?: TransformArtifact };
+  tests_before: TransformCheck[]; tests_after: TransformCheck[];
+  scope_status: string; dependency_comparison?: { status: string }; limitations: string[];
+  cost_status: 'observed' | 'unknown'; retention_expires_at: string;
+}
+export const listTransformBindings = (productId: string, projectId: string) =>
+  apiClient.get<{ items: SecurityBinding[] }>(`${transformPath(productId, projectId)}/bindings`);
+export const listTransformRuns = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: TransformRun[]; next_cursor?: string }>(`${transformPath(productId, projectId)}/runs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const getTransformRun = (productId: string, projectId: string, runId: string) =>
+  apiClient.requestWithEtag<TransformRun>(`${transformPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
+export const submitTransformRun = (productId: string, projectId: string, input: TransformRunInput, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<TransformRun>(`${transformPath(productId, projectId)}/runs`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: input,
+  });
+export const mutateTransformRun = (productId: string, projectId: string, runId: string, action: 'cancel' | 'reconcile', reason: string, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<TransformRun>(`${transformPath(productId, projectId)}/runs/${encodeURIComponent(runId)}/${action}`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { reason },
+  });
+export const listTransformResults = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: TransformResult[]; next_cursor?: string }>(`${transformPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const getTransformResult = (productId: string, projectId: string, resultId: string) =>
+  apiClient.requestWithEtag<TransformResult>(`${transformPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`);
+export const getTransformArtifact = (productId: string, projectId: string, artifactId: string) =>
+  apiClient.get<{ artifact: TransformArtifact; download_path: string; expires_at: string }>(`${transformPath(productId, projectId)}/artifacts/${encodeURIComponent(artifactId)}`);
+export const readTransformPatch = (productId: string, projectId: string, artifactId: string, sha256: string) =>
+  apiClient.requestVerifiedText(`${transformPath(productId, projectId)}/artifacts/${encodeURIComponent(artifactId)}/content`, sha256);
+
 export type DevOpsCapability = 'investigation' | 'release_readiness' | 'release_verification' | 'prevention';
 export interface DevOpsOptions {
   connections: RecordReference[];
@@ -235,6 +348,7 @@ export interface SecurityRunMonitoring {
   poll_attempts: number;
   consecutive_poll_errors: number;
   last_poll_attempt_at?: string;
+  last_poll_error?: { code: string };
   last_successful_poll_at?: string;
   next_poll_at?: string;
   last_progress_at?: string;
@@ -359,3 +473,119 @@ export const retrySecurityPublication = (productId: string, projectId: string, p
   apiClient.request<SecurityPublication>(`${securityPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}/retry`, {
     method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { reason },
   });
+
+export type FinOpsConfiguration = Omit<SecurityConfiguration, 'settings'> & {
+  settings: { service_id: 'finops'; enabled: boolean; finops: {
+    agent_mode?: 'create' | 'adopt'; native_agent_ref?: string; native_agent_display_name?: string;
+  }; [key: string]: unknown };
+};
+export type FinOpsBinding = SecurityBinding;
+export type FinOpsRun = SecurityRun;
+export interface FinOpsRunInput {
+  service_id: 'finops'; capability: 'cost_inquiry'; configuration_revision: number; binding_id: string;
+  question: string; query: {
+    start: string; end: string; metric: 'UnblendedCost'; granularity: 'DAILY' | 'MONTHLY';
+    group_by: ('SERVICE' | 'LINKED_ACCOUNT')[]; currency: string;
+  };
+}
+type FinOpsArtifact = { artifact_id: string; version: string; sha256: string };
+type FinOpsMeasure = { amount: string | null; currency: string | null; estimated: boolean | null;
+  source_refreshed_at: string | null; freshness_reason: string | null; coverage: 'complete' | 'partial' | 'unavailable' };
+export interface FinOpsResult {
+  scope: SecurityScope;
+  result_id: string;
+  revision: number;
+  kind: 'finops_cost_inquiry';
+  run_id: string;
+  query: FinOpsRunInput['query'];
+  scope_digest: string;
+  binding_generation: number;
+  attribution: 'account' | 'product_verified' | 'partial' | 'unknown';
+  attribution_evidence: FinOpsArtifact[];
+  publication_id?: string;
+  native: { status: 'answered' | 'refused' | 'failed' | 'outcome_unknown' | 'unavailable';
+    conversation_id: string | null; turn_id: string | null; turn_locator?: string; answer_artifact: FinOpsArtifact | null;
+    observed_at: string | null; measure: FinOpsMeasure };
+  oracle: { collection_id: string; query_hash: string; observed_at: string | null;
+    measure: FinOpsMeasure; pages: FinOpsArtifact[] };
+  comparison: { state: 'exact' | 'rounded' | 'mismatch' | 'incomparable' | 'unavailable';
+    delta: string | null; display_quantum: string | null; reason: string | null };
+  billing_scope: { account_ids: string[]; view_ref: string; snapshot_artifact: FinOpsArtifact };
+}
+const finOpsPath = (productId: string, projectId: string) =>
+  `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/services/finops`;
+export const getFinOpsOptions = (productId: string, projectId: string) =>
+  apiClient.get<{ unavailable_reasons: string[]; connections?: RecordReference[]; regions?: string[] }>(`${finOpsPath(productId, projectId)}/configuration/options`);
+export const getFinOpsConfiguration = (productId: string, projectId: string) =>
+  apiClient.requestWithEtag<FinOpsConfiguration>(`${finOpsPath(productId, projectId)}/configuration`);
+export const saveFinOpsConfiguration = (productId: string, projectId: string, choices: Record<string, unknown>, etag?: string, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<FinOpsConfiguration>(`${finOpsPath(productId, projectId)}/configuration`, {
+    method: 'PUT', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body: choices,
+  });
+export const listFinOpsBindings = (productId: string, projectId: string) =>
+  apiClient.get<{ items: FinOpsBinding[] }>(`${finOpsPath(productId, projectId)}/bindings`);
+export const startFinOpsBinding = (productId: string, projectId: string, request: BindingRequest, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<SecurityBindingOperation>(`${finOpsPath(productId, projectId)}/binding-operations`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: request,
+  });
+export const getFinOpsBindingOperation = (productId: string, projectId: string, operationId: string) =>
+  apiClient.get<SecurityBindingOperation>(`${finOpsPath(productId, projectId)}/binding-operations/${encodeURIComponent(operationId)}`);
+export const listFinOpsRuns = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: FinOpsRun[]; next_cursor?: string }>(`${finOpsPath(productId, projectId)}/runs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const getFinOpsRun = (productId: string, projectId: string, runId: string) =>
+  apiClient.requestWithEtag<FinOpsRun>(`${finOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
+export const submitFinOpsRun = (productId: string, projectId: string, input: FinOpsRunInput, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<FinOpsRun>(`${finOpsPath(productId, projectId)}/runs`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: input,
+  });
+export const listFinOpsResults = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: FinOpsResult[]; next_cursor?: string }>(`${finOpsPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const getFinOpsResult = (productId: string, projectId: string, resultId: string) =>
+  apiClient.requestWithEtag<FinOpsResult>(`${finOpsPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`);
+export const getFinOpsNativeAnswer = (productId: string, projectId: string, resultId: string, revision: number) =>
+  apiClient.get<{ result_id: string; run_id: string; revision: number; artifact: FinOpsArtifact; text: string }>(
+    `${finOpsPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/native-answer?revision=${revision}`);
+export const getFinOpsPublication = (productId: string, projectId: string, publicationId: string) =>
+  apiClient.get<SecurityPublication>(`${finOpsPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}`);
+export const listWellArchitectedRuns = (productId: string, projectId: string) => apiClient.get<{ items: SecurityRun[] }>(`${wellArchitectedPath(productId, projectId)}/runs`);
+export const startWellArchitectedBinding = (productId: string, projectId: string, revision: number, receipt = productReceipt()) =>
+  apiClient.requestWithEtag<SecurityBindingOperation>(`${wellArchitectedPath(productId, projectId)}/binding-operations`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { action: 'create', configuration_revision: revision },
+  });
+export const getWellArchitectedBindingOperation = (productId: string, projectId: string, operationId: string) =>
+  apiClient.get<SecurityBindingOperation>(`${wellArchitectedPath(productId, projectId)}/binding-operations/${encodeURIComponent(operationId)}`);
+export const getWellArchitectedRun = (productId: string, projectId: string, runId: string) =>
+  apiClient.requestWithEtag<SecurityRun>(`${wellArchitectedPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
+export const submitWellArchitectedRun = (productId: string, projectId: string, bindingId: string, revision: number, sources: RecordReference[], receipt = productReceipt()) =>
+  apiClient.requestWithEtag<SecurityRun>(`${wellArchitectedPath(productId, projectId)}/runs`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { service_id: 'well_architected', capability: 'architecture_review',
+      configuration_revision: revision, binding_id: bindingId, sources },
+  });
+export type WellArchitectedResult = Omit<SecurityResult, 'coverage'> & {
+  service_id?: 'well_architected'; review_mode?: 'source_only';
+  coverage: string | Record<string, unknown>[]; pillars?: string[]; goals?: string[];
+  limitations?: string[]; recommendations?: {
+    native_id?: string; generation_id?: string; pillar?: string | null;
+    title?: string | null; description?: string | null;
+    comparison?: { status: string; explanation?: string };
+  }[];
+  comparison_state?: string; coverage_mode?: string;
+};
+export interface WellArchitectedPublicationStatus {
+  result_id: string; revision: number;
+  consumers: { destination: string; state: string; publication_id?: string; last_error?: string;
+    projection_verified_on_ack: boolean; receipt_id?: string; consumer_revision?: string }[];
+}
+export const listWellArchitectedResults = (productId: string, projectId: string) =>
+  apiClient.get<{ items: WellArchitectedResult[] }>(`${wellArchitectedPath(productId, projectId)}/results`);
+export const getWellArchitectedResult = (productId: string, projectId: string, resultId: string) =>
+  apiClient.requestWithEtag<WellArchitectedResult>(`${wellArchitectedPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`);
+export interface WellArchitectedComparison {
+  baseline_result_id: string; candidate_result_id: string;
+  comparability: 'comparable' | 'not_comparable'; reasons: string[];
+}
+export const compareWellArchitectedResults = (productId: string, projectId: string, baselineId: string, candidateId: string) =>
+  apiClient.post<WellArchitectedComparison>(`${wellArchitectedPath(productId, projectId)}/comparisons`,
+    { baseline_result_id: baselineId, candidate_result_id: candidateId });
+export const getWellArchitectedPublicationStatus = (productId: string, projectId: string, resultId: string) =>
+  apiClient.get<WellArchitectedPublicationStatus>(`${wellArchitectedPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/publication-status`);

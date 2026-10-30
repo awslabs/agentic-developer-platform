@@ -1,0 +1,821 @@
+{
+  "version": 2,
+  "issue": 8893,
+  "updated_at": "2026-10-29T12:12:35.656Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s06",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make authorized work and cost inspectable through one consistent dataset",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Keep corrections and replays from inflating historical totals",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P3",
+      "title": "Protect shared reads and recover safely from failed publication",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Make each acceptance scenario reproducible with controlled inputs",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "R1",
+      "title": "Repair and verify the four confirmed review defects",
+      "status": "in_progress",
+      "taskIds": [
+        "review-F1",
+        "review-F2",
+        "review-F3",
+        "review-F4"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "R2",
+      "title": "Integrate the current base without losing reviewed behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "review-base-conflict"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "R3",
+      "title": "Pass the required Gateway Ruff check without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "review-ci-ruff",
+        "review-ci-ruff-test"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "R4",
+      "title": "Determine whether the activity deadline failure needs a code repair",
+      "status": "done",
+      "taskIds": [
+        "review-ci-activity-deadline"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "R5",
+      "title": "Measure the activity request deadline without client lifecycle overhead",
+      "status": "done",
+      "taskIds": [
+        "review-ci-timing-boundary",
+        "review-ci-timing-boundary-test"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Build an attributable, bounded work-and-cost dataset from admitted inputs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/dataset.py"
+      ],
+      "note": "Prior implementation and verification retained; untouched by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized work and cost inspectable through one consistent dataset"
+      },
+      "commits": [
+        "f3673a1"
+      ],
+      "started_at": "2026-10-29T10:22:24.722Z",
+      "finished_at": "2026-10-29T10:25:57.718Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; untouched by this repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect complete dataset publication to the existing authenticated API and CLI read path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/results_publisher.py",
+        "modules/insights/results.py",
+        "modules/gateway/src/insights_results/routes.py"
+      ],
+      "note": "Prior implementation and formatting repair retained; untouched.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized work and cost inspectable through one consistent dataset"
+      },
+      "commits": [
+        "530feee"
+      ],
+      "started_at": "2026-10-29T10:25:57.718Z",
+      "finished_at": "2026-10-29T10:34:16.088Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and formatting repair retained; untouched."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local dataset and reader-projection tests with independently totaled fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior controlled-fixture result retained; not rerun in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized work and cost inspectable through one consistent dataset"
+      },
+      "started_at": "2026-10-29T10:25:57.718Z",
+      "finished_at": "2026-10-29T10:25:57.718Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled-fixture result retained; not rerun in this repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run private-input isolation tests against shared totals and publication status",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior isolation and pointer-preservation results retained; not rerun here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized work and cost inspectable through one consistent dataset"
+      },
+      "commits": [
+        "1faf261"
+      ],
+      "started_at": "2026-10-29T10:34:16.088Z",
+      "finished_at": "2026-10-29T10:36:29.335Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior isolation and pointer-preservation results retained; not rerun here."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Compare deployed API and installed CLI against an independent real-work and charge ledger",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Pending live acceptance; publication engineer owns approved sources, mapping, ledger oracle and deployed authority. Outside this repair assignment.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized work and cost inspectable through one consistent dataset"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Pending live acceptance; publication engineer owns approved sources, mapping, ledger oracle and deployed authority. Outside this repair assignment."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Select corrected logical work and charge revisions before deduplicating projection copies",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/revision.py"
+      ],
+      "note": "Prior order-independent selection repair retained; untouched.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep corrections and replays from inflating historical totals"
+      },
+      "commits": [
+        "040ca40"
+      ],
+      "started_at": "2026-10-29T10:36:29.335Z",
+      "finished_at": "2026-10-29T10:39:02.221Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior order-independent selection repair retained; untouched."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local revision, corrected-charge, replay and immutable-dataset tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior corrected-total, replay, version-binding and permutation results retained; not rerun here.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep corrections and replays from inflating historical totals"
+      },
+      "started_at": "2026-10-29T10:39:02.221Z",
+      "finished_at": "2026-10-29T10:39:02.221Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior corrected-total, replay, version-binding and permutation results retained; not rerun here."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify revised real inputs and old dataset readback in the deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Pending live acceptance; publication engineer needs approved real inputs and deployed authority. Outside this repair assignment.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep corrections and replays from inflating historical totals"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Pending live acceptance; publication engineer needs approved real inputs and deployed authority. Outside this repair assignment."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject unauthorized, private, incomplete or oversized shared publications without moving the valid pointer",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/results_publisher.py"
+      ],
+      "note": "Prior implementation and publication-boundary verification retained; untouched.",
+      "planStep": {
+        "id": "P3",
+        "title": "Protect shared reads and recover safely from failed publication"
+      },
+      "commits": [
+        "6c7f2dc"
+      ],
+      "started_at": "2026-10-29T10:39:02.221Z",
+      "finished_at": "2026-10-29T10:42:05.927Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and publication-boundary verification retained; untouched."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile interrupted immutable publication without duplicating or exposing a partial snapshot",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/results_publisher.py"
+      ],
+      "note": "Prior manifest-bound recovery implementation retained. Runtime scheduling remains unverified.",
+      "planStep": {
+        "id": "P3",
+        "title": "Protect shared reads and recover safely from failed publication"
+      },
+      "commits": [
+        "08faaa3"
+      ],
+      "started_at": "2026-10-29T10:42:05.927Z",
+      "finished_at": "2026-10-29T10:45:21.655Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior manifest-bound recovery implementation retained. Runtime scheduling remains unverified."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local wrong/revoked Project-grant and private-to-shared denial tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior S06 and gateway denial results retained; not rerun here.",
+      "planStep": {
+        "id": "P3",
+        "title": "Protect shared reads and recover safely from failed publication"
+      },
+      "started_at": "2026-10-29T10:42:05.927Z",
+      "finished_at": "2026-10-29T10:42:05.927Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior S06 and gateway denial results retained; not rerun here."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local oversize, interrupted-publish and restart recovery tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior recovery and publication-boundary results retained; not rerun here.",
+      "planStep": {
+        "id": "P3",
+        "title": "Protect shared reads and recover safely from failed publication"
+      },
+      "started_at": "2026-10-29T10:45:21.655Z",
+      "finished_at": "2026-10-29T10:45:21.655Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior recovery and publication-boundary results retained; not rerun here."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify denials, pointer preservation and authorized recovery on the deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Pending live acceptance; publication engineer needs deployed reader, exact result-prefix privileges and approved authority. Outside this repair assignment.",
+      "planStep": {
+        "id": "P3",
+        "title": "Protect shared reads and recover safely from failed publication"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Pending live acceptance; publication engineer needs deployed reader, exact result-prefix privileges and approved authority. Outside this repair assignment."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire the work-and-cost fixture into the API and CLI projection scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Existing scenario preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make each acceptance scenario reproducible with controlled inputs"
+      },
+      "commits": [
+        "7bbf7d2"
+      ],
+      "started_at": "2026-10-29T10:45:21.655Z",
+      "finished_at": "2026-10-29T10:46:55.181Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run the API/CLI projection scenario with a pinned independent fixture oracle",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior controlled-scenario result retained; not rerun here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make each acceptance scenario reproducible with controlled inputs"
+      },
+      "started_at": "2026-10-29T10:46:55.181Z",
+      "finished_at": "2026-10-29T10:46:55.181Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior controlled-scenario result retained; not rerun here."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire revised work and corrected charges into the replay scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Existing scenario preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make each acceptance scenario reproducible with controlled inputs"
+      },
+      "commits": [
+        "454b440"
+      ],
+      "started_at": "2026-10-29T10:46:55.181Z",
+      "finished_at": "2026-10-29T10:48:33.457Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run the pinned revision-selection and replay scenario against independent totals",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior revision-selection result retained; not rerun here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make each acceptance scenario reproducible with controlled inputs"
+      },
+      "started_at": "2026-10-29T10:48:33.457Z",
+      "finished_at": "2026-10-29T10:48:33.457Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior revision-selection result retained; not rerun here."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire denied, oversized and interrupted publication into the recovery scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Existing scenario preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make each acceptance scenario reproducible with controlled inputs"
+      },
+      "commits": [
+        "e8e5195"
+      ],
+      "started_at": "2026-10-29T10:48:33.457Z",
+      "finished_at": "2026-10-29T10:54:27.230Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Existing scenario preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run the pinned publication-boundary and recovery scenario with pointer comparison",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior publication-boundary result retained; live proof remains pending.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make each acceptance scenario reproducible with controlled inputs"
+      },
+      "started_at": "2026-10-29T10:54:27.230Z",
+      "finished_at": "2026-10-29T10:54:27.230Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior publication-boundary result retained; live proof remains pending."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run authenticated API and installed CLI tests against the published candidate",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/insights/test_results_route.py",
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior gateway/CLI and S06 controlled-fixture results retained; not rerun here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized work and cost inspectable through one consistent dataset"
+      },
+      "started_at": "2026-10-29T10:34:16.088Z",
+      "finished_at": "2026-10-29T10:34:16.088Z",
+      "run_id": "orch:b227c89f-09a2-5c48-8b31-09da50366e5a",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway/CLI and S06 controlled-fixture results retained; not rerun here."
+    },
+    {
+      "id": "review-F1",
+      "kind": "code",
+      "criterion": "Compatibility",
+      "title": "Restore the existing S05 evidence-chain implementation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py",
+        "modules/insights/tests/devlake_poc/test_s05.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Prior restoration and verification retained; untouched.",
+      "planStep": {
+        "id": "R1",
+        "title": "Repair and verify the four confirmed review defects"
+      },
+      "started_at": "2026-10-29T11:17:18.983Z",
+      "finished_at": "2026-10-29T11:17:18.983Z",
+      "run_id": "5b907309-9640-5551-8e55-c83a230a4405",
+      "attempt": 1,
+      "checkpoint_note": "Prior restoration and verification retained; untouched."
+    },
+    {
+      "id": "review-F2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject historical reads outside a pruned snapshot's supported cutoff",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/dataset.py",
+        "modules/insights/results.py",
+        "modules/insights/tests/devlake_poc/test_s06.py",
+        "modules/gateway/tests/insights/test_results_route.py"
+      ],
+      "note": "Prior cutoff-bound and legacy-read repair retained; untouched.",
+      "planStep": {
+        "id": "R1",
+        "title": "Repair and verify the four confirmed review defects"
+      },
+      "started_at": "2026-10-29T11:17:18.983Z",
+      "finished_at": "2026-10-29T11:17:18.983Z",
+      "run_id": "5b907309-9640-5551-8e55-c83a230a4405",
+      "attempt": 1,
+      "checkpoint_note": "Prior cutoff-bound and legacy-read repair retained; untouched."
+    },
+    {
+      "id": "review-F3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve immutable dataset-version bindings across publication and recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/results_publisher.py",
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior repair and verification retained; untouched.",
+      "planStep": {
+        "id": "R1",
+        "title": "Repair and verify the four confirmed review defects"
+      },
+      "started_at": "2026-10-29T11:17:18.983Z",
+      "finished_at": "2026-10-29T11:17:18.983Z",
+      "run_id": "5b907309-9640-5551-8e55-c83a230a4405",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and verification retained; untouched."
+    },
+    {
+      "id": "review-F4",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Make selected-revision ambiguity independent of enumeration order",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/revision.py",
+        "modules/insights/tests/devlake_poc/test_s06.py"
+      ],
+      "note": "Prior repair and permutation-test results retained; untouched.",
+      "planStep": {
+        "id": "R1",
+        "title": "Repair and verify the four confirmed review defects"
+      },
+      "started_at": "2026-10-29T11:17:18.983Z",
+      "finished_at": "2026-10-29T11:17:18.983Z",
+      "run_id": "5b907309-9640-5551-8e55-c83a230a4405",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and permutation-test results retained; untouched."
+    },
+    {
+      "id": "review-base-conflict",
+      "kind": "code",
+      "criterion": "Compatibility",
+      "title": "Resolve the prepared base conflict while preserving S05 and S06",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Prior resolution retained; no base integration or documentation changes in this repair.",
+      "planStep": {
+        "id": "R2",
+        "title": "Integrate the current base without losing reviewed behavior"
+      },
+      "started_at": "2026-10-29T11:23:26.371Z",
+      "finished_at": "2026-10-29T11:23:26.371Z",
+      "run_id": "5b907309-9640-5551-8e55-c83a230a4405",
+      "attempt": 1,
+      "checkpoint_note": "Prior resolution retained; no base integration or documentation changes in this repair."
+    },
+    {
+      "id": "review-ci-ruff",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Correct the formatting that fails the required Gateway Ruff check",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/routes.py",
+        "modules/gateway/tests/insights/test_results_route.py"
+      ],
+      "note": "Prior formatting repair retained. Supplied CI evidence confirms Lint succeeded on cb7bab8.",
+      "planStep": {
+        "id": "R3",
+        "title": "Pass the required Gateway Ruff check without changing behavior"
+      },
+      "started_at": "2026-10-29T11:29:26.822Z",
+      "finished_at": "2026-10-29T11:29:26.822Z",
+      "run_id": "5b907309-9640-5551-8e55-c83a230a4405",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained. Supplied CI evidence confirms Lint succeeded on cb7bab8."
+    },
+    {
+      "id": "review-ci-ruff-test",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify the required Ruff commands and affected gateway/CLI behavior",
+      "status": "done",
+      "covers": [
+        "review-ci-ruff"
+      ],
+      "files": [
+        "modules/gateway/tests/insights/test_results_route.py",
+        "modules/gateway/tests/cli/test_adp_insights.py"
+      ],
+      "note": "Prior full Ruff and gateway/CLI results retained. Targeted checks for the new timing repair are recorded separately.",
+      "planStep": {
+        "id": "R3",
+        "title": "Pass the required Gateway Ruff check without changing behavior"
+      },
+      "started_at": "2026-10-29T11:29:26.822Z",
+      "finished_at": "2026-10-29T11:29:26.822Z",
+      "run_id": "5b907309-9640-5551-8e55-c83a230a4405",
+      "attempt": 1,
+      "checkpoint_note": "Prior full Ruff and gateway/CLI results retained. Targeted checks for the new timing repair are recorded separately."
+    },
+    {
+      "id": "review-ci-activity-deadline",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Investigate the current-head activity deadline failure without weakening its guard",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gateway-ci.yml",
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Prior ordinary local runs passed, including a 2613-test shard selection containing the failing test. That local selection differs from the supplied 1996-test CI selection. New controlled shutdown-delay evidence demonstrated a false-failure path and led to the bounded timing repair.",
+      "planStep": {
+        "id": "R4",
+        "title": "Determine whether the activity deadline failure needs a code repair"
+      },
+      "started_at": "2026-10-29T12:12:35.656Z",
+      "finished_at": "2026-10-29T12:12:35.656Z",
+      "run_id": "97fa45be-d607-5eea-b58f-835842d8c8f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior ordinary local runs passed, including a 2613-test shard selection containing the failing test. That local selection differs from the supplied 1996-test CI selection. New controlled shutdown-delay evidence demonstrated a false-failure path and led to the bounded timing repair."
+    },
+    {
+      "id": "review-ci-timing-boundary",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Exclude test-client lifecycle from the HTTP deadline measurement",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Mechanical test-only repair: enter the client context before timing and record elapsed time immediately after client.get, before cleanup. Retains the 5.5-second threshold, real request, provider behavior, and response assertions. Local patch only; no commit or publication.",
+      "planStep": {
+        "id": "R5",
+        "title": "Measure the activity request deadline without client lifecycle overhead"
+      },
+      "started_at": "2026-10-29T12:12:35.656Z",
+      "finished_at": "2026-10-29T12:12:35.656Z",
+      "run_id": "97fa45be-d607-5eea-b58f-835842d8c8f9",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test-only repair: enter the client context before timing and record elapsed time immediately after client.get, before cleanup. Retains the 5.5-second threshold, real request, provider behavior, and response assertions. Local patch only; no commit or publication."
+    },
+    {
+      "id": "review-ci-timing-boundary-test",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify the timing boundary and affected activity behavior",
+      "status": "done",
+      "covers": [
+        "review-ci-timing-boundary"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py",
+        "modules/gateway/tests/orchestration/test_activity_reads.py",
+        "modules/gateway/tests/orchestration/test_node_activity.py",
+        "modules/gateway/tests/activity/test_bounded_chain.py"
+      ],
+      "note": "Controlled 0.7-second shutdown delay: original test failed at 5.719 seconds; repaired test passed. A 0.7-second delay before response return still failed at 5.711 seconds, as expected. Normal affected suites: 114 passed, 21 warnings in 125.33 seconds. From modules/gateway with Python 3.12.16, dev dependencies, staged contracts and fake test AWS credentials, ran python -m pytest on these four files",
+      "planStep": {
+        "id": "R5",
+        "title": "Measure the activity request deadline without client lifecycle overhead"
+      },
+      "started_at": "2026-10-29T12:12:35.656Z",
+      "finished_at": "2026-10-29T12:12:35.656Z",
+      "run_id": "97fa45be-d607-5eea-b58f-835842d8c8f9",
+      "attempt": 1,
+      "checkpoint_note": "Controlled 0.7-second shutdown delay: original test failed at 5.719 seconds; repaired test passed. A 0.7-second delay before response return still failed at 5.711 seconds, as expected. Normal affected suites: 114 passed, 21 warnings in 125.33 seconds. From modules/gateway with Python 3.12.16, dev dependencies, staged contracts and fake test AWS credentials, ran python -m pytest on these four files"
+    }
+  ]
+}

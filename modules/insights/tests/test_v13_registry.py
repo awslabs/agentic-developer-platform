@@ -285,7 +285,12 @@ def offline_lineage_denial_and_receipt(testcase):
     reader = service.results.ResultsReader(
         read_snapshot, lambda tenant, project, viewer: (
             tenant == profile_fixture.TENANT and project in permissions
-            and viewer == "example-viewer"), "example-signing-secret")
+            and viewer == "example-viewer"), "example-signing-secret",
+        read_policy=lambda tenant, project: service.qualified_shared_policy(snapshot),
+        can_read_policy=lambda tenant, project, viewer, policy: (
+            tenant == profile_fixture.TENANT and project in permissions
+            and viewer == "example-viewer"),
+    )
     query = dict(tenant_id=profile_fixture.TENANT, project_id=profile_fixture.PROJECT,
                  viewer_id="example-viewer", product_id=profile_fixture.PRODUCT,
                  as_of="2026-10-22T00:00:00Z")

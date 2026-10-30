@@ -1,0 +1,14 @@
+{
+  "scenario": "test_iam_renewal",
+  "scope": "offline-process-connections-only",
+  "controlled_age_seconds": 960,
+  "physical_connections": 2,
+  "receipt_reader_sha256": "fe91290d52ed77850b32ffdbad0fb4bbdd08ee4f7d5a168d50b5aa1230cf5d60",
+  "migration_runner_sha256": "1b24e31c262fb6ad93623b1be8c1dda0a1436111a399df65a2410bfdd25992df",
+  "test_suite_sha256": "6471bac0d4a2a97090a2c666806d041e282f6c36996219cb173af751899202f0",
+  "checks": [
+    "modules.insights.tests.devlake_poc.test_s02.MigrationReceiptTest.test_fresh_iam_and_full_tls_are_used_for_each_physical_readback",
+    "modules.insights.tests.devlake_poc.test_s02.MigrationReceiptTest.test_new_database_connections_renew_tokens_after_fifteen_minutes",
+    "modules.insights.tests.devlake_poc.test_s02.SchemaMigrationTest.test_migration_transaction_and_receipt_use_separate_fresh_tokens"
+  ]
+}

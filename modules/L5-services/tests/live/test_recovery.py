@@ -8,6 +8,7 @@ import pytest
 from cleanup import verify_owned_cleanup, verify_scope_denials
 from continuation import verify_recovery
 from evidence import AttemptJournal
+from recovery_live import LiveRecoveryDriver
 
 
 @pytest.fixture
@@ -28,7 +29,7 @@ def recovery():
     publication_after = {**publication_before, "state": "published", "attempts": 2,
                          "receipt": {"receipt_id": "receipt-example", "contribution_id": "publication-example",
                                      "admitted_schema": "1.0"}}
-    repair = {"trigger": "minute-rule", "operator_command": False, "re_enqueued": True, "max_attempts": 3}
+    repair = {"trigger": "minute-rule", "operator_command": False, "work_progressed": True, "max_attempts": 3}
     return before, after, recorded, [{"native_job_ref": native_job_ref}], publication_before, publication_after, repair
 
 
@@ -59,6 +60,18 @@ def test_attempt_journal_rejects_public_files_and_missing_ids(tmp_path, recovery
         AttemptJournal(tmp_path / "missing.jsonl").append({"run_id": "run-example"})
 
 
+def test_live_cleanup_journal_binds_selected_run_and_work(tmp_path):
+    driver = object.__new__(LiveRecoveryDriver)
+    driver.run_id = "selected-run"
+    driver.journal = AttemptJournal(tmp_path / "recovery.jsonl")
+    driver._journal_effect("cleanup", "prepared", driver.run_id)
+    driver._journal_effect("cleanup", "acknowledged", driver.run_id)
+    assert [(entry["run_id"], entry["work_id"], entry["status"])
+            for entry in driver.journal.read()] == [
+                ("selected-run", "selected-run", "prepared"),
+                ("selected-run", "selected-run", "acknowledged")]
+
+
 def test_foreign_scope_and_revocation_are_denied():
     probes = [{"case": case, "status": 404, "disclosed_resources": []}
               for case in ("foreign_product", "foreign_tenant", "revoked_access")]
@@ -83,7 +96,7 @@ def test_owned_fixtures_removed_linked_resources_retained():
     (lambda before, after, recorded, jobs, prior, later, repair: jobs.append(jobs[0]), "another native job"),
     (lambda before, after, recorded, jobs, prior, later, repair: after.update(attempts=[]), "retained attempt"),
     (lambda before, after, recorded, jobs, prior, later, repair: repair.update(operator_command=True),
-     "automatic recovery"),
+     "durable recovery"),
     (lambda before, after, recorded, jobs, prior, later, repair: later.update(state="retry_wait"),
      "publication remains"),
     (lambda before, after, recorded, jobs, prior, later, repair: later.update(receipt=None),

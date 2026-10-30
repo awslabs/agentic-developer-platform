@@ -112,6 +112,17 @@ async def test_policy_authorization_requires_current_binding_without_consent_att
         assert result["identity"]["canonical_user_id"] == "alice"
 
 
+async def test_read_policy_observation_reuses_the_saved_write_consent_grant(policy_authority):
+    client, db, credential, binding, _ = policy_authority
+    consent_scopes = [*credential.scopes["oauth_scopes"], "write:jira:agent-interface"]
+    credential.scopes = {"oauth_scopes": consent_scopes}
+    binding.credential_digest = credential_digest(credential)
+    await db.commit()
+    response = client.post("/internal/v1/tool-adapters/authorize", json=authorization())
+    assert response.status_code == 200, response.text
+    assert response.json()["context"]["scopes"] == consent_scopes
+
+
 @pytest.mark.parametrize("mutation", ["allowed", "blocked", "unknown", "stale", "future", "foreign", "reconnect", "missing"])
 async def test_production_observation_returns_only_fresh_bound_results_without_tenant_wide_effects(policy_authority, monkeypatch, mutation):
     client, db, credential, binding, kms = policy_authority

@@ -1,5 +1,6 @@
 """Scoped Product source selections and read-only verification."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -74,7 +75,7 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
     if actor is None:
         return None
     if binding.installation_id is not None:
-        mapping = await db.get(ChannelTenantMap, binding.installation_id)
+        mapping = await db.get(ChannelTenantMap, binding.installation_id, with_for_update=lock, populate_existing=lock)
         if (
             mapping is None
             or mapping.org_id != actor.org_id
@@ -372,6 +373,17 @@ async def list_sources(
             source.update(resources=resources, coverage=coverage)
             if continuation:
                 source["resource_cursor"] = continuation
+        elif source["provider"] == "jira" and connection_kind == "credential":
+            from src.internal.connector_source_broker import jira_boards
+
+            if resource_cursor is not None and (
+                not resource_cursor.isascii() or not resource_cursor.isdecimal() or not 1 <= int(resource_cursor) <= 5
+            ):
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            resources, continuation, coverage = await jira_boards(connection, secrets_manager, page=int(resource_cursor or 1), limit=limit)
+            source.update(resources=resources, coverage=coverage)
+            if continuation:
+                source["resource_cursor"] = continuation
         elif source["provider"] == "aws" and connection_kind == "credential":
             if resource_cursor is not None:
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
@@ -440,7 +452,13 @@ def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourc
             and ref.get("tenant_id") == grant.tenant_id
             and ref.get("project_id") == grant.project_id
             and ref.get("source_connection_id") == (binding.installation_id or binding.credential_id)
-            and ref.get("record_type") == binding.kind
+            and (
+                ref.get("record_type") == binding.kind
+                or binding.kind == "repository"
+                and ref.get("record_type") == "repository_commit"
+                and isinstance(revision, str)
+                and re.fullmatch(r"[a-f0-9]{40}", revision)
+            )
             and ref.get("record_id") == binding.native_id
             and revision is not None
             and ref.get("record_revision") == revision
@@ -489,6 +507,8 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
                 if expiry <= utcnow():
                     continue
         else:
+            if grant.installation_id is not None and grant.installation_id != binding.installation_id:
+                continue
             mapping = await db.scalar(
                 select(ChannelTenantMap).where(ChannelTenantMap.id == binding.installation_id).execution_options(populate_existing=True)
             )
@@ -952,23 +972,7 @@ async def get_operation(
         headers(response, product.revision)
         return await handoff_readback(db, actor, operation, product.revision)
     if operation.operation == "discoverSources":
-        from src.product_onboarding.discovery import view as discovery_view
-
-        for binding_id, generation in zip(operation.request["binding_ids"], operation.request["generations"], strict=True):
-            binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id))
-            if (
-                binding is None
-                or binding.project_id != project_id
-                or binding.generation != generation
-                or binding.unlinked_at is not None
-                or binding_view(binding, await connection_access(db, actor, binding) is not None)["status"] in ("restricted", "unlinked")
-            ):
-                result = discovery_view(operation, operation.expected_revision, coverage="denied", resources=[])
-                result["state"] = "cancelled"
-                result.pop("cursor", None)
-                headers(response, product.revision)
-                return result
-        result = discovery_view(operation, operation.expected_revision)
+        result = await discovery_readback(db, actor, operation, project_id)
         headers(response, product.revision)
         return result
     view = operation_view(operation)
@@ -1001,3 +1005,29 @@ async def get_operation(
 
 
 router.include_router(bindings_router)
+
+
+async def discovery_readback(db, actor, operation: ProductOperation, project_id: str) -> dict:
+    """Project only currently authorized discovery state for polling and resume."""
+    from src.product_onboarding.discovery import connector_enabled
+    from src.product_onboarding.discovery import view as discovery_view
+
+    def denied():
+        result = discovery_view(operation, operation.expected_revision, coverage="denied", resources=[])
+        result["state"] = "cancelled"
+        result.pop("cursor", None)
+        return result
+
+    if operation.request.get("adapter") == "devlake" and not await connector_enabled(db, actor.org_id):
+        return denied()
+    for binding_id, generation in zip(operation.request["binding_ids"], operation.request["generations"], strict=True):
+        binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id))
+        if (
+            binding is None
+            or binding.project_id != project_id
+            or binding.generation != generation
+            or binding.unlinked_at is not None
+            or binding_view(binding, await connection_access(db, actor, binding) is not None)["status"] in ("restricted", "unlinked")
+        ):
+            return denied()
+    return discovery_view(operation, operation.expected_revision)

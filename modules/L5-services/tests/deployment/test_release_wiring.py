@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from l5_services.selector_receipts import MAX_SELECTOR_AGE_SECONDS
+
 
 ROOT = Path(__file__).resolve().parents[4]
 MODULE = ROOT / "modules/L5-services"
@@ -59,6 +61,34 @@ def test_l5_runtime_changes_schedule_gateway_checks_and_backend_deploy(path):
     assert re.search(expression, path)
 
 
+def test_finops_release_is_selectable_but_gateway_admissions_default_off():
+    release = workflow("l5-services-release")
+    assert "finops" in release["on"]["workflow_dispatch"]["inputs"]["service"]["options"]
+    template = (ROOT / "modules/gateway/k8s/deployment.yaml").read_text()
+    assert 'value: "__L5_FINOPS_ADMISSION_ENABLED__"' in template
+    for path in ("platform/scripts/deploy-all.sh", ".github/workflows/gateway-deploy.yml"):
+        renderer = (ROOT / path).read_text()
+        assert 'l5-finops-admission-enabled" "false"' in renderer
+        assert '[[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"' in renderer
+        assert 's|__L5_FINOPS_ADMISSION_ENABLED__|${L5_FINOPS_ADMISSION_ENABLED}|g' in renderer
+
+
+def test_console_policy_precedes_publication_credentials_and_browser_setup():
+    release = workflow("l5-services-release")
+    assert not any("console" in name for name in release["on"]["workflow_dispatch"]["inputs"])
+    for name in ("publish", "qualify-selected"):
+        job = release["jobs"][name]
+        assert job["environment"] == "adp-gateway-deploy-${{ inputs.environment }}"
+        assert job["env"]["L5_AWS_CONSOLE_AUTOMATION"] == "${{ vars.ADP_L5_AWS_CONSOLE_AUTOMATION || 'disabled' }}"
+        steps = job["steps"]
+        check = next(i for i, step in enumerate(steps) if "check-console-policy" in step.get("run", ""))
+        for i, step in enumerate(steps):
+            if (step.get("uses") == "./.github/actions/trusted-deployment"
+                    or any(action in step.get("run", "") for action in (
+                        "publish-workers.sh", "playwright install", "worker-lifecycle.py resume"))):
+                assert check < i
+
+
 def test_dev_box_migration_checks_install_l5_alongside_gateway():
     steps = workflow("dev-box-ci")["jobs"]["module"]["steps"]
     lifecycle = next(
@@ -70,7 +100,7 @@ def test_dev_box_migration_checks_install_l5_alongside_gateway():
 
 
 def test_infra_schedules_plan_but_documents_do_not_auto_deploy():
-    infra = "modules/L5-services/infra/security/queues.tf"
+    infra = "modules/L5-services/infra/modules/worker-runtime/queues.tf"
     assert selected(
         workflow("gateway-infra-plan")["on"]["pull_request"]["paths"], infra
     )
@@ -146,7 +176,7 @@ def test_worker_publication_is_explicit_protected_and_reviewed():
 def test_shared_publication_exposes_engine_inputs_without_claiming_qualification():
     release = workflow("l5-services-release")
     inputs = release["on"]["workflow_dispatch"]["inputs"]
-    assert inputs["service"]["options"] == ["security", "devops"]
+    assert inputs["service"]["options"] == ["security", "devops", "finops", "transform", "well_architected", "well-architected"]
     assert inputs["service"]["default"] == "security"
     assert {"adp_correlation", "adp_source_revision", "adp_definition_revision",
             "adp_contract_digest"} <= inputs.keys()
@@ -164,6 +194,112 @@ def test_shared_publication_exposes_engine_inputs_without_claiming_qualification
     retained = steps[-1]
     assert retained["uses"] == "./.github/actions/upload-ci-evidence-s3"
     assert retained["with"]["name"] == "l5-release-artifacts"
+
+
+def test_security_qualification_is_gated_on_private_authority_and_pinned_installation():
+    jobs = workflow("l5-services-release")["jobs"]
+    publish = jobs["publish"]
+    qualify = jobs["qualify-security"]
+    assert int(qualify["timeout-minutes"]) * 60 == MAX_SELECTOR_AGE_SECONDS
+    assert qualify["name"] == "L5 release and live qualification"
+    assert qualify["needs"] == ["publish", "install"] and "inputs.service == 'security'" in qualify["if"]
+    assert qualify["environment"] == publish["environment"]
+    assert qualify["env"]["WHEEL_DIGEST"] == "${{ needs.publish.outputs.wheel_digest }}"
+    assert qualify["env"]["MANIFEST_VERSION"] == "${{ needs.publish.outputs.manifest_version }}"
+    assert publish["outputs"]["manifest_version"] == "${{ steps.pinned.outputs.manifest_version }}"
+    steps = qualify["steps"]
+    checkout = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@"))
+    preflight = next(i for i, step in enumerate(steps) if "run_security_live.py" in step.get("run", "") and "preflight" in step["run"])
+    role = next(i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    install = next(i for i, step in enumerate(steps) if "worker-lifecycle.py" in step.get("run", ""))
+    selectors = next(i for i, step in enumerate(steps) if "for scenario in setup assessments recovery context" in step.get("run", ""))
+    proof = next(i for i, step in enumerate(steps) if step.get("name") == "Read current Product results, provider jobs and installed code independently")
+    emission = next(i for i, step in enumerate(steps) if step.get("name") == "Require evaluated delivery evidence before qualification succeeds")
+    assert checkout < preflight < role < install < selectors < proof < emission
+    assert "git merge-base --is-ancestor HEAD refs/remotes/origin/main" in steps[preflight]["run"]
+    assert "PRIVATE_FIXTURE" in steps[preflight]["run"] and "PRIVATE_EVIDENCE_DIR" in steps[preflight]["run"]
+    assert "test -x modules/L5-services/scripts/qualify-security-readbacks.py" in steps[preflight]["run"]
+    assert "test -x modules/L5-services/scripts/emit-security-qualification.py" in steps[preflight]["run"]
+    assert "L5_QUALIFICATION_PREFLIGHT=1 modules/L5-services/scripts/emit-security-qualification.py" in steps[preflight]["run"]
+    assert "ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON" not in qualify["env"]
+    assert "ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON" in steps[preflight]["env"]
+    assert "ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON" in steps[selectors]["env"]
+    assert steps[install]["run"].index("release_context.py --check-aws") < steps[install]["run"].index("rollout")
+    assert steps[install]["run"].index("status") < steps[install]["run"].index("rollout") < steps[install]["run"].index("resume")
+    staging = next(i for i, step in enumerate(steps) if "publish-release-reports.py" in step.get("run", ""))
+    uploads = [i for i, step in enumerate(steps) if "upload" in step.get("uses", "")]
+    assert uploads and all(emission < staging < index for index in uploads)
+    assert all("l5-published-reports/" in steps[index]["with"]["path"] for index in uploads)
+    assert "modules/L5-services/scripts/qualify-security-readbacks.py" in steps[proof]["run"]
+    assert qualify["permissions"]["actions"] == "read"
+    assert qualify["permissions"]["deployments"] == "read"
+    assert steps[proof]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "GH_TOKEN" not in steps[selectors].get("env", {})
+    assert "test -x modules/L5-services/scripts/emit-security-qualification.py" in steps[emission]["run"]
+    assert steps[preflight]["env"]["PRIVATE_FIXTURE_JSON"] == "${{ secrets.ADP_L5_SECURITY_LIVE_CONFIG_JSON }}"
+    assert "qualification-dispatch.py prepare security" in steps[preflight]["run"]
+    assert "PRIVATE_FIXTURE" not in steps[emission].get("env", {})
+    assert "ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON" not in steps[emission].get("env", {})
+    assert qualify["env"]["ARCHIVE_DIGEST"] == "${{ needs.publish.outputs.archive_digest }}"
+    assert "L5_FIXTURE_DIGEST=" in steps[preflight]["run"]
+
+
+def test_sibling_qualification_requires_private_fixture_and_concrete_driver_before_resume():
+    release = workflow("l5-services-release")
+    jobs = release["jobs"]
+    inputs = release["on"]["workflow_dispatch"]["inputs"]
+    assert inputs["installation_services"]["required"] == "false"
+    install = jobs["install"]
+    validate = next(step for step in install["steps"] if "Selected qualification service must be in the installed group" in step.get("run", ""))
+    assert '--services "foundation,$L5_INSTALL_SERVICES"' in validate["run"]
+    sibling = jobs["qualify-selected"]
+    assert sibling["needs"] == ["publish", "install"]
+    assert "inputs.service != 'security'" in sibling["if"]
+    steps = sibling["steps"]
+    selected = next(index for index, step in enumerate(steps) if "qualification-dispatch.py check-driver" in step.get("run", ""))
+    native = next(index for index, step in enumerate(steps) if 'preflight "$SOURCE_SHA"' in step.get("run", ""))
+    role = next(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    resume = next(index for index, step in enumerate(steps) if "worker-lifecycle.py resume" in step.get("run", ""))
+    execute = next(index for index, step in enumerate(steps) if 'run "$SOURCE_SHA"' in step.get("run", ""))
+    renewed_role = max(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    emit = next(index for index, step in enumerate(steps) if "emit-${service}-qualification.py" in step.get("run", ""))
+    assert selected < native < role < resume < execute < renewed_role < emit
+    assert "qualification-dispatch.py prepare" in steps[selected]["run"]
+    assert "PRIVATE_FIXTURE_JSON" in steps[selected]["env"]
+    assert steps[emit]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "GH_TOKEN" not in steps[execute].get("env", {})
+    assert "PRIVATE_FIXTURE_JSON" not in sibling.get("env", {})
+
+
+def test_finops_qualification_installs_and_checks_browser_before_preflight(tmp_path):
+    steps = workflow("l5-services-release")["jobs"]["qualify-selected"]["steps"]
+    python_dependencies = next(index for index, step in enumerate(steps) if "python -m playwright install" in step.get("run", ""))
+    node = next(index for index, step in enumerate(steps) if step.get("uses") == "actions/setup-node@v7")
+    dependencies = next(index for index, step in enumerate(steps) if step.get("run") == "npm ci --include=dev")
+    chromium = next(index for index, step in enumerate(steps) if step.get("run") == "npx playwright install chromium --with-deps")
+    cache = next(index for index, step in enumerate(steps) if "PLAYWRIGHT_BROWSERS_PATH=" in step.get("run", ""))
+    smoke = next(index for index, step in enumerate(steps) if "qualify-finops-release.py check-browser" in step.get("run", ""))
+    preflight = next(index for index, step in enumerate(steps) if 'preflight "$SOURCE_SHA"' in step.get("run", ""))
+    resume = next(index for index, step in enumerate(steps) if "worker-lifecycle.py resume" in step.get("run", ""))
+    assert python_dependencies < node < dependencies < cache < chromium < smoke < preflight < resume
+    assert "'playwright==1.58.0'" in steps[python_dependencies]["run"]
+    assert "python -m playwright install --with-deps chromium" in steps[python_dependencies]["run"]
+    assert "if" not in steps[python_dependencies]
+    assert "continue-on-error" not in steps[python_dependencies]
+    assert steps[node]["with"]["node-version"] == "22"
+    assert steps[node]["with"]["cache-dependency-path"] == "modules/gateway/frontend/package-lock.json"
+    for index in (node, dependencies, cache, chromium, smoke):
+        assert steps[index]["if"] == "inputs.service == 'finops'"
+        assert "continue-on-error" not in steps[index]
+    for index in (dependencies, chromium):
+        assert steps[index]["working-directory"] == "modules/gateway/frontend"
+    assert 'check-browser "$SOURCE_SHA" "$PRIVATE_FIXTURE" "$PRIVATE_EVIDENCE_DIR"' in steps[smoke]["run"]
+    github_env = tmp_path / "github-env"
+    subprocess.run(["bash", "-eu", "-c", steps[cache]["run"]], check=True,
+                   env={"RUNNER_TEMP": str(tmp_path), "GITHUB_ENV": str(github_env)})
+    assert github_env.read_text() == f"PLAYWRIGHT_BROWSERS_PATH={tmp_path}/l5-finops-browsers\n"
+    for step in steps[cache + 1:]:
+        assert "PLAYWRIGHT_BROWSERS_PATH" not in step.get("env", {})
 
 
 def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):
@@ -359,3 +495,19 @@ def test_publication_resumes_a_lost_attempt_and_rejects_stored_drift(
     else:
         assert json.loads((prefix / "manifest.json").read_text()) == published
         assert coordinates in resumed.stdout.splitlines()
+
+
+def test_wa_release_reuses_private_worker_factory_and_existing_gateway_triggers():
+    infra = ROOT / "modules/L5-services/infra/modules/worker-runtime"
+    worker = (infra / "main.tf").read_text()
+    repair = (infra / "repair.tf").read_text()
+    for source in (worker, repair):
+        assert re.search(r"L5_WORKER_FACTORY\s*= var.worker_factory", source)
+        assert "security_group_ids = [aws_security_group.worker.id]" in source
+        assert "aws_lambda_function_url" not in source
+    for name in ("gateway-ci", "gateway-deploy"):
+        paths = workflow(name)["on"]["push"]["paths"]
+        assert selected(paths, "modules/L5-services/src/l5_services/adapters/well_architected/generation.py")
+        assert selected(paths, "modules/L5-services/src/l5_services/migrations/versions/l5_wa_usage.py")
+    assert selected(workflow("gateway-frontend-deploy")["on"]["push"]["paths"],
+                    "modules/gateway/frontend/src/app.tsx")

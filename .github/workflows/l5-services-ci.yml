@@ -15,7 +15,8 @@ jobs:
   verify:
     name: L5 contract and module tests
     runs-on: arc-runner-org
-    timeout-minutes: 15
+    # Includes independent Terraform roots and bounded nested qualification tests.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -28,10 +29,18 @@ jobs:
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_wrapper: false
-      - name: Verify least-privilege worker policies without AWS
+          terraform_version: 1.14.0
+      - name: Validate independent roots and least-privilege policies without AWS
         run: |
-          terraform -chdir=modules/L5-services/infra/security init -backend=false -input=false
-          terraform -chdir=modules/L5-services/infra/security test -no-color -filter=tests/scope.tftest.hcl
+          export TF_PLUGIN_CACHE_DIR="$RUNNER_TEMP/l5-terraform-providers"
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          terraform fmt -check -recursive modules/L5-services/infra
+          for root in modules/L5-services/infra/*/ modules/L5-services/infra/modules/*/; do
+            [[ -f "${root}main.tf" ]] || continue
+            terraform -chdir="$root" init -backend=false -input=false
+            terraform -chdir="$root" validate -no-color
+            terraform -chdir="$root" test -no-color
+          done
       # SA02 introduces the package; subsequent stories maintain its dev extra
       # and these offline suites. Provider/queue acceptance belongs to SA16's
       # protected live workflow, never this unprivileged PR check.
@@ -52,5 +61,5 @@ jobs:
             python -m pytest modules/L5-services/tests \
               --ignore=modules/L5-services/tests/live \
               --ignore=modules/L5-services/tests/e2e \
-              -m 'not live' -q
+              -m 'not live' -q -n 2 --dist loadfile --durations=20
           fi

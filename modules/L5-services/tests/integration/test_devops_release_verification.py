@@ -580,13 +580,19 @@ async def test_verification_target_denial(tmp_path, invalid):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("denial", [None, "delegated_capability", "trigger_capability", "binding", "owner"])
-async def test_gateway_release_verification_authorization(tmp_path, monkeypatch, denial):
+@pytest.mark.parametrize("denial", [None, "delegated_capability", "trigger_capability", "binding", "owner",
+                                  "revoked_membership", "missing_team_membership"])
+async def test_gateway_release_verification_authorization(tmp_path, denial):
     from decimal import Decimal
 
     from l5_services.models.binding import Binding
     from src import l5_integration
-    from src.shared.models.budget import BudgetConfig, BudgetUsage
+    from src.auth.aws_connection_authority import connection_binding
+    from src.products.models import Product
+    from src.shared.models.base import Base as GatewayBase
+    from src.shared.models.budget import BudgetConfig
+    from src.shared.models.onboarding import TenantMembership
+    from src.shared.models.organization import Organization, Team, TeamMembership, User
     from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
     scope, request, observation, verified = fixture_data()
@@ -597,8 +603,7 @@ async def test_gateway_release_verification_authorization(tmp_path, monkeypatch,
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-        await connection.run_sync(BudgetConfig.__table__.create)
-        await connection.run_sync(BudgetUsage.__table__.create)
+        await connection.run_sync(GatewayBase.metadata.create_all)
     trigger = dict(verified["trigger"])
     if denial == "trigger_capability":
         trigger["capability"] = "investigation"
@@ -608,7 +613,34 @@ async def test_gateway_release_verification_authorization(tmp_path, monkeypatch,
     settings.update(enabled=True, devops={
         "region": verified["provider_identity"]["region"],
         "hosting_connection_ref": verified["connection_ref"], "trigger_policies": [trigger]})
+    credential = UserCredential(
+        id="connection-one", org_id=scope["tenant_id"], user_id=scope["owner_id"], service="aws",
+        credential_type="aws_role", label="release-verification", secret_arn="offline-secret",
+        aws_external_id="offline-external-id", aws_verified_at=now,
+        aws_verification_attempt="verification-one", aws_verified_version_id="revision-one",
+        scopes={**verified["provider_identity"], "status": "verified"})
+    grant = CredentialServiceDelegation(
+        id=verified["delegation_id"], tenant_id=scope["tenant_id"], product_id=scope["product_id"],
+        project_id=scope["project_id"], credential_id=credential.id, created_by=scope["owner_id"],
+        service_id="l5-devops-worker", revision=1, binding_generation=2,
+        operations=["product:read", "credential:session"],
+        capabilities=["investigation" if denial == "delegated_capability" else "release_verification"],
+        sources=[{**verified["connection_ref"], "record_type": "credential"}],
+        visibility="only_me", expires_at=now + timedelta(hours=4))
     async with sessions() as session:
+        session.add_all([
+            Organization(id=scope["tenant_id"], name="Release verification fixture", created_via="operator"),
+            Team(id="team-one", org_id=scope["tenant_id"], department_id="department-one", name="Release team"),
+            User(id=scope["owner_id"], org_id=scope["tenant_id"], team_id="team-one", email="owner@example.test"),
+            TenantMembership(user_id=scope["owner_id"], tenant_id=scope["tenant_id"], is_active=True,
+                             revoked_at=now if denial == "revoked_membership" else None),
+            Product(tenant_id=scope["tenant_id"], id=scope["product_id"], name="Release product",
+                    purpose="Offline authorization fixture", intended_users=[], owner_user_id=scope["owner_id"],
+                    team_id="team-one", starting_point="new", created_by=scope["owner_id"]),
+            credential, grant,
+        ])
+        if denial != "missing_team_membership":
+            session.add(TeamMembership(user_id=scope["owner_id"], team_id="team-one", org_id=scope["tenant_id"]))
         session.add(Configuration(
             tenant_id=scope["tenant_id"], configuration_id=verified["configuration_id"],
             product_id=scope["product_id"], project_id=scope["project_id"], service_id="devops",
@@ -625,33 +657,9 @@ async def test_gateway_release_verification_authorization(tmp_path, monkeypatch,
         session.add(BudgetConfig(
             id=verified["limits"]["policy_ref"]["record_id"], org_id=scope["tenant_id"], entity_type="org",
             entity_id=scope["tenant_id"], period_type="daily", budget_amount_usd=Decimal(100), enforcement_mode="hard"))
+        await session.flush()
+        credential.aws_verified_binding = connection_binding(credential)
         await session.commit()
-    credential = SimpleNamespace(
-        id="connection-one", org_id=scope["tenant_id"], user_id=scope["owner_id"], service="aws",
-        credential_type="aws_role", aws_verified_version_id="revision-one", scopes=verified["provider_identity"])
-    grant = SimpleNamespace(
-        id=verified["delegation_id"], revision=1, operations=["credential:session"], binding_generation=2,
-        capabilities=["investigation" if denial == "delegated_capability" else "release_verification"],
-        sources=[{**verified["connection_ref"], "record_type": "credential"}])
-    monkeypatch.setattr(l5_integration, "verified_connection_evidence", lambda selected: selected is credential)
-
-    class AuthoritySession:
-        def __init__(self, session):
-            self.session = session
-            self.bind = engine
-
-        def __getattr__(self, name):
-            return getattr(self.session, name)
-
-        async def get(self, model, identifier, **kwargs):
-            if model is UserCredential:
-                return credential if identifier == credential.id else None
-            return await self.session.get(model, identifier, **kwargs)
-
-        async def scalar(self, statement):
-            if statement.column_descriptions[0]["entity"] is CredentialServiceDelegation:
-                return grant
-            return await self.session.scalar(statement)
 
     class GatewayBackend(l5_integration.GatewayConfigurationBackend):
         async def current(self, product_id, project_id, service_id):
@@ -662,31 +670,42 @@ async def test_gateway_release_verification_authorization(tmp_path, monkeypatch,
     async def publish(envelope, delay):
         messages.append(envelope)
 
-    actor = SimpleNamespace(org_id=scope["tenant_id"], account_type="human",
+    actor = SimpleNamespace(org_id=scope["tenant_id"], account_type="human", team_id="team-one", is_admin=False,
                             user_id="other-owner" if denial == "owner" else scope["owner_id"])
 
     async def backend():
         async with sessions() as session:
-            yield GatewayBackend(AuthoritySession(session), actor, publish=publish, verification_reader=reader)
+            yield GatewayBackend(session, actor, publish=publish, verification_reader=reader)
 
     app = FastAPI()
     app.include_router(create_router(backend))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://offline.invalid") as client:
         response = await client.post("/v1/products/product-one/projects/project-one/services/devops/runs",
                                      json=request, headers={"Idempotency-Key": "gateway-release-00001"})
+        if denial is None:
+            replay = await client.post("/v1/products/product-one/projects/project-one/services/devops/runs",
+                                       json=request, headers={"Idempotency-Key": "gateway-release-00001"})
+            assert replay.status_code == 202 and replay.json() == response.json()
     async with sessions() as independent:
         if denial is None:
             assert response.status_code == 202, response.text
             run = (await independent.scalars(select(Run))).one()
             assert run.input == request and run.admission["verification"] == observation
-            assert run.admission["delegation_id"] == grant.id
+            child = await independent.get(CredentialServiceDelegation, run.admission["delegation_id"])
+            assert child.id != grant.id and child.parent_delegation_id == grant.id
+            assert child.service_id == grant.service_id and child.binding_generation == grant.binding_generation
+            assert child.operations == ["product:read", "credential:session"]
+            assert child.capabilities == ["release_verification"] and child.sources == grant.sources
+            assert len((await independent.scalars(select(CredentialServiceDelegation))).all()) == 2
             assert run.trigger_id == trigger["trigger_id"] and len(messages) == 1
             assert (await independent.scalars(select(Work))).one().run_id == run.run_id
         else:
-            assert response.status_code == (403 if denial == "delegated_capability" else 404), response.text
+            assert response.status_code == (403 if denial in {
+                "delegated_capability", "revoked_membership", "missing_team_membership"} else 404), response.text
             assert not (await independent.scalars(select(Run))).all()
             assert not (await independent.scalars(select(Work))).all()
             assert not (await independent.scalars(select(AdmissionPreparation))).all()
+            assert (await independent.scalars(select(CredentialServiceDelegation))).one().id == grant.id
             assert not messages and reader.calls == 0
     await engine.dispose()
 

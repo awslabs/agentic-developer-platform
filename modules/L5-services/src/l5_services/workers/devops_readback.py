@@ -1,7 +1,7 @@
 """Scheduled bounded readback for selected DevOps bindings and due native runs."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import or_, select, update
@@ -91,6 +91,8 @@ async def sweep_native_bindings(sessions, authorize, *, now, limit=10, observe_r
 
 
 def lambda_handler(event, context, *, service=None):
+    if event == {"l5_runtime_probe": 1}:
+        return {"service_id": "devops"}
     service = service or load_service()
     return {"bindings_checked": asyncio.run(sweep_native_bindings(
         service.sessions, service.native_authorize, now=service.clock(),

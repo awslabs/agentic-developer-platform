@@ -6,7 +6,8 @@ import pytest
 
 QUALIFICATION = Path(__file__).resolve().parents[4] / "docs/l5-services/finops/qualification.json"
 REQUIRED_FACTS = {
-    "provider_version", "supported_surface", "automation_terms", "eligibility",
+    "provider_version", "supported_surface", "native_iam_resource_scope",
+    "native_console_policy", "automation_terms", "eligibility",
     "regional_availability", "limits_pricing", "agent_identity", "conversation_identity",
     "turn_identity", "read_only_observation", "restart_session_expiry",
     "data_role_actions", "billing_view_isolation",
@@ -621,3 +622,34 @@ async def test_utc_closed_period_at_runtime_and_host(monkeypatch, observed_at, e
     assert response.status_code == (409 if valid else 422)
     assert response.json()["detail"]["code"] == ("native_unqualified" if valid else "validation_error")
     assert len(calls) == int(valid)
+
+
+@pytest.mark.parametrize("query_change", (
+    {"metric": "Forecast"},
+    {"start": "2026-02-01", "end": "2026-01-01"},
+    {"group_by": ["SERVICE", "SERVICE"]},
+    {"end": "9999-12-31"},
+))
+async def test_invalid_finops_cost_query_returns_422_without_submission(query_change):
+    import httpx
+    from fastapi import FastAPI
+    from l5_services.api.router import create_router
+
+    calls = []
+
+    class Backend:
+        async def submit(self, *args):
+            calls.append(args)
+            raise AssertionError("invalid cost query reached admission")
+
+    app = FastAPI()
+    app.include_router(create_router(lambda: Backend()))
+    request = finops_request()
+    request["query"] = {**request["query"], **query_change}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local.test") as client:
+        response = await client.post(
+            "/v1/products/product-example/projects/project-example/services/finops/runs",
+            json=request, headers={"Idempotency-Key": "invalid-query-example-0001"})
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "validation_error"}}
+    assert calls == []

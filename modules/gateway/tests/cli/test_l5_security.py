@@ -71,6 +71,50 @@ def test_configuration_transport_parity(tmp_path):
     assert run(client, "config", "show")["settings"] == body
 
 
+def test_finops_cli_uses_shared_scoped_operations(tmp_path):
+    client = FakeClient()
+    scope = ["--product", "example-product", "--project", "example-project", "--service", "finops", "--json"]
+    base = BASE.replace("/security", "/finops")
+
+    def execute(*command):
+        return service.execute(service.parser().parse_args([*command, *scope]), client)["detail"]
+
+    execute("options")
+    assert client.calls[-1][0:2] == ("GET", base + "/configuration/options")
+    execute("config", "show")
+    assert client.calls[-1][0:2] == ("GET", base + "/configuration")
+
+    config = tmp_path / "finops-config.json"
+    config.write_text(json.dumps({"enabled": True, "finops": {"agent_mode": "adopt"}}))
+    execute("config", "update", "--input", str(config), "--if-none-match", "--idempotency-key", "example-key-12345678")
+    assert client.calls[-1][0:3] == ("PUT", base + "/configuration", json.loads(config.read_text()))
+    assert client.calls[-1][3]["extra_headers"] == {"If-None-Match": "*", "Idempotency-Key": "example-key-12345678"}
+
+    binding = tmp_path / "finops-binding.json"
+    binding.write_text(json.dumps({"action": "link", "configuration_revision": 1}))
+    execute("binding", "link", "--input", str(binding), "--idempotency-key", "example-key-12345678")
+    assert client.calls[-1][0:2] == ("POST", base + "/binding-operations")
+    execute("binding", "status", "--operation-id", "example-operation")
+    assert client.calls[-1][0:2] == ("GET", base + "/binding-operations/example-operation")
+
+    inquiry = tmp_path / "finops-inquiry.json"
+    inquiry.write_text(json.dumps({"service_id": "finops", "capability": "cost_inquiry"}))
+    execute("run", "--input", str(inquiry), "--idempotency-key", "example-key-12345678")
+    assert client.calls[-1][0:3] == ("POST", base + "/runs", json.loads(inquiry.read_text()))
+    execute("status", "--run-id", "example-run")
+    assert client.calls[-1][0:2] == ("GET", base + "/runs/example-run")
+    execute("result", "show", "--result-id", "example-result")
+    assert client.calls[-1][0:2] == ("GET", base + "/results/example-result")
+
+    inquiry.write_text(json.dumps({"service_id": "devops", "capability": "cost_inquiry"}))
+    with pytest.raises(service.common.CliError, match="must match --service"):
+        execute("run", "--input", str(inquiry), "--idempotency-key", "example-key-12345678")
+    assert client.calls[-1][1] == base + "/results/example-result"
+    with pytest.raises(service.common.CliError, match="unavailable for FinOps"):
+        execute("findings", "--result-id", "example-result")
+    assert client.calls[-1][1] == base + "/results/example-result"
+
+
 def test_cli_binding_actions_retain_input_and_conditions(tmp_path):
     client = FakeClient()
     source = tmp_path / "binding.json"
@@ -141,7 +185,7 @@ class InstalledSecurityGateway(MockGatewayHandler):
 
     def scoped_product(self):
         parts = self.path.removeprefix("/api/v1/products/").split("/")
-        if len(parts) < 6 or parts[1:4:2] != ["projects", "services"] or parts[4] != "security":
+        if len(parts) < 6 or parts[1:4:2] != ["projects", "services"] or parts[4] not in {"security", "finops"}:
             return None
         product = parts[0]
         if self.owners.get(product) != self.headers.get("Authorization"):
@@ -435,6 +479,37 @@ def test_cli_configuration_parity(tmp_path):
         gateway.shutdown()
         gateway.server_close()
         thread.join(timeout=2)
+
+
+def test_installed_finops_cli_reads_scoped_configuration(installed_cross_client_gateway):
+    import subprocess
+
+    _gateway, _address, binary, environment, _authorization, _other_authorization = installed_cross_client_gateway
+    response = subprocess.run(
+        [
+            str(binary / "adp"),
+            "service",
+            "config",
+            "show",
+            "--product",
+            "example-product",
+            "--project",
+            "example-project",
+            "--service",
+            "finops",
+            "--json",
+        ],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert response.returncode == 0, response.stderr
+    assert json.loads(response.stdout)["etag"] == '"opaque-a7"'
+    assert CrossClientInstalledGateway.requests[-1][:2] == (
+        "GET",
+        "/api/v1/products/example-product/projects/example-project/services/finops/configuration",
+    )
 
 
 def test_cross_client_and_compatibility(installed_cross_client_gateway, tmp_path):
@@ -1012,7 +1087,7 @@ def test_wait_timeout_keeps_durable_receipt_and_same_key_replay(tmp_path, monkey
         service.execute(submit, client)
     assert dropped.value.code == "unknown_mutation_outcome"
     monkeypatch.setattr(service.common, "Api", lambda: client)
-    timestamps = iter((100.0, 100.1, 101.0))
+    timestamps = iter((100.0, 100.0, 100.1, 100.5, 101.0))
     sleeps = []
     monkeypatch.setattr(service, "time", SimpleNamespace(monotonic=lambda: next(timestamps), sleep=sleeps.append))
     assert service.main(["wait", "--run-id", "example-run", "--wait-seconds", "1", *SCOPE]) == 7
@@ -1169,3 +1244,282 @@ def test_cli_execution_and_errors(tmp_path):
         gateway.shutdown()
         gateway.server_close()
         worker.join(timeout=2)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "suffix", "status", "code", "exit_code"),
+    [
+        (("config", "show"), "/configuration", 404, "not_found", 5),
+        (("config", "update"), "/configuration", 412, "stale_revision", 4),
+        (("config", "update"), "/configuration", 428, "precondition_required", 5),
+        (("config", "update"), "/configuration", 409, "idempotency_conflict", 4),
+        (("run",), "/runs", 422, "validation_error", 2),
+    ],
+)
+def test_finops_service_json_preserves_scoped_server_status(
+    tmp_path,
+    monkeypatch,
+    capsys,
+    arguments,
+    suffix,
+    status,
+    code,
+    exit_code,
+):
+    document = tmp_path / "finops-input.json"
+    document.write_text(json.dumps({"service_id": "finops", "finops": {"agent_mode": "create"}}))
+    arguments = (*arguments, "--input", str(document)) if arguments[-1] in {"update", "run"} else arguments
+    if arguments[0] == "config" and arguments[1] == "update":
+        arguments += ("--if-match", '"revision-example"')
+    if arguments[0] != "config" or arguments[1] != "show":
+        arguments += ("--idempotency-key", "finops-key-example-0001")
+
+    def respond_put(self):
+        self.do_POST()
+        self.__class__.request_log[-1]["method"] = "PUT"
+
+    monkeypatch.setattr(MockGatewayHandler, "do_PUT", respond_put, raising=False)
+    with MockGatewayServer() as gateway:
+        gateway.set_response(
+            "/api" + BASE.replace("/security", "/finops") + suffix,
+            status,
+            {"detail": {"code": code, "message": "private-provider-secret"}},
+        )
+        monkeypatch.setattr(service.common, "ensure_can_mutate", lambda *args, **kwargs: None)
+        monkeypatch.setattr(service.common, "gateway_url", lambda: gateway.url + "/api")
+        monkeypatch.setattr(service.common, "access_token", lambda: "example-session")
+        scoped = ["--product", "example-product", "--project", "example-project", "--service", "finops", "--json"]
+        assert service.main([*arguments, *scoped]) == exit_code
+        output = capsys.readouterr()
+        envelope = json.loads(output.out)
+        assert envelope["error"]["http_status"] == status
+        assert envelope["error"]["code"] == code
+        assert "private-provider-secret" not in output.out + output.err
+        assert len(gateway.requests) == 1
+        assert gateway.requests[0]["method"] == (
+            "PUT" if arguments[0] == "config" and arguments[1] == "update" else "POST" if arguments[0] == "run" else "GET"
+        )
+        assert gateway.requests[0]["path"] == "/api" + BASE.replace("/security", "/finops") + suffix
+
+
+@pytest.mark.parametrize(
+    ("state", "exit_code", "envelope_status"),
+    (
+        ("succeeded", 0, "ok"),
+        ("partial", 6, "failed"),
+        ("blocked", 6, "failed"),
+        ("outcome_unknown", 7, "pending"),
+    ),
+)
+def test_installed_finops_wait_and_read_only_recovery(installed_cross_client_gateway, monkeypatch, state, exit_code, envelope_status):
+    import subprocess
+
+    _gateway, _address, binary, environment, _authorization, _other_authorization = installed_cross_client_gateway
+    receipt = {
+        "run_id": "example-run",
+        "revision": 3,
+        "state": state,
+        "provider_state": "outcome_unknown",
+        "scope": {"tenant_id": "example-tenant", "product_id": "example-product", "project_id": "example-project"},
+    }
+    monkeypatch.setattr(CrossClientInstalledGateway, "runs", {("example-product", "receipt-key"): receipt})
+    monkeypatch.setattr(CrossClientInstalledGateway, "provider_runs", 0)
+    scope = ("--product", "example-product", "--project", "example-project", "--service", "finops", "--json")
+
+    def command(*arguments):
+        completed = subprocess.run([str(binary / "adp"), "service", *arguments, *scope], env=environment, capture_output=True, text=True, timeout=15)
+        assert completed.stderr == ""
+        return completed.returncode, json.loads(completed.stdout)
+
+    code, observed = command("wait", "--run-id", "example-run", "--wait-seconds", "1", "--poll-seconds", "1")
+    assert code == exit_code and observed["status"] == envelope_status
+    assert observed["detail"] == receipt
+    if state == "outcome_unknown":
+        assert "do not submit again" in observed["next_action"]
+    code, status = command("status", "--run-id", "example-run")
+    assert code == 0 and status["detail"] == receipt
+    code, results = command("results")
+    assert code == 0 and results["detail"] == {"items": []}
+    assert CrossClientInstalledGateway.provider_runs == 0
+    assert all(method == "GET" for method, _, _ in CrossClientInstalledGateway.requests)
+
+
+@pytest.mark.parametrize(
+    "bad_receipt",
+    (
+        {"run_id": "example-run", "state": "succeeded", "scope": {"product_id": "other-product", "project_id": "example-project"}},
+        {"run_id": "example-run", "state": "unknown", "scope": {"product_id": "example-product", "project_id": "example-project"}},
+    ),
+)
+def test_finops_wait_rejects_invalid_receipt_without_revealing_it(monkeypatch, capsys, bad_receipt):
+    class Client:
+        calls = []
+
+        def request(self, method, path, **kwargs):
+            self.calls.append((method, path, kwargs))
+            return bad_receipt
+
+    client = Client()
+    monkeypatch.setattr(service.common, "Api", lambda: client)
+    assert (
+        service.main(
+            [
+                "wait",
+                "--run-id",
+                "example-run",
+                "--wait-seconds",
+                "1",
+                "--product",
+                "example-product",
+                "--project",
+                "example-project",
+                "--service",
+                "finops",
+                "--json",
+            ]
+        )
+        == 5
+    )
+    output = json.loads(capsys.readouterr().out)
+    assert output["error"]["code"] == "invalid_response" and output["detail"] == {}
+    assert "other-product" not in json.dumps(output)
+    assert len(client.calls) == 1 and client.calls[0][0] == "GET"
+    assert 0 < client.calls[0][2]["timeout"] <= 1
+
+
+@pytest.mark.parametrize(
+    ("native_status", "run_state", "wait_exit"),
+    (
+        ("answered", "partial", 6),
+        ("refused", "partial", 6),
+        ("outcome_unknown", "outcome_unknown", 7),
+    ),
+)
+def test_installed_finops_result_keeps_native_and_billing_outcomes_separate(
+    installed_cross_client_gateway,
+    monkeypatch,
+    native_status,
+    run_state,
+    wait_exit,
+):
+    import subprocess
+
+    _gateway, _address, binary, environment, _authorization, _other_authorization = installed_cross_client_gateway
+    scope = {
+        "tenant_id": "example-tenant",
+        "product_id": "example-product",
+        "project_id": "example-project",
+        "relationship_revision": "1",
+        "owner_id": "owner-example",
+        "visibility": "only_me",
+    }
+    reference = {"artifact_id": "evidence-example", "version": "1", "sha256": "a" * 64}
+    query = {
+        "start": "2026-01-01",
+        "end": "2026-02-01",
+        "metric": "UnblendedCost",
+        "granularity": "MONTHLY",
+        "group_by": ["SERVICE"],
+        "currency": "USD",
+    }
+    native_amount = "-10.0000" if native_status == "answered" else None
+    native_measure = {
+        "amount": native_amount,
+        "currency": "USD" if native_amount else None,
+        "estimated": None,
+        "source_refreshed_at": None,
+        "freshness_reason": "partial_native",
+        "coverage": "partial",
+    }
+    billing_measure = {
+        "amount": "-12.3400",
+        "currency": "USD",
+        "estimated": False,
+        "source_refreshed_at": None,
+        "freshness_reason": "partial_billing",
+        "coverage": "partial",
+    }
+    result = {
+        "result_id": "result-example",
+        "revision": 2,
+        "scope": scope,
+        "kind": "finops_cost_inquiry",
+        "run_id": "example-run",
+        "query": query,
+        "scope_digest": "b" * 64,
+        "binding_generation": 1,
+        "attribution": "partial",
+        "attribution_evidence": [reference],
+        "native": {
+            "status": native_status,
+            "conversation_id": None,
+            "turn_id": None,
+            "answer_artifact": reference if native_amount else None,
+            "observed_at": None,
+            "measure": native_measure,
+        },
+        "oracle": {
+            "collection_id": "collection-example",
+            "query_hash": "c" * 64,
+            "observed_at": "2026-02-02T00:00:00Z",
+            "measure": billing_measure,
+            "pages": [reference],
+        },
+        "comparison": {"state": "incomparable", "delta": None, "display_quantum": None, "reason": "partial_billing"},
+        "billing_scope": {"account_ids": ["123456789012"], "view_ref": "view-example", "snapshot_artifact": reference},
+    }
+    run = {
+        "run_id": "example-run",
+        "revision": 2,
+        "scope": scope,
+        "state": run_state,
+        "provider_state": "unknown" if native_status == "outcome_unknown" else "completed",
+    }
+    monkeypatch.setattr(CrossClientInstalledGateway, "runs", {("example-product", "receipt-key"): run})
+    monkeypatch.setattr(CrossClientInstalledGateway, "provider_runs", 0)
+    original = CrossClientInstalledGateway.do_GET
+
+    def serve_result(self):
+        if self.path.endswith("/services/finops/results/result-example"):
+            self.__class__.requests.append(("GET", self.path, self.headers.get("Authorization")))
+            if self.scoped_product() is not None:
+                self.respond(200, result, '"2"')
+        else:
+            original(self)
+
+    monkeypatch.setattr(CrossClientInstalledGateway, "do_GET", serve_result)
+    args = ("--product", "example-product", "--project", "example-project", "--service", "finops", "--json")
+
+    def command(*arguments):
+        completed = subprocess.run([str(binary / "adp"), "service", *arguments, *args], env=environment, capture_output=True, text=True, timeout=15)
+        assert completed.stderr == ""
+        return completed.returncode, json.loads(completed.stdout)
+
+    code, observed = command("result", "show", "--result-id", "result-example")
+    assert code == 0 and observed["status"] == "ok" and observed["etag"] == '"2"'
+    assert observed["detail"] == result
+    assert observed["detail"]["native"]["measure"]["amount"] == native_amount
+    assert observed["detail"]["oracle"]["measure"]["amount"] == "-12.3400"
+    assert observed["detail"]["comparison"]["delta"] is None
+    code, waited = command("wait", "--run-id", "example-run", "--wait-seconds", "1")
+    assert code == wait_exit and waited["detail"]["state"] == run_state
+    code, recovered = command("status", "--run-id", "example-run")
+    assert code == 0 and recovered["detail"] == run
+    assert CrossClientInstalledGateway.provider_runs == 0
+    assert all(method == "GET" for method, _, _ in CrossClientInstalledGateway.requests)
+
+
+def test_installed_product_cli_offers_transform_without_provider_setup(installed_cross_client_gateway):
+    import subprocess
+
+    _gateway, _address, binary, environment, _authorization, _other_authorization = installed_cross_client_gateway
+    for arguments in (("run", "--help"), ("wait", "--help"), ("result", "show", "--help")):
+        completed = subprocess.run(
+            [str(binary / "adp"), "service", *arguments],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert completed.returncode == 0, completed.stderr
+        assert "transform" in completed.stdout

@@ -8,22 +8,17 @@ admission authority currently refuses new runs; no worker factory is verified
 as loadable in the installed archive. Do not enable the queue consumer or repair
 rule until those dependencies and the live prerequisites are verified.
 
-1. On a reviewed main ancestor, explicitly run **L5 Security Artifact Release**
+1. On a reviewed main ancestor, explicitly run **L5 Services Release**
    in a protected environment. It publishes one versioned contract wheel,
    worker ZIP and manifest to that environment's private release bucket. Record
    the source SHA, wheel SHA-256 and **manifest object version** privately.
-2. Deploy the additive schema and manually enable the optional L5 Terraform
-   module at `modules/L5-services/infra/security/` using the existing gateway
-   infrastructure process. The DevOps infrastructure remains independently
-   configured at `modules/L5-services/infra/`. Initial worker
-   event mapping and minute repair rule are disabled. The installation requires
-   an archive key/version and the base64 digest of that archive; a publication
-   alone does not enable new effects. Supply a private operator-reviewed IAM
-   permissions boundary: the worker may consume/send only its work queue while
-   the repair function may only send. Both use dedicated log grants and Lambda
-   service VPC permissions that function code cannot exercise. Effective denied
-   calls and the boundary's contents still need live qualification. Verify the
-   installed gateway wheel digest independently before selecting a worker release.
+2. Deploy additive schema through the existing gateway migration mechanism. Use
+   the [independent L5 root and release installation stage](modular-deployment-design.md)
+   for Terraform. Do not enable the old gateway-owned L5 toggle for new installs.
+   Initial worker mappings and repair rules remain disabled. Existing resources
+   require the documented ownership transfer before the independent root applies.
+   Supply the private target configuration and pinned archive coordinates; verify
+   the installed gateway wheel before selecting a worker release.
 3. The protected **L5 Security Worker Lifecycle** workflow offers `status`,
    `rollout`, `rollback`, `resume` and `teardown` (pause and retain). Rollout and
    rollback take a reviewed source SHA, independently observed gateway wheel
@@ -59,7 +54,7 @@ no ambient credentials substitute for that selection. Lifecycle receipts,
 including failed-operation and retained-resource status, go to versioned private
 artifact storage under the workflow run identity. Check the private receipt and
 reconcile a lost workflow response before retrying; do not publish identities or
-fixture evidence in the repository. Ordinary gateway Terraform updates ignore
+fixture evidence in the repository. Ordinary worker Terraform updates ignore
 worker code and consumer-enable drift; the explicit lifecycle owns those fields.
 
 ## Installed-release probe contract (SCN-01)

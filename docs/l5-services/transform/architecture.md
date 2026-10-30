@@ -1,5 +1,10 @@
 # AWS Transform: bounded Product modernization
 
+Deployment ownership follows the [shared modular deployment contract](../modular-deployment-design.md):
+independent L5 service roots and state, shared CI/CD, and service-specific qualification.
+This supersedes earlier references to deploying L5 through gateway Terraform.
+
+
 ## Status and scope
 
 **Reviewed implementation design TF-R1.** Accepted revision and actual approval
@@ -245,6 +250,36 @@ of support. Do not automatically install/update a CLI in a run or call an
 unrelated Transform migration API. If no supported interface can prevent
 repository tool execution while credentials are present, report the capability
 unsupported and leave live submission disabled. Do not relax isolation to pass.
+
+**Working-setup protocol selection (2026-10-29, delivery coordinator):** Implement
+and qualify the pinned NDJSON candidate rather than assuming the finite
+`--non-interactive` command supplies file-tool mediation. The vendor still lists
+[3.19.0 as active](https://transform-cli.awsstatic.com/3.19.0/manifest.json).
+Its archive SHA-256 is
+`2538a09e24ab5a8b2abeef16fec824600d66b5b215dceccd11e5c4f4318e904e`;
+the executable SHA-256 is
+`87117a33f1aab02e78e0ed216549edef49918329df55e756bebd84d8f79a10bf`.
+Both match the earlier POC. The coordinator downloaded and verified this archive;
+the unmodified executable's `atx json --help` advertises “NDJSON stdio mode for
+programmatic agent communication.” An offline invocation also verified rejection
+of unknown frames and permission/cancel messages without an active session.
+These observations establish an implementation candidate, not native acceptance.
+
+Use a typed, version-pinned NDJSON protocol selection with the complete image
+digest, retained conversation/checkpoint identity, explicit tool-permission
+decisions and bounded agent minutes. Keep `trustAllTools=false`,
+`interactiveMode=true`, `doNotLearn=true` and `useKnowledgeItems=false`.
+The vendor implicitly trusts some read-only tools, so permission handling alone
+cannot protect credentials: retain the filesystem sandbox, clean provider
+scratch space and separate credential-free tests described above. Unknown tools
+are denied. The earlier runtime and frame handling are available at immutable
+revision `cebebe4c4bb6ed13cfbd5b9c68749b144cec79f9`,
+`scripts/aws-agent-onboarding/transform_runtime.py`; reuse them only after current
+boundary tests. Build and test the concrete integration before release; keep
+native enablement dependent on installed qualification. Public HTML omission
+of this advertised programmatic command is not an implementation blocker.
+Lost native identity remains uncertain, with no replacement paid submission;
+local cancellation remains distinct from confirmed remote cancellation.
 
 TF01 must test supported submission/readback, session-ID capture before/after
 acknowledgement loss, process/node restart, bounded observation, original patch

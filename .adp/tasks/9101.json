@@ -1,0 +1,1240 @@
+{
+  "version": 2,
+  "issue": 9101,
+  "updated_at": "2026-10-28T20:27:27.908Z",
+  "node_address": "l5-well-architected-9078/epic-9078/w02-execution-clients/wa04-build",
+  "flow_id": "b5ebabe6-5ffc-449c-9d06-229b459d2c29",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Start one pinned review promptly after admission",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t-live",
+        "AC-01-t3",
+        "AC-01-c-merge",
+        "AC-01-t-merge",
+        "WA04-base-sync-code",
+        "WA04-base-sync-test",
+        "WA04-ci-format-code",
+        "WA04-ci-format-test",
+        "WA04-ci-schema-code",
+        "WA04-ci-schema-test",
+        "WA04-ci-frontend-code",
+        "WA04-ci-frontend-test"
+      ],
+      "completed": 15,
+      "total": 16
+    },
+    {
+      "id": "P2",
+      "title": "Recover uncertain submission without duplicate paid work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t-live",
+        "WA04-R1-code",
+        "WA04-R1-test"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "P3",
+      "title": "Keep native progress and source data recoverable after local expiry",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t-live"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P4",
+      "title": "Resume result collection without mixing or repeating generations",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t-live",
+        "WA04-R2-code",
+        "WA04-R2-test",
+        "WA04-R3-code",
+        "WA04-R3-test"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "P5",
+      "title": "Make all four acceptance scenarios independently reproducible",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Prepare and persist the pinned native generation request before submission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this conflict resolution.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "commits": [
+        "06c61f8"
+      ],
+      "started_at": "2026-10-28T15:52:47.244Z",
+      "finished_at": "2026-10-28T15:57:33.875Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this conflict resolution."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect admitted intent through immediate dispatch and the native worker",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this conflict resolution.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "commits": [
+        "b8a032f"
+      ],
+      "started_at": "2026-10-28T15:57:33.875Z",
+      "finished_at": "2026-10-28T16:05:27.096Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this conflict resolution."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local gateway-to-SQL/queue/worker/provider fixture for pinned generation",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior local evidence retained; not rerun here and not deployed evidence.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "commits": [
+        "6ece60f"
+      ],
+      "started_at": "2026-10-28T16:05:27.096Z",
+      "finished_at": "2026-10-28T16:09:49.810Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local evidence retained; not rerun here and not deployed evidence."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject a mismatched profile or source-scope fixture before native Start",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior passing evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "commits": [
+        "a44d693"
+      ],
+      "started_at": "2026-10-28T15:57:33.875Z",
+      "finished_at": "2026-10-28T15:57:33.875Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun here."
+    },
+    {
+      "id": "AC-01-t-live",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read back deployed gateway, worker, source and native timestamps",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA04/WA07 own deployed evidence. Installed fixture, exact authority, source reader and deployed readback remain unverified. Outside this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA04/WA07 own deployed evidence. Installed fixture, exact authority, source reader and deployed readback remain unverified. Outside this repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reconcile the original generation identity without a second Start",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover uncertain submission without duplicate paid work"
+      },
+      "commits": [
+        "be7b098"
+      ],
+      "started_at": "2026-10-28T16:09:49.810Z",
+      "finished_at": "2026-10-28T16:12:33.256Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Route uncertain worker attempts and lease recovery through read-only reconciliation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover uncertain submission without duplicate paid work"
+      },
+      "commits": [
+        "9ca27b3"
+      ],
+      "started_at": "2026-10-28T16:12:33.256Z",
+      "finished_at": "2026-10-28T16:15:53.318Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run local installed-worker fault fixture with an independent native Start counter",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior local fault-fixture evidence retained; not rerun here. Installed deployment remains untested.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover uncertain submission without duplicate paid work"
+      },
+      "commits": [
+        "cb46688"
+      ],
+      "started_at": "2026-10-28T16:15:53.318Z",
+      "finished_at": "2026-10-28T16:15:53.318Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local fault-fixture evidence retained; not rerun here. Installed deployment remains untested."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Keep zero, multiple, delayed or mismatched native candidates unknown",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior passing evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover uncertain submission without duplicate paid work"
+      },
+      "commits": [
+        "2d08c7c"
+      ],
+      "started_at": "2026-10-28T16:12:33.256Z",
+      "finished_at": "2026-10-28T16:12:33.256Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun here."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject stale fences and SDK mutation retries after lease expiry",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior passing evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover uncertain submission without duplicate paid work"
+      },
+      "commits": [
+        "ee40b81"
+      ],
+      "started_at": "2026-10-28T16:15:53.318Z",
+      "finished_at": "2026-10-28T16:22:08.859Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun here."
+    },
+    {
+      "id": "AC-02-t-live",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Read back deployed fault journal, SQL fences and native call count",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA04/WA07 own deployed evidence. Eligible installed-worker fault fixture and release transport remain unverified. Outside this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover uncertain submission without duplicate paid work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA04/WA07 own deployed evidence. Eligible installed-worker fault fixture and release transport remain unverified. Outside this repair."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep last native observation and source holds when local observation blocks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep native progress and source data recoverable after local expiry"
+      },
+      "commits": [
+        "7640653"
+      ],
+      "started_at": "2026-10-28T16:22:08.859Z",
+      "finished_at": "2026-10-28T16:25:41.551Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Continue authorized observation after cancellation, expiry or read failure",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep native progress and source data recoverable after local expiry"
+      },
+      "commits": [
+        "02f09d0"
+      ],
+      "started_at": "2026-10-28T16:25:41.551Z",
+      "finished_at": "2026-10-28T16:34:56.998Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run clock-controlled worker fixture through local expiry and late native completion",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior local evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep native progress and source data recoverable after local expiry"
+      },
+      "commits": [
+        "8053466"
+      ],
+      "started_at": "2026-10-28T16:34:56.998Z",
+      "finished_at": "2026-10-28T16:34:56.998Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local evidence retained; not rerun here."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Preserve last successful status through denied reads and exhausted polling",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior local evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep native progress and source data recoverable after local expiry"
+      },
+      "commits": [
+        "397334f",
+        "e34112f"
+      ],
+      "started_at": "2026-10-28T16:34:56.998Z",
+      "finished_at": "2026-10-28T16:39:57.319Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local evidence retained; not rerun here."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Retain source holds when native cancellation is unsupported",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior offline source-retention evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep native progress and source data recoverable after local expiry"
+      },
+      "commits": [
+        "129511a"
+      ],
+      "started_at": "2026-10-28T16:25:41.551Z",
+      "finished_at": "2026-10-28T16:25:41.551Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline source-retention evidence retained; not rerun here."
+    },
+    {
+      "id": "AC-03-t-live",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Read back late deployed native completion and retained-source receipt",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA04/WA07 own deployed evidence. Authorized restored readback on an installed worker remains unverified. Outside this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep native progress and source data recoverable after local expiry"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA04/WA07 own deployed evidence. Authorized restored readback on an installed worker remains unverified. Outside this repair."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Persist generation-scoped collection progress and a unique result version",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume result collection without mixing or repeating generations"
+      },
+      "commits": [
+        "60d1f41"
+      ],
+      "started_at": "2026-10-28T16:39:57.319Z",
+      "finished_at": "2026-10-28T16:46:24.252Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Route terminal native status to resumable collection, not a new Start",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume result collection without mixing or repeating generations"
+      },
+      "commits": [
+        "6702403"
+      ],
+      "started_at": "2026-10-28T16:46:24.252Z",
+      "finished_at": "2026-10-28T16:51:07.942Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Resume local paginated collection after a page or SQL write fault",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior local fault-recovery evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume result collection without mixing or repeating generations"
+      },
+      "commits": [
+        "39423de"
+      ],
+      "started_at": "2026-10-28T16:51:07.942Z",
+      "finished_at": "2026-10-28T16:51:07.942Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local fault-recovery evidence retained; not rerun here."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject wrong-generation pages and duplicate result commits",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior generation-identity and uniqueness evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume result collection without mixing or repeating generations"
+      },
+      "commits": [
+        "fe55c00"
+      ],
+      "started_at": "2026-10-28T16:46:24.252Z",
+      "finished_at": "2026-10-28T16:46:24.252Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior generation-identity and uniqueness evidence retained; not rerun here."
+    },
+    {
+      "id": "AC-04-t-live",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Read back deployed cursor, result uniqueness and original native Start count",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA04/WA07 own deployed evidence. Installed cursor, result and native call-count readbacks remain unverified. Outside this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume result collection without mixing or repeating generations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA04/WA07 own deployed evidence. Installed cursor, result and native call-count readbacks remain unverified. Outside this repair."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect the pinned eligible-review scenario to local end-to-end fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make all four acceptance scenarios independently reproducible"
+      },
+      "commits": [
+        "4f9241d"
+      ],
+      "started_at": "2026-10-28T16:51:07.942Z",
+      "finished_at": "2026-10-28T16:56:00.138Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_ac_01 with pinned isolated-scope local fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior local passing evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make all four acceptance scenarios independently reproducible"
+      },
+      "commits": [
+        "a99fe61"
+      ],
+      "started_at": "2026-10-28T16:56:00.138Z",
+      "finished_at": "2026-10-28T16:56:00.138Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local passing evidence retained; not rerun here."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect ambiguous-submission scenario to fault and call-count fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make all four acceptance scenarios independently reproducible"
+      },
+      "commits": [
+        "6080b21"
+      ],
+      "started_at": "2026-10-28T16:56:00.138Z",
+      "finished_at": "2026-10-28T16:59:38.759Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_ac_02 with controlled queue, lease and provider faults",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior local passing evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make all four acceptance scenarios independently reproducible"
+      },
+      "commits": [
+        "a26fc75"
+      ],
+      "started_at": "2026-10-28T16:59:38.759Z",
+      "finished_at": "2026-10-28T16:59:38.759Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local passing evidence retained; not rerun here."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect local-timeout scenario to fixed-clock late-result fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make all four acceptance scenarios independently reproducible"
+      },
+      "commits": [
+        "6503f75"
+      ],
+      "started_at": "2026-10-28T16:59:38.759Z",
+      "finished_at": "2026-10-28T17:03:00.828Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_ac_03 with denied readback and restored observation",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior local passing evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make all four acceptance scenarios independently reproducible"
+      },
+      "commits": [
+        "96f5960"
+      ],
+      "started_at": "2026-10-28T17:03:00.828Z",
+      "finished_at": "2026-10-28T17:03:00.828Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local passing evidence retained; not rerun here."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect paginated-result scenario to SQL write-boundary fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make all four acceptance scenarios independently reproducible"
+      },
+      "commits": [
+        "05a751b"
+      ],
+      "started_at": "2026-10-28T17:03:00.828Z",
+      "finished_at": "2026-10-28T17:09:03.783Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained unchanged."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run test_ac_04 with result uniqueness and generation-identity assertions",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior local passing evidence retained; not rerun here. No deployed acceptance claimed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make all four acceptance scenarios independently reproducible"
+      },
+      "commits": [
+        "f185147"
+      ],
+      "started_at": "2026-10-28T17:09:03.783Z",
+      "finished_at": "2026-10-28T17:09:03.783Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local passing evidence retained; not rerun here. No deployed acceptance claimed."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local qualified-gateway and native-worker dispatch fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py"
+      ],
+      "note": "Prior local gateway and worker evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "commits": [
+        "91e3341"
+      ],
+      "started_at": "2026-10-28T16:05:27.096Z",
+      "finished_at": "2026-10-28T16:05:27.096Z",
+      "run_id": "orch:c1554649-b094-5ca9-b9db-25c2c38d07a3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local gateway and worker evidence retained; not rerun here."
+    },
+    {
+      "id": "AC-01-c-merge",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Integrate native worker wiring with newly merged Transform constructor inputs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Prior integration retained unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "commits": [
+        "2fc0041",
+        "61fcfc0",
+        "02eb17a",
+        "aff97a5",
+        "97e2f26",
+        "96b176c"
+      ],
+      "started_at": "2026-10-28T17:23:40.383Z",
+      "finished_at": "2026-10-28T17:29:18.725Z",
+      "run_id": "orch:da134d83-29e4-5b4a-853c-30c32ce7947c",
+      "attempt": 1,
+      "checkpoint_note": "Prior integration retained unchanged."
+    },
+    {
+      "id": "AC-01-t-merge",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run affected worker and Transform compatibility tests after integrating main",
+      "status": "done",
+      "covers": [
+        "AC-01-c-merge"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py",
+        "modules/L5-services/tests/transform/test_tf06.py",
+        "modules/L5-services/tests/integration/test_lambda_execution.py"
+      ],
+      "note": "Prior compatibility evidence retained; unchanged worker suites were not rerun here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "commits": [
+        "61fcfc0",
+        "02eb17a",
+        "aff97a5",
+        "97e2f26",
+        "96b176c"
+      ],
+      "started_at": "2026-10-28T17:29:18.725Z",
+      "finished_at": "2026-10-28T17:29:18.725Z",
+      "run_id": "orch:da134d83-29e4-5b4a-853c-30c32ce7947c",
+      "attempt": 1,
+      "checkpoint_note": "Prior compatibility evidence retained; unchanged worker suites were not rerun here."
+    },
+    {
+      "id": "WA04-R1-code",
+      "kind": "code",
+      "criterion": "AC-02, AC-03",
+      "title": "Preserve original-attempt recovery when cancelling an uncertain queued run",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_access.py",
+        "modules/L5-services/src/l5_services/work_store.py",
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Previous repair retained unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover uncertain submission without duplicate paid work"
+      },
+      "started_at": "2026-10-28T18:01:16.736Z",
+      "finished_at": "2026-10-28T18:01:16.736Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair retained unchanged."
+    },
+    {
+      "id": "WA04-R1-test",
+      "kind": "test",
+      "criterion": "AC-02, AC-03",
+      "title": "Verify cancellation after a lost Start receipt preserves exactly one generation",
+      "status": "done",
+      "covers": [
+        "WA04-R1-code"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04_repairs.py"
+      ],
+      "note": "Prior passing regression evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover uncertain submission without duplicate paid work"
+      },
+      "started_at": "2026-10-28T18:01:16.736Z",
+      "finished_at": "2026-10-28T18:01:16.736Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing regression evidence retained; not rerun here."
+    },
+    {
+      "id": "WA04-R2-code",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Expose exhausted collection recovery to the authorized owner",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_access.py",
+        "modules/L5-services/src/l5_services/work_store.py",
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Previous repair retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume result collection without mixing or repeating generations"
+      },
+      "started_at": "2026-10-28T18:01:16.736Z",
+      "finished_at": "2026-10-28T18:01:16.736Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair retained unchanged."
+    },
+    {
+      "id": "WA04-R2-test",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify owner resumption after list or detail timeout at the recovery boundary",
+      "status": "done",
+      "covers": [
+        "WA04-R2-code"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04_repairs.py"
+      ],
+      "note": "Prior passing regression evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume result collection without mixing or repeating generations"
+      },
+      "started_at": "2026-10-28T18:01:16.736Z",
+      "finished_at": "2026-10-28T18:01:16.736Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing regression evidence retained; not rerun here."
+    },
+    {
+      "id": "WA04-R3-code",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Checkpoint recommendation details across bounded worker claims",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/well_architected/generation.py",
+        "modules/L5-services/src/l5_services/models/generation_collection.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_wa_collection_details.py",
+        "modules/L5-services/src/l5_services/work_store.py",
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Previous bounded-read and checkpoint repair retained unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume result collection without mixing or repeating generations"
+      },
+      "started_at": "2026-10-28T18:01:16.736Z",
+      "finished_at": "2026-10-28T18:01:16.736Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Previous bounded-read and checkpoint repair retained unchanged."
+    },
+    {
+      "id": "WA04-R3-test",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify slow collection replay, fenced details and SQLite migration compatibility",
+      "status": "done",
+      "covers": [
+        "WA04-R3-code"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04_repairs.py",
+        "modules/L5-services/tests/well_architected/test_wa04.py",
+        "modules/L5-services/tests/test_execution_migrations.py"
+      ],
+      "note": "Prior regression and PostgreSQL migration evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume result collection without mixing or repeating generations"
+      },
+      "started_at": "2026-10-28T18:01:16.736Z",
+      "finished_at": "2026-10-28T18:01:16.736Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Prior regression and PostgreSQL migration evidence retained; not rerun here."
+    },
+    {
+      "id": "WA04-base-sync-code",
+      "kind": "code",
+      "criterion": "Merge compatibility",
+      "title": "Preserve WA and Transform admission while integrating the current base",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/runs.py",
+        "modules/gateway/src/l5_integration.py",
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx"
+      ],
+      "note": "Resolved and staged the sole conflict in the prepared merge of base 5271cdb into head 0919ed0. Preserved the base's pending-read assertion, promise release and both asynchronous Financials assertions. All 34 incoming files match the supplied base; no unmerged index entries remain. The controller must finish the merge commit.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "started_at": "2026-10-28T18:08:50.660Z",
+      "finished_at": "2026-10-28T18:08:50.660Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Resolved and staged the sole conflict in the prepared merge of base 5271cdb into head 0919ed0. Preserved the base's pending-read assertion, promise release and both asynchronous Financials assertions. All 34 incoming files match the supplied base; no unmerged index entries remain. The controller must finish the merge commit."
+    },
+    {
+      "id": "WA04-base-sync-test",
+      "kind": "test",
+      "criterion": "Merge compatibility",
+      "title": "Verify WA recovery and Transform route compatibility after base integration",
+      "status": "done",
+      "covers": [
+        "WA04-base-sync-code"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductAppRouting.test.tsx"
+      ],
+      "note": "Current conflict verification: 28 onboarding/routing tests passed, targeted ESLint and frontend typecheck passed, both diff checks passed, and all 34 incoming files match the supplied base. Verified WA04 execution, gateway wiring and schema are unchanged. Prior WA/Transform test evidence retained; those suites were not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "started_at": "2026-10-28T18:08:50.660Z",
+      "finished_at": "2026-10-28T18:08:50.660Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Current conflict verification: 28 onboarding/routing tests passed, targeted ESLint and frontend typecheck passed, both diff checks passed, and all 34 incoming files match the supplied base. Verified WA04 execution, gateway wiring and schema are unchanged. Prior WA/Transform test evidence retained; those suites were not rerun."
+    },
+    {
+      "id": "WA04-ci-format-code",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Make WA admission formatting pass the required gateway lint check",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior formatting repair retained unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "started_at": "2026-10-28T18:16:38.647Z",
+      "finished_at": "2026-10-28T18:16:38.647Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained unchanged."
+    },
+    {
+      "id": "WA04-ci-format-test",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify exact Ruff checks and focused admission behavior after formatting",
+      "status": "done",
+      "covers": [
+        "WA04-ci-format-code"
+      ],
+      "files": [],
+      "note": "Prior Ruff and admission-test evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "started_at": "2026-10-28T18:16:38.647Z",
+      "finished_at": "2026-10-28T18:16:38.647Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Prior Ruff and admission-test evidence retained; not rerun here."
+    },
+    {
+      "id": "WA04-ci-schema-code",
+      "kind": "code",
+      "criterion": "AC-01, AC-02, AC-04; Required CI",
+      "title": "Install native generation recovery storage through gateway upgrades",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/166_l5_wa_generation.py",
+        "modules/gateway/tests/migrations/l5_schema.py",
+        "modules/gateway/tests/migrations/test_142_l5_security_release.py",
+        "modules/gateway/tests/migrations/test_156_l5_finops_inquiry.py",
+        "modules/gateway/tests/migrations/test_158_l5_cost_collections.py"
+      ],
+      "note": "Published schema repair at 2a5181f retained unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "started_at": "2026-10-28T19:14:50.610Z",
+      "finished_at": "2026-10-28T19:14:50.610Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Published schema repair at 2a5181f retained unchanged."
+    },
+    {
+      "id": "WA04-ci-schema-test",
+      "kind": "test",
+      "criterion": "AC-01, AC-02, AC-04; Required CI",
+      "title": "Verify historical and current gateway schemas on PostgreSQL",
+      "status": "done",
+      "covers": [
+        "WA04-ci-schema-code"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_166_l5_wa_generation.py",
+        "modules/gateway/tests/migrations/test_156_l5_finops_inquiry.py",
+        "modules/gateway/tests/migrations/test_158_l5_cost_collections.py",
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/L5-services/tests/finops/test_fo07.py"
+      ],
+      "note": "Prior migration, WA and release-selector evidence retained; not rerun here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "started_at": "2026-10-28T19:14:50.610Z",
+      "finished_at": "2026-10-28T19:14:50.610Z",
+      "run_id": "24f91438-9a1f-5853-a5b1-3c0cd272b63f",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration, WA and release-selector evidence retained; not rerun here."
+    },
+    {
+      "id": "WA04-ci-frontend-code",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Wait for Financials readiness in connector discovery checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx",
+        "modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx",
+        "modules/gateway/frontend/src/services/features.ts",
+        "modules/gateway/frontend/src/services/products.ts"
+      ],
+      "note": "Prior asynchronous readiness fix preserved. The current base already includes that fix plus controlled pending-read coverage and an awaited assertion for the enabled-connector case. Conflict resolution retains the complete base test without production changes.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "started_at": "2026-10-28T19:50:17.717Z",
+      "finished_at": "2026-10-28T19:50:17.717Z",
+      "run_id": "ab6e6024-568a-5b8a-a5a9-f45f03edb8ef",
+      "attempt": 1,
+      "checkpoint_note": "Prior asynchronous readiness fix preserved. The current base already includes that fix plus controlled pending-read coverage and an awaited assertion for the enabled-connector case. Conflict resolution retains the complete base test without production changes."
+    },
+    {
+      "id": "WA04-ci-frontend-test",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Reproduce the frontend failure and verify awaited form readiness in isolation",
+      "status": "done",
+      "covers": [
+        "WA04-ci-frontend-code"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductOnboarding.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductAppRouting.test.tsx"
+      ],
+      "note": "Prior reproduction evidence retained. Current resolved merge: Node 22.23.4/Vitest 4.1.11 passed all 28 onboarding/routing tests; targeted ESLint, frontend typecheck and diff checks passed. Supplied controller evidence reports Frontend Unit Tests success at 0919ed0. The full suite was not rerun locally, and final merged-head CI remains controller-owned.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start one pinned review promptly after admission"
+      },
+      "started_at": "2026-10-28T19:50:17.717Z",
+      "finished_at": "2026-10-28T19:50:17.717Z",
+      "run_id": "ab6e6024-568a-5b8a-a5a9-f45f03edb8ef",
+      "attempt": 1,
+      "checkpoint_note": "Prior reproduction evidence retained. Current resolved merge: Node 22.23.4/Vitest 4.1.11 passed all 28 onboarding/routing tests; targeted ESLint, frontend typecheck and diff checks passed. Supplied controller evidence reports Frontend Unit Tests success at 0919ed0. The full suite was not rerun locally, and final merged-head CI remains controller-owned."
+    }
+  ]
+}

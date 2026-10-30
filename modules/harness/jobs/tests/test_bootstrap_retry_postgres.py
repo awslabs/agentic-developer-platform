@@ -697,7 +697,7 @@ async def test_bootstrap_retry_refuses_unproven_or_foreign_boundary_without_muta
 
 
 async def test_schema_15_upgrade_preserves_original_admission(pool):
-    from harness_jobs.schema import apply, current_version
+    from harness_jobs.schema import SCHEMA_VERSION, apply, current_version
 
     record, _, _ = await source(pool, bootstrap=True)
     async with pool.acquire() as connection:
@@ -707,7 +707,7 @@ async def test_schema_15_upgrade_preserves_original_admission(pool):
         async with connection.transaction():
             assert await downgrade(connection, target=15) == 15
         assert await current_version(connection) == 15
-        assert await apply(connection) == 16
+        assert await apply(connection) == SCHEMA_VERSION
         assert (
             dict(
                 await connection.fetchrow("SELECT * FROM harness_approval_consumption")

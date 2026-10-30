@@ -6,6 +6,7 @@ from threading import Event
 
 import psycopg2
 import pytest
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -21,8 +22,8 @@ pytest_plugins = ("tests.budget.test_metering_scope_admission",)
 
 
 @pytest.fixture
-def metering_db(pg_url):
-    return scope_fixtures.metering_db.__wrapped__(pg_url)
+def metering_db(pg_head_url):
+    return scope_fixtures.metering_db.__wrapped__(pg_head_url)
 
 
 @pytest.fixture
@@ -89,13 +90,15 @@ async def test_tracker_in_flight_before_gate_creation_drains_before_new_legacy_w
     writer = asyncio.create_task(asyncio.to_thread(legacy_writer))
     try:
         assert await asyncio.to_thread(entered.wait, 10)
-        draining = asyncio.create_task(transition(factory, key, "draining"))
-        await wait_for_gate_lock(pg_url)
+        with pytest.raises(DBAPIError) as blocked:
+            await transition(factory, key, "draining")
+        assert blocked.value.orig.sqlstate == "55P03"
+        assert "pg_advisory_xact_lock" in blocked.value.statement
         assert gate_evidence(pg_url, key) == (None, [])
-        assert not draining.done()
+        assert not writer.done()
         release.set()
         await writer
-        await draining
+        await transition(factory, key, "draining")
         receipts, debits, usages = ledger_rows(pg_url)
         assert len(receipts) == 1 and receipts[0][0] == "first"
         assert len(debits) == 6 and all(row[-1] == 1 for row in debits)

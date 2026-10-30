@@ -277,6 +277,7 @@ def test_concrete_stage_writer_changes_only_deployment_under_current_guard(hando
 def test_prepared_handoff_refuses_artifact_change_before_observation(handoff, monkeypatch, field):
     actual, cloud, config = backend(handoff, monkeypatch)
     plan = config["plan"]
+    plan["before"]["status"] = "active"
     plan["before"]["release"] = copy.deepcopy(plan["after"]["release"])
     plan["before"]["release"][field] = "f" * 40 if field == "source_revision" else "sha256:" + "f" * 64
     observations = []
@@ -329,6 +330,65 @@ def test_concrete_observer_hashes_provider_reads_and_rejects_direct_or_cross_con
         actual.observe("dev", config["plan"]["after"])
 
 
+def test_handoff_contract_patch_names_the_release_field_manager(handoff, monkeypatch):
+    """The handoff must not leave /data/config.json owned by kubectl-patch.
+
+    A default-managed field is refused with a conflict when the adapter
+    replacement is applied server-side under adp-tool-adapters, so the fenced
+    patch names that manager itself while still changing only this one field.
+    """
+    actual, cloud, config = backend(handoff, monkeypatch)
+    release = config["plan"]["after"]["release"]
+    from test_prepare_handoff import runtime_configuration
+
+    serialized = json.dumps(release, sort_keys=True, separators=(",", ":"))
+    original_settings = runtime_configuration({**release, "group": "atlassian-foundation"})
+    current = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": "tool-adapters-contract", "namespace": "adapters", "resourceVersion": "8800"},
+        "data": {
+            "config.json": json.dumps(original_settings),
+            "legacy.json": "retained",
+        },
+    }
+    calls = []
+
+    def kubectl(*args, payload=None, mutation=False):
+        calls.append((args, mutation))
+        if args[2] == "get" and args[3].startswith("deployment/"):
+            container = {
+                "name": args[3].removeprefix("deployment/"),
+                "env": [
+                    {"name": "ADP_TOOL_ADAPTER_RELEASE", "value": serialized},
+                    {"name": "ADP_TOOL_ADAPTER_LEGACY_ENABLED", "value": "true"},
+                ],
+            }
+            return json.dumps({"spec": {"template": {"spec": {"containers": [container]}}}})
+        return ""
+
+    monkeypatch.setattr(handoff.catalogue_binding, "install", lambda *_: None)
+    monkeypatch.setattr(handoff.catalogue_binding, "verify", lambda *_: None)
+    monkeypatch.setattr(actual, "adapter_contract", lambda selected: current)
+    monkeypatch.setattr(actual, "kubectl", kubectl)
+    actual.configure_release(release)
+    patches = [(args, mutation) for args, mutation in calls if args[2] == "patch"]
+    assert len(patches) == 1
+    args, mutation = patches[0]
+    assert mutation is True
+    assert "configmap/tool-adapters-contract" in args
+    assert "--type=json" in args
+    assert "--field-manager=adp-tool-adapters" in args
+    assert "--force-conflicts" not in args
+    operations = json.loads(next(value for value in args if value.startswith("--patch=")).removeprefix("--patch="))
+    assert operations[0] == {"op": "test", "path": "/metadata/resourceVersion", "value": "8800"}
+    assert [operation["path"] for operation in operations[1:]] == ["/data/config.json"]
+    settings = json.loads(operations[1]["value"])
+    assert settings == {**original_settings, "release": release}
+    assert "legacy.json" not in "".join(args)
+    assert cloud.changes == []
+
+
 def test_workflow_keeps_handoff_out_of_evaluation_and_uses_native_guard():
     workflow = (ROOT.parents[2] / ".github/workflows/tools-platform-deploy.yml").read_text()
     section = workflow.split("  adapter-handoff:", 1)[1].split("  adapter-foundation:", 1)[0]
@@ -350,15 +410,15 @@ def test_workflow_keeps_handoff_out_of_evaluation_and_uses_native_guard():
         < section.index('deploy.sh "$ADAPTER_ACTION"')
     )
     assert "deploy.sh handoff-receipt" in section
-    assert (
-        "uses: actions/upload-artifact@v4\n        with:\n          name: delivery-evidence-${{ github.run_attempt }}"
-        in section
-    )
+    assert "ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1" in workflow
+    assert 'delivery delivery-evidence "$RUNNER_TEMP/adp-adapter-handoff/release/delivery.json"' in section
+    assert "actions/upload-artifact" not in section
+    assert "src/orchestration/delivery_contract.py" in section
+    assert '"$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" -m pip install --quiet pydantic==' in section
     assert (
         "uses: ./.github/actions/upload-ci-evidence-s3\n        with:\n"
         "          name: handoff-readback-${{ github.run_attempt }}" in section
     )
-    assert "path: ${{ runner.temp }}/adp-adapter-handoff/release/delivery.json" in section
     assert "path: ${{ runner.temp }}/adp-adapter-handoff/release/handoff-readback.json" in section
     assert "./.github/actions/trusted-deployment" in section
     evaluation = (ROOT.parents[2] / ".github/workflows/tools-live-evaluation.yml").read_text()

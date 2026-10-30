@@ -1,76 +1,29 @@
-resource "aws_security_group" "worker" {
-  name   = "adp-${var.environment}-l5-worker"
-  vpc_id = var.vpc_id
+module "runtime" {
+  source                     = "../modules/worker-runtime"
+  service_id                 = "security"
+  environment                = var.environment
+  vpc_id                     = var.vpc_id
+  private_subnet_ids         = var.private_subnet_ids
+  db_security_group_id       = var.db_security_group_id
+  endpoint_security_group_id = var.endpoint_security_group_id
+  db_port                    = var.db_port
+  permissions_boundary_arn   = var.permissions_boundary_arn
+  worker_artifact_bucket     = var.worker_artifact_bucket
+  worker_artifact_key        = var.worker_artifact_key
+  worker_artifact_version    = var.worker_artifact_version
+  worker_artifact_sha256     = var.worker_artifact_sha256
+  worker_factory             = var.worker_factory
+  worker_environment         = var.worker_environment
+  gateway_api_arn            = var.gateway_api_arn
+  rds_connect_arn            = var.rds_connect_arn
 }
 
-resource "aws_vpc_security_group_egress_rule" "database" {
-  security_group_id            = aws_security_group.worker.id
-  referenced_security_group_id = var.db_security_group_id
-  ip_protocol                  = "tcp"
-  from_port                    = var.db_port
-  to_port                      = var.db_port
-}
-
-resource "aws_vpc_security_group_egress_rule" "endpoints" {
-  security_group_id            = aws_security_group.worker.id
-  referenced_security_group_id = var.endpoint_security_group_id
-  ip_protocol                  = "tcp"
-  from_port                    = 443
-  to_port                      = 443
-}
-
-resource "aws_security_group_rule" "database_from_worker" {
-  security_group_id        = var.db_security_group_id
-  source_security_group_id = aws_security_group.worker.id
-  description              = "L5 worker to gateway database"
-  type                     = "ingress"
-  protocol                 = "tcp"
-  from_port                = var.db_port
-  to_port                  = var.db_port
-}
-
-resource "aws_security_group_rule" "endpoints_from_worker" {
-  security_group_id        = var.endpoint_security_group_id
-  source_security_group_id = aws_security_group.worker.id
-  description              = "L5 worker to private AWS endpoints"
-  type                     = "ingress"
-  protocol                 = "tcp"
-  from_port                = 443
-  to_port                  = 443
-}
-
-resource "aws_cloudwatch_log_group" "worker" {
-  name              = "/aws/lambda/adp-${var.environment}-l5-worker"
-  retention_in_days = 30
-}
-
-resource "aws_lambda_function" "worker" {
-  function_name     = "adp-${var.environment}-l5-worker"
-  runtime           = "python3.12"
-  handler           = "l5_services.workers.execution.lambda_handler"
-  role              = aws_iam_role.worker.arn
-  timeout           = 25
-  memory_size       = 512
-  s3_bucket         = var.worker_artifact_bucket
-  s3_key            = var.worker_artifact_key
-  s3_object_version = var.worker_artifact_version
-  source_code_hash  = var.worker_artifact_sha256
-
-  environment {
-    variables = merge(var.worker_environment, {
-      L5_WORKER_FACTORY = var.worker_factory
-      L5_WORK_QUEUE_URL = aws_sqs_queue.work.url
-    })
-  }
-
-  vpc_config {
-    subnet_ids         = var.private_subnet_ids
-    security_group_ids = [aws_security_group.worker.id]
-  }
-
-  lifecycle {
-    ignore_changes = [s3_bucket, s3_key, s3_object_version, source_code_hash]
-  }
-
-  depends_on = [aws_cloudwatch_log_group.worker, aws_iam_role_policy.worker]
+module "registration" {
+  source                    = "../modules/service-registration"
+  environment               = var.environment
+  service_id                = "security"
+  agent_registry_table_name = var.agent_registry_table_name
+  worker_role_arn           = module.runtime.worker_role_arn
+  worker_role_id            = module.runtime.worker_role_id
+  work_queue_url            = module.runtime.work_queue_url
 }

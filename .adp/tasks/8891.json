@@ -1,0 +1,763 @@
+{
+  "version": 2,
+  "issue": 8891,
+  "updated_at": "2026-10-29T08:08:20.221Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s04",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Preserve sealed observations as qualified evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c2",
+        "AC-01-t2",
+        "AC-01-c-wire",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 4,
+      "total": 7
+    },
+    {
+      "id": "P2",
+      "title": "Prevent cross-project attribution and disclosure",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Resume exports without losing or duplicating evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-c2",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 0,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Make the three acceptance scenarios reproducible",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2"
+      ],
+      "completed": 0,
+      "total": 9
+    },
+    {
+      "id": "R",
+      "title": "Repair and verify the three assigned exporter defects",
+      "status": "done",
+      "taskIds": [
+        "R1",
+        "R2",
+        "R3",
+        "R-test"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Map sealed observations to a versioned qualified identity and provenance contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/observation.go",
+        "modules/insights/schemas/devlake-observation/v1/observation.schema.json"
+      ],
+      "note": "Preserved completed status; binding provenance corrected by R1 and mapper tests rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve sealed observations as qualified evidence"
+      },
+      "commits": [
+        "94a28a8"
+      ],
+      "started_at": "2026-10-29T07:28:39.117Z",
+      "finished_at": "2026-10-29T07:32:18.883Z",
+      "run_id": "orch:635adaeb-9844-513a-92a4-a5addaefb13b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved completed status; binding provenance corrected by R1 and mapper tests rerun."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run sealed-item mapper unit tests against independent source-byte fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/observation_test.go",
+        "modules/insights/schemas/test_devlake_observation.py"
+      ],
+      "note": "Mapper and schema tests pass; added binding-snapshot integrity tests.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve sealed observations as qualified evidence"
+      },
+      "started_at": "2026-10-29T07:32:18.883Z",
+      "finished_at": "2026-10-29T07:32:18.883Z",
+      "run_id": "orch:635adaeb-9844-513a-92a4-a5addaefb13b",
+      "attempt": 1,
+      "checkpoint_note": "Mapper and schema tests pass; added binding-snapshot integrity tests."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Export bounded sealed pages with pinned mapper and schema versions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export.go"
+      ],
+      "note": "Preserved completed status; complete-response sizing and empty-batch behavior repaired.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve sealed observations as qualified evidence"
+      },
+      "commits": [
+        "6aef96c"
+      ],
+      "started_at": "2026-10-29T07:32:18.883Z",
+      "finished_at": "2026-10-29T07:35:05.509Z",
+      "run_id": "orch:635adaeb-9844-513a-92a4-a5addaefb13b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved completed status; complete-response sizing and empty-batch behavior repaired."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run sealed-versus-partial batch and bounded-page unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export_test.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export_authority_test.go"
+      ],
+      "note": "Existing fixtures and new exact-budget, pagination, removal, and empty-batch regressions pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve sealed observations as qualified evidence"
+      },
+      "started_at": "2026-10-29T07:35:05.509Z",
+      "finished_at": "2026-10-29T07:35:05.509Z",
+      "run_id": "orch:635adaeb-9844-513a-92a4-a5addaefb13b",
+      "attempt": 1,
+      "checkpoint_note": "Existing fixtures and new exact-budget, pagination, removal, and empty-batch regressions pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire authorized export to shared durable admission and readback",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake"
+      ],
+      "note": "Unchanged prior-board dependency on #8374; no substitute sink added.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve sealed observations as qualified evidence"
+      },
+      "started_at": "2026-10-29T07:35:05.509Z",
+      "finished_at": null,
+      "run_id": "orch:635adaeb-9844-513a-92a4-a5addaefb13b",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged prior-board dependency on #8374; no substitute sink added."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local shared-admission integration fixtures for readback and storage-path rejection",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc"
+      ],
+      "note": "Unchanged; requires the shared admission storage boundary.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve sealed observations as qualified evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; requires the shared admission storage boundary."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run independent native-export and stored-object readback on deployed services",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s04.py"
+      ],
+      "note": "Unchanged; adapter engineer owns deployed validation after runtime and launch bindings.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve sealed observations as qualified evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; adapter engineer owns deployed validation after runtime and launch bindings."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Deny foreign or revoked identities and keep unlinked records unattributed",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export_authority.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/gateway.go",
+        "modules/insights/schemas/evidence-policy/v1/descriptor.schema.json"
+      ],
+      "note": "Preserved completed source-side status; current grants remain checked before and after export.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-project attribution and disclosure"
+      },
+      "commits": [
+        "7bf00c6"
+      ],
+      "started_at": "2026-10-29T07:35:56.533Z",
+      "finished_at": "2026-10-29T07:43:09.781Z",
+      "run_id": "orch:635adaeb-9844-513a-92a4-a5addaefb13b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved completed source-side status; current grants remain checked before and after export."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run native-ID collision, unlinked-PR and revoked-grant unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export_authority_test.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/export_test.go"
+      ],
+      "note": "Local fixtures pass, including revocation after binding rotation, page shortening, and empty readback.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-project attribution and disclosure"
+      },
+      "started_at": "2026-10-29T07:43:09.781Z",
+      "finished_at": "2026-10-29T07:43:09.781Z",
+      "run_id": "orch:635adaeb-9844-513a-92a4-a5addaefb13b",
+      "attempt": 1,
+      "checkpoint_note": "Local fixtures pass, including revocation after binding rotation, page shortening, and empty readback."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative policy-closure fixtures for forged identities and private-to-shared leakage",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export_authority_test.go",
+        "modules/insights/schemas/test_evidence_policy.py"
+      ],
+      "note": "Go negative-policy fixtures and policy schema test pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-project attribution and disclosure"
+      },
+      "started_at": "2026-10-29T07:43:09.781Z",
+      "finished_at": "2026-10-29T07:43:09.781Z",
+      "run_id": "orch:635adaeb-9844-513a-92a4-a5addaefb13b",
+      "attempt": 1,
+      "checkpoint_note": "Go negative-policy fixtures and policy schema test pass."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Observe deployed wrong-Project denial, collisions, attribution gaps and restricted quarantine",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s04.py"
+      ],
+      "note": "Unchanged; adapter engineer owns deployed validation after shared admission and authorized fixtures.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-project attribution and disclosure"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; adapter engineer owns deployed validation after shared admission and authorized fixtures."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist export jobs and restart-safe page checkpoints against immutable sealed bytes",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake"
+      ],
+      "note": "Unchanged prior-board dependency on the #8374 durable journal; no checkpoint implementation added.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume exports without losing or duplicating evidence"
+      },
+      "started_at": "2026-10-29T07:43:09.781Z",
+      "finished_at": null,
+      "run_id": "orch:635adaeb-9844-513a-92a4-a5addaefb13b",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged prior-board dependency on the #8374 durable journal; no checkpoint implementation added."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run crash-between-pages and workspace-edit replay unit fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc"
+      ],
+      "note": "Unchanged; binding-rotation regression does not establish durable crash recovery.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume exports without losing or duplicating evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; binding-rotation regression does not establish durable crash recovery."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist acknowledgement and conflict disposition before staged-batch retirement",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake"
+      ],
+      "note": "Unchanged; requires #8374 admission acknowledgement and conflict contracts.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume exports without losing or duplicating evidence"
+      },
+      "started_at": "2026-10-29T07:43:57.874Z",
+      "finished_at": null,
+      "run_id": "orch:635adaeb-9844-513a-92a4-a5addaefb13b",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; requires #8374 admission acknowledgement and conflict contracts."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative commit/checkpoint/ack failure, conflicting replay and retirement fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc"
+      ],
+      "note": "Unchanged; durable object comparison, journal, and acknowledgement remain prerequisites.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume exports without losing or duplicating evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; durable object comparison, journal, and acknowledgement remain prerequisites."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Compare native, sealed and stored bytes after deployed crash and restart",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s04.py"
+      ],
+      "note": "Unchanged; adapter engineer owns deployed recovery and retention validation.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume exports without losing or duplicating evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; adapter engineer owns deployed recovery and retention validation."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide an admission scenario selector with independently pinned inputs",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s04.py"
+      ],
+      "note": "Unchanged; requires an actual admission/readback contract.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the three acceptance scenarios reproducible"
+      },
+      "started_at": "2026-10-29T07:44:40.241Z",
+      "finished_at": null,
+      "run_id": "orch:635adaeb-9844-513a-92a4-a5addaefb13b",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; requires an actual admission/readback contract."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local admission-selector fixture validation",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc"
+      ],
+      "note": "Unchanged; actual admission and independent stored-object oracle remain required.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the three acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; actual admission and independent stored-object oracle remain required."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run deployed SCN-01 automatic end-to-end admission selector",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s04.py"
+      ],
+      "note": "Unchanged; adapter engineer owns deployed execution.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the three acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; adapter engineer owns deployed execution."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide a denial-and-gap scenario selector with collision fixtures",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s04.py"
+      ],
+      "note": "Unchanged; requires admission/readback and restricted quarantine.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the three acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; requires admission/readback and restricted quarantine."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run local denial-and-gap selector fixture validation",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc"
+      ],
+      "note": "Unchanged; source-side tests do not establish this end-to-end scenario.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the three acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; source-side tests do not establish this end-to-end scenario."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run deployed SCN-02 automatic end-to-end scope selector",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s04.py"
+      ],
+      "note": "Unchanged; adapter engineer owns deployed execution.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the three acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; adapter engineer owns deployed execution."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide a replay scenario selector with deterministic crash barriers",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s04.py"
+      ],
+      "note": "Unchanged; requires durable commit, checkpoint, and acknowledgement boundaries.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the three acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; requires durable commit, checkpoint, and acknowledgement boundaries."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run local replay-selector fixture validation",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc"
+      ],
+      "note": "Unchanged; persistent journal and stored-object comparison remain required.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the three acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; persistent journal and stored-object comparison remain required."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run deployed SCN-03 automatic end-to-end durable-replay selector",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s04.py"
+      ],
+      "note": "Unchanged; adapter engineer owns deployed execution.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the three acceptance scenarios reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged; adapter engineer owns deployed execution."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-01 / AC-03",
+      "title": "Preserve authenticated historical bindings across current-binding rotation",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/batch.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/seal.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/sealed_readback.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/domain_query.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/observation.go",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Sealed binding snapshots survive rotation without changing observation bytes or hashes. Mismatched sealing authority, tampering, and missing legacy provenance are rejected; regressions pass.",
+      "planStep": {
+        "id": "R",
+        "title": "Repair and verify the three assigned exporter defects"
+      },
+      "started_at": "2026-10-29T08:08:20.221Z",
+      "finished_at": "2026-10-29T08:08:20.221Z",
+      "run_id": "35516a4a-cf0f-5596-8521-39f9db527e55",
+      "attempt": 1,
+      "checkpoint_note": "Sealed binding snapshots survive rotation without changing observation bytes or hashes. Mismatched sealing authority, tampering, and missing legacy provenance are rejected; regressions pass."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Select a fitting prefix using the complete authorized response size",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export_authority.go"
+      ],
+      "note": "Items and policy descriptors are sized together; overflow restores the last fitting prefix and cursor. Exact-budget and continuation regressions pass.",
+      "planStep": {
+        "id": "R",
+        "title": "Repair and verify the three assigned exporter defects"
+      },
+      "started_at": "2026-10-29T08:08:20.221Z",
+      "finished_at": "2026-10-29T08:08:20.221Z",
+      "run_id": "35516a4a-cf0f-5596-8521-39f9db527e55",
+      "attempt": 1,
+      "checkpoint_note": "Items and policy descriptors are sized together; overflow restores the last fitting prefix and cursor. Exact-budget and continuation regressions pass."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Complete verified empty batches without bypassing authorization",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export.go"
+      ],
+      "note": "Empty batches return completed pages with identity and versions intact; invalid cursors and revoked or collection-only grants remain rejected.",
+      "planStep": {
+        "id": "R",
+        "title": "Repair and verify the three assigned exporter defects"
+      },
+      "started_at": "2026-10-29T08:08:20.221Z",
+      "finished_at": "2026-10-29T08:08:20.221Z",
+      "run_id": "35516a4a-cf0f-5596-8521-39f9db527e55",
+      "attempt": 1,
+      "checkpoint_note": "Empty batches return completed pages with identity and versions intact; invalid cursors and revoked or collection-only grants remain rejected."
+    },
+    {
+      "id": "R-test",
+      "kind": "test",
+      "criterion": "R1 / R2 / R3",
+      "title": "Verify the repair batch and affected authorization and integrity behavior",
+      "status": "done",
+      "covers": [
+        "R1",
+        "R2",
+        "R3"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/export_authority_test.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/observation_test.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/seal_test.go"
+      ],
+      "note": "Original regressions reproduced before repair. Go race suites and two schema tests pass; documentation scan has zero findings. PostgreSQL and gateway lifecycle integration tests skipped; full pinned-upstream CI remains controller-owned.",
+      "planStep": {
+        "id": "R",
+        "title": "Repair and verify the three assigned exporter defects"
+      },
+      "started_at": "2026-10-29T08:08:20.221Z",
+      "finished_at": "2026-10-29T08:08:20.221Z",
+      "run_id": "35516a4a-cf0f-5596-8521-39f9db527e55",
+      "attempt": 1,
+      "checkpoint_note": "Original regressions reproduced before repair. Go race suites and two schema tests pass; documentation scan has zero findings. PostgreSQL and gateway lifecycle integration tests skipped; full pinned-upstream CI remains controller-owned."
+    }
+  ]
+}

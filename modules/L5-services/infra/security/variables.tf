@@ -53,3 +53,22 @@ variable "worker_environment" {
   type    = map(string)
   default = {}
 }
+
+variable "gateway_api_arn" {
+  type = string
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:execute-api:[a-z0-9-]+:[0-9]{12}:[a-z0-9]+/\\*/\\*/internal/\\*$", var.gateway_api_arn))
+    error_message = "A scoped Gateway internal API invoke ARN is required."
+  }
+}
+
+variable "rds_connect_arn" {
+  type = string
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:rds-db:[a-z0-9-]+:[0-9]{12}:dbuser:[A-Za-z0-9-]+/[A-Za-z0-9_]+$", var.rds_connect_arn))
+    error_message = "A scoped RDS IAM database user ARN is required."
+  }
+}
+
+
+variable "agent_registry_table_name" { type = string }

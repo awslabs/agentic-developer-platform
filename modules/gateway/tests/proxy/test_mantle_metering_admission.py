@@ -29,7 +29,7 @@ from src.proxy.model_resolver import ModelResolver
 from src.proxy.routes import get_token_context
 from src.shared.schemas.auth import TokenContext
 from src.usage.metering_journal import ImmutableMeteringJournal
-from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.conftest_postgres import to_async_url
 from tests.proxy.test_mantle_route import StubAuth, build_app
 
 pytest_plugins = ("tests.migrations.conftest_postgres",)
@@ -41,18 +41,17 @@ USAGE = {"input_tokens": 1, "output_tokens": 2}
 
 
 @pytest.fixture
-def metering_db(pg_url):
+def metering_db(pg_head_url):
     import psycopg2
 
-    upgrade(pg_url)
-    with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
+    with psycopg2.connect(pg_head_url) as connection, connection.cursor() as cursor:
         for kind, identity in (("org", "tenant-1"), ("user", "owner-1"), ("agent", "owner-1")):
             scope_key = f"v1:tenant:{request_digest(rfc8785.dumps(['tenant-1', kind, identity]))}"
             cursor.execute(
                 "INSERT INTO metering_scope_gates (scope_key, scope_kind, tenant_id, activation, readiness) VALUES (%s, %s, %s, 'active', 'ready')",
                 (scope_key, kind, "tenant-1"),
             )
-    return pg_url
+    return pg_head_url
 
 
 @pytest.fixture

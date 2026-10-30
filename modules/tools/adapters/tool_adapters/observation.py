@@ -16,6 +16,7 @@ from botocore.awsrequest import AWSRequest
 from fastapi import HTTPException, Request
 
 from tool_adapters.atlassian_observe import observe_provider
+from tool_adapters.caller_identity import matches_role
 from tool_adapters.identity_access import retrieve_access_token
 
 
@@ -42,7 +43,7 @@ async def verified_observation(request: Request, body: ObserveRequest, configura
                 hashlib.sha256(request.headers["x-adp-edge-provenance"].encode()).hexdigest(),
                 settings.edge_provenance_sha256,
             )
-            or request.headers["x-caller-identity"] != settings.core_role_arn
+            or not matches_role(request.headers["x-caller-identity"], settings.core_role_arn)
             or body.purpose != "connection_observe"
             or body.connector != "atlassian"
             or body.config_revision != settings.config_revision

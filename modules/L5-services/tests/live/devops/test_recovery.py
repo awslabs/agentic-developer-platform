@@ -31,6 +31,8 @@ class FakeTarget:
         self.jobs = {}
         self.routes = {"poc/owned-example": "owned", "gateway/retained-example": "keep"}
         self.actions = []
+        self.logged_out = False
+        self.revoked = False
         self.owners = {"poc/owned-example": SCOPE}
         self.routes["gateway/other-example"] = "another-product"
         self.spaces = {"space-example": "retained"}
@@ -42,6 +44,12 @@ class FakeTarget:
             self.sessions.append({"user_id": user_id, "scope": scope,
                                   "provider_identity": user_id if self.fault != "session_alias" else "shared"})
             return {"status": 200, "scope": scope}
+        if kind in {"foreign", "throttled"} and self.revoked:
+            return {"status": 403}
+        if kind == "logged_out" and not self.logged_out:
+            return {"status": 200, "scope": scope}
+        if kind == "revoked" and not self.revoked:
+            return {"status": 200, "scope": scope}
         if kind == "invalid" and self.fault == "denial_provider":
             self.provider_calls[attempt_ref] = ["unexpected-provider-session"]
         if kind == "foreign" and self.fault == "foreign_leak":
@@ -51,9 +59,11 @@ class FakeTarget:
 
     def logout(self, credential):
         self.actions.append(("logout", credential))
+        self.logged_out = True
 
     def revoke(self, credential):
         self.actions.append(("revoke", credential))
+        self.revoked = True
 
     def inject_fault(self, fault, scope, receipt):
         self.actions.append(("inject", fault))
@@ -112,6 +122,11 @@ def test_recovery_exercises_denial_reconciliation_and_owned_cleanup(recovery_cas
     proof = verify_recovery(recovery_case, target, FakeReader(target), clock=lambda: 10)
     assert {session["provider_identity"] for session in proof["sessions"]} == {"user-one", "user-two"}
     assert len(proof["denials"]) == 6
+    steps = target.actions
+    assert max(steps.index(("launch", kind)) for kind in ("foreign", "throttled")) < steps.index(
+        ("revoke", "SECRET_USER_TWO"))
+    assert steps.index(("logout", "SECRET_USER_ONE")) < steps.index(("launch", "logged_out"))
+    assert steps.index(("revoke", "SECRET_USER_TWO")) < steps.index(("launch", "revoked"))
     assert set(proof["recovery"]) == set(FAULTS)
     assert [action for action in target.actions if action[0] == "submit"] == [
         ("submit", fault) for fault in FAULTS]

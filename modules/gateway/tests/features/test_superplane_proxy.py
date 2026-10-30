@@ -384,6 +384,51 @@ def test_governed_onboarding_routes_forward_exact_body_and_preserve_denial(clien
     assert json.loads(calls[0].content) == body
 
 
+@pytest.mark.parametrize(
+    "action,body",
+    [
+        ("review", {"expected_version": 3, "idempotency_key": "11111111-1111-1111-1111-111111111111", "max_runtime_seconds": 10800}),
+        ("decision", {"reauthorization_id": "22222222-2222-2222-2222-222222222222", "result": "allowed-once"}),
+        ("resume", {"reauthorization_id": "22222222-2222-2222-2222-222222222222"}),
+    ],
+)
+@pytest.mark.parametrize("upstream_status", [200, 403, 409])
+def test_settled_bootstrap_recovery_preserves_bearer_body_and_domain_result(client, monkeypatch, action, body, upstream_status):
+    calls = []
+    path = f"/workspaces/33333333-3333-3333-3333-333333333333/settled-bootstrap-recovery/{action}"
+    public_path = "/superplane/v1" + path
+    content = json.dumps(body, indent=2).encode()
+    payload = {"result": "domain-result"}
+
+    def upstream(request):
+        calls.append(request)
+        return httpx.Response(upstream_status, json=payload)
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(upstream), **kw))
+    assert client.post(public_path, json=body).status_code == 401
+    assert client.get(public_path, headers={"Authorization": "Bearer user-token"}).status_code == 404
+    assert calls == []
+    response = client.post(
+        public_path,
+        content=content,
+        headers={"Authorization": "Bearer user-token", "Content-Type": "application/json", "X-Org-Id": "spoofed", "X-Workspace-Id": "spoofed"},
+    )
+    assert response.status_code == upstream_status
+    assert response.json() == payload
+    assert response.headers["cache-control"] == "no-store"
+    assert len(calls) == 1
+    assert calls[0].method == "POST"
+    assert calls[0].url.path == path
+    assert calls[0].headers["authorization"] == "Bearer user-token"
+    assert calls[0].headers["content-type"] == "application/json"
+    assert "x-org-id" not in calls[0].headers and "x-workspace-id" not in calls[0].headers
+    assert calls[0].content == content
+    monkeypatch.setenv("FEATURE_SUPERPLANE_ENABLED", "false")
+    assert client.post(public_path, json=body, headers={"Authorization": "Bearer user-token"}).status_code == 404
+    assert len(calls) == 1
+
+
 def test_default_has_no_registration_and_no_network(monkeypatch):
     monkeypatch.delenv("BG_ENVIRONMENT", raising=False)
     monkeypatch.setattr(proxy, "_cache", (0, {}))

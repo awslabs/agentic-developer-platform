@@ -262,6 +262,10 @@ def compile_grants(
         [
             rule("", ["namespaces"], ["get"], [release.namespace]),
             rule("", ["nodes"], ["get", "list"]),
+            # A ClusterRole collection CREATE has no authorization request name,
+            # so named escalate cannot cover it. Hold the controller's actual
+            # cluster rules for Kubernetes' no-escalation fallback instead.
+            rule("superplane.ai", ["nodepools"], ["list", "watch"]),
             rule("apps", ["deployments"], ["get", "list"]),
             rule(
                 "apiextensions.k8s.io",
@@ -304,7 +308,12 @@ def compile_grants(
                 ["create", "get"],
                 ["imds-probe-ipv4", "imds-probe-ipv6"],
             ),
-            rule("", ["pods/log"], ["get"], ["imds-probe-ipv4", "imds-probe-ipv6"]),
+            # Likewise, Role CREATE must be covered by held RBAC rules. These
+            # reads match the controller Role and remain in this namespace.
+            rule("", ["pods/log"], ["get"]),
+            rule("apps", ["replicasets"], ["list"]),
+            rule("batch", ["jobs"], ["get"]),
+            rule("superplane.ai", ["superplanenodes"], ["list", "watch"]),
             # Only recovery of a historical per-workspace controller needs
             # Deployment writes. The canonical manager lives elsewhere.
             *(

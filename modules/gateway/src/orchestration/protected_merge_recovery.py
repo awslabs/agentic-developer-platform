@@ -147,8 +147,16 @@ async def current(session, *, org_id, node_id, request, actor_id, lock=False):
     loaded = await load_execution(session, identity=identity, for_update=lock, released_failure_run_id=request.expected_run_id)
     require(loaded is not None and loaded.kind is OutcomeKind.APPLIED and loaded.record is not None, "current_execution_changed")
     execution = loaded.record
+    # A successful reviewer may have released ownership before the engine
+    # observed its approval. The same terminal-review and merge evidence below
+    # is required whether or not that observation advanced to merge_ready.
     require(
-        execution.phase == ("deployment_pending" if delivery else "merge_ready") and execution.status == "runnable",
+        (execution.phase, execution.status)
+        in (
+            {("deployment_pending", "runnable")}
+            if delivery
+            else {("merge_ready", "runnable"), ("awaiting_review", "runnable"), ("awaiting_review", "awaiting_external")}
+        ),
         "merge_settlement_phase_changed",
     )
     require(execution.pending_action_key is None, "pending_effect_requires_reconciliation")
@@ -307,6 +315,8 @@ async def current(session, *, org_id, node_id, request, actor_id, lock=False):
         policy_digest=digest(inputs.policy.model_dump(mode="json")),
         execution_id=execution.id,
         execution_revision=execution.revision,
+        execution_phase=execution.phase,
+        execution_status=execution.status,
         accepted_plan_version=identity.accepted_plan_version,
         execution_attempts=execution.attempts,
         handoff_receipt_ref=execution.handoff_receipt_ref,

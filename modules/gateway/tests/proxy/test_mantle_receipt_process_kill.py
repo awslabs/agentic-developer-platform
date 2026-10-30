@@ -33,7 +33,7 @@ from src.proxy.routes import get_token_context
 from src.shared.schemas.auth import TokenContext
 from src.usage.metering_journal import ImmutableMeteringJournal, MeteringObjectReceipt
 from tests.budget.test_metering_scope_admission import insert_budget
-from tests.migrations.conftest_postgres import to_async_url, upgrade
+from tests.migrations.conftest_postgres import to_async_url
 from tests.proxy.test_mantle_metering_admission import MockMeteredTransport
 from tests.proxy.test_mantle_route import StubAuth, build_app
 
@@ -75,9 +75,8 @@ class FileBackedS3:
 
 
 @pytest.fixture
-def metering_db(pg_url):
-    upgrade(pg_url)
-    with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
+def metering_db(pg_head_url):
+    with psycopg2.connect(pg_head_url) as connection, connection.cursor() as cursor:
         for kind, identity in (("org", "tenant-1"), ("user", "owner-1"), ("agent", "owner-1")):
             key = f"v1:tenant:{request_digest(rfc8785.dumps(['tenant-1', kind, identity]))}"
             cursor.execute(
@@ -85,7 +84,7 @@ def metering_db(pg_url):
                 "VALUES (%s, %s, 'tenant-1', 'active', 'ready')",
                 (key, kind),
             )
-    return pg_url
+    return pg_head_url
 
 
 def quote(body: bytes) -> ProviderQuote:

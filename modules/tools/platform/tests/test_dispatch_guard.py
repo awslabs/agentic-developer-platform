@@ -122,7 +122,8 @@ class DispatchGuardTests(unittest.TestCase):
         assert any("identity_delivery.py" in run for run in runs)
         names = {step.get("with", {}).get("name") for step in job["steps"]}
         assert "atlassian-identity-${{ github.run_id }}-${{ github.run_attempt }}" in names
-        assert "delivery-evidence-${{ github.run_attempt }}" in names
+        assert workflow["env"]["ADP_DELIVERY_EVIDENCE_STORE"] == "s3-oidc-v1"
+        assert any('delivery delivery-evidence "$RUNNER_TEMP/adp-adapter-stage/delivery.json"' in run for run in runs)
         assert workflow["jobs"]["adapter-foundation"]["if"].find("inputs.mode == 'release'") != -1
 
     def test_definition_rule_applies_to_the_named_workflow_file(self):

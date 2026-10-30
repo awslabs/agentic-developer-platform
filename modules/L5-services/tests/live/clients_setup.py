@@ -172,22 +172,6 @@ class LiveSetupDriver:
         return {"product_id": self.case["scope"]["product_id"],
                 "project_id": self.case["scope"]["project_id"], "service_id": "security"}
 
-    def verify_provider_authority(self, provider):
-        self.remaining()
-        response = subprocess.run(["adp-cred", "assume", "--service", "aws", "--label", provider["label"],
-                                   "--exec", "aws", "sts", "get-caller-identity"],
-                                  capture_output=True, text=True, timeout=20, check=False)
-        if response.returncode:
-            raise AssertionError("selected AWS connection is not available or authorized")
-        identity = json.loads(response.stdout)
-        role = "arn:aws:iam::" + provider["account_id"] + ":role/"
-        if (not provider["role_arn"].startswith(role)
-                or "/" in provider["role_arn"].removeprefix(role)
-                or identity["Account"] != provider["account_id"]
-                or not identity["Arn"].startswith("arn:aws:sts::" + provider["account_id"]
-                                                   + ":assumed-role/" + provider["role_arn"].removeprefix(role) + "/")):
-            raise AssertionError("selected AWS connection has the wrong account or role")
-
     def cli_observations(self, binding_id, run_id):
         return {"configuration": self.cli_configuration(), "binding": self.cli_binding(binding_id),
                 "run": self.cli("status", resource=("run_id", run_id))["detail"]}

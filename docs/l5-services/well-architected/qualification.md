@@ -6,6 +6,273 @@ or purchases were made for this record. Only the admitted operator, with WA07's
 private eligible/ineligible fixtures, can perform live qualification. Keep all
 account, role, resource and raw response identities in authorized private evidence.
 
+## Installed worker assembly
+
+The service root defaults to `l5_services.runtime_well_architected:factory`.
+The zero-argument factory uses the shared runtime interface from
+`ac72712e7eefc655a73f6df3173ab062d0ed5b63`: signed Gateway transport,
+IAM-authenticated database sessions with packaged RDS trust roots, scoped Product
+sources, versioned service archives, queue publication and broker sessions.
+The shared session wrapper also forwards native SDK configuration so Start's
+single-attempt policy is preserved. The worker itself never selects ambient
+credentials for customer provider calls or accepts an authorization override.
+
+Alongside the shared `L5_SERVICE_ID`, `L5_GATEWAY_URL`, `L5_RDS_*`,
+`L5_ARCHIVE_BUCKET`, `L5_WORK_QUEUE_URL` and AWS workload settings,
+`L5_WA_PEER_CONTRACTS` is optional private `worker_environment` configuration.
+Leave it absent until a real receiver is installed and qualified. Native setup,
+generation, collection and comparison do not require peer integration. Missing
+peers keep durable publication records in `unavailable` with
+`consumer_schema_unadmitted`: the architecture's `publication_blocked` outcome,
+not successful delivery or reuse. Original results remain readable, and existing
+publication repair can activate the retained records after peer admission.
+
+The optional JSON object may contain `product-context`, `engineering-insights`,
+both, or neither. Each configured entry has
+`kind=well_architected_result`, `schema_version=1.0`,
+`private_read_fencing=true`, and the peer's admitted `path` under its respective
+`/internal/v1/context/` or `/internal/v1/insights/` prefix. These values select a
+previously qualified peer contract; they do not grant access or prove delivery.
+Do not configure a fabricated endpoint or assert fencing before the peer supports
+it. Malformed contracts, unsupported fields and paths escaping the peer prefix
+fail assembly; an absent peer does not. Delegation and Product scope come from
+each publication's durable run, not this configuration. Each delivery requires the peer's receipt and exact
+result projection readback; revocation or incompatible responses do not publish.
+
+The installed comparison checks literal agreement with pinned source bytes. It
+only marks an exact recommendation description found as a complete source line
+`supported`, with that verified citation and an explicit source-agreement
+explanation. Other recommendations remain `not_verifiable`. This does not prove
+semantic correctness, goal satisfaction, deployment state or provider per-file
+consumption; it is not a substitute for the independent native qualification
+and substantive review required by the release node.
+
+Profile setup uses the existing source-only adapter and requires the broker's
+`source_role_qualification`; absent qualification fails before native setup
+effects. The service authority checks the selected connection's current secret
+version and exact assumed role, source-only execution-role trust, same-Region
+bucket, simulated versioned-source read permission and Support response. The
+setup broker repeats these observations behind the durable setup lease before
+returning credentials. Its bounded setup policy excludes paid generation and
+limits PassRole to the selected execution role and Well-Architected service.
+IAM simulation establishes only the checked policy decision, not actual provider
+ingestion or access through every resource policy.
+
+The Gateway exports `src.l5_backend_well_architected.gateway_backends()`. It
+returns the four concrete dependencies required by the shared backend registry:
+`l5_wa_authority`, `l5_wa_profile_client`, `l5_wa_consumer_resolver` and
+`l5_wa_qualify`. Export creation performs no database or external I/O. The existing
+request backend binds these dependencies to its database, actor, delegation and
+admission context; no separate application registration path is added. The local
+route tests install the specified exports into the normal app's state because
+the shared registry source is not present in this checkout. The controller must
+reconcile its normal startup mount against the merged shared dependency; the
+supplied export contract is tested locally. Source capture preserves the shared
+repository, document and sparse-file implementation and its pinned manifests.
+
+For later-task peer reuse, the Gateway also requires a request delegation and
+qualified `L5_WA_PEER_CONTRACTS`. Add `task_fencing=true` and `query_path` for
+Product Context or `usage_path` for Engineering Insights, each under the peer's
+own admitted path prefix. Missing configuration or delegation leaves peer reuse
+disabled without hiding the original Product result. Consumers verify scoped
+receipts and projections; configuration alone does not grant authority. The
+Gateway signs peer HTTP requests with its workload IAM credentials through the
+internal API Gateway address in `L5_GATEWAY_URL`; it does not require Lambda
+environment variables, follow redirects or fall back to unsigned requests.
+The release owner must qualify peer contracts before enabling consumers. No
+Support enrollment is performed, and final peer-reuse acceptance remains due.
+
+Reproduce offline checks from the repository root with the module and Gateway
+test dependencies installed:
+
+```sh
+BG_TOKEN_SECRET_KEY=fictional-test-key-0123456789abcdef \
+AWS_ACCESS_KEY_ID=fictional AWS_SECRET_ACCESS_KEY=fictional \
+AWS_SESSION_TOKEN=fictional AWS_CONFIG_FILE=/dev/null \
+AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true \
+uv run --no-sync --project modules/L5-services pytest -q \
+  modules/L5-services/tests/well_architected/test_wa_factory.py \
+  modules/L5-services/tests/deployment/test_wa_factory_package.py \
+  modules/gateway/tests/products/test_wa_backend_authority.py \
+  modules/gateway/tests/l5/test_wa_source_role_qualification.py \
+  modules/gateway/tests/l5/test_wa_peer_transport.py
+```
+
+The first suite exercises SQL-owned work through the real factory with mocked
+database/HTTP/AWS boundaries. The second builds the worker archive and calls
+`load_service()` from its extracted Python 3.12 installation with network access
+disabled and no peer contracts configured. The Gateway suite exercises the
+exported callbacks through normal Product routes and the credential broker with real scoped records and mocked
+external I/O. None of these checks establishes installation or native live
+acceptance.
+
+## Release-driver entry points
+
+The service-specific driver is wired through the shared release selector
+and the shared workflow's Well-Architected entry points. It uses the normal Product
+bearer token to read the selected configuration, binding, run and result, plus
+independent native observations from the Gateway. It does not require `adp-cred`,
+worker identity, or provider credentials on the release runner. An authorized
+release operator must provide the installed-release manifest, a private selection
+of **two distinct** Products, and the reviewed source revision. Completed-review
+selections remain read-only. First-install selections explicitly request the
+bootstrap sequence below through the shared release entry points. The direct
+rollup command is for completed-review readbacks, not generation.
+
+```sh
+python3 modules/L5-services/scripts/qualification-rollup.py \
+  --service well_architected \
+  --selection /private/selection.json \
+  --release /private/installed-release.json \
+  --source-sha '<reviewed-40-character-git-sha>' \
+  --output /private/well-architected-observations.json
+```
+
+The private selection has `source_sha`, an `expires_at` within 24 hours, and a
+`cases` array. Each case pins its Product scope, binding/run/result IDs and
+revisions, source references and `project_kind=non_adp`; it also supplies a
+private HTTPS `gateway_url`, bearer `token_env`, and
+`provider_identity` (`account_id`, exact `role_arn`, `region`). Keep the token
+in the named environment variable, not the selection file. Inputs must be
+absolute, outside the checkout and readable only by the operator; the output
+directory must also be private, and the output must not already exist. The
+driver rejects stale or mismatched selections and writes source-bound
+observations with `provider_coverage_unverified`; it does not establish native
+per-file ingestion, live UI/CLI/MCP acceptance, or a reviewed deployment.
+
+For the shared workflow, store JSON content in the protected
+`ADP_L5_WELL_ARCHITECTED_LIVE_CONFIG_JSON` secret. Combine the selection fields
+above with `schema_version: 1` and the existing `installed_release` object from
+the installed-release manifest in that same JSON object. The manifest's
+`source_revision` must equal the selection's `source_sha`. Do not embed tokens
+or runner-local paths. The runner needs the private bearer token environment
+variable named by each case, supplied by the release owner. A deployment AWS
+identity is not Product authority; do not substitute ambient AWS credentials,
+an engine deployment action, or a fabricated worker identity for that token.
+
+The service-owned `GET /v1/products/{product_id}/projects/{project_id}/services/well_architected/runs/{run_id}/native-observations`
+route derives its profile, generation, recommendations and immutable source
+object from the stored run and binding. Before and after native reads, it checks
+the current Product owner, configuration, selected sources, connection and
+unexpired service delegation. The Gateway's existing selected-provider broker
+verifies the exact account and role and applies a read-only session policy.
+Recommendation detail sessions contain only small batches of exact stored ARNs,
+so a large review does not exceed the STS session-policy limit or require wildcard
+recommendation access. Authority is rechecked for every batch.
+The response contains observations, never temporary provider credentials, and
+is marked `Cache-Control: no-store`. No create, update, delete, generation Start
+or PassRole permission is granted. Existing worker work-grant routes are unchanged.
+
+The shared dispatcher validates both executable entry points and materializes
+the fixture outside the checkout with private permissions. It then invokes:
+
+```sh
+python3 modules/L5-services/scripts/qualify-well-architected-release.py \
+  preflight "$SOURCE_SHA" "$PRIVATE_FIXTURE" "$PRIVATE_EVIDENCE_DIR"
+python3 modules/L5-services/scripts/qualify-well-architected-release.py \
+  run "$SOURCE_SHA" "$PRIVATE_FIXTURE" "$PRIVATE_EVIDENCE_DIR"
+python3 modules/L5-services/scripts/emit-well-architected-qualification.py \
+  "$SOURCE_SHA" "$PRIVATE_FIXTURE" "$PRIVATE_EVIDENCE_DIR"
+```
+
+These entry points require the shared workflow's validated release identity and
+`L5_FIXTURE_DIGEST`. For completed-review fixtures, preflight performs the same
+scoped, read-only checks without writing evidence. Run repeats them and writes
+`native-observations.json`. The
+emitter requires observations from the same source, definition, workflow run and
+fixture, no older than 15 minutes, and repeats Product/native/source verification
+before writing private `qualification.json` and `delivery-evidence.json` files.
+Existing outputs require reconciliation; they are never overwritten.
+
+### First-install bootstrap
+
+The coordinator first authorizes and configures the two selected Products,
+their complete sources, provider connections, budgets and service grants.
+The service must be installed, but its consumers may still be paused. In each
+case, replace completed binding/run/result IDs and revisions with
+`configuration_hash` and an explicit `bootstrap` object:
+
+```json
+{
+  "binding_operation": {"action": "create", "configuration_revision": 1},
+  "setup_idempotency_key": "wa-example-profile-0001",
+  "run_idempotency_key": "wa-example-review-0001",
+  "timeout_seconds": 3600,
+  "poll_seconds": 10
+}
+```
+
+Retain the case's full Product scope, configuration revision, exhaustive `sources`,
+`project_kind=non_adp`, HTTPS/token settings and exact provider identity. The
+configuration hash and revision must match the authorized Product configuration.
+Business-goal references must be included in the complete selected sources;
+preflight rejects a selection the existing worker could not admit.
+To adopt an existing source-only profile, use `action=link` and the selected
+`native_resource_ref` accepted by the existing binding-operations API. No other
+setup action is permitted. Both cases must use bootstrap; do not mix modes.
+
+Preflight calls the read-only Product `qualification-prerequisites` route. This
+uses existing binding authority and selected-provider eligibility checks without
+creating setup work, submitting a run or requiring a completed native generation.
+It verifies current Product/source/connection authority and an unexpired root
+service grant. Provider entitlement remains a prerequisite, never an override.
+
+After the shared workflow resumes compatible consumers, `run` repeats those
+checks, submits the selected binding operation, waits for its ready binding,
+and submits one `architecture_review` run per Product through the normal Product
+API. The scoped worker owns native effects and enforces the configured budgets,
+quota, eligibility and source checks. The driver only polls the original operation
+and run IDs until completion, using the fixture's bounded timeout (at most one
+hour per Product). Failed work or an exhausted timeout fails qualification; it
+does not cancel native work, erase uncertain effects or start a replacement job.
+The two Products execute sequentially.
+
+Keep both idempotency keys stable when recovering a lost response or rerunning
+the same selection. Existing durable Product receipts return the original work;
+the driver performs no automatic mutation retry. Reconcile uncertain work under
+its existing identity before changing a selection. Once the run succeeds, the
+driver pins the returned binding/run/result revisions in private observations
+and waits for the latest independent comparison result, preserving the original
+raw result. It then performs the same independent native/source checks as
+completed-review mode.
+The emitter only re-reads that resolved selection; it never repeats setup or
+generation. Neither missing reviews nor unavailable provider access permits
+bypassing preflight, fabricating observations, or purchasing Support.
+
+The emitted success is limited to `selected_product_native_readback`. Both reports
+retain `provider_source_coverage_unverified` and `live_acceptance=not_evaluated`.
+They do not claim installation verification, a paid generation journey,
+UI/CLI/MCP retrieval, portability, recovery, cleanup or Context/Insights reuse.
+Those broader release criteria still require their independent observations.
+
+Source verification requires the selected role to read the exact S3 object
+version. The Product run exposes `source_manifest` from durable work records;
+the driver compares its full bucket/key/version and file inventory with the
+result and native generation, rather than trusting a URI echoed by AWS. It
+receives that version's bytes through the authorized Gateway observation route,
+which reads the exact version with the selected broker. The driver verifies archive and file hashes,
+and checks each comparison citation's path, revision, line and exact quotation.
+
+The driver also consumes the shared [retained-source readback contract](https://github.com/aws-e/adp/blob/2afe1b8b067bfdba0d606b477f41ebd620bb335f/docs/l5-services/retained-source-readback.md)
+(published at `2afe1b8b067bfdba0d606b477f41ebd620bb335f`). Through its same private
+Product session it reads the run's `/source-manifest`, then each selected
+`/source-snapshots/{snapshot}` receipt and its `/manifest` and `/content` bytes.
+It verifies immutable versions, hashes, receipt expiry, current scoped responses
+and exhaustive file coverage, and compares original captured file hashes with
+the native archive's selected files. Wrong, revoked, expired or changed inputs
+fail without evidence emission. These are user-authorized retained-input reads,
+not worker work-grant requests. No worker lease is invented or resumed. The
+shared API must be installed before qualification; its implementation and the
+canonical human-identity integration remain owned by the shared Gateway work.
+The native evaluator independently repeats the archive read and citation check.
+Missing source access, altered bytes, foreign buckets or fabricated quotations
+fail qualification; this does not claim per-file provider ingestion.
+
+The worker's pinned botocore `1.43.119` model uses `agent-profile/` resource ARNs
+and `agent-recommendation/` ARNs with UUID identifiers. Binding, preflight and
+qualification use these formats while retaining selected account and Region
+checks; legacy `profile/` and `recommendation/` identifiers are not native IDs.
+
 ## Model and documentation baseline
 
 | Source | Revision and limit |
@@ -21,9 +288,9 @@ Profile readback does not prove that source bytes were consumed.
 | Check / affected capability | Model observation | Authorized private procedure and evidence | Status |
 |---|---|---|---|
 | Identity, Support and region / setup and generation | Agent APIs exist, but no Support tier or eligible region is established. | For each admitted fixture, run `adp-cred assume --service aws --label <approved-label> --exec aws sts get-caller-identity` and compare **both account and exact role**. Use that connection for read-only `ListAgentProfiles` and `GetAgentProfile` on authorized identities. Record region, dated official Support/region docs, redacted positive/negative native responses and error codes. `AccessDenied` means denied/unknown eligibility, not missing Support; successful List/Get does not prove generation eligibility. | unknown: fixtures and native responses unverified |
-| Source-only profile / no resource inspection | Create requires pillars, execution role and aggregation; Get exposes optional eligibility flags and `fieldErrors`. | Only after separately authorized owned setup: require `aggregationConfiguration=[]`, admitted role and five supported pillars; read back exact profile, aggregation, role, scheduled flag and field errors. Absent flags are unknown, not false. Do not mutate adopted resources, enable schedules or grant discovery. WA07 checks owned-only cleanup/cost. | unknown: no setup authorized |
-| Pillars / review scope | `COST_OPTIMIZATION`, `SECURITY`, `RESILIENCE`, `PERFORMANCE`, `OPERATIONAL_EXCELLENCE`; scope requires pillars. | Qualify `types=[ARCHITECTURE]`, selected pillars and goals against native readback before activation. | model-only; native unknown |
-| Source format, size and role trust / source-only activation | `additionalContext` is an untyped `Document`; model gives no accepted archive schema, byte/file/uncompressed limits, S3 version behavior or trust principal. | Pin immutable source identity and independent byte hash. Verify dated official limits, exact wire format, provider S3/KMS read trust and native source-consumption evidence with approved fixture; upload/Start alone is insufficient. No unrequested resource creation or inspection permission. | unknown: activation blocked |
+| Source-only profile / no resource inspection | Create requires pillars, execution role and aggregation; Get exposes optional eligibility flags and `fieldErrors`. | Only after separately authorized owned setup: require `aggregationConfiguration=[]`, admitted role and four documented review pillars; read back exact profile, aggregation, role, scheduled flag and field errors. Absent flags are unknown, not false. Do not mutate adopted resources, enable schedules or grant discovery. WA07 checks owned-only cleanup/cost. | unknown: no setup authorized |
+| Pillars / review scope | `COST_OPTIMIZATION`, `SECURITY`, `RESILIENCE`, `PERFORMANCE`; the SDK enum also has `OPERATIONAL_EXCELLENCE`, but primary architecture-review documentation does not list it. Scope requires at least one supported review pillar. | Qualify `types=[ARCHITECTURE]`, selected pillars and goals against native readback before activation. | model-only; native unknown |
+| Source format, size and role trust / source-only activation | [AWS primary docs](https://docs.aws.amazon.com/wellarchitected/latest/userguide/agent-architecture-reviews.html) specify `s3Uri`, optional wire `s3VersionId` (mandatory for ADP immutability), and `lensArns`; ZIP ≤25 MB, folder ≤100 MB, file ≤1 MB, same-Region S3 bucket and profile, five reviews per profile per day. The SDK document shape does not constrain these keys. | Pin immutable source identity and independent byte hash. Verify actual version/bytes, selected-file manifest and source permissions before Start; after Start independently read generation and recommendation source references. Missing per-file ingestion proof is a reported limitation, not a pre-Start receipt. No unrequested resource creation or inspection permission. | documented wire contract; live provider read access and ingestion still unverified |
 | Start response and read consistency / safe recovery | Start has no `clientToken`; List/Get generation exist, Stop generation does not. | For separately admitted paid work, pin original profile/name/request hash/model/time; disable SDK mutation retries. After a lost response, list **all pages**, Get candidate identity/scope/time and measure readback delay. Zero matches are not no-effect proof; multiple/unverified matches are outcome-unknown. Local timeout does not cancel native work; no blind re-Start. | model-only; native uniqueness unknown |
 
 ## Manual SCN-01 evidence and disposition

@@ -186,7 +186,7 @@ async def credential_assume_role(
     )
 
 
-async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_fields=None):
+async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_fields=None, session_policy=None):
     """Shared vault delivery after a worker or deployment job proves its binding."""
     provenance_id = str(uuid.uuid4())
     settings = get_settings()
@@ -294,7 +294,7 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
         )
 
     role_arn, external_id, _account = connection_material(role_config, cred.scopes or {}, cred)
-    session_duration = min(role_config.get("session_duration_seconds", 900), 900)
+    session_duration = 900 if session_policy is not None else min(role_config.get("session_duration_seconds", 900), 900)
     default_region = role_config.get("default_region", settings.aws_region)
     label_for_profile = body.label or cred.label or "default"
 
@@ -320,6 +320,7 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
                     user_id=effective_user_id,
                     agent_id=body.agent_id,
                     task_id=body.task_id,
+                    **({"session_policy": session_policy} if session_policy is not None else {}),
                 )
                 expiration = credentials["Expiration"]
                 result = AssumeRoleResult(
@@ -346,6 +347,7 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
                 task_id=body.task_id,
                 label=label_for_profile,
                 aws_region=settings.aws_region,
+                **({"session_policy": session_policy} if session_policy is not None else {}),
             )
     except STSAssumeError as exc:
         # Write audit for failed attempt — do NOT include role_arn in user-facing error.

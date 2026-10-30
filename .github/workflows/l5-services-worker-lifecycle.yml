@@ -1,4 +1,4 @@
-name: L5 Security Worker Lifecycle
+name: L5 Service Worker Lifecycle
 
 on:
   workflow_dispatch:
@@ -7,6 +7,10 @@ on:
         required: true
         type: choice
         options: [status, rollout, rollback, resume, teardown]
+      service:
+        type: choice
+        default: security
+        options: [security, devops, transform, well_architected, finops]
       environment:
         required: true
         type: choice
@@ -57,7 +61,7 @@ jobs:
       - id: identity
         uses: ./.github/actions/trusted-deployment
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Apply bounded worker operation
         env:
@@ -67,13 +71,14 @@ jobs:
           GATEWAY_WHEEL: ${{ inputs.gateway_wheel_sha256 }}
           MANIFEST_VERSION: ${{ inputs.manifest_version }}
           RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+          SERVICE: ${{ inputs.service }}
           TARGET_ACCOUNT: ${{ vars.ADP_TARGET_ACCOUNT_ID }}
-          DEPLOY_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          DEPLOY_ROLE: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
         run: |
           set -euo pipefail
           test -n "$RELEASE_BUCKET" && test -n "$TARGET_ACCOUNT"
           python3 modules/L5-services/scripts/worker-lifecycle.py "$OPERATION" \
-            --environment "$ENVIRONMENT" --account "$TARGET_ACCOUNT" --role-arn "$DEPLOY_ROLE" \
+            --service "$SERVICE" --environment "$ENVIRONMENT" --account "$TARGET_ACCOUNT" --role-arn "$DEPLOY_ROLE" \
             --bucket "$RELEASE_BUCKET" --source-sha "$SOURCE_SHA" \
             --gateway-wheel-sha256 "$GATEWAY_WHEEL" --manifest-version "$MANIFEST_VERSION" \
             --receipt "$RUNNER_TEMP/l5-worker-lifecycle-receipt.json"

@@ -24,7 +24,7 @@ from tests.orchestration.test_review_cycle import ORG, cycle, pg_server, pg_url,
 pytestmark = pytest.mark.parametrize("cycle", [{"missing_handoff": True, "node_attempt": 3, "max_attempts": 3}], indirect=True)
 
 
-async def failed_reviewer(ctx, monkeypatch, *, released=True):
+async def failed_reviewer(ctx, monkeypatch, *, released=True, outcome="failed"):
     request, originals = await failed_work(ctx, monkeypatch)
     # Match the fixture's canonical human identity for source-owner revalidation.
     monkeypatch.setattr("src.shared.identity.resolver.resolve_root_user_entity_id", AsyncMock(return_value="human"))
@@ -42,10 +42,14 @@ async def failed_reviewer(ctx, monkeypatch, *, released=True):
     await call(ctx, request, accept=True)
     ctx.identity = replace(ctx.identity, claim_generation=6)
     assert (await tick(ctx)).effects_succeeded == 1
-    await review(ctx, findings=[{"id": "R1", "summary": "Retained reviewer found an unresolved boundary defect."}])
+    await review(
+        ctx,
+        approve=outcome == "complete",
+        findings=[] if outcome == "complete" else [{"id": "R1", "summary": "Retained reviewer found an unresolved boundary defect."}],
+    )
     _, claim, _, _ = await state(ctx)
     raw = ctx.store._read(f"TENANT#{ORG}", f"EXEC#{claim.active_run_id}")
-    raw.update(terminal_outcome={"S": "failed"}, workload_binding={"S": "exited-reviewer"})
+    raw.update(terminal_outcome={"S": outcome}, workload_binding={"S": "exited-reviewer"})
     ctx.store.client.put_item(TableName=ctx.store.table, Item=raw)
     ctx.failed_reviewer = claim.active_run_id
     if released:
@@ -67,8 +71,9 @@ async def failed_reviewer(ctx, monkeypatch, *, released=True):
 
 
 @pytest.mark.parametrize("pending", [False, True])
-async def test_failed_reviewer_release_is_retained_without_handoff(cycle, monkeypatch, pending):
-    await failed_reviewer(cycle, monkeypatch, released=False)
+@pytest.mark.parametrize("reason", [ReleaseReason.FAILED, ReleaseReason.COMPLETED])
+async def test_terminal_reviewer_release_is_retained_without_handoff(cycle, monkeypatch, pending, reason):
+    await failed_reviewer(cycle, monkeypatch, released=False, outcome="complete" if reason is ReleaseReason.COMPLETED else "failed")
     before = await state(cycle)
     async with cycle.factory() as db:
         if pending:
@@ -84,7 +89,7 @@ async def test_failed_reviewer_release_is_retained_without_handoff(cycle, monkey
             )
             await db.flush()
         result = await release_work(
-            db, org_id=ORG, claim_id=before[1].id, generation=6, reason=ReleaseReason.FAILED, terminal_evidence="protected failed reviewer"
+            db, org_id=ORG, claim_id=before[1].id, generation=6, reason=reason, terminal_evidence=f"protected {reason.value} reviewer"
         )
         await db.commit()
     assert result.disposition is Disposition.BLOCKED and result.reason == "continuation_outstanding"

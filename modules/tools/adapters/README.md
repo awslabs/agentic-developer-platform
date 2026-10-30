@@ -188,7 +188,32 @@ to the dedicated handoff role and requires exact reviewed network selectors.
 
 The job publishes signed dispatch context before mutation and a generic delivery
 receipt only after final route and core-transition readback. That receipt is not
-provider/client acceptance. In the protected evaluation workflow, supply legacy
+provider/client acceptance. Both context and generic delivery receipts use the
+existing `s3-oidc-v1` transport; GitHub artifact storage is not required for the
+handoff receipt. The staged delivery publisher includes its schema and isolated
+Pydantic dependency from the reviewed workflow definition.
+
+Private adapter routes require the protected edge proof and the exact configured
+AWS role. API Gateway forwards role credentials as an STS assumed-role ARN;
+the adapter checks its partition, account and role name before accepting the
+session. A session of another role or account is refused.
+
+If activation finished but evidence publication failed, recover it with the
+protected `rollback` job using the original image/source and retained journal.
+The current authorized job may take over a fully verified active transition
+within the same connection and mutation roles; it cannot take over an in-flight
+transition or another plan. The previous owner remains recorded. The handoff
+job runs controller code from its reviewed workflow commit while verifying the
+older artifact source independently.
+
+After rollback, publish the replacement adapter, then prepare a new handoff.
+Preparation reads the consistent disabled release from the runtime maps, retains
+the exact restored deployment as its baseline, and advances both generations by
+one. It refuses an active or inconsistent baseline. A rollback to legacy does
+not require the dormant adapter image, so a replacement image may differ from
+that retained legacy release; active-to-active image replacement remains refused.
+
+In the protected evaluation workflow, supply legacy
 fixtures through `ADP_TOOLS_ATLASSIAN_REGRESSION_JSON` and matching ordinary owner
 sessions through `ADP_TOOLS_ATLASSIAN_REGRESSION_SESSIONS_JSON`. The runner binds
 them to the selected release and uses independent provider readers. Unavailable

@@ -1,13 +1,14 @@
 terraform {
-  # Partial configuration: the reviewed remote state settings are supplied at
-  # init time from environments/<env>/modules/l5-security-backend.tfvars so the
-  # installed service keeps one shared, locked state instead of local state.
+  required_version = ">= 1.10.0"
   backend "s3" {}
-
   required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = "~> 6.0"
-    }
+    aws = { source = "hashicorp/aws", version = "~> 6.0" }
   }
 }
+provider "aws" {
+  region              = var.aws_region
+  allowed_account_ids = [var.aws_account_id]
+  default_tags { tags = { "adp:module" = "L5-services", "adp:environment" = var.environment } }
+}
+variable "aws_region" { type = string }
+variable "aws_account_id" { type = string }

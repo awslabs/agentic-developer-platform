@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ProductOnboarding from '@/pages/products/ProductOnboarding';
-import { confirmFinancialDate, getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type OnboardingSession } from '@/services/products';
+import { useFeaturesQuery } from '@/hooks/useFeatures';
+import { confirmFinancialDate, getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, listSourceBindings, productReceipt, retryOnboardingDiscovery, unlinkOnboardingSource, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type OnboardingSession } from '@/services/products';
+
+vi.mock('@/hooks/useFeatures', () => ({ useFeaturesQuery: vi.fn() }));
 
 vi.mock('@/services/products', () => ({
-  confirmFinancialDate: vi.fn(), getOnboarding: vi.fn(), getProduct: vi.fn(), guideOnboarding: vi.fn(), listInitiatives: vi.fn(), listProductContributions: vi.fn(), listProductChanges: vi.fn(), saveFinancialsStep: vi.fn(), setFinancialsApplicabilityStep: vi.fn(), startOnboarding: vi.fn(), productReceipt: () => 'browser_receipt_12345',
+  confirmFinancialDate: vi.fn(), getOnboarding: vi.fn(), getProduct: vi.fn(), guideOnboarding: vi.fn(), listInitiatives: vi.fn(), listProductContributions: vi.fn(), listProductChanges: vi.fn(), listSourceBindings: vi.fn(), retryOnboardingDiscovery: vi.fn(), unlinkOnboardingSource: vi.fn(), saveFinancialsStep: vi.fn(), setFinancialsApplicabilityStep: vi.fn(), startOnboarding: vi.fn(), productReceipt: vi.fn(),
 }));
 
 const saved: OnboardingSession = {
@@ -20,9 +23,12 @@ const props = { productId: 'product-1', projectId: 'project-1', revision: 1, use
 beforeEach(() => {
   sessionStorage.clear();
   vi.resetAllMocks();
+  vi.mocked(productReceipt).mockReturnValue('browser_receipt_12345');
+  vi.mocked(useFeaturesQuery).mockReturnValue({ data: { devlake_connectors: false }, isError: false } as ReturnType<typeof useFeaturesQuery>);
   vi.mocked(startOnboarding).mockResolvedValue(saved);
   vi.mocked(guideOnboarding).mockResolvedValue({ revision: 1, message: 'No missing steps', proposals: [], mode: 'deterministic' });
   vi.mocked(getOnboarding).mockResolvedValue(saved);
+  vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
   vi.mocked(getProduct).mockResolvedValue({ tenant_id: 'org-1', product_id: 'product-1', project_id: 'project-1', revision: 1,
     product: { name: 'Sample', purpose: 'Plan', intended_users: ['Person'], owner_ref: { kind: 'user', id: 'actor-1' } },
     project: { id: 'project-1', name: 'Sample', owner_user_id: 'actor-1' }, configuration: {} });
@@ -331,4 +337,139 @@ it('shows an explicit conflict and clears optional choices after a stale Initiat
   expect(screen.getByRole('button', { name: 'Save proposed allocation' })).toBeDisabled();
   expect(screen.queryByRole('option', { name: 'Previously approved' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Refresh Initiative choices' })).toBeInTheDocument();
+});
+
+
+describe('Connector recovery', () => {
+  it('keeps the saved session and Financials available if source binding readback is offline', async () => {
+    vi.mocked(listSourceBindings).mockRejectedValueOnce(new Error('source unavailable'));
+    sessionStorage.setItem('product-onboarding:org-1:actor-1:product-1:project-1', saved.id);
+    render(<ProductOnboarding {...props} />);
+    expect(await screen.findByText(/Session saved-session · Revision 1/)).toBeInTheDocument();
+    expect(await screen.findByText(/Source bindings unavailable/)).toBeInTheDocument();
+    expect(screen.getByRole('form', { name: 'Financials' })).toBeInTheDocument();
+  });
+
+  it('shows partial coverage on resume and retries only the server-authorized page with a stable receipt', async () => {
+    const partial = { ...saved, discoveries: [{ id: 'page-1', state: 'failed', coverage: 'partial', complete: false,
+      resource_count: 1, cursor: 'page-1', binding_ids: ['binding-1'], adapter: 'native' as const }] };
+    vi.mocked(getOnboarding).mockResolvedValue(partial);
+    vi.mocked(retryOnboardingDiscovery).mockRejectedValueOnce(new Error('lost response')).mockResolvedValueOnce({ id: 'page-2', state: 'succeeded', coverage: 'complete' });
+    sessionStorage.setItem('product-onboarding:org-1:actor-1:product-1:project-1', saved.id);
+    render(<ProductOnboarding {...props} />);
+    expect(await screen.findByText(/Discovery page-1: partial · failed · Incomplete/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry discovery page-1' }));
+    expect(await screen.findByText(/Discovery outcome is unknown/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry discovery page-1' }));
+    await waitFor(() => expect(retryOnboardingDiscovery).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(retryOnboardingDiscovery).mock.calls[0]).toEqual(vi.mocked(retryOnboardingDiscovery).mock.calls[1]);
+    expect(retryOnboardingDiscovery).toHaveBeenCalledWith('product-1', 'project-1', 'saved-session', 1,
+      ['binding-1'], 'native', 'page-1', 'browser_receipt_12345');
+  });
+
+  it('hides denied retry details and rereads bindings and session after unlink', async () => {
+    vi.mocked(getOnboarding).mockResolvedValue({ ...saved, discoveries: [
+      { id: 'denied', state: 'cancelled', coverage: 'denied', complete: false, resource_count: 0 }] });
+    vi.mocked(listSourceBindings).mockResolvedValueOnce({ items: [{ id: 'binding-1', project_id: 'project-1', status: 'healthy' }] })
+      .mockResolvedValueOnce({ items: [{ id: 'binding-1', project_id: 'project-1', status: 'unlinked' }] });
+    vi.mocked(unlinkOnboardingSource).mockResolvedValue({ id: 'binding-1', project_id: 'project-1', status: 'unlinked' });
+    sessionStorage.setItem('product-onboarding:org-1:actor-1:product-1:project-1', saved.id);
+    render(<ProductOnboarding {...props} />);
+    expect(await screen.findByText(/Discovery denied: denied · cancelled · Incomplete/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Retry discovery/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Unlink binding binding-1' }));
+    await waitFor(() => expect(unlinkOnboardingSource).toHaveBeenCalledWith(
+      'product-1', 'project-1', 'binding-1', 1, 'browser_receipt_12345'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Unlink binding binding-1' })).not.toBeInTheDocument());
+    expect(listSourceBindings).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])('releases a stale unlink request before retrying with a new receipt (refresh fails: %s)', async (refreshFails) => {
+    const storageKey = 'product-onboarding:org-1:actor-1:product-1:project-1';
+    vi.mocked(getOnboarding).mockResolvedValueOnce({ ...saved, revision: 2 })
+      .mockResolvedValueOnce({ ...saved, revision: 2 }).mockResolvedValue({ ...saved, revision: 3 });
+    if (refreshFails) vi.mocked(getOnboarding).mockRejectedValueOnce(new Error('read unavailable'));
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ id: 'binding-1', project_id: 'project-1', status: 'healthy' }] });
+    vi.mocked(productReceipt).mockReturnValueOnce('rejected-receipt').mockReturnValueOnce('fresh-receipt');
+    vi.mocked(unlinkOnboardingSource).mockRejectedValueOnce({ status: 412, detail: { code: 'stale_revision' } })
+      .mockResolvedValueOnce({ id: 'binding-1', project_id: 'project-1', status: 'unlinked' });
+    sessionStorage.setItem(storageKey, saved.id);
+    render(<ProductOnboarding {...props} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Unlink binding binding-1' }));
+    expect(await screen.findByText(/Profile changed. Unlink was not applied/)).toBeInTheDocument();
+    if (refreshFails) expect(await screen.findByText(/Saved bindings are unavailable/)).toBeInTheDocument();
+    else expect(await screen.findByText(/Session saved-session · Revision 3/)).toBeInTheDocument();
+    expect(sessionStorage.getItem(`${storageKey}:unlink-receipt`)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Unlink binding binding-1' }));
+    await waitFor(() => expect(unlinkOnboardingSource).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(unlinkOnboardingSource).mock.calls.map((args) => args.slice(3))).toEqual([
+      [2, 'rejected-receipt'], [3, 'fresh-receipt'],
+    ]);
+    await waitFor(() => expect(sessionStorage.getItem(`${storageKey}:unlink-receipt`)).toBeNull());
+  });
+
+  it('retains an uncertain unlink request across reload even when the saved revision advances', async () => {
+    const storageKey = 'product-onboarding:org-1:actor-1:product-1:project-1';
+    vi.mocked(getOnboarding).mockResolvedValueOnce({ ...saved, revision: 2 })
+      .mockResolvedValueOnce({ ...saved, revision: 2 }).mockResolvedValue({ ...saved, revision: 3 });
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ id: 'binding-1', project_id: 'project-1', status: 'healthy' }] });
+    vi.mocked(unlinkOnboardingSource).mockRejectedValueOnce(new Error('lost response'))
+      .mockResolvedValueOnce({ id: 'binding-1', project_id: 'project-1', status: 'unlinked' });
+    sessionStorage.setItem(storageKey, saved.id);
+    const first = render(<ProductOnboarding {...props} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Unlink binding binding-1' }));
+    expect(await screen.findByText(/Unlink outcome is unknown/)).toBeInTheDocument();
+    expect(JSON.parse(sessionStorage.getItem(`${storageKey}:unlink-receipt`)!)).toEqual({
+      bindingId: 'binding-1', revision: 2, receipt: 'browser_receipt_12345',
+    });
+    first.unmount();
+    render(<ProductOnboarding {...props} />);
+    expect(await screen.findByText(/Session saved-session · Revision 3/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Unlink binding binding-1' }));
+    await waitFor(() => expect(unlinkOnboardingSource).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(unlinkOnboardingSource).mock.calls[0]).toEqual(vi.mocked(unlinkOnboardingSource).mock.calls[1]);
+    expect(productReceipt).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(sessionStorage.getItem(`${storageKey}:unlink-receipt`)).toBeNull());
+  });
+});
+
+
+describe('Optional connector discovery', () => {
+  const connector = { ...saved, discoveries: [{ id: 'connector-page', state: 'failed', coverage: 'partial',
+    complete: false, resource_count: 1, cursor: 'connector-page', binding_ids: ['binding-1'], adapter: 'devlake' as const }] };
+
+  it.each([
+    { data: undefined, isError: false },
+    { data: {}, isError: false },
+    { data: { devlake_connectors: false }, isError: false },
+    { data: { devlake_connectors: true }, isError: true },
+  ])('withholds retry on off, missing or failed feature discovery while retaining Profile editing: %j', async (flags) => {
+    vi.mocked(useFeaturesQuery).mockReturnValue(flags as ReturnType<typeof useFeaturesQuery>);
+    vi.mocked(getOnboarding).mockResolvedValue(connector);
+    let resolveChanges!: (value: Awaited<ReturnType<typeof listProductChanges>>) => void;
+    const changesRead = new Promise<Awaited<ReturnType<typeof listProductChanges>>>((resolve) => {
+      resolveChanges = resolve;
+    });
+    vi.mocked(listProductChanges).mockReturnValue(changesRead);
+    sessionStorage.setItem('product-onboarding:org-1:actor-1:product-1:project-1', saved.id);
+    render(<ProductOnboarding {...props} />);
+    expect(await screen.findByText(/Discovery connector-page: partial · failed · Incomplete/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Retry discovery connector-page/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Financials' })).not.toBeInTheDocument();
+    resolveChanges({ items: [{ event_id: 'change-1', revision: 1 }] });
+    expect(await screen.findByRole('form', { name: 'Financials' })).toBeInTheDocument();
+    expect(retryOnboardingDiscovery).not.toHaveBeenCalled();
+  });
+
+  it('offers a server-authorized retry when deployed connector discovery is enabled', async () => {
+    vi.mocked(useFeaturesQuery).mockReturnValue({ data: { devlake_connectors: true }, isError: false } as ReturnType<typeof useFeaturesQuery>);
+    vi.mocked(getOnboarding).mockResolvedValue(connector);
+    vi.mocked(retryOnboardingDiscovery).mockResolvedValue({ id: 'retry', state: 'failed', coverage: 'unavailable' });
+    sessionStorage.setItem('product-onboarding:org-1:actor-1:product-1:project-1', saved.id);
+    render(<ProductOnboarding {...props} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry discovery connector-page' }));
+    await waitFor(() => expect(retryOnboardingDiscovery).toHaveBeenCalledWith(
+      'product-1', 'project-1', saved.id, 1, ['binding-1'], 'devlake', 'connector-page', 'browser_receipt_12345'));
+    expect(await screen.findByRole('form', { name: 'Financials' })).toBeInTheDocument();
+  });
 });

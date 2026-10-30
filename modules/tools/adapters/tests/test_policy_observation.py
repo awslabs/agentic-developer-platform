@@ -220,7 +220,10 @@ def test_packaged_policy_route_fences_claims_and_rechecks_after_identity(release
             json=body,
             headers={
                 "x-adp-edge-provenance": "edge",
-                "x-caller-identity": "wrong" if change == "role" else config.observation.core_role_arn,
+                "x-caller-identity": "wrong"
+                if change == "role"
+                else config.observation.core_role_arn.replace(":iam:", ":sts:").replace(":role/", ":assumed-role/")
+                + "/core-session",
             },
         )
     assert response.status_code == (200 if change is None else 403)

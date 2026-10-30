@@ -1,0 +1,1123 @@
+{
+  "version": 2,
+  "issue": 8902,
+  "updated_at": "2026-10-28T16:22:12.604Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s10",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "p1",
+      "title": "Discover two providers through the existing connection journey",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-i1",
+        "AC-01-t2"
+      ],
+      "completed": 3,
+      "total": 5
+    },
+    {
+      "id": "p2",
+      "title": "Keep credentials and results within current authority",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 2,
+      "total": 5
+    },
+    {
+      "id": "p3",
+      "title": "Resume bounded discovery without hiding incomplete results",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-c3"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "p4",
+      "title": "Disable new connector work without changing native integrations",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 3,
+      "total": 5
+    },
+    {
+      "id": "p5",
+      "title": "Make live provider acceptance independently verifiable",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2",
+        "SCN-01-c2",
+        "SCN-01-t3",
+        "SCN-02-t3",
+        "SCN-03-t3",
+        "SCN-04-t3"
+      ],
+      "completed": 8,
+      "total": 17
+    },
+    {
+      "id": "repair",
+      "title": "Correct provider pagination and failure handling",
+      "status": "in_progress",
+      "taskIds": [
+        "R1",
+        "R2",
+        "R3"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required gateway checks without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-format",
+        "CI-format-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Extract GitHub and Jira read helpers behind injected provider clients",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/connectors/devlake"
+      ],
+      "note": "Prior verified completion retained; connector code is unchanged in this CI repair.",
+      "planStep": {
+        "id": "p1",
+        "title": "Discover two providers through the existing connection journey"
+      },
+      "commits": [
+        "7a33acc"
+      ],
+      "started_at": "2026-10-28T15:00:47.527Z",
+      "finished_at": "2026-10-28T15:06:49.487Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; connector code is unchanged in this CI repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect gateway discovery to versioned Go provider pages and ADP broker",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: requires Profile-capable operation context and delegated broker-action authority from S12/Profile owners.",
+      "planStep": {
+        "id": "p1",
+        "title": "Discover two providers through the existing connection journey"
+      },
+      "started_at": "2026-10-28T15:06:49.487Z",
+      "finished_at": null,
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: requires Profile-capable operation context and delegated broker-action authority from S12/Profile owners."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run connector and gateway unit fixtures for native identities and installation namespaces",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: integrated gateway-to-Go-to-broker execution remains unavailable.",
+      "planStep": {
+        "id": "p1",
+        "title": "Discover two providers through the existing connection journey"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: integrated gateway-to-Go-to-broker execution remains unavailable."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Resolve each provider action with operation-bound current ADP credentials",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: requires the Profile-capable context and delegated broker-action contract.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep credentials and results within current authority"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the Profile-capable context and delegated broker-action contract."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Fence rotated revoked and cross-scope generations before page admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/discovery.py"
+      ],
+      "note": "Behavior unchanged by formatting; related Product fixtures passed again. Secret-value changes under an unchanged reference remain broker work.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep credentials and results within current authority"
+      },
+      "commits": [
+        "c204f14"
+      ],
+      "started_at": "2026-10-28T15:10:40.580Z",
+      "finished_at": "2026-10-28T15:17:02.213Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Behavior unchanged by formatting; related Product fixtures passed again. Secret-value changes under an unchanged reference remain broker work."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run broker unit denial fixtures for workload handle namespace and credential lifecycle",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: requires the delegated broker-action path.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep credentials and results within current authority"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the delegated broker-action path."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Inspect vault references and test that no duplicate provider secret store exists",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: sole ADP credential ownership requires broker-integration verification.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep credentials and results within current authority"
+      },
+      "started_at": "2026-10-28T15:17:02.213Z",
+      "finished_at": null,
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: sole ADP credential ownership requires broker-integration verification."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Return typed bounded pages and explicit partial and unsupported capability states",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/connectors/devlake"
+      ],
+      "note": "Prior verified completion retained; Go helper and missing HTTP integration are unchanged.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume bounded discovery without hiding incomplete results"
+      },
+      "commits": [
+        "bb4d50d"
+      ],
+      "started_at": "2026-10-28T15:10:40.580Z",
+      "finished_at": "2026-10-28T15:10:40.580Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; Go helper and missing HTTP integration are unchanged."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Commit versioned cursors only after authorized page admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/discovery.py"
+      ],
+      "note": "Behavior unchanged by formatting; Product cursor fixtures passed again.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume bounded discovery without hiding incomplete results"
+      },
+      "commits": [
+        "45487f2"
+      ],
+      "started_at": "2026-10-28T15:18:17.952Z",
+      "finished_at": "2026-10-28T15:22:01.352Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Behavior unchanged by formatting; Product cursor fixtures passed again."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unit page-oracle fixtures for bounds throttling restart and exact cursor coverage",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/connectors/devlake/cmd/connector-api/main_test.go",
+        "modules/gateway/tests/products/test_i09.py"
+      ],
+      "note": "Gateway persistence and restart fixtures passed again. Prior Go evidence retained; no integrated broker trace is claimed.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume bounded discovery without hiding incomplete results"
+      },
+      "commits": [
+        "0c42ffa"
+      ],
+      "started_at": "2026-10-28T15:32:13.405Z",
+      "finished_at": "2026-10-28T15:37:56.692Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Gateway persistence and restart fixtures passed again. Prior Go evidence retained; no integrated broker trace is claimed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unsupported-provider fixture proving healthy status is never returned",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/connectors/devlake"
+      ],
+      "note": "Prior passing Go evidence retained; not rerun.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume bounded discovery without hiding incomplete results"
+      },
+      "started_at": "2026-10-28T15:10:40.580Z",
+      "finished_at": "2026-10-28T15:10:40.580Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing Go evidence retained; not rerun."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Reject disabled direct Go and broker actions before provider access",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/connectors/devlake"
+      ],
+      "note": "Unchanged: helper default-off behavior is verified, but direct HTTP and broker actions require the delegated contract.",
+      "planStep": {
+        "id": "p4",
+        "title": "Disable new connector work without changing native integrations"
+      },
+      "commits": [
+        "2b0b2ea"
+      ],
+      "started_at": "2026-10-28T15:22:01.352Z",
+      "finished_at": null,
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: helper default-off behavior is verified, but direct HTTP and broker actions require the delegated contract."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Gate gateway dispatch and fence pending results on disable",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/routes.py",
+        "modules/gateway/src/product_onboarding/discovery.py"
+      ],
+      "note": "Behavior unchanged by formatting; gateway gate and pending-page fixtures passed again.",
+      "planStep": {
+        "id": "p4",
+        "title": "Disable new connector work without changing native integrations"
+      },
+      "commits": [
+        "cb13023"
+      ],
+      "started_at": "2026-10-28T15:24:20.927Z",
+      "finished_at": "2026-10-28T15:32:13.405Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Behavior unchanged by formatting; gateway gate and pending-page fixtures passed again."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run gateway broker and connector unit fixtures for absent false invalid flags and late pages",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: direct Go and broker ingress checks await authorized actions.",
+      "planStep": {
+        "id": "p4",
+        "title": "Disable new connector work without changing native integrations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: direct Go and broker ingress checks await authorized actions."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Add two-provider gateway-to-connector scenario fixture and native-resource oracle",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: requires delegated Profile-to-Go-to-broker authority and approved provider fixtures.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": "2026-10-28T15:37:56.692Z",
+      "finished_at": null,
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: requires delegated Profile-to-Go-to-broker authority and approved provider fixtures."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local scenario fixture validation for provider reuse",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: the integrated selector requires the missing dispatch path.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: the integrated selector requires the missing dispatch path."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Read back owned GitHub and Jira resources from deployed provider fixtures",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: connector and Profile owners require approved provider access and launch bindings.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: connector and Profile owners require approved provider access and launch bindings."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Add concurrent-scope and credential-rotation scenario controls",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_devlake_connectors.py"
+      ],
+      "note": "Prior synthetic-control completion retained; not rerun and not proof of actual broker concurrency.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "commits": [
+        "019f5b8"
+      ],
+      "started_at": "2026-10-28T15:40:54.738Z",
+      "finished_at": "2026-10-28T15:44:23.892Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic-control completion retained; not rerun and not proof of actual broker concurrency."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run local scenario fixture validation for credential lifecycle",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: the integrated selector requires delegated broker actions.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: the integrated selector requires delegated broker actions."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Verify deployed broker denial and rotated credential readback",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: connector owner requires authorized scoped actors and live broker evidence.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: connector owner requires authorized scoped actors and live broker evidence."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Add controlled partial-page restart and cursor scenario oracle",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_devlake_connectors.py"
+      ],
+      "note": "Prior synthetic-oracle completion retained; not integrated Go/broker evidence.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "commits": [
+        "72c4900"
+      ],
+      "started_at": "2026-10-28T15:44:23.892Z",
+      "finished_at": "2026-10-28T15:46:55.441Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic-oracle completion retained; not integrated Go/broker evidence."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run local scenario fixture validation for bounded discovery",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: the integrated selector requires delegated connector access.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: the integrated selector requires delegated connector access."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Read back deployed cursor and provider oracle after process restart",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: connector owner requires run-owned fixtures and an approved environment.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: connector owner requires run-owned fixtures and an approved environment."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Add disabled-ingress and pending-page scenario controls",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_devlake_connectors.py"
+      ],
+      "note": "Prior synthetic-control completion retained; direct Go/broker endpoints remain unavailable.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "commits": [
+        "811cd61"
+      ],
+      "started_at": "2026-10-28T15:46:55.441Z",
+      "finished_at": "2026-10-28T15:49:34.297Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic-control completion retained; direct Go/broker endpoints remain unavailable."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run local scenario fixture validation for default-off deployment gates",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: the integrated selector requires direct Go and broker actions.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: the integrated selector requires direct Go and broker actions."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Verify deployed ingress denials broker counts and rejected pending pages",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: connector owner requires explicit deployment authority and live operation evidence.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: connector owner requires explicit deployment authority and live operation evidence."
+    },
+    {
+      "id": "AC-01-i1",
+      "kind": "infra",
+      "criterion": "AC-01",
+      "title": "Run extracted-client tests against a clean locked source checkout",
+      "status": "done",
+      "covers": [
+        "AC-01-t2"
+      ],
+      "files": [
+        "modules/connectors/devlake/scripts/test-discovery.sh"
+      ],
+      "note": "Prior pinned-source verification retained; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "p1",
+        "title": "Discover two providers through the existing connection journey"
+      },
+      "started_at": "2026-10-28T15:06:49.487Z",
+      "finished_at": "2026-10-28T15:06:49.487Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior pinned-source verification retained; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run injected-client Go fixtures for GitHub installation and user scopes and Jira boards",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/connectors/devlake"
+      ],
+      "note": "Prior Go 1.26.0 test evidence retained; not rerun.",
+      "planStep": {
+        "id": "p1",
+        "title": "Discover two providers through the existing connection journey"
+      },
+      "started_at": "2026-10-28T15:06:49.487Z",
+      "finished_at": "2026-10-28T15:06:49.487Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior Go 1.26.0 test evidence retained; not rerun."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run injected-provider Go fixtures for bounded typed pages and partial cursors",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/connectors/devlake"
+      ],
+      "note": "Prior passing Go evidence retained; not rerun.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume bounded discovery without hiding incomplete results"
+      },
+      "started_at": "2026-10-28T15:10:40.580Z",
+      "finished_at": "2026-10-28T15:10:40.580Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing Go evidence retained; not rerun."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run Product discovery fixtures for late revocation generation namespace and credential-reference changes",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i09.py"
+      ],
+      "note": "Passed again within the 33 Product tests. SQLite fixtures do not establish PostgreSQL row-lock concurrency.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep credentials and results within current authority"
+      },
+      "started_at": "2026-10-28T15:17:02.213Z",
+      "finished_at": "2026-10-28T15:17:02.213Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Passed again within the 33 Product tests. SQLite fixtures do not establish PostgreSQL row-lock concurrency."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run Product operation fixtures for versioned cursor restart and invalid replay",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i09.py"
+      ],
+      "note": "Passed again within the 33 Product tests after formatting.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume bounded discovery without hiding incomplete results"
+      },
+      "started_at": "2026-10-28T15:22:01.352Z",
+      "finished_at": "2026-10-28T15:22:01.352Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Passed again within the 33 Product tests after formatting."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run Go injected-client fixtures for absent false and invalid deployment flags",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/connectors/devlake"
+      ],
+      "note": "Prior Go helper and source-lock evidence retained; not rerun and not direct-ingress proof.",
+      "planStep": {
+        "id": "p4",
+        "title": "Disable new connector work without changing native integrations"
+      },
+      "started_at": "2026-10-28T15:24:20.927Z",
+      "finished_at": "2026-10-28T15:24:20.927Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior Go helper and source-lock evidence retained; not rerun and not direct-ingress proof."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run gateway unit fixtures for default-off selection and disabled pending-page rejection",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i09.py"
+      ],
+      "note": "Passed again within the 33 Product tests after formatting.",
+      "planStep": {
+        "id": "p4",
+        "title": "Disable new connector work without changing native integrations"
+      },
+      "started_at": "2026-10-28T15:32:13.405Z",
+      "finished_at": "2026-10-28T15:32:13.405Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Passed again within the 33 Product tests after formatting."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject throttled provider responses before normalizing pages",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/connectors/devlake/cmd/connector-api/main.go"
+      ],
+      "note": "Prior verified completion retained; unchanged.",
+      "planStep": {
+        "id": "p3",
+        "title": "Resume bounded discovery without hiding incomplete results"
+      },
+      "started_at": "2026-10-28T15:37:56.692Z",
+      "finished_at": "2026-10-28T15:37:56.692Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; unchanged."
+    },
+    {
+      "id": "SCN-01-c2",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Add independent two-provider native readback oracle for scenario fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/product_onboarding/test_devlake_connectors.py"
+      ],
+      "note": "Prior completion retained; unchanged and not revalidated.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "commits": [
+        "b735427"
+      ],
+      "started_at": "2026-10-28T15:40:54.738Z",
+      "finished_at": "2026-10-28T15:40:54.738Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged and not revalidated."
+    },
+    {
+      "id": "SCN-01-t3",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local two-provider readback-oracle fixtures and false-green cases",
+      "status": "done",
+      "covers": [
+        "SCN-01-c2"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_devlake_connectors.py"
+      ],
+      "note": "Prior completion retained; not rerun. No live provider readback is claimed.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": "2026-10-28T15:40:54.738Z",
+      "finished_at": "2026-10-28T15:40:54.738Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun. No live provider readback is claimed."
+    },
+    {
+      "id": "SCN-02-t3",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run local overlapping-scope and credential-lifecycle trace fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_devlake_connectors.py"
+      ],
+      "note": "Prior synthetic-fixture completion retained; not rerun.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": "2026-10-28T15:44:23.892Z",
+      "finished_at": "2026-10-28T15:44:23.892Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic-fixture completion retained; not rerun."
+    },
+    {
+      "id": "SCN-03-t3",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run local bounded-restart trace oracle and gateway persistence fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_devlake_connectors.py",
+        "modules/gateway/tests/products/test_i09.py"
+      ],
+      "note": "Gateway persistence fixture passed again; prior synthetic-oracle evidence retained without rerunning it.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": "2026-10-28T15:46:55.441Z",
+      "finished_at": "2026-10-28T15:46:55.441Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Gateway persistence fixture passed again; prior synthetic-oracle evidence retained without rerunning it."
+    },
+    {
+      "id": "SCN-04-t3",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run local three-ingress default-off and pending-page evidence fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "tests/e2e/product_onboarding/test_devlake_connectors.py",
+        "modules/gateway/tests/products/test_i09.py"
+      ],
+      "note": "Gateway gate fixtures passed again; synthetic and Go helper evidence retained from prior verification.",
+      "planStep": {
+        "id": "p5",
+        "title": "Make live provider acceptance independently verifiable"
+      },
+      "started_at": "2026-10-28T15:49:34.297Z",
+      "finished_at": "2026-10-28T15:49:34.297Z",
+      "run_id": "orch:f5b3feb3-8aee-5392-89b1-15263b08a9f7",
+      "attempt": 1,
+      "checkpoint_note": "Gateway gate fixtures passed again; synthetic and Go helper evidence retained from prior verification."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-01, AC-03",
+      "title": "Include the personal namespace in GitHub's page budget",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/connectors/devlake/patches/0002-injected-discovery.patch",
+        "modules/connectors/devlake/cmd/connector-api/main.go",
+        "modules/connectors/devlake/cmd/connector-api/main_test.go"
+      ],
+      "note": "Previously repaired and verified in cbe872d; unchanged in this CI repair.",
+      "planStep": {
+        "id": "repair",
+        "title": "Correct provider pagination and failure handling"
+      },
+      "started_at": "2026-10-28T16:13:53.740Z",
+      "finished_at": "2026-10-28T16:13:53.740Z",
+      "run_id": "88aa5ce2-854d-5456-84fe-7b26740d72e7",
+      "attempt": 1,
+      "checkpoint_note": "Previously repaired and verified in cbe872d; unchanged in this CI repair."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Resume Jira from the actual returned page boundary",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "files": [
+        "modules/connectors/devlake/patches/0002-injected-discovery.patch",
+        "modules/connectors/devlake/cmd/connector-api/main.go",
+        "modules/connectors/devlake/cmd/connector-api/main_test.go"
+      ],
+      "note": "Previously repaired and verified in cbe872d; unchanged in this CI repair.",
+      "planStep": {
+        "id": "repair",
+        "title": "Correct provider pagination and failure handling"
+      },
+      "started_at": "2026-10-28T16:13:53.740Z",
+      "finished_at": "2026-10-28T16:13:53.740Z",
+      "run_id": "88aa5ce2-854d-5456-84fe-7b26740d72e7",
+      "attempt": 1,
+      "checkpoint_note": "Previously repaired and verified in cbe872d; unchanged in this CI repair."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Return provider decode failures instead of allowing panics",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/connectors/devlake/patches/0002-injected-discovery.patch",
+        "modules/connectors/devlake/source-lock.json",
+        "modules/connectors/devlake/cmd/connector-api/main_test.go"
+      ],
+      "note": "Previously repaired and verified in cbe872d; unchanged in this CI repair.",
+      "planStep": {
+        "id": "repair",
+        "title": "Correct provider pagination and failure handling"
+      },
+      "started_at": "2026-10-28T16:13:53.740Z",
+      "finished_at": "2026-10-28T16:13:53.740Z",
+      "run_id": "88aa5ce2-854d-5456-84fe-7b26740d72e7",
+      "attempt": 1,
+      "checkpoint_note": "Previously repaired and verified in cbe872d; unchanged in this CI repair."
+    },
+    {
+      "id": "CI-format",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Restore the required gateway lint gate without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/product_onboarding/discovery.py",
+        "modules/gateway/tests/products/test_i09.py"
+      ],
+      "note": "Reproduced the exact Ruff format failure at the assigned head. Applied Ruff 0.9.6 formatting only; both Python ASTs are unchanged. CI gates remain intact.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway checks without changing behavior"
+      },
+      "started_at": "2026-10-28T16:22:12.604Z",
+      "finished_at": "2026-10-28T16:22:12.604Z",
+      "run_id": "88aa5ce2-854d-5456-84fe-7b26740d72e7",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the exact Ruff format failure at the assigned head. Applied Ruff 0.9.6 formatting only; both Python ASTs are unchanged. CI gates remain intact."
+    },
+    {
+      "id": "CI-format-tests",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify gateway formatting and affected Product behavior",
+      "status": "done",
+      "covers": [
+        "CI-format"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_i08_api.py",
+        "modules/gateway/tests/products/test_i09.py"
+      ],
+      "note": "Full CI Ruff check and format check passed across 2,661 files. The two Product suites passed all 33 tests using the frozen gateway environment. git diff --check passed.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway checks without changing behavior"
+      },
+      "started_at": "2026-10-28T16:22:12.604Z",
+      "finished_at": "2026-10-28T16:22:12.604Z",
+      "run_id": "88aa5ce2-854d-5456-84fe-7b26740d72e7",
+      "attempt": 1,
+      "checkpoint_note": "Full CI Ruff check and format check passed across 2,661 files. The two Product suites passed all 33 tests using the frozen gateway environment. git diff --check passed."
+    }
+  ]
+}

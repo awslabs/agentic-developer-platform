@@ -34,7 +34,9 @@ class ThreatModelAdapter:
             raise ValueError("unsupported threat model input")
         if (session["binding_id"] != run.binding_id
                 or session["tenant_id"] != run.tenant_id
-                or session["project_id"] != run.project_id):
+                or session["project_id"] != run.project_id
+                or session["native_space_ref"] != run.admission.get("native_space_ref")
+                or session["native_model_ref"] != run.admission.get("native_model_ref")):
             raise PermissionError("provider session does not match run scope")
         space_id = session["native_space_ref"]["record_id"]
         model_id = session["native_model_ref"]["record_id"]
@@ -73,7 +75,8 @@ class ThreatModelAdapter:
         if manifest != run.manifest:
             raise SourceIntegrityError("manifest changed after admission")
         try:
-            _, content = await materialize_inputs(run, attempt, self.source_client, now=self.clock())
+            _, content = await materialize_inputs(run, session.get("claim", attempt),
+                                                  self.source_client, now=self.clock())
         except SourceIntegrityError:
             return AdapterOutcome("definitive_failure")
         except httpx.HTTPStatusError as error:

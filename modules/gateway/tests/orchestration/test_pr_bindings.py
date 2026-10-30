@@ -643,6 +643,41 @@ async def test_recovery_records_who_attested_to_the_binding(session):
     assert completion_candidate(binding) is None
 
 
+async def test_operator_can_attest_to_an_unchanged_service_binding_once(session):
+    story = await _story(session)
+    original, _ = await _bind(session, story)
+    original_id, original_revision = original.id, original.revision
+    arguments = dict(
+        org_id=ORG_A,
+        node_id=story[0].id,
+        pr=_pr(),
+        installation_id=4242,
+        actor_id="operator@example.com",
+        reason="Verified existing work after the original developer failed",
+    )
+    recovered = await recover_binding(session, **arguments)
+    assert recovered.id == original_id and recovered.head_sha == HEAD
+    assert recovered.revision == original_revision + 1
+    assert recovered.registered_by_kind == "human"
+    assert recovered.registered_by == arguments["actor_id"]
+    assert recovered.recovery_reason == arguments["reason"]
+    replay = await recover_binding(session, **arguments)
+    assert replay.revision == original_revision + 1
+    revisions = list(
+        await session.scalars(
+            select(OrchestrationDecision)
+            .where(
+                OrchestrationDecision.node_id == story[0].id,
+                OrchestrationDecision.kind == DecisionKind.PR_BINDING_CHANGED.value,
+            )
+            .order_by(OrchestrationDecision.created_at, OrchestrationDecision.id)
+        )
+    )
+    assert len(revisions) == 2
+    assert {row.actor_kind for row in revisions} == {"service", "human"}
+    assert story[0].state == NodeState.AWAITING_MERGE.value
+
+
 # ---------------------------------------------------------------------------
 # The hold explains itself, and the read surface leaks no provenance
 # ---------------------------------------------------------------------------

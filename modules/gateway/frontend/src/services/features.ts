@@ -9,6 +9,7 @@ import { getAccessToken } from './auth';
 
 export interface FeatureFlags {
   product_profile?: boolean;
+  devlake_connectors?: boolean;
   chat: boolean;
   crew_dashboard_origin?: string;
   crew_dashboard?: boolean;
@@ -48,6 +49,7 @@ export interface FeaturesResponse {
  *  /features fetch must NOT reveal the new path. */
 export const ALL_FEATURES_ENABLED: FeatureFlags = {
   product_profile: false,
+  devlake_connectors: false,
   chat: true,
   knowledge: true,
   indexing: true,

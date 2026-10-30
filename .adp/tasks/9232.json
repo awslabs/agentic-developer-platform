@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "issue": 9232,
+  "updated_at": "2026-10-30T09:55:22.533Z",
+  "node_address": "l5-devops-8865/epic-8865/w04-release-qualification/da19-production-integration-repair",
+  "flow_id": "06fb767a-31dc-4546-abf0-e5b632930fe7",
+  "plan": [
+    {
+      "id": "ci-stream-cleanup",
+      "title": "Verify stream cleanup without premature test setup timeouts",
+      "status": "done",
+      "taskIds": [
+        "CI-mantle-stream-cleanup"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "CI-mantle-stream-cleanup",
+      "kind": "test",
+      "criterion": "Required check: Test shard 13",
+      "title": "Stabilize interrupted-stream cleanup verification under CI scheduling delays",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/proxy/test_mantle_stream_lifecycle.py"
+      ],
+      "note": "Controlled failure reproduced before repair; eight delayed-setup cases and 176 related tests pass afterward. Required remote CI remains pending.",
+      "planStep": {
+        "id": "ci-stream-cleanup",
+        "title": "Verify stream cleanup without premature test setup timeouts"
+      },
+      "started_at": "2026-10-30T09:55:22.533Z",
+      "finished_at": "2026-10-30T09:55:22.533Z",
+      "run_id": "a3a706c8-70ef-5754-8e57-f78e16a9ec21",
+      "attempt": 1,
+      "checkpoint_note": "Controlled failure reproduced before repair; eight delayed-setup cases and 176 related tests pass afterward. Required remote CI remains pending."
+    }
+  ]
+}

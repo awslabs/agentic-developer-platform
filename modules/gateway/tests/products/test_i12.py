@@ -350,7 +350,7 @@ def recovery_path(callback):
 
 
 @asynccontextmanager
-async def restarted_gateway(test_engine, actor):
+async def restarted_gateway(test_engine, actor, *, callback_actor=None):
     restarted = create_app()
 
     async def fresh_db():
@@ -360,7 +360,7 @@ async def restarted_gateway(test_engine, actor):
 
     restarted.dependency_overrides[get_db] = fresh_db
     restarted.dependency_overrides[get_current_user] = lambda: actor
-    restarted.dependency_overrides[get_callback_user] = lambda: actor
+    restarted.dependency_overrides[get_callback_user] = lambda: actor if callback_actor is None else callback_actor
     async with AsyncClient(transport=ASGITransport(app=restarted), base_url="http://test") as client:
         yield client
 
@@ -450,16 +450,18 @@ async def handoff_recovery(test_client, test_engine, db_session, source_member, 
         cancelled_id = connection.json()["id"]
         cancelled = await recovered_app.post(f"{root}/{cancelled_id}/cancel", headers=headers)
         assert cancelled.status_code == 200 and cancelled.json()["state"] == "cancelled", cancelled.text
-    async with restarted_gateway(test_engine, source_member) as restarted_again:
-        assert (await restarted_again.get(f"{root}/{operation_id}")).json()["state"] == "succeeded"
-        assert (await restarted_again.get(f"{root}/{cancelled_id}")).json()["state"] == "cancelled"
-        assert (await restarted_again.post(f"{root}/{cancelled_id}/reconcile", headers=headers)).json()["state"] == "cancelled"
     producer = service_account_token_context.model_copy(
         update={"user_id": PRODUCER, "org_id": source_member.org_id, "token_scopes": f"product-callback/{cancelled_id}", "token_use": "access"}
     )
     stale_receipt = {**callback["receipt"], "provider_operation_id": "not-created", "status": "succeeded"}
-    async with restarted_gateway(test_engine, producer) as callback_app:
-        rejected = await callback_app.post(
+    # A fresh application must observe the committed recovery/cancellation state.
+    # Both caller types use that application, as they do in production: changing
+    # the callback principal does not require rebuilding every Gateway router.
+    async with restarted_gateway(test_engine, source_member, callback_actor=producer) as restarted_again:
+        assert (await restarted_again.get(f"{root}/{operation_id}")).json()["state"] == "succeeded"
+        assert (await restarted_again.get(f"{root}/{cancelled_id}")).json()["state"] == "cancelled"
+        assert (await restarted_again.post(f"{root}/{cancelled_id}/reconcile", headers=headers)).json()["state"] == "cancelled"
+        rejected = await restarted_again.post(
             f"/v1/product-callbacks/{cancelled_id}",
             json={"sequence": 1, "binding_generation": 2, "receipt": stale_receipt},
         )
@@ -467,12 +469,13 @@ async def handoff_recovery(test_client, test_engine, db_session, source_member, 
     await revoke_platform_admin(db_session, source_member)
     db_session.add(TenantMembership(user_id=source_member.user_id, tenant_id=source_member.org_id, revoked_at=datetime.now(UTC)))
     await db_session.commit()
-    async with restarted_gateway(test_engine, source_member) as revoked_app:
+    # Restart again after revocation, preserving fresh-application access checks for
+    # both the member and callback producer with the same persisted database.
+    async with restarted_gateway(test_engine, source_member, callback_actor=producer) as revoked_app:
         assert (await revoked_app.get(f"{root}/{operation_id}")).status_code == 404
         assert (await revoked_app.post(f"{root}/{cancelled_id}/reconcile", headers=headers)).status_code == 404
-    async with restarted_gateway(test_engine, producer) as callback_app:
         assert (
-            await callback_app.post(
+            await revoked_app.post(
                 f"/v1/product-callbacks/{cancelled_id}",
                 json={"sequence": 1, "binding_generation": 2, "receipt": stale_receipt},
             )

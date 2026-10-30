@@ -3,9 +3,19 @@
 from .runtime_config import LifecycleRefused
 
 
-def assume_session(source, *, role_arn, region, verify, external_id=None, policy=None):
+def assume_session(
+    source,
+    *,
+    role_arn,
+    region,
+    verify,
+    external_id=None,
+    policy=None,
+    session_name="superplane-lifecycle",
+):
     import boto3
     import botocore.session
+    import re
     from botocore.config import Config
     from botocore.credentials import RefreshableCredentials
 
@@ -16,6 +26,10 @@ def assume_session(source, *, role_arn, region, verify, external_id=None, policy
         or not parts[5].startswith("role/")
     ):
         raise LifecycleRefused("lifecycle requires an exact AWS IAM role")
+    if not isinstance(session_name, str) or not re.fullmatch(
+        r"[A-Za-z0-9_+=,.@-]{2,64}", session_name
+    ):
+        raise LifecycleRefused("AWS role session name is invalid")
     sts = source.client(
         "sts",
         region_name=region,
@@ -34,7 +48,7 @@ def assume_session(source, *, role_arn, region, verify, external_id=None, policy
                 )
         arguments = {
             "RoleArn": role_arn,
-            "RoleSessionName": "superplane-lifecycle",
+            "RoleSessionName": session_name,
             "DurationSeconds": 900,
         }
         if external_id:

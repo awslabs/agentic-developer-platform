@@ -64,6 +64,13 @@ class ContextAdapter:
 
 def test_context_selector_submits_later_operation_and_writes_only_private_proof(live_context):
     manifest, path, directory, prior_reader, state, driver, readback = live_context
+    manifest["readback_channels"].pop("ingress")
+    path.write_text(json.dumps(manifest))
+
+    class NoHTTPIngress(FakeReleaseReader):
+        def read_ingress(self, target):
+            pytest.fail("Context must use the selected AWS ingress policy")
+
     adapters = []
     def factory(fixture, directory, scenario, **kwargs):
         instance = ContextAdapter(fixture, directory, scenario, driver, readback, **kwargs)
@@ -71,8 +78,9 @@ def test_context_selector_submits_later_operation_and_writes_only_private_proof(
         return instance
     assert qualify_context(manifest["release"]["source_sha"], path, directory,
                            target_factory=factory,
-                           release_reader_factory=lambda fixture, **kwargs: FakeReleaseReader(
-                               fixture, prior_reader, **kwargs), now=NOW) == manifest["authorization"]["run_id"]
+                           release_reader_factory=lambda fixture, **kwargs: NoHTTPIngress(
+                               fixture, prior_reader, **kwargs), policy_reader=offline_policy,
+                           now=NOW) == manifest["authorization"]["run_id"]
     result = json.loads((directory / f"devops-{manifest['authorization']['run_id']}-context.json").read_text())
     assert result["later_run_id"] == "later-example"
     assert adapters[0].closed
@@ -143,6 +151,13 @@ class AcceptanceAdapter:
 
 def test_acceptance_selector_requires_all_current_run_pairs(live_acceptance):
     manifest, path, directory, prior_reader, evidence, reader = live_acceptance
+    manifest["readback_channels"].pop("ingress")
+    path.write_text(json.dumps(manifest))
+
+    class NoHTTPIngress(FakeReleaseReader):
+        def read_ingress(self, target):
+            pytest.fail("acceptance must use the selected AWS ingress policy")
+
     adapters = []
     def factory(fixture, directory, scenario, **kwargs):
         adapter = AcceptanceAdapter(fixture, directory, scenario, evidence, reader, **kwargs)
@@ -150,7 +165,7 @@ def test_acceptance_selector_requires_all_current_run_pairs(live_acceptance):
         return adapter
     run_id = qualify_acceptance(manifest["release"]["source_sha"], path, directory,
                                 target_factory=factory,
-                                release_reader_factory=lambda fixture, **kwargs: FakeReleaseReader(
+                                release_reader_factory=lambda fixture, **kwargs: NoHTTPIngress(
                                     fixture, prior_reader, **kwargs), policy_reader=offline_policy, now=NOW)
     assert adapters[0].closed
     assert json.loads((directory / f"devops-{run_id}-acceptance.json").read_text())["verified_pairs"] == 63

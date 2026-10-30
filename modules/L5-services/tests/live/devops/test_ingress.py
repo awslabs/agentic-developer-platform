@@ -19,7 +19,8 @@ def policy_case(selector_case):
         ("sts", "get-caller-identity"): {"Account": scope["account_id"],
             "Arn": f"arn:aws:sts::{scope['account_id']}:assumed-role/{role_name}/session-example"},
         ("cloudfront", "get-distribution"): {"Distribution": {"Status": "Deployed",
-            "DistributionConfig": {"Enabled": True,
+            "DomainName": "edge.example.cloudfront.net",
+            "DistributionConfig": {"Enabled": True, "Aliases": {"Items": ["gateway.example.org"]},
                 "Origins": {"Items": [{"Id": scope["gateway_origin_id"], "DomainName": "api.example.org", "CustomOriginConfig": {"OriginProtocolPolicy": "https-only"}},
                                       {"Id": "frontend", "DomainName": "assets.example.org"}]},
                 "CacheBehaviors": {"Items": [
@@ -75,6 +76,7 @@ def test_independent_policy_readback_precedes_http_and_records_evidence(policy_c
         "Action": "lambda:InvokeFunctionUrl"}]})}),
     lambda responses: responses[("lambda", "list-aliases")]["Aliases"].append({"Name": "unexpected"}),
     lambda responses: responses[("cloudfront", "get-distribution")]["Distribution"].update(Status="InProgress"),
+    lambda responses: responses[("cloudfront", "get-distribution")]["Distribution"]["DistributionConfig"]["Aliases"].update(Items=["foreign.example.org"]),
     lambda responses: responses[("cloudfront", "get-distribution")]["Distribution"]["DistributionConfig"]["Origins"]["Items"][0].update(DomainName="other.example.org"),
     lambda responses: responses[("cloudfront", "get-distribution")]["Distribution"]["DistributionConfig"]["Origins"]["Items"].append(
         {"Id": "launcher", "DomainName": "secret.lambda-url.us-east-1.on.aws"}),

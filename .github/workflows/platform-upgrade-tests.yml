@@ -34,6 +34,9 @@ on:
       - 'platform/scripts/tests/test_gateway_deployment_apply.py'
       - 'platform/scripts/tests/test_gateway_deployment_apply_wire.py'
       - 'platform/scripts/tests/test_gateway_writer_release.py'
+      - 'platform/scripts/tests/test_gateway_deploy_efficiency.py'
+      - 'modules/gateway/scripts/batch-ssm.py'
+      - 'modules/gateway/scripts/deploy-budget-lambda-code.py'
       - 'platform/scripts/tests/test_gateway_engine_release.py'
       - '.github/workflows/gateway-deploy.yml'
       - 'deploy.sh'
@@ -126,6 +129,9 @@ on:
       - 'platform/scripts/tests/test_gateway_deployment_apply.py'
       - 'platform/scripts/tests/test_gateway_deployment_apply_wire.py'
       - 'platform/scripts/tests/test_gateway_writer_release.py'
+      - 'platform/scripts/tests/test_gateway_deploy_efficiency.py'
+      - 'modules/gateway/scripts/batch-ssm.py'
+      - 'modules/gateway/scripts/deploy-budget-lambda-code.py'
       - 'platform/scripts/tests/test_gateway_engine_release.py'
       - '.github/workflows/gateway-deploy.yml'
       - 'deploy.sh'
@@ -209,6 +215,12 @@ permissions:
 # claim and not an assertion that the runner has no identity. A job that needs to
 # assert the ABSENCE of an ambient identity cannot use this pool — see the runner note
 # in orchestration-harness-ci.yml, and do not weaken such an assertion to move it.
+# A newer commit replaces CI evidence for its PR or branch. These jobs run
+# deployment contracts against fixtures; they do not deploy to an environment.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   factory-lambda-build:
     runs-on: arc-runner-org
@@ -288,7 +300,7 @@ jobs:
       - run: python -m unittest discover -s platform/scripts/tests -p test_update_safety.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_engine_release.py -v
-      - run: python -m pytest platform/scripts/tests/test_gateway_writer_release.py -q
+      - run: python -m pytest platform/scripts/tests/test_gateway_writer_release.py platform/scripts/tests/test_gateway_deploy_efficiency.py -q
       - run: python -m pytest platform/scripts/tests/test_gateway_deployment_apply.py platform/scripts/tests/test_gateway_deployment_apply_wire.py -q
       - run: python -m pytest platform/scripts/tests/test_gateway_capacity_render.py -q
         env:

@@ -52,6 +52,8 @@ UNIT_MODULES = [
     "src.internal.assume_role_routes",  # Issue #481: aws_role STS assume delivery path
     "src.internal.l5_product_routes",
     "src.internal.connector_context_routes",
+    "src.internal.connector_source_broker",
+    "src.products.collection_jobs",
     "src.l5_integration",
     "src.internal.l5_snapshot_routes",
     "src.products.source_snapshot_routes",
@@ -671,6 +673,10 @@ def create_app() -> FastAPI:
                 "Module not available, skipping",
                 extra={"module_path": module_path, "error": str(e)},
             )
+
+    from src.l5_backend_registry import install_l5_backends
+
+    install_l5_backends(app)
 
     # Issue #2047: Startup warning when knowledge dispatch is enabled but queue is absent.
     if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":

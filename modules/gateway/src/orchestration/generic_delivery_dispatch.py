@@ -116,11 +116,12 @@ async def reserve_dispatch(
         ):
             raise CycleBlockedError("delivery_job_authority_unbound")
     if provider is not None:
-        from .generic_delivery_recovery import reconcile_failed_dispatches
+        from .generic_delivery_recovery import reconcile_failed_dispatches, reconcile_retired_target
 
         await reconcile_failed_dispatches(
             session, binding=binding, node_id=node.id, provider=provider, token=token, target_key=target.physical.canonical_key
         )
+        await reconcile_retired_target(session, binding=binding, target_key=target.physical.canonical_key, provider=provider, token=token)
     outcome = await acquire_lease(
         session,
         target=target.physical,

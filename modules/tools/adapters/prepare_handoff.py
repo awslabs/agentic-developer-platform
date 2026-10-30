@@ -50,6 +50,37 @@ def private_write(path, value):
         stream.write(encoded(value))
 
 
+def adapter_edge_provenance(state):
+    """Read the adapter's existing edge secret from its protected foundation state."""
+    expected = state["outputs"]["observation_runtime"]["value"]["edge_provenance_sha256"]
+    values = [
+        instance.get("attributes", {}).get("result")
+        for resource in state.get("resources", [])
+        if resource.get("mode") == "managed"
+        and resource.get("type") == "random_password"
+        and resource.get("name") == "observation_edge"
+        for instance in resource.get("instances", [])
+        if instance.get("index_key") == "runtime"
+    ]
+    require(len(values) == 1 and isinstance(values[0], str) and re.fullmatch(r"[A-Za-z0-9]{64}", values[0]))
+    require(hashlib.sha256(values[0].encode()).hexdigest() == expected)
+    return values[0]
+
+
+def restored_release(snapshot):
+    """Read the consistent, disabled release retained by a completed rollback."""
+    from adp_tools.adapter_contracts import AdapterRelease
+
+    maps = list(snapshot["maps"].values())
+    require(bool(maps))
+    if all("ADP_TOOL_ADAPTER_RELEASE" not in values for values in maps):
+        return None
+    require(all(values.get("ADP_TOOL_ADAPTER_LEGACY_ENABLED") == "false" for values in maps))
+    releases = [AdapterRelease.model_validate_json(values.get("ADP_TOOL_ADAPTER_RELEASE", "null")) for values in maps]
+    require(all(value == releases[0] and value.group == "tool-connectors" for value in releases))
+    return releases[0].model_dump(mode="json")
+
+
 def configuration(value, environment):
     require(
         type(value) is dict
@@ -202,7 +233,9 @@ class Preparer:
         require(self.encryption in {"aws:kms", "AES256"})
         self.kms_key = state.get("SSEKMSKeyId")
         require(self.encryption != "aws:kms" or self.kms_key)
-        retained = read_stream(state["Body"])["outputs"]["private_edge"]["value"]
+        foundation = read_stream(state["Body"])
+        edge_provenance = adapter_edge_provenance(foundation)
+        retained = foundation["outputs"]["private_edge"]["value"]
         require(
             retained["namespace"] == self.config["adapter_namespace"] and retained["ingress"] == "tool-adapters-private"
         )
@@ -244,6 +277,7 @@ class Preparer:
             "original_stage": {"deploymentId": selected["deploymentId"]},
             "original_document": document,
             "method": method,
+            "adapter_edge_provenance": edge_provenance,
             "adapter": adapter,
             "legacy": legacy,
             "link": {key: link[key] for key in ("VpcLinkId", "SecurityGroupIds", "SubnetIds")},
@@ -332,10 +366,12 @@ class Preparer:
             == policy
         )
 
-    def ensure_stage(self, name, document):
+    def ensure_stage(self, name, document, *, retained_deployment=None):
         marker = "adp-adapter-preparation-" + hashlib.sha256(encoded(document)).hexdigest()
-        deployments, token = [], None
+        deployments, token = ([retained_deployment] if retained_deployment else []), None
         for _ in range(10):
+            if retained_deployment:
+                break
             page = self.api.get_deployments(
                 restApiId=self.config["api_id"], limit=500, **({"position": token} if token else {})
             )
@@ -442,7 +478,7 @@ class Preparer:
             require(
                 all(
                     inputs[key] == self.journal["inputs"][key]
-                    for key in ("adapter", "legacy", "link", "private", "unrelated_targets")
+                    for key in ("adapter", "legacy", "link", "private", "unrelated_targets", "adapter_edge_provenance")
                 )
             )
             inputs = self.journal["inputs"]
@@ -476,7 +512,11 @@ class Preparer:
             and endpoints[0].get("hostname") == selectors["adapter_host"]
             and not endpoints[0].get("ip")
         )
-        self.verify_runtime(backend)
+        configured = self.verify_runtime(backend)
+        require(
+            hashlib.sha256(inputs["adapter_edge_provenance"].encode()).hexdigest()
+            == configured.observation.edge_provenance_sha256
+        )
         # Retain the first snapshot across retries and interrupted preparation.
         # It is stored with the protected plan before any route/network change.
         if "runtime_before" not in self.journal:
@@ -485,6 +525,13 @@ class Preparer:
             self.journal["runtime_before"] = snapshot(backend)
             self.save()
         selectors["runtime_before"] = self.journal["runtime_before"]
+        # A completed rollback keeps its generations in the runtime maps. Use
+        # that exact legacy baseline for the next image, rather than pretending
+        # this is the first activation. An active adapter must first be restored
+        # through the protected rollback path before replacing its container.
+        previous_release = restored_release(selectors["runtime_before"])
+        for field in ("group_generation", "backend_generation"):
+            require(self.config["release"][field] == (previous_release[field] if previous_release else 0) + 1)
         self.network(inputs)
         self.permissions(inputs)
         targets = self.ensure_targets(inputs)
@@ -500,7 +547,11 @@ class Preparer:
                 method["x-amazon-apigateway-integration"]["uri"] = f"http://{selectors['legacy_host']}{path}"
                 baseline["paths"][path] = {"post": method}
         require("/internal/v1/tools/atlassian/mcp" not in baseline["paths"])
-        before_id = self.ensure_stage(selectors["baseline_stage"], baseline)
+        before_id = self.ensure_stage(
+            selectors["baseline_stage"],
+            baseline,
+            retained_deployment=inputs["original_stage"]["deploymentId"] if previous_release else None,
+        )
         candidate = copy.deepcopy(baseline)
         for name in sorted(CONNECTORS):
             path = f"/internal/v1/tools/{name}/mcp"
@@ -508,6 +559,12 @@ class Preparer:
             method["x-amazon-apigateway-integration"].update(
                 uri=f"http://{selectors['adapter_host']}{path}", integrationTarget=inputs["adapter"]["LoadBalancerArn"]
             )
+            # Knowledge and the standalone adapter have distinct private-edge
+            # secrets. Retain the IAM caller mapping, but bind these four routes
+            # to the secret actually configured in the destination adapter.
+            method["x-amazon-apigateway-integration"].setdefault("requestParameters", {})[
+                "integration.request.header.X-Adp-Edge-Provenance"
+            ] = "'" + inputs["adapter_edge_provenance"] + "'"
             candidate["paths"][path] = {"post": method}
         after_id = self.ensure_stage(selectors["candidate_stage"], candidate)
         routes = {
@@ -518,7 +575,7 @@ class Preparer:
             }
             for name, identifier in targets.items()
         }
-        before = {"status": "legacy", "release": None, "deployment_id": before_id, "routes": routes}
+        before = {"status": "legacy", "release": previous_release, "deployment_id": before_id, "routes": routes}
         after = {
             "status": "active",
             "release": self.config["release"],
@@ -614,6 +671,7 @@ class Preparer:
                 for volume in spec["template"]["spec"]["volumes"]
             )
         )
+        return configured
 
 
 def main():

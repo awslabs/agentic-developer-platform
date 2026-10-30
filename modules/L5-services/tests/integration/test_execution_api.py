@@ -131,6 +131,7 @@ async def execution_scenario(tmp_path):
             source = fixture["sources"][0]
             connection = {**source, "record_type": "connection", "record_id": source["source_connection_id"],
                           "record_revision": "1"}
+            space = {**connection, "record_type": "security_space", "record_id": f"space-{fixture['tenant_id']}"}
             return {
                 "scope": {"tenant_id": fixture["tenant_id"], "product_id": product_id,
                           "project_id": project_id, "relationship_revision": "1",
@@ -141,6 +142,14 @@ async def execution_scenario(tmp_path):
                 "profile_ref": {**source, "source_connection_id": "adp.profile", "record_type": "product",
                                 "record_id": product_id, "record_revision": "1"},
                 "connection_ref": connection, "binding_connection_ref": connection,
+                "native_space_ref": space,
+                "native_model_ref": {**space, "record_type": "threat_model",
+                                     "record_id": f"model-{fixture['tenant_id']}"},
+                "provider_identity": {"account_id": "123456789012", "region": "us-east-1",
+                                      "role_arn": "arn:aws:iam::123456789012:role/TestSelected",
+                                      "verified_at": FIXED_TIME.isoformat().replace("+00:00", "Z")},
+                "source_registration": {"service_role": "arn:aws:iam::123456789012:role/TestSecurity",
+                                        "bucket": "example-source-staging"},
                 "binding_id": f"binding-{fixture['tenant_id']}", "binding_generation": 2,
                 "binding_state": "ready", "delegation_id": f"delegation-{fixture['tenant_id']}",
                 "delegation_version": 1, "delegation_active": True,

@@ -168,10 +168,10 @@ An admitted review starts promptly, survives interruption without duplicate paid
 
 | Scenario ID | Acceptance IDs | Case contract | Verification | Test reference | State |
 |---|---|---|---|---|---|
-| SCN-01 | AC-01 | Given/When/Then: acceptance row AC-01; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_01` (planned) | planned |
-| SCN-02 | AC-02 | Given/When/Then: acceptance row AC-02; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_02` (planned) | planned |
-| SCN-03 | AC-03 | Given/When/Then: acceptance row AC-03; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_03` (planned) | planned |
-| SCN-04 | AC-04 | Given/When/Then: acceptance row AC-04; Controls: C1, isolated scope and exact native/source identity | automatic-integration | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_04` (planned) | planned |
+| SCN-01 | AC-01 | Given/When/Then: acceptance row AC-01; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_01` | local fixture passed; installed gateway/worker/native proof remains WA04/WA07 |
+| SCN-02 | AC-02 | Given/When/Then: acceptance row AC-02; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_02` | local lost-response, ambiguous-readback, lease and replay fixtures passed; installed worker proof remains WA04/WA07 |
+| SCN-03 | AC-03 | Given/When/Then: acceptance row AC-03; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_03` | local expiry, denied readback, capped polling and restored result passed; deployed proof remains WA04/WA07 |
+| SCN-04 | AC-04 | Given/When/Then: acceptance row AC-04; Controls: C1, isolated scope and exact native/source identity | automatic-integration | `modules/L5-services/tests/well_architected/test_wa04.py::test_ac_04` | local wrong-generation, page and SQL-write recovery passed; deployed proof remains WA04/WA07 |
 
 ### WA05
 
@@ -249,7 +249,7 @@ Two distinct onboarded projects can use one released service safely, with real n
 | SCN-02 | AC-02 | Given/When/Then: acceptance row AC-02; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa07.py::test_ac_02` (planned) | planned |
 | SCN-03 | AC-03 | Given/When/Then: acceptance row AC-03; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa07.py::test_ac_03` (planned) | planned |
 | SCN-04 | AC-04 | Given/When/Then: acceptance row AC-04; Controls: C1, isolated scope and exact native/source identity | automatic-e2e | `modules/L5-services/tests/well_architected/test_wa07.py::test_ac_04` (planned) | planned |
-| SCN-05 | AC-05 | Given/When/Then: acceptance row AC-05; Controls: C1, isolated scope and exact native/source identity | manual | `backlog.md#release-evidence-procedure` (planned) | manual |
+| SCN-05 | AC-05 | Given/When/Then: acceptance row AC-05; Controls: C1, isolated scope and exact native/source identity | manual | [manual reconciliation steps](#manual-scn-05-acceptance-and-cleanup-reconciliation) | manual/not-run |
 
 ## Epic-to-story consistency
 
@@ -296,4 +296,72 @@ absence/adopted presence after cleanup. Record unknown remote work and retained
 sources/cost exposure separately. Map every EC/AC/SCN to pass/fail/blocked/not-run,
 exact tested revision and evidence. A required blocked/not-run row is incomplete;
 PranavSharma1000 accepts only the documented boundary. Run no budget reset or
-unrequested recurring work. This procedure is planned live implementation work.
+unrequested recurring work. This outline is not evidence of live execution.
+
+### Manual SCN-05 acceptance and cleanup reconciliation
+
+This case is a manual handoff, not a selector or permission to deploy, start paid
+work, expand IAM, or delete resources. WA07 performs these steps only after the
+release owner confirms the authorized target and budget, eligible private
+fixtures, and the exact selected connection, account **and role**. Before each
+target operation, use the selected connection; first read identity through
+`adp-cred assume --service aws --label LABEL --exec aws sts get-caller-identity`
+and reject an account or role mismatch. `LABEL` is the approved private
+connection label, not a value to guess. Broker failure, an unverified
+target or missing fixture stops dependent live work; keep those rows blocked or
+not-run and continue only independent pre-review checks. Never substitute pod or
+ambient credentials. Follow the canonical deployment guide for release authority.
+
+1. Pin the candidate Git commit and verify the installed gateway, worker,
+   migrations and client artifacts against the release receipts **before** any
+   live case. Record exact digests, installed revision, selected-role identity,
+   source/fixture revisions, time and private readback references outside this
+   repository. A local build, a supplied receipt or a matching account alone
+   cannot establish installed identity.
+2. Reconcile AC-01 through AC-04 and SCN-01 through SCN-04 from the installed
+   traces and independent native, SQL, client and consumer readbacks. Check two
+   isolated eligible non-ADP projects with different goals and unchanged release
+   digests; compare native IDs, source and recommendations. For denial and lost
+   Start cases, retain the original intent and native call-count evidence. Do
+   not retry uncertain paid work, infer absence from a denied read, or clean up
+   unknown, running or adopted remote resources.
+3. After authorized terminal cleanup, independently read back owned absence,
+   adopted Profile and immutable source presence, and the retained accepted
+   result. Keep a private disposition entry per resource: ownership, state,
+   owner alias, evidence reference and, for any removed **owned** resource,
+   terminal, absence and retained-result references. Record unknown disposition
+   explicitly rather than guessing removal.
+4. In a private ledger **outside the repository**, set `schema_version=1`,
+   `candidate_revision`, `installed_revision` and `installed_readback_ref`
+   (both installed fields null until independently verified), plus `rows`,
+   `resources`, `costs` and `allowance_renewed`. Revisions are 40 lowercase
+   hexadecimal digits; the installed and candidate revisions must match. List
+   every EC, WA01–WA07 acceptance and paired scenario ID from
+   `story-specs.json`. Start unexecuted rows as `not_run` with
+   `blocker_code=not_executed`; record `blocked` with a
+   specific blocker, `fail` with a revision and private failure reference, or
+   `pass` only after independent evidence at the candidate revision. Set
+   `tested_revision`, `evidence_ref`, `phase` (`before_review`, `installed` or
+   `handoff`) and `owner_alias` per row. WA07 installed cases must match the
+   verified installed revision; WA07 AC-05/SCN-05 are handoff-phase rows. Epic
+   rows cannot pass while mapped children remain incomplete. Name unresolved
+   owners and phase-specific blockers rather than upgrading them to pass.
+   The [fictional ledger test fixture](../../../modules/L5-services/tests/well_architected/test_wa07_acceptance.py)
+   shows the accepted JSON field shape; never replace its markers with private
+   data inside this repository.
+5. Reconcile `adp_accounting`, `provider_charges`, `ancillary_charges` and
+   `unattributed` costs separately. A priced receipt permits `known`, including
+   a receipted `0.00`; otherwise use `unknown` with a reason, never invented
+   zero. Record `allowance_renewed=false` only if no allowance was renewed;
+   stop and escalate any contrary fact. Preserve private provider charges and
+   resource identities outside public documentation.
+6. From `modules/L5-services/`, with the authorized private JSON ledger path
+   substituted for `PRIVATE_LEDGER`, run
+   `uv run --no-sync python scripts/wa07-acceptance.py --private-ledger PRIVATE_LEDGER`.
+   Check the output contains only expected status, cost/resource states and
+   owner/blocker aliases. An incomplete report is the correct outcome when
+   required live rows lack evidence. The checker validates the ledger's shape;
+   it cannot authenticate supplied receipts or grant acceptance. Send the
+   sanitized summary and private evidence references through the authorized
+   handoff to PranavSharma1000 for the final decision; retain every blocked
+   item with its next owner. Until this actually runs, SCN-05 is manual/not-run.

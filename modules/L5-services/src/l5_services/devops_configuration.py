@@ -1,8 +1,7 @@
 """Offline, capability-specific DevOps configuration checks."""
 
-from l5_services.devops.source_readiness import qualify_source_readiness
 from l5_services.devops.prevention import PreventionPolicy
-
+from l5_services.devops.source_readiness import qualify_source_readiness
 
 REQUIRED_INPUTS = {
     "investigation": ("space", "account", "resources", "telemetry"),
@@ -98,6 +97,7 @@ DEVOPS_FIELDS = frozenset({
     "hosting_connection_ref", "region", "space_mode", "existing_space_id", "accounts", "integrations",
     "access_policy_ref", "authentication_mode", "permitted_native_actions", "knowledge_policy",
     "trigger_policies", "incident_sources", "paused", "prevention_enabled", "prevention_policy", "retention_days", "browser_launch_policy",
+    "launcher_role_arn", "operator_role_arn",
 })
 REFERENCE_FIELDS = frozenset({
     "tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision",

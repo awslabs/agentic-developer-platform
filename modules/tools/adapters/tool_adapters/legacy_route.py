@@ -62,7 +62,7 @@ async def legacy_mcp(request: Request, configuration, connector: str):
         params = packet.get("params", {})
         if method == "notifications/initialized" and "id" not in packet and params == {}:
             return Response(status_code=202)
-        if type(packet.get("id")) not in (str, int):
+        if type(packet.get("id")) not in (str, int) or not 0 < len(str(packet["id"])) <= 256:
             raise ValueError("invalid packet")
         if (
             method == "initialize"
@@ -116,11 +116,13 @@ async def legacy_mcp(request: Request, configuration, connector: str):
             claims = json.loads(decode(assertion))["claims"]
             binding = OperationBinding.model_validate(claims["binding"])
             connection = claims.get("connection")
+            # AgentCore can replace the transport ID after the interceptor
+            # verifies ingress. Preserve the signed operation for admission
+            # and one-use dispatch, independently of the response transport ID.
             if (
-                type(claims.get("rpc_id")) is not type(packet["id"])
-                or type(packet["id"]) not in (str, int)
-                or claims["rpc_id"] != packet["id"]
-                or binding.operation_id != str(packet["id"])
+                type(claims.get("rpc_id")) not in (str, int)
+                or not 0 < len(str(claims["rpc_id"])) <= 256
+                or binding.operation_id != str(claims["rpc_id"])
                 or claims.get("tool") != connector + "___" + operation
                 or claims.get("arguments_sha256") != hashlib.sha256(canonical(arguments)).hexdigest()
                 or binding.payload_sha256 != claims["arguments_sha256"]

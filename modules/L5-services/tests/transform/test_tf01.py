@@ -178,7 +178,7 @@ class TransformContractTests(unittest.TestCase):
                 self.assertFalse(contract_accepts(name, value))
 
     def test_executor_boundary(self):
-        backend = Mock(options=AsyncMock())
+        backend = Mock(options=AsyncMock(), current=AsyncMock())
         app = FastAPI()
         app.include_router(create_router(lambda: backend))
         client = TestClient(app)
@@ -204,6 +204,7 @@ class TransformContractTests(unittest.TestCase):
         backend.assert_not_called()
         for method in ("submit", "result_store"):
             getattr(backend, method).assert_not_called()
+        self.assertEqual(backend.current.await_count, len(requests))
 
     def test_worker_blocks_transform_before_attempt_or_source_access(self):
         for native_ref, provider_state in ((None, "not_started"), (SOURCE, "running")):
@@ -263,7 +264,7 @@ class TransformContractTests(unittest.TestCase):
         self.assertTrue(contract_accepts("Cost", {"kind": "unknown", "currency": "USD"}))
         self.assertFalse(contract_accepts("Cost", {"kind": "unknown", "currency": "USD", "amount": "0"}))
 
-        backend = Mock(submit=AsyncMock())
+        backend = Mock(submit=AsyncMock(), current=AsyncMock())
         app = FastAPI()
         app.include_router(create_router(lambda: backend))
         response = TestClient(app).post(
@@ -271,6 +272,7 @@ class TransformContractTests(unittest.TestCase):
             json=RUN, headers={"Idempotency-Key": "synthetic-scenario-01"})
         self.assertEqual(response.status_code, 503)
         backend.submit.assert_not_awaited()
+        backend.current.assert_awaited_once()
 
         read_only = ProviderQualification.model_validate({**matrix,
             "interface": "synthetic-read-only", "cli_version": "test-only",

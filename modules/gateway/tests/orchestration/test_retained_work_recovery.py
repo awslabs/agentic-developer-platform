@@ -189,6 +189,35 @@ async def test_one_real_review_preserves_three_failures_attempts_claim_and_origi
     assert (await call(cycle, request, accept=True))["created"] is False
 
 
+@pytest.mark.parametrize("foreign_handoff", [False, True])
+async def test_failed_developer_handoff_is_preserved_during_retained_review(cycle, monkeypatch, foreign_handoff):
+    from src.orchestration.handoff import handoff_receipt_ref
+    from src.orchestration.models import OrchestrationExecution
+
+    request, protected = await failed_work(cycle, monkeypatch)
+    receipt = handoff_receipt_ref(cycle.identity, cycle.execution.id)
+    async with cycle.factory() as db:
+        execution = await db.get(OrchestrationExecution, cycle.execution.id)
+        execution.handoff_receipt_ref = "handoff/foreign" if foreign_handoff else receipt
+        await db.commit()
+    if foreign_handoff:
+        with pytest.raises(CycleBlockedError, match="retained_execution_not_settled"):
+            await call(cycle, request)
+        return
+    preview = await call(cycle, request)
+    assert preview["handoff_receipt_ref"] == receipt
+    request.expected_snapshot = preview["snapshot"]
+    await call(cycle, request, accept=True)
+    execution, claim, node, _ = await state(cycle)
+    assert execution.handoff_receipt_ref == receipt and node.attempts == 3
+    cycle.identity = replace(cycle.identity, claim_generation=claim.generation)
+    result = await tick(cycle)
+    assert result.effects_succeeded == 1, (result, (await state(cycle))[0].block_detail)
+    assert len(cycle.calls) == 1 and cycle.calls[0]["persona"] == "agent-codex-reviewer"
+    assert (await state(cycle))[0].handoff_receipt_ref == receipt
+    assert {run: cycle.store._read(f"TENANT#{ORG}", f"EXEC#{run}") for run in protected} == protected
+
+
 @pytest.mark.parametrize("change", ["head", "binding", "source", "effect", "budget", "actor", "expiry"])
 async def test_changed_preview_never_reacquires_or_dispatches(cycle, monkeypatch, change):
     request, _ = await failed_work(cycle, monkeypatch)
@@ -419,8 +448,16 @@ def move_clock(monkeypatch, *, seconds=901):
     monkeypatch.setattr(retained_work_recovery, "datetime", Later)
 
 
-async def accepted_work(cycle, monkeypatch):
+async def accepted_work(cycle, monkeypatch, *, retained_handoff=False):
     request, protected = await failed_work(cycle, monkeypatch)
+    if retained_handoff:
+        from src.orchestration.handoff import handoff_receipt_ref
+        from src.orchestration.models import OrchestrationExecution
+
+        async with cycle.factory() as db:
+            execution = await db.get(OrchestrationExecution, cycle.execution.id)
+            execution.handoff_receipt_ref = handoff_receipt_ref(cycle.identity, cycle.execution.id)
+            await db.commit()
     request.expected_snapshot = (await call(cycle, request))["snapshot"]
     accepted = await call(cycle, request, accept=True)
     cycle.identity = replace(cycle.identity, claim_generation=6)
@@ -437,8 +474,9 @@ async def leave_unstarted(cycle, monkeypatch):
 
 
 @pytest.mark.parametrize("pending", [False, True])
-async def test_expired_unstarted_review_renews_once_without_resetting_or_replacing_intent(cycle, monkeypatch, pending):
-    request, protected = await accepted_work(cycle, monkeypatch)
+@pytest.mark.parametrize("retained_handoff", [False, True])
+async def test_expired_unstarted_review_renews_once_without_resetting_or_replacing_intent(cycle, monkeypatch, pending, retained_handoff):
+    request, protected = await accepted_work(cycle, monkeypatch, retained_handoff=retained_handoff)
     async with cycle.factory() as db:
         original = (await db.get(OrchestrationDecision, request.renew_decision_id)).reason
     if pending:
@@ -451,16 +489,37 @@ async def test_expired_unstarted_review_renews_once_without_resetting_or_replaci
     results = await asyncio.gather(call(cycle, request, accept=True), call(cycle, request, accept=True))
     assert sorted(result["created"] for result in results) == [False, True]
     renewed = await state(cycle)
+    assert renewed[0].handoff_receipt_ref == before[0].handoff_receipt_ref
     assert renewed[0].attempts == before[0].attempts and renewed[2].attempts == 3
     assert renewed[1].id == before[1].id and renewed[1].generation == before[1].generation == 6
     assert [a.operation_key for a in renewed[3]] == [a.operation_key for a in before[3]]
     assert (await tick(cycle)).effects_succeeded == 1
     assert len(cycle.calls) == 1
+    assert (await state(cycle))[0].handoff_receipt_ref == before[0].handoff_receipt_ref
     if pending:
         assert (await state(cycle))[3][0].operation_key == before[3][0].operation_key
     async with cycle.factory() as db:
         assert (await db.get(OrchestrationDecision, request.renew_decision_id)).reason == original
     assert {run: cycle.store._read(f"TENANT#{ORG}", f"EXEC#{run}") for run in protected} == protected
+
+
+@pytest.mark.parametrize("retained_handoff,replacement", [(False, "handoff/foreign"), (True, "handoff/foreign"), (True, None)])
+async def test_renewal_rejects_changed_handoff_history(cycle, monkeypatch, retained_handoff, replacement):
+    from src.orchestration.models import OrchestrationExecution
+
+    request, _ = await accepted_work(cycle, monkeypatch, retained_handoff=retained_handoff)
+    move_clock(monkeypatch)
+    request.expected_snapshot = (await call(cycle, request))["snapshot"]
+    async with cycle.factory() as db:
+        execution = await db.get(OrchestrationExecution, cycle.execution.id)
+        execution.handoff_receipt_ref = replacement
+        await db.commit()
+    for accept in (False, True):
+        with pytest.raises(CycleBlockedError, match="retained_renewal_requires_reconciliation"):
+            await call(cycle, request, accept=accept)
+    execution, claim, node, _ = await state(cycle)
+    assert execution.handoff_receipt_ref == replacement and claim.generation == 6 and node.attempts == 3
+    assert not cycle.calls
 
 
 @pytest.mark.parametrize("boundary", ["receipt", "protected", "queue", "claim"])

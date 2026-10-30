@@ -9,6 +9,7 @@ from pathlib import Path
 from lib import mediated_github as github
 from lib.codex_workspace import CodexWorkspace, WorkspaceError
 from lib.operations_workspace import read_window, replace_text
+from lib.operations_source_refresh import refresh_source, stage_resolved_conflict, unmerged_paths
 
 
 def validate_edit(repository, path, encoded):
@@ -44,7 +45,9 @@ def invoke(name, args):
     if name == "repair_read":
         return read_window(workspace, **args)
     if name == "repair_replace":
-        return replace_text(workspace, **args, validate=lambda path, content: validate_edit(state["repository"], path, content))
+        result = replace_text(workspace, **args, validate=lambda path, content: validate_edit(state["repository"], path, content))
+        stage_resolved_conflict(str(root), args["path"])
+        return result
     if name == "repair_files":
         return workspace.list_files(**args)
     if name == "repair_write":
@@ -53,18 +56,32 @@ def invoke(name, args):
             raise github.MediatedRefused("repair content must be UTF-8 text")
         encoded = content.encode("utf-8")
         validate_edit(state["repository"], args.get("path"), encoded)
-        return workspace.write_file(**args)
+        result = workspace.write_file(**args)
+        stage_resolved_conflict(str(root), args["path"])
+        return result
     if name == "repair_publish":
         # A repeated call after a lost response can reuse the confirmed local receipt.
-        _, base, _ = github._publication_base(str(root))
+        conflicts = unmerged_paths(str(root))
+        if conflicts:
+            return {"published": False, "conflicts": conflicts,
+                    "next_action": "Resolve the source conflicts with repair_write or repair_replace, run the required checks, then publish again."}
+        confirmed_head, base, _ = github._publication_base(str(root))
+        refreshed = refresh_source(str(root), state, confirmed_head=confirmed_head, base=base)
+        conflicts = unmerged_paths(str(root))
+        if conflicts:
+            return {"published": False, "workspace_refreshed": True, "conflicts": conflicts,
+                    "next_action": "Resolve the source conflicts with repair_write or repair_replace, run the required checks, then publish again."}
+        confirmed_head, base, _ = github._publication_base(str(root))
         changes = github.collect_changes(str(root), base=base)
         if changes:
+            published_tree = github._git(str(root), "write-tree").strip()
             published = github._request({"operation": "publish_commit", "message": args["title"],
-                "expected_head": state["branch_head"], "changes": [change.payload() for change in changes]})
+                "expected_head": confirmed_head if state["branch_head"] is not None else None,
+                "changes": [change.payload() for change in changes]})
             github._record_publication(github._publication_state_path(str(root)), head=published["commit_sha"],
-                                       tree=github._git(str(root), "write-tree").strip())
+                                       tree=published_tree)
         pull = github.upsert_pull_request(title=args["title"], body=args["body"])
-        return {"pull_request": pull}
+        return {"pull_request": pull, "workspace_refreshed": refreshed}
     raise github.MediatedRefused("unknown repair tool")
 
 

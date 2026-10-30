@@ -2136,7 +2136,7 @@ Check what works here, and why something failed:
     admin indexing list|show
     chat status|start|resume|list|show|watch|export
     service config show|update|refresh --project ID --product ID [--json]
-    service options|check|binding ...   Configure and inspect L5 services
+    service options|check|binding ...   Configure scoped L5 services (--service security|devops|finops|transform|well_architected)
     service prevention status|configure   Inspect or control selected DevOps prevention
     insights context show --project ID --product ID --as-of RFC3339 [--portfolio ID] [--json]
                           Read dated, authorized business context without changing native costs

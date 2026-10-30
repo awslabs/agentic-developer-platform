@@ -67,6 +67,7 @@ async def get_features(_current_user=Depends(get_current_user)):
         "features": {
             "product_profile": _is_enabled_strict("BG_PRODUCT_PROFILE_ENABLED"),
             "product_onboarding": _is_enabled_strict("BG_PRODUCT_ONBOARDING_ENABLED"),
+            "devlake_connectors": _is_enabled_strict("FEATURE_DEVLAKE_CONNECTORS_ENABLED"),
             "chat": _is_enabled("FEATURE_CHAT_ENABLED"),
             "assistant_ui": _is_enabled_strict("FEATURE_ASSISTANT_UI_ENABLED") and _is_enabled("FEATURE_CHAT_ENABLED"),
             "crew_dashboard": (

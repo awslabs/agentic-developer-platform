@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'modules/insights/**'
+      - '!modules/insights/poc/devlake/**'
+      - '!modules/insights/tests/devlake_poc/**'
       - '.github/workflows/insights-deploy.yml'
   workflow_dispatch:
     inputs:

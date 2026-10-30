@@ -24,6 +24,7 @@ import re
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 PRIMARY = "bedrockgateway"
@@ -350,7 +351,10 @@ class Writers:
     def observe_stable(self, managed, pods):
         before = runtime_fingerprint(managed, pods)
         try:
-            observations = [self.observe(n, p, c) for n, p, c in pods]
+            # Bound API load while observing independent pods. map retains inventory
+            # order; exiting the pool joins every probe before the after-snapshot.
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                observations = list(pool.map(lambda item: self.observe(*item), pods))
         except RuntimeError:
             fresh = self.inspect(self.snapshot(), allow_starting_init=True)
             if runtime_fingerprint(*fresh) != before:

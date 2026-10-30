@@ -857,6 +857,9 @@ async def register_binding(
             existing.accepted_scope != scope,
             existing.role != next_role,
             bool(rivals),
+            bool(recovery_reason)
+            and actor_kind == ActorKind.HUMAN
+            and (existing.registered_by, existing.registered_by_kind, existing.recovery_reason) != (actor_id, actor_kind.value, recovery_reason),
         )
     )
     if changing and node.state in {"passed", "superseded"}:

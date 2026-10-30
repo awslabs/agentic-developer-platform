@@ -1,0 +1,830 @@
+{
+  "version": 2,
+  "issue": 9092,
+  "updated_at": "2026-10-28T12:59:46.691Z",
+  "node_address": "l5-transform-9077/epic-9077/w02-execution-clients/tf03-build",
+  "flow_id": "ad77ae4d-1a03-4466-a500-cc2a82ee77f5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Start qualified Transform runs promptly without losing their inputs",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-i1",
+        "AC-01-t5"
+      ],
+      "completed": 3,
+      "total": 9
+    },
+    {
+      "id": "P2",
+      "title": "Recover the original paid operation after a lost response",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Tell the truth about cancellation while observing late outcomes",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P4",
+      "title": "Prevent stale or revoked workers from spending or settling work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 2,
+      "total": 4
+    },
+    {
+      "id": "P5",
+      "title": "Prove the four user journeys with independent observations",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 6,
+      "total": 8
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Admit pinned Transform runs with committed work and immediate dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. Internal admission fixtures passed; public route remains blocked. Unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start qualified Transform runs promptly without losing their inputs"
+      },
+      "commits": [
+        "202e262"
+      ],
+      "started_at": "2026-10-28T11:05:51.912Z",
+      "finished_at": "2026-10-28T11:10:35.514Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Internal admission fixtures passed; public route remains blocked. Unchanged by this repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Implement bounded isolated executor and native provider adapter",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Fail-closed adapter exists; isolated transport still awaits AC-01-i1.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start qualified Transform runs promptly without losing their inputs"
+      },
+      "commits": [
+        "dd4caa1"
+      ],
+      "started_at": "2026-10-28T11:10:35.514Z",
+      "finished_at": null,
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Fail-closed adapter exists; isolated transport still awaits AC-01-i1."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire the Transform adapter into durable stage attempts and existing worker dispatch",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Fresh paid work still awaits committed baseline checks and AC-01-i1.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start qualified Transform runs promptly without losing their inputs"
+      },
+      "started_at": "2026-10-28T11:14:25.956Z",
+      "finished_at": null,
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Fresh paid work still awaits committed baseline checks and AC-01-i1."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Check pinned refactor and upgrade API, SQL, dispatch, and native attribution fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Native-attributed API path still awaits qualified integration.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start qualified Transform runs promptly without losing their inputs"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Native-attributed API path still awaits qualified integration."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject unqualified provider and failed baseline fixtures before paid effects",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Failed-baseline executor path still awaits AC-01-i1.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start qualified Transform runs promptly without losing their inputs"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Failed-baseline executor path still awaits AC-01-i1."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read back installed native execution with TF07",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "TF07 owns installed native readback after qualified integration; not run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start qualified Transform runs promptly without losing their inputs"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07 owns installed native readback after qualified integration; not run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Retain one stage identity and reconcile ambiguous provider acknowledgements",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. Current Transform regressions passed; the new regression also verifies unchanged committed-attempt and native identity.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover the original paid operation after a lost response"
+      },
+      "commits": [
+        "8687698"
+      ],
+      "started_at": "2026-10-28T11:16:27.827Z",
+      "finished_at": "2026-10-28T11:19:28.568Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Current Transform regressions passed; the new regression also verifies unchanged committed-attempt and native identity."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Route redelivery and SQL due-work recovery through the original attempt",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. New fixed-clock cases recover deadline work through the SQL sweep without replacement submission.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover the original paid operation after a lost response"
+      },
+      "commits": [
+        "6e72194"
+      ],
+      "started_at": "2026-10-28T11:19:28.568Z",
+      "finished_at": "2026-10-28T11:24:27.023Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. New fixed-clock cases recover deadline work through the SQL sweep without replacement submission."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Fault-inject lost acknowledgement and worker restart with independently counted effects",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Existing synthetic fault-injection tests passed in the current Transform selection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover the original paid operation after a lost response"
+      },
+      "started_at": "2026-10-28T11:24:27.023Z",
+      "finished_at": "2026-10-28T11:24:27.023Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Existing synthetic fault-injection tests passed in the current Transform selection."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Fault-inject failed post-commit send and stale redelivery against SQL receipts",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Existing failed-publication and stale-redelivery regressions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover the original paid operation after a lost response"
+      },
+      "started_at": "2026-10-28T11:24:27.023Z",
+      "finished_at": "2026-10-28T11:24:27.023Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Existing failed-publication and stale-redelivery regressions passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Treat missing native readback and 404 as unknown rather than safe-to-resubmit",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Existing synthetic readback and bounded-reconciliation tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover the original paid operation after a lost response"
+      },
+      "started_at": "2026-10-28T11:19:28.568Z",
+      "finished_at": "2026-10-28T11:19:28.568Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Existing synthetic readback and bounded-reconciliation tests passed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify same-session restart and loss recovery with TF07",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "TF07 owns live restart and independent provider-effect counts; not run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Recover the original paid operation after a lost response"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07 owns live restart and independent provider-effect counts; not run."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep local cancellation and expiry distinct from native session state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "TF03-001 repaired locally: exhausted observation allowance retains work due at the original deadline. Regression proves local expiry preserves native state and identity without additional provider reads.",
+      "planStep": {
+        "id": "P3",
+        "title": "Tell the truth about cancellation while observing late outcomes"
+      },
+      "commits": [
+        "adcc16b"
+      ],
+      "started_at": "2026-10-28T11:24:27.023Z",
+      "finished_at": "2026-10-28T11:27:26.752Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "TF03-001 repaired locally: exhausted observation allowance retains work due at the original deadline. Regression proves local expiry preserves native state and identity without additional provider reads."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Allow separately authorized bounded observation after local terminal state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Prior deadline and collection repairs retained. Current tests verify exhausted allowance is not reset and terminal processing creates no further work after exhaustion.",
+      "planStep": {
+        "id": "P3",
+        "title": "Tell the truth about cancellation while observing late outcomes"
+      },
+      "commits": [
+        "0361ded"
+      ],
+      "started_at": "2026-10-28T11:27:26.752Z",
+      "finished_at": "2026-10-28T11:35:26.666Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Prior deadline and collection repairs retained. Current tests verify exhausted allowance is not reset and terminal processing creates no further work after exhaustion."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert local expiry, unsupported cancel, and late native completion independently",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf03_attempts.py"
+      ],
+      "note": "New running and unknown readback regressions fail before the repair and pass afterward, proving SQL recovery enforces expiry after allowance exhaustion. Existing cancellation and late-completion tests also pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Tell the truth about cancellation while observing late outcomes"
+      },
+      "started_at": "2026-10-28T11:35:26.666Z",
+      "finished_at": "2026-10-28T11:35:26.666Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "New running and unknown readback regressions fail before the repair and pass afterward, proving SQL recovery enforces expiry after allowance exhaustion. Existing cancellation and late-completion tests also pass."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert bounded polls and unknown or stale session outcomes without false stops",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf03_attempts.py"
+      ],
+      "note": "New regressions preserve the original two-call allowance, independently count exactly two provider reads, and verify no collection or new authority request during expiry. Existing bounded-recovery tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Tell the truth about cancellation while observing late outcomes"
+      },
+      "commits": [
+        "f33e437"
+      ],
+      "started_at": "2026-10-28T11:35:26.666Z",
+      "finished_at": "2026-10-28T11:35:26.666Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "New regressions preserve the original two-call allowance, independently count exactly two provider reads, and verify no collection or new authority request during expiry. Existing bounded-recovery tests pass."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify native cancellation and expiry readbacks with TF07",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "TF07 owns live native readback and recovery deadlines; not run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Tell the truth about cancellation while observing late outcomes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07 owns live native readback and recovery deadlines; not run."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Fence each effect and settlement against current authority and allowance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/work_store.py",
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Existing authority and settlement fences remain unchanged. Affected-path inspection and synthetic denial/fence tests passed; no live broker enforcement was checked.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prevent stale or revoked workers from spending or settling work"
+      },
+      "commits": [
+        "a9ae072"
+      ],
+      "started_at": "2026-10-28T11:35:26.666Z",
+      "finished_at": "2026-10-28T11:40:58.478Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Existing authority and settlement fences remain unchanged. Affected-path inspection and synthetic denial/fence tests passed; no live broker enforcement was checked."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Deny revoked, exhausted, and stale-fence operations using ledger fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf03_attempts.py"
+      ],
+      "note": "Current synthetic denial and stale-fence tests passed. The new regression confirms expiry does not acquire more authority or spend more observation allowance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prevent stale or revoked workers from spending or settling work"
+      },
+      "started_at": "2026-10-28T11:40:58.478Z",
+      "finished_at": "2026-10-28T11:40:58.478Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Current synthetic denial and stale-fence tests passed. The new regression confirms expiry does not acquire more authority or spend more observation allowance."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check scoped cleanup without new allowance and unchanged Security stop tests",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Affected Security regressions passed, but scoped native cleanup still awaits the qualified L5 bridge in AC-01-i1.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prevent stale or revoked workers from spending or settling work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Affected Security regressions passed, but scoped native cleanup still awaits the qualified L5 bridge in AC-01-i1."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify broker denial and unchanged provider-effect ledger with TF07",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "TF07 owns live broker and ledger checks; not run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prevent stale or revoked workers from spending or settling work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07 owns live broker and ledger checks; not run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect pinned native execution fixtures to real API and worker entry points",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Positive API/native execution still awaits AC-01-i1 and AC-01-c-wire.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four user journeys with independent observations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Positive API/native execution still awaits AC-01-i1 and AC-01-c-wire."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run native execution integration scenario with independent API and SQL assertions",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Positive native execution remains unavailable. Passing synthetic fail-closed checks does not complete this task.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four user journeys with independent observations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Positive native execution remains unavailable. Passing synthetic fail-closed checks does not complete this task."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect lost-ack fault fixture to durable attempt and counted provider effects",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/L5-services/tests/transform/test_tf03.py"
+      ],
+      "note": "Prior completion retained. Existing lost-ack fixture passed in the current Transform selection.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four user journeys with independent observations"
+      },
+      "commits": [
+        "c99c4d6"
+      ],
+      "started_at": "2026-10-28T11:40:58.478Z",
+      "finished_at": "2026-10-28T11:43:28.850Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Existing lost-ack fixture passed in the current Transform selection."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run lost-ack recovery integration scenario with independent effect counts",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf03.py"
+      ],
+      "note": "test_lost_ack_recovery passed in the current selection; evidence is synthetic, not live provider execution.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four user journeys with independent observations"
+      },
+      "started_at": "2026-10-28T11:43:28.850Z",
+      "finished_at": "2026-10-28T11:43:28.850Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "test_lost_ack_recovery passed in the current selection; evidence is synthetic, not live provider execution."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect native-state fixture to cancellation and recovery entry points",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/run_access.py",
+        "modules/L5-services/tests/transform/test_tf03.py"
+      ],
+      "note": "Prior completion retained. Internal cancellation regressions pass; public Transform route remains gated.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four user journeys with independent observations"
+      },
+      "commits": [
+        "689237a"
+      ],
+      "started_at": "2026-10-28T11:43:28.850Z",
+      "finished_at": "2026-10-28T11:48:21.768Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Internal cancellation regressions pass; public Transform route remains gated."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run truthful cancellation scenario with independent state and deadline checks",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf03.py"
+      ],
+      "note": "Existing truthful-cancellation and ambiguous-attempt fixtures passed in the current selection.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four user journeys with independent observations"
+      },
+      "started_at": "2026-10-28T11:48:21.768Z",
+      "finished_at": "2026-10-28T11:48:21.768Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Existing truthful-cancellation and ambiguous-attempt fixtures passed in the current selection."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect authority and lease-fence fixtures to worker effects",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf03.py"
+      ],
+      "note": "Prior completion retained. Current synthetic authority and lease-fence fixtures passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four user journeys with independent observations"
+      },
+      "commits": [
+        "86d2839"
+      ],
+      "started_at": "2026-10-28T11:48:21.768Z",
+      "finished_at": "2026-10-28T11:50:56.653Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Current synthetic authority and lease-fence fixtures passed."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run authority-budget-fence scenario with independent ledger assertions",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf03.py"
+      ],
+      "note": "test_authority_budget_fences passed in the current selection. No live broker ledger was checked.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove the four user journeys with independent observations"
+      },
+      "started_at": "2026-10-28T11:50:56.653Z",
+      "finished_at": "2026-10-28T11:50:56.653Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "test_authority_budget_fences passed in the current selection. No live broker ledger was checked."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Exercise qualified internal admission and committed-work dispatch with synthetic SQL fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Transform admission fixtures passed in the current regression selection; evidence remains synthetic.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start qualified Transform runs promptly without losing their inputs"
+      },
+      "started_at": "2026-10-28T11:10:35.514Z",
+      "finished_at": "2026-10-28T11:10:35.514Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Transform admission fixtures passed in the current regression selection; evidence remains synthetic."
+    },
+    {
+      "id": "AC-01-i1",
+      "kind": "infra",
+      "criterion": "AC-01",
+      "title": "Obtain an L5-authorized non-blocking executor bridge and positive provider qualification",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "TF01 and the executor owner must provide and positively qualify authorized operations. No infrastructure or live qualification was performed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start qualified Transform runs promptly without losing their inputs"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF01 and the executor owner must provide and positively qualify authorized operations. No infrastructure or live qualification was performed."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Exercise bounded adapter calls and fail-closed synthetic native receipts",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Transform adapter tests passed in the current selection; this does not establish live qualification.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start qualified Transform runs promptly without losing their inputs"
+      },
+      "started_at": "2026-10-28T11:14:25.956Z",
+      "finished_at": "2026-10-28T11:14:25.956Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Transform adapter tests passed in the current selection; this does not establish live qualification."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check local cancel and expiry against independent SQL native-state and deadline fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Synthetic SQL cancellation and expiry tests passed. New assertions verify unchanged deadline, admission limits, native identity, and last-known provider state after exhausted-poll recovery.",
+      "planStep": {
+        "id": "P3",
+        "title": "Tell the truth about cancellation while observing late outcomes"
+      },
+      "started_at": "2026-10-28T11:27:26.752Z",
+      "finished_at": "2026-10-28T11:27:26.752Z",
+      "run_id": "orch:7a143c20-a4d5-5250-acfd-48bbbec6ece2",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic SQL cancellation and expiry tests passed. New assertions verify unchanged deadline, admission limits, native identity, and last-known provider state after exhausted-poll recovery."
+    }
+  ]
+}

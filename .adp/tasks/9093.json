@@ -1,0 +1,847 @@
+{
+  "version": 2,
+  "issue": 9093,
+  "updated_at": "2026-10-28T14:59:03.518Z",
+  "node_address": "l5-transform-9077/epic-9077/w02-execution-clients/tf04-build",
+  "flow_id": "ad77ae4d-1a03-4466-a500-cc2a82ee77f5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Keep the provider’s original change and independently identify its source trees",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "TF04-R2"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "P2",
+      "title": "Verify tests independently without mistaking missing evidence for success",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-c2",
+        "AC-02-t4",
+        "TF04-R1"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "P3",
+      "title": "Reject dependency drift and changes outside the authorized source scope",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "TF04-R3"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "P4",
+      "title": "Keep verified evidence readable under current authority after cleanup",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "AC-04-t0",
+        "TF04-R4"
+      ],
+      "completed": 8,
+      "total": 9
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve original provider bytes and native attribution before normalization",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation status preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep the provider’s original change and independently identify its source trees"
+      },
+      "commits": [
+        "70b572f"
+      ],
+      "started_at": "2026-10-28T13:31:36.945Z",
+      "finished_at": "2026-10-28T13:35:10.697Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation status preserved."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Compute changed files and base/candidate tree hashes independently",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Mode-aware collection regressions now verify executable and mode-only changes against independent Git trees.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep the provider’s original change and independently identify its source trees"
+      },
+      "started_at": "2026-10-28T13:35:10.697Z",
+      "finished_at": "2026-10-28T13:35:10.697Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Mode-aware collection regressions now verify executable and mode-only changes against independent Git trees."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run pinned tree and raw-artifact provenance fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Passed in the affected Transform suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep the provider’s original change and independently identify its source trees"
+      },
+      "started_at": "2026-10-28T13:35:10.697Z",
+      "finished_at": "2026-10-28T13:35:10.697Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the affected Transform suite."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify native patch and tree provenance on installed TF07 target",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "TF07-owned live verification remains unperformed; target and provider access were not verified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep the provider’s original change and independently identify its source trees"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07-owned live verification remains unperformed; target and provider access were not verified."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire original-patch provenance into Transform collection",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation status preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep the provider’s original change and independently identify its source trees"
+      },
+      "commits": [
+        "d8db55e"
+      ],
+      "started_at": "2026-10-28T13:35:10.697Z",
+      "finished_at": "2026-10-28T13:37:12.670Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation status preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run original patch provenance integration scenario with pinned fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Passed in the affected Transform suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep the provider’s original change and independently identify its source trees"
+      },
+      "started_at": "2026-10-28T13:37:12.670Z",
+      "finished_at": "2026-10-28T13:37:12.670Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the affected Transform suite."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Execute detached baseline and candidate checks with truthful receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Repaired timestamp, file-mode, and work-lifecycle handling.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify tests independently without mistaking missing evidence for success"
+      },
+      "commits": [
+        "475569c"
+      ],
+      "started_at": "2026-10-28T13:37:12.670Z",
+      "finished_at": "2026-10-28T13:39:31.297Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Repaired timestamp, file-mode, and work-lifecycle handling."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run pinned before/after command and termination-receipt fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed in the affected Transform suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify tests independently without mistaking missing evidence for success"
+      },
+      "started_at": "2026-10-28T13:39:31.297Z",
+      "finished_at": "2026-10-28T13:39:31.297Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the affected Transform suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject deleted tests, substituted output, and absent or failing exits",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Existing rejection fixtures continue to pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify tests independently without mistaking missing evidence for success"
+      },
+      "commits": [
+        "fa443f9"
+      ],
+      "started_at": "2026-10-28T13:39:31.297Z",
+      "finished_at": "2026-10-28T13:41:23.261Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Existing rejection fixtures continue to pass."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify detached test execution on installed TF07 target",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "TF07-owned live verification remains unperformed; target and provider access were not verified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify tests independently without mistaking missing evidence for success"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07-owned live verification remains unperformed; target and provider access were not verified."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect detached verification to collected Transform outcomes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Collection preserves mode-aware provenance and reuses the durable baseline.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify tests independently without mistaking missing evidence for success"
+      },
+      "commits": [
+        "2ab5a80"
+      ],
+      "started_at": "2026-10-28T13:41:23.261Z",
+      "finished_at": "2026-10-28T13:44:26.251Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Collection preserves mode-aware provenance and reuses the durable baseline."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run independent tests integration scenario with pinned fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Passed, including future/post-submission baseline rejection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify tests independently without mistaking missing evidence for success"
+      },
+      "started_at": "2026-10-28T13:44:26.251Z",
+      "finished_at": "2026-10-28T13:44:26.251Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed, including future/post-submission baseline rejection."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Check requested dependency against parsed manifests and locks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Normal admission now preserves resolved hashes for the existing parser.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject dependency drift and changes outside the authorized source scope"
+      },
+      "commits": [
+        "e194ca5"
+      ],
+      "started_at": "2026-10-28T13:44:26.251Z",
+      "finished_at": "2026-10-28T13:47:12.283Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Normal admission now preserves resolved hashes for the existing parser."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject links, traversal, and writes outside the sealed source scope",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing rejection behavior passes; collection also rejects base modes inconsistent with sealed source.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject dependency drift and changes outside the authorized source scope"
+      },
+      "commits": [
+        "1ff74fb"
+      ],
+      "started_at": "2026-10-28T13:47:12.283Z",
+      "finished_at": "2026-10-28T13:49:27.913Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Existing rejection behavior passes; collection also rejects base modes inconsistent with sealed source."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run independent requested-artifact and allowed-file fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed in the affected suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject dependency drift and changes outside the authorized source scope"
+      },
+      "started_at": "2026-10-28T13:49:27.913Z",
+      "finished_at": "2026-10-28T13:49:27.913Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the affected suite."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject unrelated lock churn and incorrect target artifacts",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed in the affected suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject dependency drift and changes outside the authorized source scope"
+      },
+      "started_at": "2026-10-28T13:47:12.283Z",
+      "finished_at": "2026-10-28T13:47:12.283Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the affected suite."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject out-of-scope paths, traversal, and links",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed in the affected suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject dependency drift and changes outside the authorized source scope"
+      },
+      "commits": [
+        "1243585"
+      ],
+      "started_at": "2026-10-28T13:49:27.913Z",
+      "finished_at": "2026-10-28T13:51:02.384Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the affected suite."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify dependency and scope rejection on installed TF07 target",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "TF07-owned live verification remains unperformed; target and provider access were not verified.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject dependency drift and changes outside the authorized source scope"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07-owned live verification remains unperformed; target and provider access were not verified."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Apply independent scope and dependency verdicts to result",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject dependency drift and changes outside the authorized source scope"
+      },
+      "commits": [
+        "1f8e908"
+      ],
+      "started_at": "2026-10-28T13:51:02.384Z",
+      "finished_at": "2026-10-28T13:54:19.804Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation status preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run dependency scope integration scenario with negative fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Passed, supplemented by admission-to-collection and immutable-replay coverage.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject dependency drift and changes outside the authorized source scope"
+      },
+      "started_at": "2026-10-28T13:54:19.804Z",
+      "finished_at": "2026-10-28T13:54:19.804Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed, supplemented by admission-to-collection and immutable-replay coverage."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Retain versioned Transform result and hash-verified artifacts before cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Long verification and retention now complete within a fenced extended lease.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep verified evidence readable under current authority after cleanup"
+      },
+      "commits": [
+        "6dd26e1"
+      ],
+      "started_at": "2026-10-28T13:54:19.804Z",
+      "finished_at": "2026-10-28T14:01:31.010Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Long verification and retention now complete within a fenced extended lease."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Expose typed Transform artifact bytes through authorized result reads",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing local implementation status preserved; installed host integration remains unverified.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep verified evidence readable under current authority after cleanup"
+      },
+      "commits": [
+        "518b84d"
+      ],
+      "started_at": "2026-10-28T14:01:31.010Z",
+      "finished_at": "2026-10-28T14:05:52.573Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Existing local implementation status preserved; installed host integration remains unverified."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run retained artifact readback and owned-cleanup fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Passed with short and long verification, including two serial 61-second checks.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep verified evidence readable under current authority after cleanup"
+      },
+      "started_at": "2026-10-28T14:05:52.573Z",
+      "finished_at": "2026-10-28T14:05:52.573Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed with short and long verification, including two serial 61-second checks."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject foreign or revoked reads and prove collection retry never resubmits",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Existing authorization and redelivery fixtures pass; extended-lease stale-owner rejection is additionally covered.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep verified evidence readable under current authority after cleanup"
+      },
+      "commits": [
+        "aa3f920"
+      ],
+      "started_at": "2026-10-28T14:05:52.573Z",
+      "finished_at": "2026-10-28T14:08:28.301Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Existing authorization and redelivery fixtures pass; extended-lease stale-owner rejection is additionally covered."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify post-cleanup readback and native launch count on installed TF07 target",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "TF07-owned live verification remains unperformed; target and provider access were not verified.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep verified evidence readable under current authority after cleanup"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "TF07-owned live verification remains unperformed; target and provider access were not verified."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect retained evidence and protected reads to collection retries",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation status preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep verified evidence readable under current authority after cleanup"
+      },
+      "commits": [
+        "76c7a1b"
+      ],
+      "started_at": "2026-10-28T14:08:28.301Z",
+      "finished_at": "2026-10-28T14:12:33.346Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation status preserved."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run retained result readback integration scenario with isolated tenant",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Passed; long-running recovery commits exactly one result and rejects duplicate delivery.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep verified evidence readable under current authority after cleanup"
+      },
+      "started_at": "2026-10-28T14:12:33.346Z",
+      "finished_at": "2026-10-28T14:12:33.346Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed; long-running recovery commits exactly one result and rejects duplicate delivery."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Deny provider submission unless resolved policy and detached baseline passed",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Passing baselines now precede fresh attempt timestamps; denial behavior remains covered.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify tests independently without mistaking missing evidence for success"
+      },
+      "commits": [
+        "f25d9ab"
+      ],
+      "started_at": "2026-10-28T14:12:33.346Z",
+      "finished_at": "2026-10-28T14:28:11.438Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passing baselines now precede fresh attempt timestamps; denial behavior remains covered."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run pre-submit denial and single-launch recovery fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Passed with advancing-clock submission and collection regressions.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify tests independently without mistaking missing evidence for success"
+      },
+      "started_at": "2026-10-28T14:28:11.438Z",
+      "finished_at": "2026-10-28T14:28:11.438Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed with advancing-clock submission and collection regressions."
+    },
+    {
+      "id": "AC-04-t0",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run synthetic retention readback and versioned SQL result fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Passed in the affected suite.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep verified evidence readable under current authority after cleanup"
+      },
+      "started_at": "2026-10-28T14:01:31.010Z",
+      "finished_at": "2026-10-28T14:01:31.010Z",
+      "run_id": "orch:097502ea-2ceb-519d-8707-be06a12bf32e",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the affected suite."
+    },
+    {
+      "id": "TF04-R1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Use post-baseline timestamps for validation and attempt creation",
+      "status": "done",
+      "covers": [
+        "AC-02-c2",
+        "AC-02-t4"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/adapters/transform/baseline.py",
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/L5-services/tests/transform/test_tf04_baseline.py"
+      ],
+      "note": "Advancing-clock submission and collection pass; genuinely future and post-submission receipts remain rejected.",
+      "planStep": {
+        "id": "P2",
+        "title": "Verify tests independently without mistaking missing evidence for success"
+      },
+      "started_at": "2026-10-28T14:59:03.518Z",
+      "finished_at": "2026-10-28T14:59:03.518Z",
+      "run_id": "559699e8-fc65-56d6-a33e-8f9cdd7b8ad7",
+      "attempt": 1,
+      "checkpoint_note": "Advancing-clock submission and collection pass; genuinely future and post-submission receipts remain rejected."
+    },
+    {
+      "id": "TF04-R2",
+      "kind": "code",
+      "criterion": "AC-01, AC-02",
+      "title": "Preserve file modes through detached verification and result projection",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/source_manifest.py",
+        "modules/L5-services/src/l5_services/adapters/transform/baseline.py",
+        "modules/L5-services/src/l5_services/adapters/transform/verification.py",
+        "modules/L5-services/src/l5_services/adapters/transform/execution.py",
+        "modules/L5-services/tests/transform/test_tf04.py",
+        "modules/L5-services/tests/transform/test_tf04_modes.py",
+        "docs/l5-services/contracts/v1/catalog.py",
+        "docs/l5-services/contracts/v1/schemas.json"
+      ],
+      "note": "Archive modes, runner inputs, receipt tree identities, and mode-only result provenance are covered; canonical and generated schemas agree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep the provider’s original change and independently identify its source trees"
+      },
+      "started_at": "2026-10-28T14:59:03.518Z",
+      "finished_at": "2026-10-28T14:59:03.518Z",
+      "run_id": "559699e8-fc65-56d6-a33e-8f9cdd7b8ad7",
+      "attempt": 1,
+      "checkpoint_note": "Archive modes, runner inputs, receipt tree identities, and mode-only result provenance are covered; canonical and generated schemas agree."
+    },
+    {
+      "id": "TF04-R3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist resolved dependency artifact hashes during admission",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "SCN-03-t1"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/L5-services/tests/test_admission.py"
+      ],
+      "note": "Database-read admission supplies hashes to collection's real dependency parser; replay cannot replace those hashes.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject dependency drift and changes outside the authorized source scope"
+      },
+      "started_at": "2026-10-28T14:59:03.518Z",
+      "finished_at": "2026-10-28T14:59:03.518Z",
+      "run_id": "559699e8-fc65-56d6-a33e-8f9cdd7b8ad7",
+      "attempt": 1,
+      "checkpoint_note": "Database-read admission supplies hashes to collection's real dependency parser; replay cannot replace those hashes."
+    },
+    {
+      "id": "TF04-R4",
+      "kind": "code",
+      "criterion": "AC-02, AC-04",
+      "title": "Keep detached checks within a valid durable work lifecycle",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-04-c1",
+        "SCN-04-t1"
+      ],
+      "files": [
+        "modules/L5-services/src/l5_services/work_store.py",
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/L5-services/tests/transform/test_tf04.py",
+        "modules/L5-services/tests/transform/test_tf04_baseline.py"
+      ],
+      "note": "Policy-derived transition budgets cover serial commands and retention. Tests verify exactly one retained result, continued lease expiry, and rejection of stale ownership. Longer leases may increase crash-reclaim delay.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep verified evidence readable under current authority after cleanup"
+      },
+      "started_at": "2026-10-28T14:59:03.518Z",
+      "finished_at": "2026-10-28T14:59:03.518Z",
+      "run_id": "559699e8-fc65-56d6-a33e-8f9cdd7b8ad7",
+      "attempt": 1,
+      "checkpoint_note": "Policy-derived transition budgets cover serial commands and retention. Tests verify exactly one retained result, continued lease expiry, and rejection of stale ownership. Longer leases may increase crash-reclaim delay."
+    }
+  ]
+}

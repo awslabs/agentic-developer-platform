@@ -53,8 +53,8 @@ HEADERS = {"Content-Type": "application/json", "Authorization": "Bearer scenario
 
 
 @pytest.fixture
-def metering_db(pg_url):
-    return base_metering_db.__wrapped__(pg_url)
+def metering_db(pg_head_url):
+    return base_metering_db.__wrapped__(pg_head_url)
 
 
 @pytest.fixture

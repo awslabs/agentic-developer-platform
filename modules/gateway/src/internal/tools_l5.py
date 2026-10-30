@@ -1,5 +1,7 @@
 """Security tool descriptors from the versioned, installed L5 contract."""
 
+import base64
+import hashlib
 import json
 import re
 from functools import lru_cache
@@ -8,7 +10,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 
 from src.agentauth.task_tool_policy import TOOL_PATTERN
 
@@ -75,9 +77,49 @@ def l5_operations() -> dict:
         raise HTTPException(503, "L5 API contract unavailable") from None
 
 
+TRANSFORM_UNSUPPORTED_TOOLS = frozenset(
+    {
+        "l5___get_devops_prevention",
+        "l5___configure_devops_prevention",
+        "l5___list_binding_events",
+        "l5___retry_run",
+        "l5___list_findings",
+        "l5___set_triage",
+        "l5___get_result_publication_status",
+        "l5___list_triage",
+        "l5___compare_results",
+        "l5___get_publication",
+        "l5___retry_publication",
+    }
+)
+
+
+FINOPS_UNSUPPORTED_TOOLS = frozenset(
+    {
+        "l5___get_devops_prevention",
+        "l5___configure_devops_prevention",
+        "l5___list_binding_events",
+        "l5___retry_run",
+        "l5___list_findings",
+        "l5___set_triage",
+        "l5___list_triage",
+        "l5___compare_results",
+        "l5___get_artifact_access",
+        "l5___download_artifact",
+    }
+)
+
+
 def l5_http_request(tool: str, arguments: dict) -> tuple:
     catalogue = {entry["name"].replace(".", "___", 1): entry for entry in l5_tool_catalogue()["tools"]}
     descriptor = catalogue.get(tool)
+    if isinstance(arguments, dict) and (
+        arguments.get("service_id") == "finops"
+        and tool in FINOPS_UNSUPPORTED_TOOLS
+        or arguments.get("service_id") == "transform"
+        and tool in TRANSFORM_UNSUPPORTED_TOOLS
+    ):
+        raise HTTPException(404, detail={"code": "not_found"})
     if descriptor is None or not isinstance(arguments, dict):
         raise HTTPException(422, "invalid L5 tool arguments")
     schema = descriptor["inputSchema"]
@@ -124,6 +166,22 @@ def l5_http_request(tool: str, arguments: dict) -> tuple:
     return method, path, query, headers, arguments.get("input")
 
 
+async def _request_backend(request: Request):
+    # Only the in-process transport supplies this object, after caller admission.
+    # Never keep it on the shared application or in dependency_overrides.
+    if "adp.l5_backend" not in request.scope:
+        raise HTTPException(503, "L5 backend unavailable")
+    return request.scope["adp.l5_backend"]
+
+
+@lru_cache(maxsize=1)
+def _l5_application(router_factory) -> FastAPI:
+    """Compile the canonical routes once, without capturing a caller's backend."""
+    application = FastAPI()
+    application.include_router(router_factory(_request_backend))
+    return application
+
+
 def available_l5_catalogue() -> dict:
     try:
         from l5_services.api.router import create_router
@@ -135,8 +193,8 @@ def available_l5_catalogue() -> dict:
         return {"tools": [], "connectors": []}
     except ImportError:
         return {"tools": [], "connectors": []}
-    routes = create_router(lambda: None).routes
-    implemented = {route.operation_id for route in routes if route.operation_id}
+    routes = _l5_application(create_router).routes
+    implemented = {route.operation_id for route in routes if getattr(route, "operation_id", None)}
     supported = []
     for tool in l5_tool_catalogue()["tools"]:
         operation = tool["http_operation"]
@@ -154,12 +212,43 @@ async def dispatch_l5(tool: str, arguments: dict, backend) -> dict:
     if tool not in {entry["name"].replace(".", "___", 1) for entry in available_l5_catalogue()["tools"]}:
         raise HTTPException(503, "L5 tool operation unavailable")
     method, path, query, headers, body = l5_http_request(tool, arguments)
-    application = FastAPI()
-    application.include_router(create_router(lambda: backend))
+    application = _l5_application(create_router)
+
+    async def scoped_application(scope, receive, send):
+        # A new ASGI scope per request keeps concurrent callers, cancellations,
+        # and the artifact follow-up request on their own admitted backend.
+        await application({**scope, "adp.l5_backend": backend}, receive, send)
+
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=application), base_url="http://l5.internal", trust_env=False, follow_redirects=False
+        transport=httpx.ASGITransport(app=scoped_application), base_url="http://l5.internal", trust_env=False, follow_redirects=False
     ) as client:
         response = await client.request(method, path, params=query, headers=headers, json=body)
+        if tool == "l5___download_artifact" and arguments.get("service_id") == "transform" and response.status_code < 400:
+            access = response.json()
+            reference = access.get("artifact") if isinstance(access, dict) else None
+            if (
+                not isinstance(reference, dict)
+                or access.get("download_path") != path + "/content"
+                or not isinstance(reference.get("sha256"), str)
+                or not re.fullmatch(r"[a-f0-9]{64}", reference["sha256"])
+                or type(reference.get("bytes")) is not int
+                or not 0 <= reference["bytes"] <= 256 * 1024
+                or reference.get("media_type") not in {"text/x-diff", "text/plain"}
+            ):
+                response = httpx.Response(503, json={"detail": {"code": "artifact_unavailable"}})
+            else:
+                response = await client.get(path + "/content")
+                if response.status_code < 400:
+                    contents = response.content
+                    if (
+                        len(contents) != reference["bytes"]
+                        or response.headers.get("X-Adp-Content-Sha256") != reference["sha256"]
+                        or response.headers.get("Content-Type", "").split(";", 1)[0] != reference["media_type"]
+                        or hashlib.sha256(contents).hexdigest() != reference["sha256"]
+                    ):
+                        response = httpx.Response(503, json={"detail": {"code": "artifact_unavailable"}})
+                    else:
+                        artifact_content = {**reference, "content_base64": base64.b64encode(contents).decode("ascii")}
     if response.status_code < 200:
         raise HTTPException(503, "L5 tool transport unavailable")
     if response.status_code >= 400:
@@ -187,9 +276,12 @@ async def dispatch_l5(tool: str, arguments: dict, backend) -> dict:
             },
         }
     else:
-        data = response.json()
-        if tool == "l5___download_artifact":
-            data = data["artifact"]
+        if tool == "l5___download_artifact" and arguments.get("service_id") == "transform":
+            data = artifact_content
+        else:
+            data = response.json()
+            if tool == "l5___download_artifact":
+                data = data["artifact"]
         payload = {"data": data, "http_status": response.status_code}
         if "etag" in response.headers:
             payload["etag"] = response.headers["etag"]

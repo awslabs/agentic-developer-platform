@@ -59,13 +59,22 @@ def _digest(body):
 
 
 class KubeGrants:
-    def __init__(self, client, target):
+    def __init__(self, client, target, *, owner_tls_proxy=None):
+        from .owner_tls_transport import PinnedOwnerTlsProxy
         from .target import VerifiedTarget
 
         if not isinstance(target, VerifiedTarget):
             raise BootstrapRefused("Kubernetes grants require a verified target")
         self.client = client
         self.target = target
+        if (
+            owner_tls_proxy is not None
+            and type(owner_tls_proxy) is not PinnedOwnerTlsProxy
+        ):
+            raise BootstrapRefused(
+                "Kubernetes owner route requires a pinned TLS transport"
+            )
+        self.owner_tls_proxy = owner_tls_proxy
         self._verify_transport()
 
     def _verify_transport(self):
@@ -81,7 +90,11 @@ class KubeGrants:
                 and config.verify_ssl is True
                 and config.assert_hostname is None
                 and config.tls_server_name is None
-                and not config.proxy
+                and (
+                    not config.proxy
+                    if self.owner_tls_proxy is None
+                    else self.owner_tls_proxy.verify(self.client.client, self.target)
+                )
                 and expected
                 and compare_digest(actual, expected)
             )

@@ -2,18 +2,24 @@
 
 import unittest
 import json
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
-from l5_services.admission import admit_run, persist_admission
+from jsonschema import Draft202012Validator, FormatChecker
+from l5_services.admission import admit_run, persist_admission, submit_and_dispatch
+from l5_services.adapters.transform.authority import TransformWorkAuthorizer
 from l5_services.models.base import Base
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.receipt import RunReceipt
-from l5_services.models.run import Run
+from l5_services.models.run import Run, view_run
 from l5_services.models.work import Work
 from l5_services.models.preparation import AdmissionPreparation
+from l5_services.work_store import claim_work, finish_work
+from l5_services.workers.execution import AuthorityRevoked
 from l5_services.product_client import ProductClient
 from sqlalchemy import event, func, select
 from sqlalchemy.exc import IntegrityError
@@ -127,6 +133,16 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                                        "record_id": "connection-a", "record_revision": "1"},
             "trigger": {"trigger_id": "manual-a", "kind": "manual", "enabled": True,
                         "capability": "threat_model", "binding_id": "binding-a", "source_refs": [source]},
+            "native_space_ref": {"tenant_id": "tenant-a", "project_id": "project-a",
+                                 "source_connection_id": "connection-a", "record_type": "security_space",
+                                 "record_id": "space-a", "record_revision": "2026-01-01T00:00:00+00:00"},
+            "native_model_ref": {"tenant_id": "tenant-a", "project_id": "project-a",
+                                 "source_connection_id": "connection-a", "record_type": "threat_model",
+                                 "record_id": "model-a", "record_revision": "2026-01-01T00:00:00+00:00"},
+            "provider_identity": {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
+                                  "region": "us-east-1"},
+            "source_registration": {"service_role": "arn:aws:iam::123456789012:role/SourceReader",
+                                    "bucket": "example-source-staging"},
             "configuration_hash": "f" * 64, "adapter_revision": "adapter-v1",
             "limits": {"deadline_seconds": 3600, "max_provider_attempts": 1, "max_polls": 20,
                        "concurrency": 1, "max_cost": "1.00", "currency": "USD",
@@ -139,6 +155,300 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                                                            "poll_grace_seconds": 300},
         }
         return run_input, verified
+
+    async def test_finops_admitted_runs_match_mcp_output_schemas(self):
+        catalogue = Path(__file__).resolve().parents[3] / "docs/l5-services/contracts/v1/mcp-tools.json"
+        tools = {tool["x-http-operation"]: tool for tool in json.loads(catalogue.read_text())}
+        inputs, verified = self.submission()
+        source = inputs.pop("sources")[0]
+        inputs.update(service_id="finops", capability="cost_inquiry", question="What was spent in December?",
+                      query={"start": "2025-12-01", "end": "2026-01-01", "metric": "UnblendedCost",
+                             "granularity": "MONTHLY", "group_by": ["SERVICE"], "currency": "USD"})
+        for field in ("native_space_ref", "native_model_ref", "provider_identity", "source_registration"):
+            verified.pop(field)
+        verified.update(service_id="finops", native_qualified=True,
+                        provider_identity={"account_id": "000000000000",
+                                           "role_arn": "arn:aws:iam::000000000000:role/finops-example",
+                                           "region": "us-east-1"},
+                        native_agent_ref={"tenant_id": "tenant-a", "project_id": "project-a",
+                                          "record_type": "finops_agent", "record_id": "agent-example"},
+                        billing_scope={"scope_generation": 3})
+        verified["trigger"]["capability"] = "cost_inquiry"
+        async with self.sessions() as session:
+            configuration = await session.get(Configuration, ("tenant-a", "configuration-a"))
+            configuration.service_id = "finops"
+            await session.commit()
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                artifact = {"artifact_id": "snapshot-example", "version": "1", "sha256": "a" * 64,
+                            "media_type": "application/json", "bytes": 10}
+                return {"snapshot_id": "snapshot-example", "source_ref": request["source_ref"],
+                        "content": artifact, "file_manifest": artifact, "file_count": 1,
+                        "exclusions": request["exclusions"], "expires_at": request["retain_until"]}
+
+        async def budget_guard(session, limits, scope, now, replay):
+            return await replay()
+
+        for with_context in (False, True):
+            if with_context:
+                inputs["sources"] = [source]
+                verified["native_agent_ref"].update(source_connection_id="connection-a", record_revision="1")
+                verified["billing_scope"].update(
+                    account_ids=["000000000000"], view_ref="view-example", filter_digest="a" * 64,
+                    role_policy_digest="b" * 64, scope_digest="c" * 64, observed_at="2026-01-01T00:00:00Z",
+                    snapshot_artifact={"artifact_id": "billing-example", "version": "1", "sha256": "d" * 64})
+            async with self.sessions() as session:
+                admitted = await admit_run(session, Capturer(), inputs, verified,
+                                           f"finops-key-example-{with_context}", now=self.now,
+                                           budget_guard=budget_guard)
+                accepted = view_run(admitted)
+            async with self.sessions() as session:
+                stored = view_run(await session.get(Run, ("tenant-a", admitted.run_id)))
+                listed = [view_run(item) for item in (await session.scalars(
+                    select(Run).where(Run.service_id == "finops"))).all()]
+            self.assertEqual(accepted, stored)
+            self.assertEqual(len(stored["admission"]["source_snapshots"]), int(with_context))
+            for operation, status, data in (("submitRun", 202, accepted), ("getRun", 200, stored),
+                                            ("listRuns", 200, {"items": listed})):
+                validator = Draft202012Validator(tools[operation]["outputSchema"], format_checker=FormatChecker())
+                envelope = {"data": data, "http_status": status}
+                validator.validate(envelope)
+                if operation == "listRuns":
+                    continue
+                for field in ("native_agent_ref", "billing_scope"):
+                    invalid = deepcopy(envelope)
+                    del invalid["data"]["admission"][field]
+                    self.assertFalse(validator.is_valid(invalid), field)
+                invalid = deepcopy(envelope)
+                invalid["data"]["admission"]["billing_scope"]["provider_session"] = "forbidden"
+                self.assertFalse(validator.is_valid(invalid))
+                invalid = deepcopy(envelope)
+                invalid["data"]["admission"]["native_agent_ref"]["record_type"] = "devops_space"
+                self.assertFalse(validator.is_valid(invalid))
+                invalid = deepcopy(envelope)
+                invalid["data"]["input"] = self.submission()[0]
+                self.assertFalse(validator.is_valid(invalid))
+                legacy = deepcopy(envelope)
+                legacy["data"]["input"] = self.submission()[0]
+                legacy["data"]["admission"].pop("service_id")
+                legacy["data"]["admission"].pop("native_agent_ref")
+                legacy["data"]["admission"].pop("billing_scope")
+                legacy["data"]["admission"].pop("provider_identity")
+                self.assertEqual(validator.is_valid(legacy), with_context)
+                if not with_context:
+                    devops = deepcopy(legacy["data"]["admission"])
+                    devops["service_id"] = "devops"
+                    Draft202012Validator({"$ref": "#/$defs/Admission",
+                                          "$defs": tools[operation]["outputSchema"]["$defs"]}).validate(devops)
+
+    async def test_transform_admits_pinned_inputs_and_dispatches_only_committed_work(self):
+        async with self.sessions() as session:
+            configuration = await session.get(Configuration, ("tenant-a", "configuration-a"))
+            configuration.service_id = "transform"
+            await session.commit()
+        source = {**self.submission()[0]["sources"][0], "record_type": "repository_commit"}
+        connection = self.submission()[1]["connection_ref"]
+        executor = {**source, "source_connection_id": "executor-control", "record_type": "executor_binding"}
+        policy = {**source, "record_type": "test_policy"}
+        qualification = {
+            "schema_version": "1.0", "interface": "synthetic", "cli_version": "test-only",
+            "binary_sha256": "a" * 64, "image_digest": "sha256:" + "b" * 64,
+            "definition_revision": "test-only", "region_qualification": "qualified",
+            "executor_qualification": "qualified",
+            **{name: {"status": "supported", "reason": "synthetic fixture",
+                      "receipt_sha256": "c" * 64}
+               for name in ("tool_isolation", "submit", "read", "resume")},
+            "cancel": {"status": "unsupported", "reason": "no remote cancel"},
+        }
+        captures, messages = [], []
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                captures.append(request)
+                return {"snapshot_id": "pinned", "source_ref": request["source_ref"],
+                        "exclusions": request["exclusions"], "expires_at": request["retain_until"],
+                        "content": {"artifact_id": "sealed", "version": "1", "sha256": "a" * 64,
+                                    "media_type": "application/octet-stream", "bytes": 2},
+                        "file_manifest": {"artifact_id": "manifest", "version": "1", "sha256": "b" * 64,
+                                          "media_type": "application/json", "bytes": 3},
+                        "file_count": 1}
+
+        async def publish(envelope, delay):
+            async with self.sessions() as session:
+                work = await session.get(Work, ("tenant-a", envelope["work_id"]))
+                self.assertIsNotNone(work)
+                self.assertIsNotNone(await session.get(Run, ("tenant-a", work.run_id)))
+            messages.append(envelope)
+
+        async def budget_guard(session, limits, scope, now, replay):
+            self.assertEqual(scope["tenant_id"], "tenant-a")
+            return None
+
+        for capability in ("refactor", "dependency_upgrade"):
+            with self.subTest(capability=capability):
+                goal = {"kind": capability, "summary": "Pinned goal"}
+                if capability == "dependency_upgrade":
+                    goal["target"] = {"kind": "dependency", "name": "example", "version": "2.0"}
+                run_input = {"service_id": "transform", "configuration_revision": 1,
+                             "binding_id": "binding-a", "capability": capability,
+                             "sources": [source], "transform_input": {"goal": goal}}
+                _, verified = self.submission()
+                verified.update(service_id="transform", source_refs=[source], capabilities=[capability],
+                                provider_identity={"account_id": "123456789012",
+                                                   "role_arn": "arn:aws:iam::123456789012:role/example",
+                                                   "region": "example-region"},
+                                transform_qualification=qualification, qualified_executor_ref=executor,
+                                transform_settings={"connection_ref": connection,
+                                                    "executor_binding_ref": executor, "test_policy_ref": policy,
+                                                    "region": "example-region", "read_paths": ["src"],
+                                                    "write_paths": ["src/app.py"], "excluded_paths": [".git"],
+                                                    "goal_defaults": goal})
+                verified["transform_test_policy"] = {
+                    "test_policy_ref": policy, "image_digest": "sha256:" + "b" * 64,
+                    "bundle_sha256": "c" * 64, "lock_sha256": "d" * 64, "oracle_version": "oracle-1",
+                    "commands": [{"argv": ["/oracle/check"], "cwd": ".", "environment": {},
+                                  "timeout_seconds": 10, "minimum_test_count": 1}]}
+                if capability == "dependency_upgrade":
+                    verified["transform_artifact_hashes"] = ["sha256:" + "b" * 64]
+                    verified["transform_settings"]["write_paths"] = ["pyproject.toml", "uv.lock"]
+                verified["trigger"] = {**verified["trigger"], "capability": capability, "source_refs": [source]}
+                key = "transform-" + capability
+                for unavailable in (None, {**verified["transform_test_policy"],
+                                           "test_policy_ref": {"record_id": "other"}}):
+                    incomplete = {**verified, "transform_test_policy": unavailable}
+                    async with self.sessions() as session:
+                        with self.assertRaises(HTTPException) as error:
+                            await admit_run(session, Capturer(), run_input, incomplete,
+                                            key + "-invalid", now=self.now)
+                    self.assertEqual(error.exception.detail["code"], "transform_test_policy_unavailable")
+                    self.assertEqual(len(captures), 0 if capability == "refactor" else 1)
+                for identity in (None, {}, {**verified["provider_identity"], "account_id": "invalid"},
+                                 {**verified["provider_identity"], "role_arn": "arn:aws:iam::000000000000:role/other"},
+                                 {**verified["provider_identity"], "region": "other-region"}):
+                    async with self.sessions() as session:
+                        with self.assertRaises(HTTPException) as error:
+                            await admit_run(session, Capturer(), run_input,
+                                            {**verified, "provider_identity": identity},
+                                            key + "-invalid-identity", now=self.now)
+                    self.assertEqual(error.exception.detail["code"], "native_unqualified")
+                    self.assertEqual(len(captures), 0 if capability == "refactor" else 1)
+                async with self.sessions() as session:
+                    run = await submit_and_dispatch(session, self.sessions, Capturer(), publish,
+                        run_input, verified, key, now=self.now, budget_guard=budget_guard)
+                self.assertEqual(run.admission["source_snapshots"][0]["source_ref"], source)
+                self.assertEqual(run.admission["transform_settings"]["goal_defaults"], goal)
+                async with self.sessions() as session:
+                    stored = await session.get(Run, (run.tenant_id, run.run_id))
+                self.assertEqual(stored.admission["provider_identity"], verified["provider_identity"])
+                claim = await claim_work(self.sessions, messages[-1]["work_id"],
+                                         messages[-1]["generation"], now=self.now)
+                submit_id = await finish_work(self.sessions, claim, state="queued",
+                                              next_kind="submit", now=self.now)
+                claim = await claim_work(self.sessions, submit_id, claim.generation, now=self.now)
+                async with self.sessions() as session:
+                    stored = await session.get(Run, (run.tenant_id, run.run_id))
+                broker_requests = []
+
+                async def broker(request):
+                    broker_requests.append(json.loads(request.content))
+                    return httpx.Response(200, json={
+                        "operation_id": stored.run_id, "attempt_id": claim.work_id,
+                        "delegation_revision": stored.admission["delegation_version"],
+                        "provider_identity": verified["provider_identity"],
+                        "expires_at": (self.now + timedelta(minutes=5)).isoformat(),
+                        "access_key_id": "fixture-access", "secret_access_key": "fixture-secret",
+                        "session_token": "fixture-token"})
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(broker),
+                                             base_url="https://example.invalid") as transport:
+                    authorizer = TransformWorkAuthorizer(transport, clock=lambda: self.now)
+                    authority = await authorizer(stored, claim, "submit")
+                    self.assertEqual(authority.provider_identity, verified["provider_identity"])
+                    self.assertEqual(authority.provider_credentials()["session_token"], "fixture-token")
+                    for field, replacement in (("account_id", "000000000000"),
+                                                ("role_arn", "arn:aws:iam::123456789012:role/other"),
+                                                ("region", "other-region")):
+                        original = verified["provider_identity"][field]
+                        verified["provider_identity"][field] = replacement
+                        with self.assertRaises(AuthorityRevoked):
+                            await authorizer(stored, claim, "submit")
+                        verified["provider_identity"][field] = original
+                self.assertEqual(broker_requests[0]["lease_fence"], claim.fence)
+                self.assertEqual(broker_requests[0]["lease_owner"], claim.owner)
+                self.assertEqual(run.input, run_input)
+                self.assertEqual(messages[-1]["schema_version"], "1.0")
+                self.assertEqual(set(messages[-1]), {"schema_version", "work_id", "generation"})
+                if capability == "dependency_upgrade":
+                    async with self.sessions() as session:
+                        stored = await session.get(Run, (run.tenant_id, run.run_id))
+                    self.assertEqual(stored.admission["transform_artifact_hashes"],
+                                     verified["transform_artifact_hashes"])
+                    await self.assert_admitted_dependency_collection(stored)
+                    verified["transform_artifact_hashes"] = ["sha256:" + "f" * 64]
+                async with self.sessions() as session:
+                    replay = await submit_and_dispatch(session, self.sessions, Capturer(), publish,
+                        run_input, verified, key, now=self.now, budget_guard=budget_guard)
+                self.assertEqual(replay.run_id, run.run_id)
+                if capability == "dependency_upgrade":
+                    self.assertEqual(replay.admission["transform_artifact_hashes"], ["sha256:" + "b" * 64])
+        self.assertEqual(len(captures), 2)
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(await self.counts(), [2, 2, 4])
+
+    async def assert_admitted_dependency_collection(self, run):
+        import difflib
+        from hashlib import sha256
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from l5_services.adapters.transform.dependency_oracle import compare_dependency_upgrade
+        from l5_services.adapters.transform.execution import TransformAdapter
+        from l5_services.work_store import AttemptContext, TRANSFORM_SUBMIT_OPERATION
+
+        def files(version, digest):
+            return {"pyproject.toml": f'[project]\ndependencies = ["example=={version}"]\n'.encode(),
+                    "uv.lock": (f'version = 1\n[[package]]\nname = "example"\nversion = "{version}"\n'
+                                f'sdist = {{hash = "{digest}"}}\n').encode()}
+
+        base = files("1.0", "sha256:" + "a" * 64)
+        candidate = files("2.0", "sha256:" + "b" * 64)
+        raw_patch = "".join("".join(difflib.unified_diff(
+            base[path].decode().splitlines(True), candidate[path].decode().splitlines(True),
+            fromfile=f"a/{path}", tofile=f"b/{path}")) for path in base).encode()
+        run.manifest = {"run_id": run.run_id, "sources": run.input["sources"],
+                        "source_snapshot_ids": [entry["snapshot_id"] for entry in run.admission["source_snapshots"]],
+                        "files": [{"path": path, "sha256": sha256(contents).hexdigest(), "bytes": len(contents)}
+                                  for path, contents in base.items()]}
+        input_hash = sha256(json.dumps(run.manifest, sort_keys=True).encode()).hexdigest()
+        token = sha256(f"{run.tenant_id}:{run.run_id}:{TRANSFORM_SUBMIT_OPERATION}:{input_hash}".encode()).hexdigest()
+        attempt = AttemptContext("attempt", run.run_id, "work", 1, token, input_hash, self.now, True)
+        reference = {"tenant_id": run.tenant_id, "project_id": run.project_id, "artifact_id": "patch",
+                     "version": "1", "media_type": "text/x-diff", "sha256": sha256(raw_patch).hexdigest(),
+                     "bytes": len(raw_patch)}
+
+        async def collect_provider(**kwargs):
+            return {"native_job_ref": native, "state": "completed", "artifacts": {"original_patch": reference}}
+
+        async def read_original_patch(**kwargs):
+            return raw_patch
+
+        async def read_verified_trees(**kwargs):
+            return {"base_files": base, "candidate_files": candidate,
+                    "base_modes": {path: "100644" for path in base},
+                    "candidate_modes": {path: "100644" for path in candidate}}
+
+        adapter = TransformAdapter(SimpleNamespace(collect_provider=collect_provider,
+                                   read_original_patch=read_original_patch, read_verified_trees=read_verified_trees))
+        intent = adapter._intent(run, attempt)
+        native = {key: intent[key] for key in ("tenant_id", "project_id", "executor_name", "attempt_token", "input_hash")}
+        native.update(executor_uid="executor", native_id="session")
+        with patch("l5_services.adapters.transform.execution.compare_dependency_upgrade",
+                   wraps=compare_dependency_upgrade) as parser:
+            result = (await adapter.collect(run, native, attempt, object())).result
+        parser.assert_called_once_with(base, candidate, run.input["transform_input"]["goal"]["target"],
+                                       ["sha256:" + "b" * 64])
+        self.assertEqual(result["dependency_comparison"]["status"], "passed")
 
     async def test_exact_capture_preserves_source_order_and_replay_never_recaptures(self):
         inputs, verified = self.submission()

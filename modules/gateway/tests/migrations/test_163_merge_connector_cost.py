@@ -8,7 +8,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT
 
 def test_join_preserves_connector_and_billing_parent_histories():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["163_merge_connector_cost"]
+    assert scripts.get_heads() == ["171_l5_linked_draft_owners"]
     assert scripts.get_revision("163_merge_connector_cost").down_revision == (
         "162_merge_connector_transform",
         "158_l5_cost_collections",
@@ -26,7 +26,7 @@ def test_join_preserves_connector_and_billing_parent_histories():
     [
         (
             ("162_merge_connector_transform",),
-            {"158_l5_cost_collections", "163_merge_connector_cost"},
+            {"158_l5_cost_collections", "163_merge_connector_cost", "164_l5_work_delegation_parent"},
         ),
         (
             ("158_l5_cost_collections",),
@@ -39,16 +39,33 @@ def test_join_preserves_connector_and_billing_parent_histories():
                 "161_merge_connector_finops",
                 "162_merge_connector_transform",
                 "163_merge_connector_cost",
+                "164_l5_work_delegation_parent",
             },
         ),
         (
             ("162_merge_connector_transform", "158_l5_cost_collections"),
-            {"163_merge_connector_cost"},
+            {"163_merge_connector_cost", "164_l5_work_delegation_parent"},
         ),
     ],
 )
 def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, pending_revisions):
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
+    pending_revisions = pending_revisions | {
+        "155_l5_wa_profile_claims",
+        "156_merge_wa_publication_retry",
+        "157_merge_wa_finops_inquiry",
+        "158_merge_wa_transform",
+        "159_merge_wa_cost",
+        "164_merge_wa_connector",
+        "165_l5_source_retention",
+        "166_l5_wa_generation",
+        "167_connector_installation",
+        "167_l5_wa_results",
+        "168_merge_security_wa",
+        "169_merge_collection",
+        "170_l5_canonical_draft_owners",
+        "171_l5_linked_draft_owners",
+    }
     revisions = list(scripts.iterate_revisions("head", previous_heads, implicit_base=True))
     assert {revision.revision for revision in revisions} == pending_revisions
     assert len(revisions) == len(pending_revisions)

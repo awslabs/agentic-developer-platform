@@ -11,6 +11,8 @@ onboarded Product/project. **Design approved; runtime/live acceptance remains pe
   points, migrations, open-work overlap and explicit coverage limits.
 - [Draft payload contract](contract.json) and [synthetic examples](examples.json).
 - [Verification and handoff](verification.md): checks, review and placement limits.
+- [Compatible release and rollback](runbook.md): staged admission, worker readback
+  and private live-evidence procedure.
 
 Historical baseline: [service proposal](https://github.com/aws-e/adp/blob/35e00861a273b4a6492e05c57917c0272947255d/docs/l5-services/finops/README.md),
 [common extension design](https://github.com/aws-e/adp/blob/35e00861a273b4a6492e05c57917c0272947255d/docs/l5-services/capability-expansion.md)

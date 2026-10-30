@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 
 from l5_services.events.sources import admit_source_receipt
+from l5_services.events.schedules import finops_admissions_enabled
 from l5_services.models.event import EventReceipt
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
@@ -14,7 +15,7 @@ from l5_services.models.run import Run
 LOGGER = logging.getLogger(__name__)
 
 
-async def repair_committed_events(sessions, *, limit=50):
+async def repair_committed_events(sessions, *, limit=50, service_id=None):
     if not 1 <= limit <= 50:
         raise ValueError("repair limit must be between 1 and 50")
     async with sessions() as session:
@@ -27,7 +28,8 @@ async def repair_committed_events(sessions, *, limit=50):
                 RunReceipt.idempotency_key == EventReceipt.idempotency_key,
                 RunReceipt.operation == "submit",
             ),
-        ).where(EventReceipt.state == "pending").order_by(
+        ).where(EventReceipt.state == "pending",
+                EventReceipt.service_id == service_id if service_id else True).order_by(
             EventReceipt.received_at, EventReceipt.tenant_id, EventReceipt.trigger_id, EventReceipt.event_id,
         ).limit(limit))).all()
         repaired = 0
@@ -54,13 +56,20 @@ async def repair_pending_events(service, *, now=None, limit=50):
         raise ValueError("repair limit must be between 1 and 50")
     now = now or datetime.now(UTC)
     async with service.sessions() as session:
-        keys = (await session.execute(select(
+        pending = select(
             EventReceipt.tenant_id, EventReceipt.product_id, EventReceipt.project_id,
             EventReceipt.service_id, EventReceipt.trigger_id, EventReceipt.event_id,
         ).where(EventReceipt.state == "pending", or_(
             EventReceipt.retry_at.is_(None), EventReceipt.retry_at <= now,
-        )).order_by(EventReceipt.received_at, EventReceipt.tenant_id,
-                    EventReceipt.trigger_id, EventReceipt.event_id).limit(limit))).all()
+        ))
+        if getattr(service, "service_id", None):
+            pending = pending.where(EventReceipt.service_id == service.service_id)
+        if not finops_admissions_enabled():
+            pending = pending.where(EventReceipt.service_id != "finops")
+        keys = (await session.execute(pending.order_by(
+            EventReceipt.received_at, EventReceipt.tenant_id,
+            EventReceipt.trigger_id, EventReceipt.event_id,
+        ).limit(limit))).all()
     admitted = 0
     for key in keys:
         async with service.sessions() as session:

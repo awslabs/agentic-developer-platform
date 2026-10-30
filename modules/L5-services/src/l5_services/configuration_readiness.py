@@ -3,7 +3,7 @@
 from l5_services.devops_configuration import readiness_gaps
 
 
-SOURCE_TYPE = {"threat_model": "document", "code_review": "repository_commit"}
+SOURCE_TYPE = {"threat_model": {"document"}, "code_review": {"repository", "repository_commit"}}
 MONITORING_DEFAULTS = {"poll_interval_seconds": 600, "poll_grace_seconds": 300}
 
 
@@ -63,9 +63,16 @@ def assess_readiness(
             raise ValueError("FinOps enabled must be a boolean")
         gaps = [field for field in ("connection_ref", "region", "limits") if not settings.get(field)]
         finops = settings.get("finops") or {}
+        qualified = [binding for binding in bindings if binding.get("configuration_id") == configuration_id
+                     and binding.get("state") == "ready" and not binding.get("gaps")
+                     and binding.get("connection_ref") == settings.get("connection_ref")
+                     and (binding.get("native_resource_ref") or {}).get("record_id") == finops.get("native_agent_ref")
+                     and binding.get("native_agent_display_name")
+                     and all((binding.get("billing_scope") or {}).get(field) == (finops.get("billing_scope") or {}).get(field)
+                             for field in ("account_ids", "view_ref"))]
         if not finops.get("billing_scope"):
             gaps.append("billing_scope")
-        else:
+        elif len(qualified) != 1:
             gaps.append("billing_scope_unverified")
         if not finops.get("data_role_ref"):
             gaps.append("data_role_ref")
@@ -73,13 +80,24 @@ def assess_readiness(
             gaps.append("agent_mode")
         if not delegation_active:
             gaps.append("execution_delegation")
-        gaps.append("native_unqualified")
-        return ("disabled" if not settings["enabled"] else "needs_input"), gaps, policy
+        if len(qualified) != 1:
+            gaps.append("native_unqualified")
+        return ("disabled" if not settings["enabled"] else "needs_input" if gaps else "ready"), gaps, policy
     if service_id == "devops":
         return "disabled", readiness_gaps(settings), policy
     if service_id == "well_architected":
-        return ("needs_input" if settings.get("enabled") else "disabled",
-                ["catalog_mapping_unresolved", "provider_unqualified"], policy)
+        gaps = ["catalog_mapping_unresolved", "provider_unqualified"]
+        if settings.get("enabled"):
+            for field in ("source_refs", "connection_ref", "region"):
+                if not settings.get(field):
+                    gaps.append(field)
+            review = settings.get("well_architected") or {}
+            for field in ("execution_role_ref", "source_store_ref"):
+                if not review.get(field):
+                    gaps.append(f"well_architected.{field}")
+            if not delegation_active:
+                gaps.append("execution_delegation")
+        return ("needs_input" if settings.get("enabled") else "disabled", gaps, policy)
     if service_id == "transform":
         gaps = list(dict.fromkeys(gap["code"] for item in transform_capability_readiness(settings)
                                   for gap in item["gaps"]))
@@ -104,7 +122,7 @@ def assess_readiness(
     if not sources:
         gaps.append("source_refs")
     for capability in capabilities:
-        if not any(source["record_type"] == SOURCE_TYPE[capability] for source in sources):
+        if not any(source["record_type"] in SOURCE_TYPE[capability] for source in sources):
             gaps.append(f"source_refs.{capability}")
     if not delegation_active:
         gaps.append("execution_delegation")
@@ -130,7 +148,7 @@ def assess_readiness(
             raise ValueError("enabled trigger needs a ready binding and current delegation")
         selected = trigger.get("source_refs") or []
         if not selected or any(
-            source not in sources or source.get("record_type") != SOURCE_TYPE[capability]
+            source not in sources or source.get("record_type") not in SOURCE_TYPE[capability]
             for source in selected
         ):
             raise ValueError("trigger sources must be selected and compatible with its capability")

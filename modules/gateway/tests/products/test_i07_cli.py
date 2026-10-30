@@ -139,4 +139,81 @@ def test_cli_is_delivered_by_both_manifests_and_download_allowlist():
     assert SCRIPT_MEDIA_TYPES["adp-onboard.py"] == "text/x-python"
     manifest = json.loads((SCRIPT.parent / "command-manifest.json").read_text())
     commands = {item["command"] for item in manifest["commands"] if item["helper"] == "adp-onboard.py"}
-    assert commands == {"adp onboard start", "adp onboard resume", "adp onboard step", "adp onboard guide"}
+    assert commands == {"adp onboard start", "adp onboard resume", "adp onboard step", "adp onboard guide", "adp onboard retry", "adp onboard unlink"}
+
+
+def test_cli_recovery_uses_server_selected_bindings_and_refuses_denial(monkeypatch):
+    class Client:
+        def __init__(self):
+            self.calls = []
+            self.session = {
+                "id": "saved",
+                "revision": 2,
+                "discoveries": [{"id": "page", "cursor": "page", "binding_ids": ["selected"], "adapter": "native", "coverage": "partial"}],
+            }
+
+        def request(self, method, path, body=None, **kwargs):
+            self.calls.append((method, path, body, kwargs.get("extra_headers")))
+            return self.session
+
+    monkeypatch.setattr(cli.common, "ensure_can_mutate", lambda *a, **kw: None)
+    client = Client()
+    base = ["--product", "product", "--project", "project", "--session", "saved", "--revision", "2", "--idempotency-key", "recovery_request_123"]
+    result = cli.execute(cli.parser().parse_args(["retry", *base, "--operation", "page"]), client)
+    assert result["detail"] == client.session
+    assert client.calls[1][0] == "POST"
+    assert client.calls[1][2] == {"binding_ids": ["selected"], "cursor": "page", "adapter": "native"}
+    assert client.calls[1][3] == {"Idempotency-Key": "recovery_request_123", "If-Profile-Revision": "2"}
+    client.session["discoveries"][0] = {"id": "page", "coverage": "denied", "complete": False}
+    with pytest.raises(cli.common.CliError, match="authorized, resumable"):
+        cli.execute(cli.parser().parse_args(["retry", *base, "--operation", "page"]), client)
+    assert [call[0] for call in client.calls].count("POST") == 1
+    cli.execute(cli.parser().parse_args(["unlink", *base, "--binding", "selected"]), client)
+    assert client.calls[-2][0:2] == ("DELETE", "/v1/products/product/projects/project/bindings/selected")
+    assert client.calls[-1][0] == "GET"
+
+
+def test_cli_optional_connector_retry_requires_positive_feature_discovery(monkeypatch):
+    class Client:
+        def __init__(self, flags):
+            self.calls = []
+            self.flags = flags
+
+        def request(self, method, path, body=None, **kwargs):
+            self.calls.append((method, path))
+            if path == "/features":
+                if self.flags is None:
+                    raise cli.common.CliError("Old server", "not_found", 404)
+                return {"features": self.flags}
+            return {
+                "id": "saved",
+                "revision": 2,
+                "discoveries": [{"id": "page", "coverage": "partial", "cursor": "page", "adapter": "devlake", "binding_ids": ["binding"]}],
+            }
+
+    monkeypatch.setattr(cli.common, "ensure_can_mutate", lambda *a, **kw: None)
+    args = cli.parser().parse_args(
+        [
+            "retry",
+            "--product",
+            "product",
+            "--project",
+            "project",
+            "--session",
+            "saved",
+            "--revision",
+            "2",
+            "--idempotency-key",
+            "optional_retry_123",
+            "--operation",
+            "page",
+        ]
+    )
+    for flags in (None, {}, {"devlake_connectors": False}):
+        client = Client(flags)
+        with pytest.raises(cli.common.CliError, match="Optional connectors are not available"):
+            cli.execute(args, client)
+        assert [method for method, _ in client.calls] == ["GET", "GET"]
+    client = Client({"devlake_connectors": True})
+    cli.execute(args, client)
+    assert [method for method, _ in client.calls] == ["GET", "GET", "POST", "GET"]

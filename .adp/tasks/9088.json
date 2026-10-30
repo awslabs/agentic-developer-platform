@@ -1,0 +1,825 @@
+{
+  "version": 2,
+  "issue": 9088,
+  "updated_at": "2026-10-28T13:30:13.860Z",
+  "node_address": "l5-finops-9079/epic-9079/w02-execution-clients/fo06-build",
+  "flow_id": "6fe99172-b081-48ce-976b-583b72bcc9e4",
+  "plan": [
+    {
+      "id": "publication",
+      "title": "Deliver each saved cost result once to each entitled consumer",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t0"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "reuse",
+      "title": "Let later authorized tasks use original cost evidence without leaking revoked results",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t0"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "periodic",
+      "title": "Admit opted-in monthly reports exactly once for their scheduled interval",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t0"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "scenario-publication",
+      "title": "Prove recovery delivers readable projections without another paid turn",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "scenario-reuse",
+      "title": "Prove distinct entitled work can cite costs and revoked work cannot",
+      "status": "done",
+      "taskIds": [
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "scenario-periodic",
+      "title": "Prove monthly replay stays frozen and disabled reports stay inactive",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t0"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "source-revocation-repair",
+      "title": "Apply shared source revocation to saved FinOps contributions",
+      "status": "done",
+      "taskIds": [
+        "R1-c1",
+        "R1-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "required-ci-repair",
+      "title": "Clear the Gateway lint failure so dependent checks can run",
+      "status": "done",
+      "taskIds": [
+        "CI-c1",
+        "CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "base-reconciliation",
+      "title": "Integrate the current base without losing either service's worker behavior",
+      "status": "done",
+      "taskIds": [
+        "BASE-c1",
+        "BASE-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist immutable FinOps publication intents with independent consumer identities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/contributions.py",
+        "modules/L5-services/src/l5_services/work_store.py"
+      ],
+      "note": "Prior completion retained, commit 16691fc. FinOps result tests pass on the prepared base update.",
+      "planStep": {
+        "id": "publication",
+        "title": "Deliver each saved cost result once to each entitled consumer"
+      },
+      "commits": [
+        "16691fc"
+      ],
+      "started_at": "2026-10-28T12:02:28.830Z",
+      "finished_at": "2026-10-28T12:06:17.305Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, commit 16691fc. FinOps result tests pass on the prepared base update."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire FinOps contributions into shared Context and Insights delivery and receipt paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/client.py",
+        "modules/L5-services/src/l5_services/publication/recovery.py",
+        "modules/L5-services/src/l5_services/workers/relay.py",
+        "docs/l5-services/contracts/v1/peer-contracts.md"
+      ],
+      "note": "Prior producer-side completion retained, commit c27a7c3. Both FinOps consumer constructor arguments survive conflict resolution. Installed peer routes remain unqualified.",
+      "planStep": {
+        "id": "publication",
+        "title": "Deliver each saved cost result once to each entitled consumer"
+      },
+      "commits": [
+        "c27a7c3"
+      ],
+      "started_at": "2026-10-28T12:06:17.305Z",
+      "finished_at": "2026-10-28T12:09:16.395Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Prior producer-side completion retained, commit c27a7c3. Both FinOps consumer constructor arguments survive conflict resolution. Installed peer routes remain unqualified."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run publication integration tests with lost acknowledgment and provider-count fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "FO06 publication recovery fixture passed within the current 137-test verification.",
+      "planStep": {
+        "id": "publication",
+        "title": "Deliver each saved cost result once to each entitled consumer"
+      },
+      "started_at": "2026-10-28T12:09:16.395Z",
+      "finished_at": "2026-10-28T12:09:16.395Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "FO06 publication recovery fixture passed within the current 137-test verification."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify deployed Context and Insights receipts and projection independently",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 and consumer owners must qualify installed routes, authorization and live projection receipts.",
+      "planStep": {
+        "id": "publication",
+        "title": "Deliver each saved cost result once to each entitled consumer"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 and consumer owners must qualify installed routes, authorization and live projection receipts."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve original cost scope, period, estimate, freshness and citations for later tasks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/contributions.py",
+        "modules/L5-services/src/l5_services/publication/client.py",
+        "docs/l5-services/contracts/v1/peer-contracts.md"
+      ],
+      "note": "Prior completion retained, commit c668b81. Conflict resolution does not change cost payloads or provenance.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Let later authorized tasks use original cost evidence without leaking revoked results"
+      },
+      "commits": [
+        "c668b81"
+      ],
+      "started_at": "2026-10-28T12:09:16.395Z",
+      "finished_at": "2026-10-28T12:11:25.910Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, commit c668b81. Conflict resolution does not change cost payloads or provenance."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Integrate consumer retrieval with current source and Product authorization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/L5-services/src/l5_services/findings.py",
+        "modules/L5-services/src/l5_services/api/results.py",
+        "docs/l5-services/contracts/v1/peer-contracts.md"
+      ],
+      "note": "Prior completion retained, commit 4543755. Deployed consumer index/artifact fencing remains unqualified.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Let later authorized tasks use original cost evidence without leaking revoked results"
+      },
+      "commits": [
+        "4543755"
+      ],
+      "started_at": "2026-10-28T12:11:25.910Z",
+      "finished_at": "2026-10-28T12:16:56.536Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, commit 4543755. Deployed consumer index/artifact fencing remains unqualified."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run scoped retrieval tests with entitled and revoked or foreign task fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_finops_reuse.py",
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "FO06 retrieval fixtures passed this turn. Earlier Gateway/FO03 verification retained: 18 passed, 10 warnings; not rerun for this constructor conflict.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Let later authorized tasks use original cost evidence without leaking revoked results"
+      },
+      "started_at": "2026-10-28T12:16:56.536Z",
+      "finished_at": "2026-10-28T12:16:56.536Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "FO06 retrieval fixtures passed this turn. Earlier Gateway/FO03 verification retained: 18 passed, 10 warnings; not rerun for this constructor conflict."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Trace later live task use and deny retrieval after source or Product revocation",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO06/FO07 and consumer owners need scoped live use traces and controlled index/artifact denial evidence.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Let later authorized tasks use original cost evidence without leaking revoked results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO06/FO07 and consumer owners need scoped live use traces and controlled index/artifact denial evidence."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Freeze a closed UTC monthly interval and scoped tick identity on enabled reports",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/events/schedules.py",
+        "modules/L5-services/src/l5_services/run_input.py",
+        "docs/l5-services/finops/architecture.md"
+      ],
+      "note": "Prior completion retained, commit 7f7de93. Conflict resolution does not alter interval calculation.",
+      "planStep": {
+        "id": "periodic",
+        "title": "Admit opted-in monthly reports exactly once for their scheduled interval"
+      },
+      "commits": [
+        "7f7de93"
+      ],
+      "started_at": "2026-10-28T12:16:56.536Z",
+      "finished_at": "2026-10-28T12:20:26.235Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, commit 7f7de93. Conflict resolution does not alter interval calculation."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Route periodic FinOps ticks through shared authenticated receipt and admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/events/sources.py",
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Prior completion retained, commit 4f2bf90. The worker budget guard is preserved alongside the new base's Transform adapter. FO07 still owns deployed ingress.",
+      "planStep": {
+        "id": "periodic",
+        "title": "Admit opted-in monthly reports exactly once for their scheduled interval"
+      },
+      "commits": [
+        "4f2bf90"
+      ],
+      "started_at": "2026-10-28T12:20:26.235Z",
+      "finished_at": "2026-10-28T12:25:15.711Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, commit 4f2bf90. The worker budget guard is preserved alongside the new base's Transform adapter. FO07 still owns deployed ingress."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixed-clock schedule and worker tests across month boundary and duplicate ticks",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "FO06 fixed-clock schedule and worker fixtures passed on the prepared base update.",
+      "planStep": {
+        "id": "periodic",
+        "title": "Admit opted-in monthly reports exactly once for their scheduled interval"
+      },
+      "started_at": "2026-10-28T12:25:15.711Z",
+      "finished_at": "2026-10-28T12:25:15.711Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "FO06 fixed-clock schedule and worker fixtures passed on the prepared base update."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test disabled and revoked ticks and unchanged existing spend limits",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "Periodic-report budget, disablement and revocation fixtures passed this turn.",
+      "planStep": {
+        "id": "periodic",
+        "title": "Admit opted-in monthly reports exactly once for their scheduled interval"
+      },
+      "commits": [
+        "fab84e7"
+      ],
+      "started_at": "2026-10-28T12:25:15.711Z",
+      "finished_at": "2026-10-28T12:28:38.691Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Periodic-report budget, disablement and revocation fixtures passed this turn."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify deployed monthly replay without drift or catch-up burst",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: FO07 owns authenticated ingress, deployed repair and live replay.",
+      "planStep": {
+        "id": "periodic",
+        "title": "Admit opted-in monthly reports exactly once for their scheduled interval"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 owns authenticated ingress, deployed repair and live replay."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose independent receipt and readback status for each FinOps consumer",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/findings.py",
+        "modules/L5-services/src/l5_services/api/results.py",
+        "docs/l5-services/contracts/v1/peer-contracts.md"
+      ],
+      "note": "Prior completion retained, commit bd4258d. Status records do not claim fresh live consumer availability.",
+      "planStep": {
+        "id": "scenario-publication",
+        "title": "Prove recovery delivers readable projections without another paid turn"
+      },
+      "commits": [
+        "bd4258d"
+      ],
+      "started_at": "2026-10-28T12:28:38.691Z",
+      "finished_at": "2026-10-28T12:31:03.801Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, commit bd4258d. Status records do not claim fresh live consumer availability."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run host or installed-client publication recovery scenario with lost acknowledgment",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "Host/consumer recovery fixture passed on the prepared base update.",
+      "planStep": {
+        "id": "scenario-publication",
+        "title": "Prove recovery delivers readable projections without another paid turn"
+      },
+      "started_at": "2026-10-28T12:31:03.801Z",
+      "finished_at": "2026-10-28T12:31:03.801Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Host/consumer recovery fixture passed on the prepared base update."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose citation-bearing cost projection under current task authorization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/findings.py",
+        "docs/l5-services/contracts/v1/peer-contracts.md"
+      ],
+      "note": "Prior completion retained, commit 061020e. Deployed consumer task use remains unqualified.",
+      "planStep": {
+        "id": "scenario-reuse",
+        "title": "Prove distinct entitled work can cite costs and revoked work cannot"
+      },
+      "commits": [
+        "061020e"
+      ],
+      "started_at": "2026-10-28T12:31:03.801Z",
+      "finished_at": "2026-10-28T12:34:52.327Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, commit 061020e. Deployed consumer task use remains unqualified."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run scoped entitlement and revocation fixture checks for consumer retrieval",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "Synthetic distinct-task retrieval fixture passed this turn. Live use remains AC-02-t2.",
+      "planStep": {
+        "id": "scenario-reuse",
+        "title": "Prove distinct entitled work can cite costs and revoked work cannot"
+      },
+      "started_at": "2026-10-28T12:34:52.327Z",
+      "finished_at": "2026-10-28T12:34:52.327Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic distinct-task retrieval fixture passed this turn. Live use remains AC-02-t2."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Preserve scheduled snapshot across admission and retry",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/events/schedules.py",
+        "modules/L5-services/src/l5_services/events/sources.py",
+        "docs/l5-services/finops/architecture.md"
+      ],
+      "note": "Prior completion retained, commit d77751f. Conflict resolution does not alter scheduled snapshots.",
+      "planStep": {
+        "id": "scenario-periodic",
+        "title": "Prove monthly replay stays frozen and disabled reports stay inactive"
+      },
+      "commits": [
+        "d77751f"
+      ],
+      "started_at": "2026-10-28T12:34:52.327Z",
+      "finished_at": "2026-10-28T12:39:21.561Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, commit d77751f. Conflict resolution does not alter scheduled snapshots."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run fixed-clock schedule API and worker integration scenario",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "Unchanged: FO07 must integrate an authenticated schedule API route. Local fixtures do not exercise installed HTTP ingress.",
+      "planStep": {
+        "id": "scenario-periodic",
+        "title": "Prove monthly replay stays frozen and disabled reports stay inactive"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: FO07 must integrate an authenticated schedule API route. Local fixtures do not exercise installed HTTP ingress."
+    },
+    {
+      "id": "AC-01-t0",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run FinOps result-transaction and deterministic intent tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo04.py",
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "FO04 and FO06 passed within the current 137-test verification.",
+      "planStep": {
+        "id": "publication",
+        "title": "Deliver each saved cost result once to each entitled consumer"
+      },
+      "started_at": "2026-10-28T12:06:17.305Z",
+      "finished_at": "2026-10-28T12:06:17.305Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "FO04 and FO06 passed within the current 137-test verification."
+    },
+    {
+      "id": "AC-02-t0",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fixed-cost provenance tests with stale, unknown, zero, partial and missing evidence fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "Fixed-cost provenance fixtures passed within the current 137-test verification.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Let later authorized tasks use original cost evidence without leaking revoked results"
+      },
+      "started_at": "2026-10-28T12:11:25.910Z",
+      "finished_at": "2026-10-28T12:11:25.910Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Fixed-cost provenance fixtures passed within the current 137-test verification."
+    },
+    {
+      "id": "AC-03-t0",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixed-clock monthly receipt tests for replay, stale ticks and disabled configuration",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "FO06 monthly receipt tests passed within the current verification.",
+      "planStep": {
+        "id": "periodic",
+        "title": "Admit opted-in monthly reports exactly once for their scheduled interval"
+      },
+      "started_at": "2026-10-28T12:20:26.235Z",
+      "finished_at": "2026-10-28T12:20:26.235Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "FO06 monthly receipt tests passed within the current verification."
+    },
+    {
+      "id": "SCN-03-t0",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run fixed-clock monthly receiver and worker-repair snapshot tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "Receiver/worker snapshot fixture passed this turn. It does not replace API ingress or live evidence.",
+      "planStep": {
+        "id": "scenario-periodic",
+        "title": "Prove monthly replay stays frozen and disabled reports stay inactive"
+      },
+      "started_at": "2026-10-28T12:39:21.561Z",
+      "finished_at": "2026-10-28T12:39:21.561Z",
+      "run_id": "orch:95106a27-ea19-5ba9-93ab-18616f928566",
+      "attempt": 1,
+      "checkpoint_note": "Receiver/worker snapshot fixture passed this turn. It does not replace API ingress or live evidence."
+    },
+    {
+      "id": "R1-c1",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Fence both FinOps consumers when a pinned source is revoked",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/publication/invalidation.py"
+      ],
+      "note": "Published repair dca33ed remains intact in the prepared base update.",
+      "planStep": {
+        "id": "source-revocation-repair",
+        "title": "Apply shared source revocation to saved FinOps contributions"
+      },
+      "started_at": "2026-10-28T13:14:01.241Z",
+      "finished_at": "2026-10-28T13:14:01.241Z",
+      "run_id": "fc22c870-04e0-5143-88af-7542e9d22678",
+      "attempt": 1,
+      "checkpoint_note": "Published repair dca33ed remains intact in the prepared base update."
+    },
+    {
+      "id": "R1-t1",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify scoped revocation and consumer invalidation without new provider work",
+      "status": "done",
+      "covers": [
+        "R1-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo06.py"
+      ],
+      "note": "All six source-revocation regressions passed within the current 137-test verification. Earlier shared Context verification remains retained evidence.",
+      "planStep": {
+        "id": "source-revocation-repair",
+        "title": "Apply shared source revocation to saved FinOps contributions"
+      },
+      "started_at": "2026-10-28T13:14:01.241Z",
+      "finished_at": "2026-10-28T13:14:01.241Z",
+      "run_id": "fc22c870-04e0-5143-88af-7542e9d22678",
+      "attempt": 1,
+      "checkpoint_note": "All six source-revocation regressions passed within the current 137-test verification. Earlier shared Context verification remains retained evidence."
+    },
+    {
+      "id": "CI-c1",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Correct Gateway import order and formatting without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/l5/test_finops_reuse.py"
+      ],
+      "note": "Controller-published repair 40dc517 remains intact. Supplied CI reports Lint success at that head.",
+      "planStep": {
+        "id": "required-ci-repair",
+        "title": "Clear the Gateway lint failure so dependent checks can run"
+      },
+      "started_at": "2026-10-28T13:21:12.352Z",
+      "finished_at": "2026-10-28T13:21:12.352Z",
+      "run_id": "fc22c870-04e0-5143-88af-7542e9d22678",
+      "attempt": 1,
+      "checkpoint_note": "Controller-published repair 40dc517 remains intact. Supplied CI reports Lint success at that head."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Verify the exact lint commands and affected FinOps authorization tests",
+      "status": "done",
+      "covers": [
+        "CI-c1"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/l5/test_finops_reuse.py",
+        "modules/L5-services/tests/finops/test_fo03.py"
+      ],
+      "note": "Exact Gateway Ruff commands pass on the prepared merge across 2,657 files. Earlier FO03/Gateway result retained: 18 passed, 10 warnings. Required CI for the resulting published head remains pending.",
+      "planStep": {
+        "id": "required-ci-repair",
+        "title": "Clear the Gateway lint failure so dependent checks can run"
+      },
+      "started_at": "2026-10-28T13:21:12.352Z",
+      "finished_at": "2026-10-28T13:21:12.352Z",
+      "run_id": "fc22c870-04e0-5143-88af-7542e9d22678",
+      "attempt": 1,
+      "checkpoint_note": "Exact Gateway Ruff commands pass on the prepared merge across 2,657 files. Earlier FO03/Gateway result retained: 18 passed, 10 warnings. Required CI for the resulting published head remains pending."
+    },
+    {
+      "id": "BASE-c1",
+      "kind": "code",
+      "criterion": "Merge-controller: base repair",
+      "title": "Preserve FinOps and Transform worker options when resolving the base conflict",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py"
+      ],
+      "note": "Resolved the sole constructor conflict by retaining all keyword-only options and assignments from both sides. Staged only the resolved file; no unmerged index entries remain. No commit or merge completion performed.",
+      "planStep": {
+        "id": "base-reconciliation",
+        "title": "Integrate the current base without losing either service's worker behavior"
+      },
+      "started_at": "2026-10-28T13:30:13.860Z",
+      "finished_at": "2026-10-28T13:30:13.860Z",
+      "run_id": "fc22c870-04e0-5143-88af-7542e9d22678",
+      "attempt": 1,
+      "checkpoint_note": "Resolved the sole constructor conflict by retaining all keyword-only options and assignments from both sides. Staged only the resolved file; no unmerged index entries remain. No commit or merge completion performed."
+    },
+    {
+      "id": "BASE-t1",
+      "kind": "test",
+      "criterion": "Merge-controller: base repair",
+      "title": "Verify both service paths and shared admission and worker recovery",
+      "status": "done",
+      "covers": [
+        "BASE-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/finops/test_fo06.py",
+        "modules/L5-services/tests/finops/test_fo04.py",
+        "modules/L5-services/tests/transform/test_tf03.py",
+        "modules/L5-services/tests/transform/test_tf03_adapter.py",
+        "modules/L5-services/tests/transform/test_tf03_attempts.py",
+        "modules/L5-services/tests/integration/test_lambda_execution.py",
+        "modules/L5-services/tests/test_admission.py",
+        "modules/L5-services/tests/test_event_recovery.py"
+      ],
+      "note": "137 tests and 18 subtests passed in 53.38 seconds with ambient AWS credentials disabled. Gateway Ruff checks and staged/unstaged diff checks also pass. This verifies the local prepared merge, not deployed behavior or final-head CI.",
+      "planStep": {
+        "id": "base-reconciliation",
+        "title": "Integrate the current base without losing either service's worker behavior"
+      },
+      "started_at": "2026-10-28T13:30:13.860Z",
+      "finished_at": "2026-10-28T13:30:13.860Z",
+      "run_id": "fc22c870-04e0-5143-88af-7542e9d22678",
+      "attempt": 1,
+      "checkpoint_note": "137 tests and 18 subtests passed in 53.38 seconds with ambient AWS credentials disabled. Gateway Ruff checks and staged/unstaged diff checks also pass. This verifies the local prepared merge, not deployed behavior or final-head CI."
+    }
+  ]
+}

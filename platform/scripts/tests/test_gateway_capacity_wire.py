@@ -14,19 +14,31 @@ class GatewayCapacityWireTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             aws = root / "aws"
-            aws.write_text('''#!/bin/sh
-case "$*" in
-  *insights-results-bucket*) printf '%s\\n' "$TEST_INSIGHTS_BUCKET" ;;
-  *capacity-profile*) [ "$TEST_CAPACITY_PROFILE" != outage ] || { echo 'network error' >&2; exit 255; }; printf '%s\\n' "$TEST_CAPACITY_PROFILE" ;;
-  *capacity-db-max*) echo 402 ;;
-  *capacity-db-reserved*) echo 3 ;;
-  *capacity-db-other*) echo 80 ;;
-  *capacity-terminating-pods*) echo 1 ;;
-  *capacity-max-active-streams-per-worker*) [ -z "$TEST_ACTIVE" ] && { echo ParameterNotFound >&2; exit 255; }; echo "$TEST_ACTIVE" ;;
-  *capacity-stream-admission-queue-limit*) [ -z "$TEST_QUEUE" ] && { echo ParameterNotFound >&2; exit 255; }; echo "$TEST_QUEUE" ;;
-  *capacity-stream-admission-wait-ms*) [ -z "$TEST_WAIT" ] && { echo ParameterNotFound >&2; exit 255; }; echo "$TEST_WAIT" ;;
-  *) echo ParameterNotFound >&2; exit 255 ;;
-esac
+            aws.write_text('''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+values = {
+    "insights-results-bucket": os.environ["TEST_INSIGHTS_BUCKET"],
+    "capacity-profile": os.environ["TEST_CAPACITY_PROFILE"],
+    "capacity-db-max": "402", "capacity-db-reserved": "3", "capacity-db-other": "80",
+    "capacity-terminating-pods": "1",
+    "capacity-max-active-streams-per-worker": os.environ["TEST_ACTIVE"],
+    "capacity-stream-admission-queue-limit": os.environ["TEST_QUEUE"],
+    "capacity-stream-admission-wait-ms": os.environ["TEST_WAIT"],
+}
+if "get-parameters" in args:
+    names = [arg for arg in args if arg.startswith("/")]
+    present = [{"Name": name, "Value": values[name.rsplit("/", 1)[-1]]} for name in names
+               if name.rsplit("/", 1)[-1] in values]
+    print(json.dumps({"Parameters": present, "InvalidParameters": [name for name in names
+                      if name not in {item["Name"] for item in present}]}))
+else:
+    name = args[args.index("--name") + 1].rsplit("/", 1)[-1]
+    if name == "capacity-profile" and values[name] == "outage":
+        sys.exit("network error")
+    if name not in values or (not values[name] and name != "insights-results-bucket"):
+        sys.exit("ParameterNotFound")
+    print(values[name])
 ''')
             aws.chmod(0o755)
             bundle = root / "bundle"
@@ -47,9 +59,10 @@ esac
                 workflow = yaml.safe_load((ROOT / ".github/workflows/gateway-deploy.yml").read_text())
                 run = next(step["run"] for job in workflow["jobs"].values()
                            for step in job.get("steps", []) if step.get("name") == "Migrate schema then roll out new image")
-                block = run[run.index("get_ssm() {"):run.index('python3 "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py" verify', run.index("get_ssm() {"))]
+                block = run[run.index("SSM_SNAPSHOT=$(mktemp)"):run.index('python3 "$RUNNER_TEMP/adp-gateway-control/capacity-lock.py" verify', run.index("get_ssm() {"))]
                 control = root / "adp-gateway-control"
                 control.mkdir()
+                (control / "batch-ssm.py").write_bytes((ROOT / "modules/gateway/scripts/batch-ssm.py").read_bytes())
                 (control / "render-capacity.py").write_bytes((ROOT / "platform/scripts/render-gateway-capacity.py").read_bytes())
                 cwd = ROOT
                 prefix = 'set -euo pipefail\n'
@@ -79,7 +92,9 @@ python3() {
                 env["CAPTURED_DEPLOYMENT"] = str(root / "captured.json")
                 env["BUNDLE_PATH"] = str(root / "bundle-path")
                 block += '\nprintf "%s" "$CAPACITY_BUNDLE" > "$BUNDLE_PATH"\n'
-            result = subprocess.run(["bash", "-c", prefix + block], cwd=cwd, env=env,
+            script = root / "render.sh"
+            script.write_text(prefix + block)
+            result = subprocess.run(["bash", str(script)], cwd=cwd, env=env,
                                     capture_output=True, text=True)
             if expect_success:
                 self.assertEqual(result.returncode, 0, result.stderr)

@@ -1,0 +1,1353 @@
+{
+  "version": 2,
+  "issue": 9099,
+  "updated_at": "2026-10-28T13:06:13.287Z",
+  "node_address": "l5-well-architected-9078/epic-9078/w01-contracts-setup/wa02-build",
+  "flow_id": "b5ebabe6-5ffc-449c-9d06-229b459d2c29",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Save architecture choices without changing provider setup",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Create or adopt one safe Profile per authorized scope",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Recover setup safely and preserve adopted resources",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P4",
+      "title": "Keep active generations isolated from Profile changes",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-t4",
+        "AC-04-t5"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "P5",
+      "title": "Prove each published scenario against the integrated local contracts",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P6",
+      "title": "Preserve WA02 and current-base behavior in the prepared merge",
+      "status": "done",
+      "taskIds": [
+        "MERGE-c1",
+        "MERGE-t1",
+        "MERGE-c2",
+        "MERGE-t2",
+        "MERGE-c3",
+        "MERGE-t3",
+        "MERGE-c4",
+        "MERGE-t4",
+        "MERGE-c5",
+        "MERGE-t5",
+        "MERGE-c6",
+        "MERGE-t6",
+        "MERGE-c7",
+        "MERGE-t7",
+        "MERGE-c8",
+        "MERGE-t8",
+        "MERGE-t9"
+      ],
+      "completed": 17,
+      "total": 17
+    },
+    {
+      "id": "P7",
+      "title": "Restore required gateway CI without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-c1",
+        "CI-t1",
+        "CI-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P8",
+      "title": "Keep shared L5 imports independent of provider SDK loading",
+      "status": "done",
+      "taskIds": [
+        "SDK-c1",
+        "SDK-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P9",
+      "title": "Install retained Profile claims through gateway upgrades",
+      "status": "done",
+      "taskIds": [
+        "GATEWAY-SCHEMA-c1",
+        "GATEWAY-SCHEMA-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P10",
+      "title": "Diagnose required DevLake verification without weakening build checks",
+      "status": "done",
+      "taskIds": [
+        "DEVLAKE-CI-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve selected inputs and immutable provenance during save and refresh",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save architecture choices without changing provider setup"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire conditional configuration and Profile handoff through the scoped API",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save architecture choices without changing provider setup"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run WA configuration-store save and refresh integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior verification retained; WA02 fixtures passed again.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save architecture choices without changing provider setup"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; WA02 fixtures passed again."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject stale ETags and silent expansion in integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior verification retained; WA02 fixtures passed again.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save architecture choices without changing provider setup"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; WA02 fixtures passed again."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read deployed API revisions and independent provider-call counter",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA02/WA07 require integrated deployment and authorized live evidence. Outside this repair batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save architecture choices without changing provider setup"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA02/WA07 require integrated deployment and authorized live evidence. Outside this repair batch."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run scoped configuration API and conditional Profile handoff integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "WA02 scoped API fixtures passed again; separate gateway-host evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Save architecture choices without changing provider setup"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "WA02 scoped API fixtures passed again; separate gateway-host evidence retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Require exact source-only role and Profile readback for owned and adopted setup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; live qualification remains outstanding.",
+      "planStep": {
+        "id": "P2",
+        "title": "Create or adopt one safe Profile per authorized scope"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; live qualification remains outstanding."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect authorized create link and check operations to exclusive retained identity claims",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Create or adopt one safe Profile per authorized scope"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run owned and adopted source-only adapter fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "WA02 synthetic-provider fixtures passed again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Create or adopt one safe Profile per authorized scope"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "WA02 synthetic-provider fixtures passed again."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Deny competing claims foreign sources and wrong roles in concurrent fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "WA02 concurrent-claim and denial fixtures passed again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Create or adopt one safe Profile per authorized scope"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "WA02 concurrent-claim and denial fixtures passed again."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Read live native Profile role permissions and cross-scope denials",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA02/WA07 need WA01 eligibility qualification and an authorized native connection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Create or adopt one safe Profile per authorized scope"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA02/WA07 need WA01 eligibility qualification and an authorized native connection."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run authorized create link and check binding integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "WA02 routed fixtures and shared Security binding integration passed again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Create or adopt one safe Profile per authorized scope"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "WA02 routed fixtures and shared Security binding integration passed again."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile original owned Profile identity after uncertain native creation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover setup safely and preserve adopted resources"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Restrict cleanup to receipt-owned unreferenced resources after terminal checks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover setup safely and preserve adopted resources"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run restarted-worker lost-response reconciliation fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "WA02 synthetic recovery fixtures passed again.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover setup safely and preserve adopted resources"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "WA02 synthetic recovery fixtures passed again."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert adopted preservation and partial cleanup debt on failures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "WA02 synthetic preservation and cleanup-debt fixtures passed again.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover setup safely and preserve adopted resources"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "WA02 synthetic preservation and cleanup-debt fixtures passed again."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify native create count and owned absence with adopted presence",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA02/WA07 require authorized live recovery and bounded cleanup.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover setup safely and preserve adopted resources"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA02/WA07 require authorized live recovery and bounded cleanup."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run receipt-owned terminal cleanup fault fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "WA02 cleanup fixture passed again with synthetic resources; no native resources deleted.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover setup safely and preserve adopted resources"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "WA02 cleanup fixture passed again with synthetic resources; no native resources deleted."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Fence Profile source and role changes while a generation uses pinned scope",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep active generations isolated from Profile changes"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Suspend admission when native Profile readback drifts from pinned identity",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; matching readback still fails closed pending WA execution integration.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep active generations isolated from Profile changes"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; matching readback still fails closed pending WA execution integration."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run deterministic transaction barrier and pinned-scope integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "WA02 transaction-barrier fixtures passed again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep active generations isolated from Profile changes"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "WA02 transaction-barrier fixtures passed again."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject second run and drifted Profile admission in negative fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "WA02 second-run and drift-negative fixtures passed again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep active generations isolated from Profile changes"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "WA02 second-run and drift-negative fixtures passed again."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Compare live pinned Profile hash with native drift readback",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA02/WA07 need an integrated admission worker and authorized native Profile.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep active generations isolated from Profile changes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA02/WA07 need an integrated admission worker and authorized native Profile."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run persisted-generation source and binding fence fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior verification retained; integrated WA02 scope-fencing scenarios passed again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep active generations isolated from Profile changes"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; integrated WA02 scope-fencing scenarios passed again."
+    },
+    {
+      "id": "AC-04-t5",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run routed synthetic Profile drift and fail-closed admission fixture",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Integrated WA02 routed drift scenario passed again; separate gateway-suite evidence retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep active generations isolated from Profile changes"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Integrated WA02 routed drift scenario passed again; separate gateway-suite evidence retained."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect versioned configuration case to scoped API fixture",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each published scenario against the integrated local contracts"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_ac_01 automatic integration fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Selector passed again with synthetic inputs.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each published scenario against the integrated local contracts"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Selector passed again with synthetic inputs."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect source-only claims case to scoped binding fixture",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each published scenario against the integrated local contracts"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_ac_02 automatic end-to-end fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Selector passed again with a synthetic provider.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each published scenario against the integrated local contracts"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Selector passed again with a synthetic provider."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect uncertain-create recovery case to restart fixture",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each published scenario against the integrated local contracts"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_ac_03 automatic end-to-end fixture",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Selector passed again with a synthetic provider.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each published scenario against the integrated local contracts"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Selector passed again with a synthetic provider."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Connect pinned-run drift case to transaction fixture",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each published scenario against the integrated local contracts"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run test_ac_04 automatic integration fixture",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Selector passed again with synthetic native readback; no native generation started.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove each published scenario against the integrated local contracts"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Selector passed again with synthetic native readback; no native generation started."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Resolve routing conflicts while retaining WA02 and current-base behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior resolution retained.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior resolution retained."
+    },
+    {
+      "id": "MERGE-t1",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify resolved routing and affected admission and gateway integrations",
+      "status": "done",
+      "covers": [
+        "MERGE-c1"
+      ],
+      "files": [],
+      "note": "Prior verification retained; affected shared binding and WA02 suites passed again.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; affected shared binding and WA02 suites passed again."
+    },
+    {
+      "id": "MERGE-c2",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Join WA and FinOps schema histories without rewriting existing migrations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior migration join retained.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration join retained."
+    },
+    {
+      "id": "MERGE-t2",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify combined schema upgrades and downgrades on SQLite and PostgreSQL",
+      "status": "done",
+      "covers": [
+        "MERGE-c2"
+      ],
+      "files": [],
+      "note": "Prior migration verification retained; unchanged migrations were not rerun.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration verification retained; unchanged migrations were not rerun."
+    },
+    {
+      "id": "MERGE-c3",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Join Profile claims and publication retry histories without rewriting migrations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior migration joins retained.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration joins retained."
+    },
+    {
+      "id": "MERGE-t3",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify both migration branches and the resolved binding and publication integrations",
+      "status": "done",
+      "covers": [
+        "MERGE-c1",
+        "MERGE-c3"
+      ],
+      "files": [],
+      "note": "Prior verification retained; shared binding integration passed again. Migration checks were not rerun.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; shared binding integration passed again. Migration checks were not rerun."
+    },
+    {
+      "id": "MERGE-c4",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Preserve WA authorization and join the incoming FinOps inquiry history",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained."
+    },
+    {
+      "id": "MERGE-t4",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify preserved Profile claims, question digests, and service admission across the merge",
+      "status": "done",
+      "covers": [
+        "MERGE-c4"
+      ],
+      "files": [],
+      "note": "Prior verification retained; affected FinOps and WA02 fixtures passed again.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; affected FinOps and WA02 fixtures passed again."
+    },
+    {
+      "id": "MERGE-c5",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Preserve WA and Transform setup while joining incoming cleanup history",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior resolution retained.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior resolution retained."
+    },
+    {
+      "id": "MERGE-t5",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify WA and Transform setup plus retained migration history",
+      "status": "done",
+      "covers": [
+        "MERGE-c5"
+      ],
+      "files": [],
+      "note": "WA02 and Transform fixtures passed again; prior migration verification retained.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "WA02 and Transform fixtures passed again; prior migration verification retained."
+    },
+    {
+      "id": "CI-c1",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Correct gateway formatting without changing application behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior formatting repair retained; no new gateway edits.",
+      "planStep": {
+        "id": "P7",
+        "title": "Restore required gateway CI without changing behavior"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained; no new gateway edits."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify exact CI lint commands and affected gateway behavior",
+      "status": "done",
+      "covers": [
+        "CI-c1"
+      ],
+      "files": [],
+      "note": "Prior gateway verification retained. Ruff E4,E7,E9,F passed on the two incoming L5 files; remote CI remains controller-owned.",
+      "planStep": {
+        "id": "P7",
+        "title": "Restore required gateway CI without changing behavior"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway verification retained. Ruff E4,E7,E9,F passed on the two incoming L5 files; remote CI remains controller-owned."
+    },
+    {
+      "id": "CI-t2",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Investigate the reported receipt-recovery timeout without weakening checks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior investigation retained; not repeated.",
+      "planStep": {
+        "id": "P7",
+        "title": "Restore required gateway CI without changing behavior"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior investigation retained; not repeated."
+    },
+    {
+      "id": "SDK-c1",
+      "kind": "code",
+      "criterion": "Shared import compatibility",
+      "title": "Defer provider SDK imports until reconciliation or cleanup executes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "P8",
+        "title": "Keep shared L5 imports independent of provider SDK loading"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "SDK-t1",
+      "kind": "test",
+      "criterion": "Shared import compatibility",
+      "title": "Verify packaged import isolation and affected provider error paths",
+      "status": "done",
+      "covers": [
+        "SDK-c1"
+      ],
+      "files": [],
+      "note": "Prior packaged import-isolation verification retained; affected worker integration suites passed again.",
+      "planStep": {
+        "id": "P8",
+        "title": "Keep shared L5 imports independent of provider SDK loading"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior packaged import-isolation verification retained; affected worker integration suites passed again."
+    },
+    {
+      "id": "GATEWAY-SCHEMA-c1",
+      "kind": "code",
+      "criterion": "Gateway schema completeness",
+      "title": "Install retained Profile claims through the gateway migration chain",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair retained unchanged.",
+      "planStep": {
+        "id": "P9",
+        "title": "Install retained Profile claims through gateway upgrades"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged."
+    },
+    {
+      "id": "GATEWAY-SCHEMA-t1",
+      "kind": "test",
+      "criterion": "Gateway schema completeness",
+      "title": "Verify gateway schema completeness, exclusive claims, and preserved upgrade history",
+      "status": "done",
+      "covers": [
+        "GATEWAY-SCHEMA-c1"
+      ],
+      "files": [],
+      "note": "Prior migration verification retained; not rerun.",
+      "planStep": {
+        "id": "P9",
+        "title": "Install retained Profile claims through gateway upgrades"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration verification retained; not rerun."
+    },
+    {
+      "id": "MERGE-c6",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Preserve both sides of the latest prepared base update",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/L5-services/tests/integration/test_lambda_execution.py"
+      ],
+      "note": "Prepared base 2774b654 is conflict-free. Its completion-time lease and dispatch fix and regression tests are preserved exactly. No additional source edits.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prepared base 2774b654 is conflict-free. Its completion-time lease and dispatch fix and regression tests are preserved exactly. No additional source edits."
+    },
+    {
+      "id": "MERGE-t6",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify incoming provider behavior and preserved WA02 contracts",
+      "status": "done",
+      "covers": [
+        "MERGE-c6"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_lambda_execution.py",
+        "modules/L5-services/tests/well_architected/test_wa02.py",
+        "modules/L5-services/tests/well_architected/test_wa02_barrier.py"
+      ],
+      "note": "Three focused completion-clock/lease tests passed. A separate affected-suite run excluding those three passed 277 tests and 47 subtests, covering shared execution, recovery, Security, DevOps, FinOps, Transform and WA02. No skips. Reproduce the focused check from /work/repo with /tmp/wa02-merge-venv/bin/python -m pytest -q modules/L5-services/tests/integration/test_lambda_execution.py -k 'provider_",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Three focused completion-clock/lease tests passed. A separate affected-suite run excluding those three passed 277 tests and 47 subtests, covering shared execution, recovery, Security, DevOps, FinOps, Transform and WA02. No skips. Reproduce the focused check from /work/repo with /tmp/wa02-merge-venv/bin/python -m pytest -q modules/L5-services/tests/integration/test_lambda_execution.py -k 'provider_"
+    },
+    {
+      "id": "MERGE-c7",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Join WA02 and incoming billing checkpoint migration histories",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior migration join retained.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration join retained."
+    },
+    {
+      "id": "MERGE-t7",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify billing checkpoints and Profile claims survive the joined upgrade",
+      "status": "done",
+      "covers": [
+        "MERGE-c7"
+      ],
+      "files": [],
+      "note": "Prior migration verification retained, including its reported optional database-dependent skip; unchanged migrations were not rerun.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration verification retained, including its reported optional database-dependent skip; unchanged migrations were not rerun."
+    },
+    {
+      "id": "MERGE-c8",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Join connector authority and WA02 migration histories without changing records",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior merge-only revision and conflict resolutions retained.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior merge-only revision and conflict resolutions retained."
+    },
+    {
+      "id": "MERGE-t8",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify connector authorization and WA02 records survive the joined upgrade",
+      "status": "done",
+      "covers": [
+        "MERGE-c8"
+      ],
+      "files": [],
+      "note": "Prior 363-test verification retained; connector and migration checks were not repeated.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior 363-test verification retained; connector and migration checks were not repeated."
+    },
+    {
+      "id": "MERGE-t9",
+      "kind": "test",
+      "criterion": "Prepared release-tool installation update",
+      "title": "Verify the prepared release-tool installation update without changing WA02 behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/l5-services-release.yml",
+        "modules/L5-services/tests/deployment/test_release_wiring.py",
+        "modules/L5-services/tests/deployment/test_shared_release.py",
+        "modules/L5-services/tests/deployment/test_devops_release.py",
+        "modules/L5-services/tests/deployment/test_worker_lifecycle.py"
+      ],
+      "note": "Prior 81-test release/deployment verification retained; release workflow unchanged in this batch.",
+      "planStep": {
+        "id": "P6",
+        "title": "Preserve WA02 and current-base behavior in the prepared merge"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior 81-test release/deployment verification retained; release workflow unchanged in this batch."
+    },
+    {
+      "id": "DEVLAKE-CI-t1",
+      "kind": "test",
+      "criterion": "Required DevLake POC / verify failure",
+      "title": "Distinguish a source-build defect from an external build-service failure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/connectors/devlake/scripts/build.py",
+        "modules/connectors/devlake/source-lock.json",
+        "modules/insights/tests/devlake_poc/test_s09.py",
+        "modules/insights/tests/devlake_poc/test_s09_workflow.py"
+      ],
+      "note": "Prior investigation retained, not a passing CI claim. Confirmed DevLake code, tests and workflow are unchanged from e8cccd69. Prior results: 12 offline tests passed; both pinned-source components compiled and runtime checks passed; OCI packaging hit Docker Hub TOOMANYREQUESTS. The repeated current-head CI excerpt still omits its underlying error. No unchanged rate-limited build retry or speculativ",
+      "planStep": {
+        "id": "P10",
+        "title": "Diagnose required DevLake verification without weakening build checks"
+      },
+      "started_at": "2026-10-28T13:06:13.287Z",
+      "finished_at": "2026-10-28T13:06:13.287Z",
+      "run_id": "c9580f65-a47b-5021-9b5b-0fd4117a8200",
+      "attempt": 1,
+      "checkpoint_note": "Prior investigation retained, not a passing CI claim. Confirmed DevLake code, tests and workflow are unchanged from e8cccd69. Prior results: 12 offline tests passed; both pinned-source components compiled and runtime checks passed; OCI packaging hit Docker Hub TOOMANYREQUESTS. The repeated current-head CI excerpt still omits its underlying error. No unchanged rate-limited build retry or speculativ"
+    }
+  ]
+}

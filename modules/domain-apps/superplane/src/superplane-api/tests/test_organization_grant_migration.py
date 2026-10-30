@@ -62,7 +62,7 @@ async def test_organization_revision_upgrade_retains_revocations_and_audit(
     async with engine.connect() as connection:
         assert (
             await connection.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "055_sso_provider_ownership"
+        ).scalar_one() == "057_bootstrap_recovery_terms"
         rows = (
             await connection.execute(
                 text(
@@ -116,7 +116,7 @@ async def test_organization_revision_upgrade_retains_revocations_and_audit(
     async with engine.connect() as connection:
         assert (
             await connection.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "055_sso_provider_ownership"
+        ).scalar_one() == "057_bootstrap_recovery_terms"
         assert (
             await connection.execute(
                 text("SELECT count(*) FROM organization_grant_changes")

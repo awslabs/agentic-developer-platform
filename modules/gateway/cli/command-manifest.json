@@ -11111,6 +11111,32 @@
       ]
     },
     {
+      "command": "adp onboard retry",
+      "helper": "adp-onboard.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "onboard.retry",
+      "flags": ["--idempotency-key", "--json", "--product", "--project", "--revision", "--session", "--operation"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET", "POST"], "paths": ["/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}", "/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}/discoveries"], "schema": "Scoped session readback and revision-safe recovery"},
+      "response": {"stream": "single-json", "schema": "Saved session in CLI envelope"},
+      "required_capabilities": ["product.update"],
+      "tests": ["tests/products/test_i07_cli.py"]
+    },
+    {
+      "command": "adp onboard unlink",
+      "helper": "adp-onboard.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "onboard.unlink",
+      "flags": ["--idempotency-key", "--json", "--product", "--project", "--revision", "--session", "--binding"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET", "DELETE"], "paths": ["/v1/products/{product_id}/projects/{project_id}/onboarding-sessions/{session_id}", "/v1/products/{product_id}/projects/{project_id}/bindings/{binding_id}"], "schema": "Scoped session readback and revision-safe recovery"},
+      "response": {"stream": "single-json", "schema": "Saved session in CLI envelope"},
+      "required_capabilities": ["product.update"],
+      "tests": ["tests/products/test_i07_cli.py"]
+    },
+    {
       "command": "adp onboard guide",
       "helper": "adp-onboard.py",
       "status": "shipped",
@@ -12264,7 +12290,9 @@
           "GET"
         ],
         "paths": [
-          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs/{run_id}"
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/runs/{run_id}",
+          "/v1/products/{product_id}/projects/{project_id}/services/transform/results",
+          "/v1/products/{product_id}/projects/{project_id}/services/transform/results/{result_id}"
         ],
         "schema": "Scoped L5 service v1; keyed mutation and bounded readback"
       },
@@ -12423,6 +12451,42 @@
       ],
       "tests": [
         "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service result publication",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}",
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/publication-status"
+        ],
+        "schema": "Scoped L5 service v1; authorized result and revision-bound publication status readback"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Revision-bound result publication status in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_well_architected_service.py"
       ]
     },
     {

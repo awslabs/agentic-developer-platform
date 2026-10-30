@@ -665,11 +665,13 @@ def emit(result, as_json=False):
     return 5 if result["status"] == "failed" else 4 if result["status"] in {"pending", "unavailable"} else 0
 
 
-def report_error(exc, command, as_json):
+def report_error(exc, command, as_json, *, include_http_status=False):
     if not isinstance(exc, CliError):
         exc = CliError("Invalid response or local file error. Check the current setup before retrying.")
     result = envelope("failed", command)
     result["error"] = {"code": exc.code, "message": str(exc)}
+    if include_http_status and exc.status_code is not None:
+        result["error"]["http_status"] = exc.status_code
     emit(result, as_json)
     return exc.exit_code
 

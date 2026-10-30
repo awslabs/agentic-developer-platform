@@ -300,7 +300,11 @@ def test_observation_rechecks_owner_after_identity_refresh_before_provider(
                 client.post(
                     "/internal/v1/tool-adapters/observe",
                     json=body,
-                    headers={"x-caller-identity": core_role, "x-adp-edge-provenance": "edge-fixture"},
+                    headers={
+                        "x-caller-identity": core_role.replace(":iam:", ":sts:").replace(":role/", ":assumed-role/")
+                        + "/core-session",
+                        "x-adp-edge-provenance": "edge-fixture",
+                    },
                 )
             )
             try:

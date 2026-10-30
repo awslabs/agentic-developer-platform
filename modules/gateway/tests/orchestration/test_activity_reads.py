@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from threading import Event, Lock
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import fakeredis.aioredis
@@ -276,6 +277,7 @@ async def test_slow_source_does_not_receive_a_new_five_second_cache_lifetime(rea
     started = time.monotonic()
     reader.clock = lambda: started + elapsed[0]
     reader.wall_clock = lambda: 1000 + elapsed[0]
+    monkeypatch.setattr(fakeredis._basefakesocket, "time", SimpleNamespace(time=reader.wall_clock))
 
     def source(*args):
         elapsed[0] = 4
@@ -284,9 +286,13 @@ async def test_slow_source_does_not_receive_a_new_five_second_cache_lifetime(rea
     monkeypatch.setattr(node_activity, "_read_bounded_execution", source)
     assert (await read(reader))["run-1"] == execution()
     key = reader.key("org-a", "run-1", None)
-    assert 0 < await reader.client.pttl(key) <= 1000
+    assert await reader.client.pttl(key) == 1000
+    elapsed[0] = 4.5
+    assert await reader.client.pttl(key) == 500
     elapsed[0] = 5
     assert reader._decode(reader.local[key], key, "run-1") is None
+    elapsed[0] = 5.001
+    assert await reader.client.pttl(key) == -2
 
 
 async def test_local_storage_and_serialized_entries_are_bounded(readers, monkeypatch):

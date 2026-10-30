@@ -12,11 +12,15 @@
     {
       "path": "0001-require-provisioned-raw-tables.patch",
       "sha256": "3509a77beffb9f890896eaec22a1d626f6cb765ef52a68155306b8e4b7126614"
+    },
+    {
+      "path": "0002-injected-discovery.patch",
+      "sha256": "41dad7a77043276489e5e0abc77fb4d66a37626a04e35ebbc54161d4715c5d99"
     }
   ],
   "images": {
-    "builder": "docker.io/library/golang:1.26-bookworm@sha256:98e20eb89c0b04076da4e5a6c1ebf3cd7499042c6db8807a66fb8c83f65074c1",
-    "runtime": "docker.io/library/debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3"
+    "builder": "mirror.gcr.io/library/golang:1.26-bookworm@sha256:98e20eb89c0b04076da4e5a6c1ebf3cd7499042c6db8807a66fb8c83f65074c1",
+    "runtime": "mirror.gcr.io/library/debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3"
   },
   "oci_packager": {
     "module": "github.com/google/go-containerregistry",

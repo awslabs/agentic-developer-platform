@@ -39,6 +39,15 @@ aws() {
   printf '%s' "$TEST_SSM_VALUE"
 }
 """
+    if renderer.suffix == ".yml":
+        # The workflow reads its parameter snapshot before this extracted block.
+        # Exercise missing, empty and invalid values through the real getter.
+        script += """
+declare -A ADP_SSM_VALUES=()
+if [ "$TEST_SSM_VALUE" != missing ]; then
+  ADP_SSM_VALUES[plain:/adp/integration/gateway/vault-enforce-credential-host-binding]="$TEST_SSM_VALUE"
+fi
+"""
     return subprocess.run(
         ["bash", "-c", script + helper + "\n" + block + "\nsed -e " + substitution],
         input=(ROOT / "modules/gateway/k8s/configmap.yaml").read_text(),

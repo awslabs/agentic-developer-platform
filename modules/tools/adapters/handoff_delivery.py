@@ -171,7 +171,7 @@ def documents(result, env, inputs, *, now=None):
     require(all(before["routes"][name]["target_id"] == after["routes"][name]["target_id"] for name in CONNECTORS))
     for key in ("group_generation", "backend_generation"):
         require(after["release"][key] == (before["release"][key] if before["release"] else 0) + 1)
-    if before["release"] is not None:
+    if before["release"] is not None and before["status"] == "active":
         require(all(before["release"][key] == after["release"][key] for key in ("source_revision", "image_digest")))
     common = identity(env, config, inputs)
     require(after["release"]["source_revision"] == common["source_revision"])
@@ -247,8 +247,9 @@ def verify_checkout(env, inputs):
         inputs["adp_definition_revision"],
         env["ADP_DEFINITION_REVISION"],
     )
-    require(git("rev-parse", "HEAD").decode().strip() == source)
+    require(git("rev-parse", "HEAD").decode().strip() == actual)
     git("merge-base", "--is-ancestor", source, "refs/remotes/origin/main")
+    git("merge-base", "--is-ancestor", source, actual)
     git("merge-base", "--is-ancestor", approved, actual)
     require(git("show", approved + ":" + WORKFLOW) == git("show", actual + ":" + WORKFLOW))
 

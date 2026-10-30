@@ -355,6 +355,17 @@ async def test_discovery_outage_keeps_checkpoint_and_explicit_retry(test_client,
     first = await test_client.post(discovery_path, json={"binding_ids": [created.json()["id"]]}, headers=mutation(2, "discovery_outage_first_123"))
     assert first.status_code == 202, first.text
     assert first.json()["coverage"] == "unavailable" and len(first.json()["resources"]) == 1
+    resumed = (await test_client.get(root + "/onboarding-sessions/" + started.json()["id"])).json()
+    assert resumed["discoveries"][0] == {
+        "id": first.json()["id"],
+        "state": first.json()["state"],
+        "coverage": "unavailable",
+        "complete": False,
+        "resource_count": 1,
+        "cursor": first.json()["cursor"],
+        "binding_ids": [created.json()["id"]],
+        "adapter": "native",
+    }
     async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
         checkpoint = await independent.get(ProductOperation, (source_member.org_id, first.json()["id"]))
         assert checkpoint.receipt["page"] == 2 and len(checkpoint.receipt["seen"]) == 1
@@ -365,6 +376,9 @@ async def test_discovery_outage_keeps_checkpoint_and_explicit_retry(test_client,
     )
     assert second.status_code == 202, second.text
     assert second.json()["coverage"] == "complete" and pages == [1, 2, 2, 3]
+    resumed = (await test_client.get(root + "/onboarding-sessions/" + started.json()["id"])).json()
+    assert resumed["discoveries"][0]["complete"] is True
+    assert resumed["discoveries"][0]["resource_count"] == 2
     assert [row["native_id"] for row in first.json()["resources"] + second.json()["resources"]] == ["1", "2", "3"]
     duplicate = await test_client.post(
         discovery_path,
@@ -419,6 +433,12 @@ async def test_discovery_denial_redacts_checkpoint(test_client, db_session, sour
     hidden = await test_client.get(root + "/operations/" + first.json()["id"])
     assert hidden.status_code == 200 and hidden.json()["coverage"] == "denied"
     assert "sensitive-native-id" not in hidden.text and "cursor" not in hidden.json()
+    resumed = await test_client.get(root + "/onboarding-sessions/" + started.json()["id"])
+    assert resumed.status_code == 200
+    assert all(
+        item["coverage"] == "denied" and not item["complete"] and item["resource_count"] == 0 and "cursor" not in item and "binding_ids" not in item
+        for item in resumed.json()["discoveries"]
+    )
     replay = await test_client.post(discovery_path, json={"binding_ids": [created.json()["id"]]}, headers=mutation(2, "discovery_denial_first_123"))
     assert replay.status_code == 202 and replay.json()["coverage"] == "denied"
     assert "sensitive-native-id" not in replay.text and "cursor" not in replay.json()
@@ -866,3 +886,476 @@ async def test_source_listing_rechecks_authority_after_provider_read(
     assert "private-repository-id" not in response.text and "private-linked-id" not in response.text
     assert (await test_client.get(root + "/sources", params=parameters)).status_code == 404
     assert calls == ["linked", "provider"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["revoked", "generation", "namespace"])
+async def test_discovery_rejects_late_binding_or_connection_changes(test_client, db_session, test_engine, source_member, monkeypatch, change):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    path, selection = await setup_source(test_client, db_session, source_member)
+    root = path.removesuffix("/bindings")
+    created = await test_client.post(path, json=selection, headers=mutation(1, "late_fence_binding_123"))
+    assert created.status_code == 201, created.text
+    started = await test_client.post(root + "/onboarding-sessions", json={}, headers=mutation(2, "late_fence_session_123"))
+    assert started.status_code == 201, started.text
+    locked = []
+    provider_returned = False
+    original_get = AsyncSession.get
+
+    async def track_lock(session, entity, ident, **kwargs):
+        if provider_returned and kwargs.get("with_for_update"):
+            locked.append(entity)
+        return await original_get(session, entity, ident, **kwargs)
+
+    async def late_page(db, actor, binding, connection, page, limit):
+        nonlocal provider_returned
+        async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
+            if change == "namespace":
+                mapping = await independent.get(ChannelTenantMap, selection["connection_ref"]["id"])
+                mapping.provider_scope_id = "different-namespace"
+            else:
+                current = await independent.get(ProductSourceBinding, (source_member.org_id, created.json()["id"]))
+                if change == "revoked":
+                    current.status = "revoked"
+                else:
+                    current.generation += 1
+            await independent.commit()
+        provider_returned = True
+        return (
+            [
+                {
+                    "kind": "repository",
+                    "namespace": "27",
+                    "native_id": "late-private-native-id",
+                    "name": "late private repository",
+                    "source_revision": "rev",
+                    "observed_at": "2026-10-20T00:00:00Z",
+                }
+            ],
+            None,
+            "complete",
+        )
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_binding_page", late_page)
+    monkeypatch.setattr(AsyncSession, "get", track_lock)
+    response = await test_client.post(
+        root + "/onboarding-sessions/" + started.json()["id"] + "/discoveries",
+        json={"binding_ids": [created.json()["id"]]},
+        headers=mutation(2, "late_fence_attempt_123"),
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["coverage"] == "denied" and response.json().get("resources", []) == []
+    assert "late-private-native-id" not in response.text
+    assert ProductSourceBinding in locked
+    if change == "namespace":
+        assert ChannelTenantMap in locked
+    async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
+        operation = await independent.get(ProductOperation, (source_member.org_id, response.json()["id"]))
+        assert not operation.receipt["resources"]
+
+
+@pytest.mark.asyncio
+async def test_discovery_rejects_rotated_credential_before_page_commit(test_client, db_session, test_engine, source_member, monkeypatch):
+    from src.shared.models.vault import UserCredential
+
+    path, selection = await setup_source(test_client, db_session, source_member)
+    credential = UserCredential(
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        service="gitlab",
+        credential_type="api_key",
+        label="rotation fixture",
+        secret_arn="fixture-original-reference",
+    )
+    db_session.add(credential)
+    await db_session.commit()
+    selection = {
+        **selection,
+        "provider": "gitlab",
+        "namespace": "team/repository",
+        "connection_ref": {"kind": "credential", "id": credential.id},
+    }
+    root = path.removesuffix("/bindings")
+    created = await test_client.post(path, json=selection, headers=mutation(1, "late_credential_binding_123"))
+    assert created.status_code == 201, created.text
+    started = await test_client.post(root + "/onboarding-sessions", json={}, headers=mutation(2, "late_credential_session_123"))
+    assert started.status_code == 201, started.text
+
+    async def late_page(db, actor, binding, selected, page, limit):
+        assert selected.secret_arn == "fixture-original-reference"
+        async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
+            current = await independent.get(UserCredential, credential.id)
+            current.secret_arn = "fixture-next-reference"
+            await independent.commit()
+        return (
+            [
+                {
+                    "kind": "repository",
+                    "namespace": "team/repository",
+                    "native_id": "late-credential-native-id",
+                    "name": "private repository",
+                    "source_revision": "rev",
+                    "observed_at": "2026-10-20T00:00:00Z",
+                }
+            ],
+            None,
+            "complete",
+        )
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_binding_page", late_page)
+    response = await test_client.post(
+        root + "/onboarding-sessions/" + started.json()["id"] + "/discoveries",
+        json={"binding_ids": [created.json()["id"]]},
+        headers=mutation(2, "late_credential_attempt_123"),
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["coverage"] == "denied" and response.json().get("resources", []) == []
+    assert "late-credential-native-id" not in response.text
+    async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
+        operation = await independent.get(ProductOperation, (source_member.org_id, response.json()["id"]))
+        assert not operation.receipt["resources"]
+
+
+@pytest.mark.asyncio
+async def test_versioned_discovery_cursor_survives_restart_without_replaying_a_page(test_client, db_session, test_engine, source_member, monkeypatch):
+    path, selection = await setup_source(test_client, db_session, source_member)
+    root = path.removesuffix("/bindings")
+    created = await test_client.post(path, json=selection, headers=mutation(1, "versioned_binding_123"))
+    started = await test_client.post(root + "/onboarding-sessions", json={}, headers=mutation(2, "versioned_session_123"))
+    assert created.status_code == 201 and started.status_code == 201
+    discovery_path = root + "/onboarding-sessions/" + started.json()["id"] + "/discoveries"
+    calls = []
+
+    async def read_page(db, actor, binding, connection, page, limit):
+        calls.append(page)
+        if page == 1:
+            native_id, continuation = "page-one", {"contract_version": 1, "cursor": "opaque_first"}
+        else:
+            assert page == {
+                "contract_version": 1,
+                "cursor": "opaque_first",
+                "binding_id": binding.id,
+                "generation": binding.generation,
+                "namespace": binding.namespace,
+            }
+            native_id, continuation = "page-two", None
+        return (
+            [
+                {
+                    "kind": "repository",
+                    "namespace": "27",
+                    "native_id": native_id,
+                    "name": native_id,
+                    "source_revision": "rev",
+                    "observed_at": "2026-10-20T00:00:00Z",
+                }
+            ],
+            continuation,
+            "partial" if continuation else "complete",
+        )
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_binding_page", read_page)
+    monkeypatch.setattr("src.product_onboarding.discovery.PAGE_BUDGET", 1)
+    first = await test_client.post(discovery_path, json={"binding_ids": [created.json()["id"]]}, headers=mutation(2, "versioned_attempt_one_123"))
+    assert first.status_code == 202 and first.json()["coverage"] == "partial"
+    assert [item["native_id"] for item in first.json()["resources"]] == ["page-one"]
+    async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
+        saved = await independent.get(ProductOperation, (source_member.org_id, first.json()["id"]))
+        assert saved.receipt["page"]["cursor"] == "opaque_first"
+        assert saved.receipt["page"]["generation"] == saved.request["generations"][0]
+        assert len(saved.receipt["seen_cursors"]) == 1
+    restarted = create_app()
+    restarted.dependency_overrides[get_current_user] = lambda: source_member
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+
+    async def restored_db():
+        async with sessions() as session:
+            yield session
+
+    restarted.dependency_overrides[get_db] = restored_db
+    async with AsyncClient(transport=ASGITransport(app=restarted), base_url="http://test") as client:
+        continued = await client.post(
+            discovery_path,
+            json={"binding_ids": [created.json()["id"]], "cursor": first.json()["cursor"]},
+            headers=mutation(2, "versioned_attempt_two_123"),
+        )
+    assert continued.status_code == 202, continued.text
+    assert continued.json()["coverage"] == "complete" and calls[0] == 1 and len(calls) == 2
+    assert [item["native_id"] for item in first.json()["resources"] + continued.json()["resources"]] == ["page-one", "page-two"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("continuation", ["https://invalid.example/path", "repeated"])
+async def test_versioned_discovery_rejects_unsafe_or_repeated_cursor(test_client, db_session, source_member, monkeypatch, continuation):
+    path, selection = await setup_source(test_client, db_session, source_member)
+    root = path.removesuffix("/bindings")
+    created = await test_client.post(path, json=selection, headers=mutation(1, "invalid_cursor_binding_123"))
+    started = await test_client.post(root + "/onboarding-sessions", json={}, headers=mutation(2, "invalid_cursor_session_123"))
+    assert created.status_code == 201 and started.status_code == 201
+    calls = []
+
+    async def read_page(db, actor, binding, connection, page, limit):
+        calls.append(page)
+        cursor = "repeated" if page == 1 else continuation
+        if continuation.startswith("https://"):
+            cursor = continuation
+        return (
+            [
+                {
+                    "kind": "repository",
+                    "namespace": "27",
+                    "native_id": str(len(calls)),
+                    "name": "repository",
+                    "source_revision": "rev",
+                    "observed_at": "2026-10-20T00:00:00Z",
+                }
+            ],
+            {"contract_version": 1, "cursor": cursor},
+            "partial",
+        )
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_binding_page", read_page)
+    response = await test_client.post(
+        root + "/onboarding-sessions/" + started.json()["id"] + "/discoveries",
+        json={"binding_ids": [created.json()["id"]]},
+        headers=mutation(2, "invalid_cursor_attempt_123"),
+    )
+    assert response.status_code == 202 and response.json()["coverage"] == "unavailable"
+    assert len(calls) == (1 if continuation.startswith("https://") else 2)
+    assert len(response.json().get("resources", [])) == (0 if len(calls) == 1 else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flag", [None, "false", "invalid"])
+async def test_optional_connector_dispatch_is_default_off_without_changing_native(test_client, db_session, source_member, monkeypatch, flag):
+    if flag is None:
+        monkeypatch.delenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", flag)
+    path, selection = await setup_source(test_client, db_session, source_member)
+    root = path.removesuffix("/bindings")
+    created = await test_client.post(path, json=selection, headers=mutation(1, "optional_binding_123"))
+    started = await test_client.post(root + "/onboarding-sessions", json={}, headers=mutation(2, "optional_session_123"))
+    assert created.status_code == 201 and started.status_code == 201
+    discovery_path = root + "/onboarding-sessions/" + started.json()["id"] + "/discoveries"
+    calls = []
+
+    async def native_page(db, actor, binding, connection, page, limit):
+        calls.append(page)
+        return (
+            [
+                {
+                    "kind": "repository",
+                    "namespace": "27",
+                    "native_id": "35",
+                    "name": "native repository",
+                    "source_revision": "rev",
+                    "observed_at": "2026-10-20T00:00:00Z",
+                }
+            ],
+            None,
+            "complete",
+        )
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_binding_page", native_page)
+    selection_ids = [created.json()["id"]]
+    concealed = await test_client.post(
+        discovery_path,
+        json={"binding_ids": ["not-owned"], "adapter": "devlake"},
+        headers=mutation(2, "optional_foreign_123"),
+    )
+    assert concealed.status_code == 404
+    disabled = await test_client.post(
+        discovery_path,
+        json={"binding_ids": selection_ids, "adapter": "devlake"},
+        headers=mutation(2, "optional_disabled_123"),
+    )
+    assert disabled.status_code == 503 and disabled.json()["detail"] == {"code": "feature_disabled"}
+    assert not calls
+    count = await db_session.scalar(select(func.count(ProductOperation.id)).where(ProductOperation.operation == "discoverSources"))
+    assert count == 0
+    native = await test_client.post(discovery_path, json={"binding_ids": selection_ids}, headers=mutation(2, "optional_native_123"))
+    assert native.status_code == 202 and native.json()["coverage"] == "complete" and calls == [1]
+    replay = await test_client.post(
+        discovery_path, json={"binding_ids": selection_ids, "adapter": "native"}, headers=mutation(2, "optional_native_123")
+    )
+    assert replay.status_code == 202 and replay.json()["id"] == native.json()["id"] and calls == [1]
+
+
+@pytest.mark.asyncio
+async def test_connector_flag_alone_never_grants_provider_dispatch(test_client, db_session, source_member, monkeypatch):
+    from src.products.models import ConnectorModuleAdmission
+
+    monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+    path, selection = await setup_source(test_client, db_session, source_member)
+    root = path.removesuffix("/bindings")
+    created = await test_client.post(path, json=selection, headers=mutation(1, "unavailable_binding_123"))
+    started = await test_client.post(root + "/onboarding-sessions", json={}, headers=mutation(2, "unavailable_session_123"))
+    assert created.status_code == 201 and started.status_code == 201
+    db_session.add(ConnectorModuleAdmission(tenant_id=source_member.org_id, enabled=True))
+    await db_session.commit()
+    calls = []
+
+    async def reject_provider(*args, **kwargs):
+        calls.append("provider")
+        raise AssertionError("Flag and module admission cannot replace delegated broker authority")
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_binding_page", reject_provider)
+    response = await test_client.post(
+        root + "/onboarding-sessions/" + started.json()["id"] + "/discoveries",
+        json={"binding_ids": [created.json()["id"]], "adapter": "devlake"},
+        headers=mutation(2, "unavailable_attempt_123"),
+    )
+    assert response.status_code == 503 and response.json()["detail"] == {"code": "connector_unavailable"}
+    assert not calls
+    count = await db_session.scalar(select(func.count(ProductOperation.id)).where(ProductOperation.operation == "discoverSources"))
+    assert count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disabled_by", ["master", "admission"])
+async def test_pending_connector_page_is_discarded_after_disable(test_client, db_session, test_engine, source_member, monkeypatch, disabled_by):
+    from src.product_onboarding.discovery import run_attempt
+    from src.products.models import ConnectorModuleAdmission
+
+    monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+    path, selection = await setup_source(test_client, db_session, source_member)
+    root = path.removesuffix("/bindings")
+    created = await test_client.post(path, json=selection, headers=mutation(1, "paused_binding_123"))
+    started = await test_client.post(root + "/onboarding-sessions", json={}, headers=mutation(2, "paused_session_123"))
+    assert created.status_code == 201 and started.status_code == 201
+    db_session.add(ConnectorModuleAdmission(tenant_id=source_member.org_id, enabled=True))
+    await db_session.commit()
+    operation_ids = []
+    calls = []
+
+    async def admitted_attempt(db, actor, operation):
+        operation.request = {**operation.request, "adapter": "devlake"}
+        operation_ids.append(operation.id)
+        await db.commit()
+        return await run_attempt(db, actor, operation)
+
+    async def paused_page(db, actor, binding, connection, page, limit):
+        calls.append(page)
+        if disabled_by == "master":
+            monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "false")
+        else:
+            admission = await db.get(ConnectorModuleAdmission, source_member.org_id)
+            admission.enabled = False
+            await db.commit()
+        return (
+            [
+                {
+                    "kind": "repository",
+                    "namespace": "27",
+                    "native_id": "late-private-id",
+                    "name": "late private repository",
+                    "source_revision": "rev",
+                    "observed_at": "2026-10-20T00:00:00Z",
+                }
+            ],
+            None,
+            "complete",
+        )
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_binding_page", paused_page)
+    monkeypatch.setattr("src.product_onboarding.discovery.run_attempt", admitted_attempt)
+    response = await test_client.post(
+        root + "/onboarding-sessions/" + started.json()["id"] + "/discoveries",
+        json={"binding_ids": [created.json()["id"]]},
+        headers=mutation(2, "paused_attempt_123"),
+    )
+    assert response.status_code == 503 and response.json()["detail"] == {"code": "feature_disabled"}
+    assert calls == [1] and "late-private-id" not in response.text
+    async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
+        operation = await independent.get(ProductOperation, (source_member.org_id, operation_ids[0]))
+        assert operation.state == "cancelled" and operation.receipt["coverage"] == "denied"
+        assert not operation.receipt.get("resources") and not operation.receipt.get("cursor")
+
+
+@pytest.mark.asyncio
+async def test_versioned_page_oracle_resumes_after_throttling_and_restart(test_client, db_session, test_engine, source_member, monkeypatch):
+    path, selection = await setup_source(test_client, db_session, source_member)
+    root = path.removesuffix("/bindings")
+    created = await test_client.post(path, json=selection, headers=mutation(1, "oracle_binding_123"))
+    started = await test_client.post(root + "/onboarding-sessions", json={}, headers=mutation(2, "oracle_session_123"))
+    assert created.status_code == 201 and started.status_code == 201
+    discovery_path = root + "/onboarding-sessions/" + started.json()["id"] + "/discoveries"
+    calls = []
+
+    async def page_oracle(db, actor, binding, connection, page, limit):
+        assert limit == 100
+        page_number = page if type(page) is int else int(page["cursor"].removeprefix("page-"))
+        if isinstance(page, dict):
+            assert page == {
+                "contract_version": 1,
+                "cursor": f"page-{page_number}",
+                "binding_id": binding.id,
+                "generation": binding.generation,
+                "namespace": binding.namespace,
+            }
+        assert page_number == (1, 2, 3, 4, 5, 6, 6, 7)[len(calls)]
+        calls.append(page_number)
+        if page_number == 6 and calls.count(6) == 1:
+            return [], None, "unavailable"
+        count = 20 if page_number == 7 else limit
+        resources = [
+            {
+                "kind": "repository",
+                "namespace": binding.namespace,
+                "native_id": str((page_number - 1) * limit + index),
+                "name": "repository",
+                "source_revision": "oracle-rev",
+                "observed_at": "2026-10-20T00:00:00Z",
+            }
+            for index in range(1, count + 1)
+        ]
+        continuation = {"contract_version": 1, "cursor": f"page-{page_number + 1}"} if page_number < 7 else None
+        return resources, continuation, "partial" if continuation else "complete"
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_binding_page", page_oracle)
+    payload = {"binding_ids": [created.json()["id"]]}
+    first = await test_client.post(discovery_path, json=payload, headers=mutation(2, "oracle_attempt_one_123"))
+    assert first.status_code == 202 and first.json()["coverage"] == "partial"
+    assert calls == [1, 2, 3, 4, 5] and len(first.json()["resources"]) == 500
+    async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
+        saved = await independent.get(ProductOperation, (source_member.org_id, first.json()["id"]))
+        assert saved.receipt["page"]["cursor"] == "page-6" and len(saved.receipt["seen"]) == 500
+
+    restarted_app = create_app()
+    restarted_app.dependency_overrides[get_current_user] = lambda: source_member
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+
+    async def restored_db():
+        async with sessions() as session:
+            yield session
+
+    restarted_app.dependency_overrides[get_db] = restored_db
+    async with AsyncClient(transport=ASGITransport(app=restarted_app), base_url="http://test") as restarted:
+        throttled = await restarted.post(
+            discovery_path,
+            json={**payload, "cursor": first.json()["cursor"]},
+            headers=mutation(2, "oracle_attempt_two_123"),
+        )
+        assert throttled.status_code == 202 and throttled.json()["coverage"] == "unavailable"
+        assert throttled.json().get("resources", []) == [] and calls == [1, 2, 3, 4, 5, 6]
+        async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
+            saved = await independent.get(ProductOperation, (source_member.org_id, throttled.json()["id"]))
+            assert saved.receipt["page"]["cursor"] == "page-6" and len(saved.receipt["seen"]) == 500
+        resumed = await restarted.post(
+            discovery_path,
+            json={**payload, "cursor": throttled.json()["cursor"]},
+            headers=mutation(2, "oracle_attempt_three_123"),
+        )
+        assert resumed.status_code == 202 and resumed.json()["coverage"] == "complete"
+        assert "cursor" not in resumed.json() and calls == [1, 2, 3, 4, 5, 6, 6, 7]
+        repeated = await restarted.post(
+            discovery_path,
+            json={**payload, "cursor": throttled.json()["cursor"]},
+            headers=mutation(2, "oracle_attempt_three_123"),
+        )
+        assert repeated.json() == resumed.json() and calls == [1, 2, 3, 4, 5, 6, 6, 7]
+
+    identifiers = [item["native_id"] for response in (first, throttled, resumed) for item in response.json().get("resources", [])]
+    assert identifiers == [str(index) for index in range(1, 621)]

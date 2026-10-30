@@ -4,12 +4,12 @@ import base64
 import hashlib
 import importlib.util
 import json
+import stat
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
-
 
 ROOT = Path(__file__).resolve().parents[4]
 MODULE = ROOT / "modules/L5-services"
@@ -25,22 +25,56 @@ SOURCE = "b" * 40
 
 
 class FakeAWS:
-    def __init__(self):
+    def __init__(self, service="security"):
+        self.service = service
+        self.probe_service = service
+        self.factory = "l5_services.runtime:factory" if service == "security" else f"l5_services.runtime_{service}:factory"
+        self.extra_policies = {}
+        if service == "finops":
+            self.extra_environment = {"L5_FINOPS_EXECUTOR_ARN": f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:adp-dev-l5-finops-executor"}
+            self.extra_policies = {"adp-dev-l5-finops-executor-private": {"Version": "2012-10-17", "Statement": [
+                {"Effect": "Allow", "Action": ["lambda:InvokeFunction"], "Resource": self.extra_environment["L5_FINOPS_EXECUTOR_ARN"]},
+                {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                 "Resource": f"arn:aws:logs:us-east-1:{ACCOUNT}:log-group:/aws/lambda/adp-dev-l5-finops-executor:*"},
+            ]}}
+        elif service == "transform":
+            bucket = f"adp-dev-l5-transform-{ACCOUNT}"
+            self.extra_environment = {"L5_TRANSFORM_ARTIFACT_BUCKET": bucket}
+            self.extra_policies = {"transform-artifacts": {"Version": "2012-10-17", "Statement": [
+                {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObjectVersion"],
+                 "Resource": f"arn:aws:s3:::{bucket}/l5/transform/artifacts/*"},
+                {"Effect": "Allow", "Action": ["s3:GetObject"],
+                 "Resource": f"arn:aws:s3:::{bucket}/l5/transform/artifacts/*/checkpoints/*"},
+                {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{bucket}",
+                 "Condition": {"StringLike": {"s3:prefix": "l5/transform/artifacts/*/checkpoints/*"}}},
+            ]}}
+        else:
+            self.extra_environment = {}
+        self.prefix = "adp-dev-l5" + ("" if service == "security" else "-" + service.replace("_", "-"))
         self.calls = []
-        self.code = {"adp-dev-l5-worker": "old-code", "adp-dev-l5-repair": "old-code"}
+        self.code = {f"{self.prefix}-worker": "old-code", f"{self.prefix}-repair": "old-code"}
+        self.auxiliary = tuple(f"{self.prefix}-{kind}" for kind in ("native", "readback")) if service == "devops" else ()
+        self.code.update({name: "old-code" for name in self.auxiliary})
+        self.event_rules = {name: "ENABLED" for name in self.auxiliary}
+        self.foreign_event_target = False
+        self.fail_event = False
         self.rule = "ENABLED"
         self.mapping = "Enabled"
         self.archive = b"selected-worker-archive"
         self.source = SOURCE
         self.fail_repair = False
         self.fail_resume = False
+        self.fail_resume_rule = None
         self.fail_disable = False
         self.foreign_mapping = False
         self.tamper = False
         self.expand_policy = False
         self.bad_redrive = False
         self.extra_policy = False
+        self.bad_trust = False
+        self.missing_trust = False
         self.missing_queue = False
+        self.finops_gate = dict.fromkeys(self.code, "false")
 
     def __call__(self, *args):
         self.calls.append(args)
@@ -68,7 +102,7 @@ class FakeAWS:
             return {"VersionId": args[args.index("--version-id") + 1]}
         if service == "lambda" and action == "list-event-source-mappings":
             account = "111111111111" if self.foreign_mapping else ACCOUNT
-            name = "adp-dev-l5-work"
+            name = f"{self.prefix}-work"
             return {
                 "EventSourceMappings": [
                     {
@@ -92,38 +126,66 @@ class FakeAWS:
                 "LastUpdateStatus": "Successful",
                 "State": "Active",
                 "Environment": {
-                    "Variables": {"L5_WORKER_FACTORY": "installed:factory"}
+                    "Variables": {"L5_SERVICE_ID": self.service, "L5_WORKER_FACTORY": self.factory, **self.extra_environment,
+                                  "L5_FINOPS_ADMISSION_ENABLED": self.finops_gate[name],
+                                  "L5_GATEWAY_URL": "https://testapi.execute-api.us-east-1.amazonaws.com/dev",
+                                  "L5_RDS_CONNECT_ARN": f"arn:aws:rds-db:us-east-1:{ACCOUNT}:dbuser:db-resource/bgadmin",
+                                  "L5_RDS_HOST": "db.example.invalid", "L5_RDS_PORT": "5432",
+                                  "L5_RDS_DATABASE": "gateway", "L5_RDS_USER": "bgadmin",
+                                  "L5_ARCHIVE_BUCKET": "private-artifacts",
+                                  "L5_WORK_QUEUE_URL": f"https://sqs.us-east-1.amazonaws.com/{ACCOUNT}/{self.prefix}-work"}
                 },
             }
         if service == "lambda" and action == "update-function-code":
             name = args[args.index("--function-name") + 1]
-            if self.fail_repair and name.endswith("-repair"):
+            if (self.fail_repair and name.endswith("-repair")) or (self.fail_event and name.endswith("-native")):
                 raise subprocess.CalledProcessError(1, args)
             self.code[name] = base64.b64encode(
                 hashlib.sha256(self.archive).digest()
             ).decode()
             return {}
+        if service == "lambda" and action == "invoke":
+            Path(args[-1]).write_text(json.dumps({"service_id": self.probe_service}))
+            return {"StatusCode": 200}
         if service == "lambda" and action == "wait":
             return {}
         if service == "events" and action == "describe-rule":
-            return {"State": self.rule}
+            name = args[args.index("--name") + 1]
+            return {"State": self.event_rules.get(name, self.rule), "Arn": f"arn:aws:events:us-east-1:{ACCOUNT}:rule/{name}"}
+        if service == "events" and action == "list-targets-by-rule":
+            name = args[args.index("--rule") + 1]
+            target = name + "-foreign" if self.foreign_event_target else name
+            return {"Targets": [{"Id": name.rsplit("-", 1)[1], "Arn": f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:{target}"}]}
         if service == "events" and action in {"disable-rule", "enable-rule"}:
             if self.fail_disable and action == "disable-rule":
                 raise subprocess.CalledProcessError(1, args)
-            if self.fail_resume and action == "enable-rule":
+            if action == "enable-rule" and (self.fail_resume or args[args.index("--name") + 1] == self.fail_resume_rule):
                 raise subprocess.CalledProcessError(1, args)
-            self.rule = "DISABLED" if action == "disable-rule" else "ENABLED"
+            name = args[args.index("--name") + 1]
+            if name in self.event_rules:
+                self.event_rules[name] = "DISABLED" if action == "disable-rule" else "ENABLED"
+            else:
+                self.rule = "DISABLED" if action == "disable-rule" else "ENABLED"
             return {}
         if service == "iam":
             name = args[args.index("--role-name") + 1]
             if action == "get-role":
-                return {"Role": {"Arn": f"arn:aws:iam::{ACCOUNT}:role/{name}",
-                                 "PermissionsBoundary": {"PermissionsBoundaryArn": f"arn:aws:iam::{ACCOUNT}:policy/approved-boundary"}}}
+                role = {"Arn": f"arn:aws:iam::{ACCOUNT}:role/{name}",
+                        "PermissionsBoundary": {"PermissionsBoundaryArn": f"arn:aws:iam::{ACCOUNT}:policy/approved-boundary"}}
+                if not self.missing_trust or not name.endswith("repair"):
+                    principal = ({"AWS": f"arn:aws:iam::{ACCOUNT}:root"} if self.bad_trust and name.endswith("worker")
+                                 else {"Service": "lambda.amazonaws.com"})
+                    role["AssumeRolePolicyDocument"] = {"Version": "2012-10-17", "Statement": [
+                        {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": principal}]}
+                return {"Role": role}
             if action == "list-role-policies":
-                return {"PolicyNames": [name]}
+                return {"PolicyNames": [name, *(self.extra_policies if name.endswith("worker") else [])]}
             if action == "list-attached-role-policies":
                 return {"AttachedPolicies": [{"PolicyArn": "extra"}] if self.extra_policy else []}
             if action == "get-role-policy":
+                policy_name = args[args.index("--policy-name") + 1]
+                if policy_name in self.extra_policies:
+                    return {"PolicyDocument": self.extra_policies[policy_name]}
                 region = "us-east-1"
                 network = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces",
                            "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses",
@@ -132,15 +194,26 @@ class FakeAWS:
                                   "sqs:ChangeMessageVisibility", "sqs:SendMessage"] if name.endswith("worker") else ["sqs:SendMessage"])
                 if self.expand_policy:
                     queue_actions = ["sqs:*"]
-                return {"PolicyDocument": {"Version": "2012-10-17", "Statement": [
+                document = {"Version": "2012-10-17", "Statement": [
                     {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
                      "Resource": f"arn:aws:logs:{region}:{ACCOUNT}:log-group:/aws/lambda/{name}:*"},
                     {"Effect": "Allow", "Action": queue_actions,
-                     "Resource": f"arn:aws:sqs:{region}:{ACCOUNT}:adp-dev-l5-work"},
+                     "Resource": f"arn:aws:sqs:{region}:{ACCOUNT}:{self.prefix}-work"},
+                    {"Effect": "Allow", "Action": ["rds-db:connect"],
+                     "Resource": f"arn:aws:rds-db:{region}:{ACCOUNT}:dbuser:db-resource/bgadmin"},
+                    *([{"Effect": "Allow", "Action": ["execute-api:Invoke"],
+                        "Resource": f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/*/internal/*"},
+                       {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"],
+                        "Resource": f"arn:aws:s3:::private-artifacts/l5/{self.service}/work/*"}]
+                      if name.endswith("worker") else []),
                     {"Effect": "Allow", "Action": network, "Resource": "*"},
                     {"Effect": "Deny", "Action": network, "Resource": "*",
                      "Condition": {"ArnEquals": {"lambda:SourceFunctionArn": f"arn:aws:lambda:{region}:{ACCOUNT}:function:{name}"}}},
-                ]}}
+                ]}
+                if name in self.auxiliary:
+                    document["Statement"].insert(3, {"Effect": "Allow", "Action": ["execute-api:Invoke"],
+                        "Resource": f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/*/internal/*"})
+                return {"PolicyDocument": document}
         if service == "sqs" and action == "get-queue-url":
             return {"QueueUrl": f"https://sqs.us-east-1.amazonaws.com/{ACCOUNT}/{args[args.index('--queue-name') + 1]}"}
         if service == "sqs" and action == "get-queue-attributes":
@@ -153,7 +226,7 @@ class FakeAWS:
                 "ApproximateNumberOfMessagesDelayed": "0",
                 "ApproximateNumberOfMessagesNotVisible": "1",
                 "RedrivePolicy": json.dumps({
-                    "deadLetterTargetArn": f"arn:aws:sqs:us-east-1:{ACCOUNT}:adp-dev-l5-work-dlq",
+                    "deadLetterTargetArn": f"arn:aws:sqs:us-east-1:{ACCOUNT}:{self.prefix}-work-dlq",
                     "maxReceiveCount": 10 if self.bad_redrive else 5,
                 }),
             }}
@@ -161,13 +234,15 @@ class FakeAWS:
 
 
 def invoke(
-    fake, monkeypatch, tmp_path, action, *, source=SOURCE, wheel=WHEEL, role=ROLE
+    fake, monkeypatch, tmp_path, action, *, source=SOURCE, wheel=WHEEL, role=ROLE, service="security"
 ):
     monkeypatch.setattr(lifecycle, "aws", fake)
     receipt = tmp_path / f"{action}.json"
     result = lifecycle.main(
         [
             action,
+            "--service",
+            service,
             "--environment",
             "dev",
             "--account",
@@ -193,13 +268,50 @@ def test_status_records_owned_roles_boundary_queue_depth_and_retention(monkeypat
     fake = FakeAWS()
     result, receipt = invoke(fake, monkeypatch, tmp_path, "status")
     assert result == 0
+    assert stat.S_IMODE((tmp_path / "status.json").stat().st_mode) == 0o600
     assert receipt["scope"]["roles"]["repair"]["boundary_arn"] == f"arn:aws:iam::{ACCOUNT}:policy/approved-boundary"
+    for label in ("worker", "repair"):
+        assert receipt["scope"]["roles"][label]["trust_policy"]["Statement"] == [
+            {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": "lambda.amazonaws.com"}}]
     assert receipt["scope"]["queues"]["dead_letter"]["retention_seconds"] == 1209600
     assert receipt["scope"]["queues"]["work"]["approximate_messages"]["ApproximateNumberOfMessages"] == "2"
     assert receipt["observed"]["mapping_state"] == "Enabled"
+    assert receipt["observed"]["finops_admissions"] == {"worker": False, "repair": False}
 
 
-@pytest.mark.parametrize("fault", ["expand_policy", "missing_queue", "bad_redrive", "extra_policy"])
+def test_worker_resume_refuses_mismatched_finops_gate_without_dropping_artifacts(monkeypatch, tmp_path):
+    fake = FakeAWS()
+    assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0
+    fake.finops_gate["adp-dev-l5-worker"] = "true"
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
+    assert result == 1 and receipt["failure"] == "ValueError"
+    assert receipt["observed"]["finops_admissions"] == {"worker": True, "repair": False}
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert not any(args[:2] == ("events", "enable-rule") for args in fake.calls)
+    fake.finops_gate["adp-dev-l5-repair"] = "true"
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
+    assert result == 0 and receipt["observed"]["finops_admissions"] == {"worker": True, "repair": True}
+
+
+@pytest.mark.parametrize("prior", ["existing", "symlink"])
+def test_lifecycle_replaces_receipt_privately_without_following_old_link(monkeypatch, tmp_path, prior):
+    path = tmp_path / "status.json"
+    previous = tmp_path / "old.json"
+    previous.write_text("old private receipt")
+    if prior == "symlink":
+        path.symlink_to(previous)
+    else:
+        path.write_text("old public receipt")
+    result, receipt = invoke(FakeAWS(), monkeypatch, tmp_path, "status")
+    assert result == 0 and receipt["result"] == "passed"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert not path.is_symlink()
+    assert previous.read_text() == "old private receipt"
+
+
+@pytest.mark.parametrize("fault", [
+    "expand_policy", "missing_queue", "bad_redrive", "extra_policy", "bad_trust", "missing_trust",
+])
 def test_unbounded_policy_or_missing_retention_prevents_resume(monkeypatch, tmp_path, fault):
     fake = FakeAWS()
     setattr(fake, fault, True)
@@ -317,9 +429,9 @@ def test_workflow_and_terraform_keep_publication_explicit_and_durable():
         and "if-none-match" in step.get("run", "")
         for step in steps
     )
-    worker = (MODULE / "infra/security/main.tf").read_text()
-    repair = (MODULE / "infra/security/repair.tf").read_text()
-    queue = (MODULE / "infra/security/queues.tf").read_text()
+    worker = (MODULE / "infra/modules/worker-runtime/main.tf").read_text()
+    repair = (MODULE / "infra/modules/worker-runtime/repair.tf").read_text()
+    queue = (MODULE / "infra/modules/worker-runtime/queues.tf").read_text()
     assert (
         "ignore_changes = [s3_bucket, s3_key, s3_object_version, source_code_hash]"
         in worker
@@ -412,3 +524,106 @@ def test_foreign_mapping_and_unverified_worker_factory_fail_closed(
     )
     assert result == 1 and json.loads(receipt.read_text())["result"] == "failed"
     assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+
+
+@pytest.mark.parametrize("service", ["devops", "transform", "well_architected", "finops"])
+def test_service_rollout_only_changes_its_workers(monkeypatch, tmp_path, service):
+    fake = FakeAWS(service)
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "rollout", service=service)
+    assert result == 0 and receipt["result"] == "passed"
+    changed = [call[call.index("--function-name") + 1] for call in fake.calls if call[:2] == ("lambda", "update-function-code")]
+    prefix = "adp-dev-l5-" + service.replace("_", "-")
+    assert changed == [prefix + "-worker", prefix + "-repair", *fake.auxiliary]
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert receipt["service"] == service
+
+
+def test_resume_keeps_consumers_paused_if_factory_owns_another_service(monkeypatch, tmp_path):
+    fake = FakeAWS("finops")
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service="finops")[0] == 0
+    fake.probe_service = "security"
+    fake.calls.clear()
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume", service="finops")
+    assert result == 1 and receipt["result"] == "failed"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert not any(call[:2] == ("events", "enable-rule") for call in fake.calls)
+
+
+@pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
+def test_each_installed_factory_and_selected_executor_policy_can_roll_out(monkeypatch, tmp_path, service):
+    fake = FakeAWS(service)
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service=service)[0] == 0
+    assert invoke(fake, monkeypatch, tmp_path, "resume", service=service)[0] == 0
+
+
+@pytest.mark.parametrize("service", ["devops", "transform", "well_architected", "finops"])
+def test_sibling_cannot_use_security_factory(monkeypatch, tmp_path, service):
+    fake = FakeAWS(service)
+    fake.factory = "l5_services.runtime:factory"
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service=service)[0] == 1
+    assert not any(args[:2] == ("lambda", "update-function-code") for args in fake.calls)
+
+
+@pytest.mark.parametrize("service", ["finops", "transform"])
+def test_service_executor_policy_cannot_expand_resource_scope(monkeypatch, tmp_path, service):
+    fake = FakeAWS(service)
+    next(iter(fake.extra_policies.values()))["Statement"][0]["Resource"] = "*"
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service=service)[0] == 1
+    assert not any(args[:2] == ("lambda", "update-function-code") for args in fake.calls)
+
+
+@pytest.mark.parametrize("service", ["finops", "transform"])
+def test_service_executor_cannot_select_another_resource(monkeypatch, tmp_path, service):
+    fake = FakeAWS(service)
+    field = next(iter(fake.extra_environment))
+    fake.extra_environment[field] += "-foreign"
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service=service)[0] == 1
+    assert not any(args[:2] == ("lambda", "update-function-code") for args in fake.calls)
+
+
+def test_devops_rollout_and_resume_cover_event_and_readback_workers(monkeypatch, tmp_path):
+    fake = FakeAWS("devops")
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service="devops")[0] == 0
+    assert len(set(fake.code.values())) == 1
+    assert set(fake.event_rules.values()) == {"DISABLED"}
+    assert invoke(fake, monkeypatch, tmp_path, "resume", service="devops")[0] == 0
+    assert set(fake.event_rules.values()) == {"ENABLED"}
+    probes = {args[args.index("--function-name") + 1] for args in fake.calls if args[:2] == ("lambda", "invoke")}
+    assert probes == set(fake.code)
+
+
+def test_devops_partial_event_rollout_keeps_all_consumers_paused(monkeypatch, tmp_path):
+    fake = FakeAWS("devops")
+    fake.fail_event = True
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service="devops")[0] == 1
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert set(fake.event_rules.values()) == {"DISABLED"}
+
+
+def test_devops_foreign_event_target_is_rejected_before_mutation(monkeypatch, tmp_path):
+    fake = FakeAWS("devops")
+    fake.foreign_event_target = True
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service="devops")[0] == 1
+    assert not any(args[:2] == ("lambda", "update-function-code") for args in fake.calls)
+
+
+def test_devops_partial_resume_pauses_every_consumer_and_records_events(monkeypatch, tmp_path):
+    fake = FakeAWS("devops")
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service="devops")[0] == 0
+    fake.fail_resume_rule = fake.auxiliary[-1]
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume", service="devops")
+    assert result == 1
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert set(fake.event_rules.values()) == {"DISABLED"}
+    assert set(receipt["auxiliary"]) == set(fake.auxiliary)
+    assert all(item["rule_state"] == "DISABLED" for item in receipt["auxiliary"].values())
+
+
+def test_devops_resume_refuses_unrolled_event_worker(monkeypatch, tmp_path):
+    fake = FakeAWS("devops")
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service="devops")[0] == 0
+    fake.code[fake.auxiliary[0]] = "old-code"
+    result, _ = invoke(fake, monkeypatch, tmp_path, "resume", service="devops")
+    assert result == 1
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert set(fake.event_rules.values()) == {"DISABLED"}

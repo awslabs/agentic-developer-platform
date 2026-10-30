@@ -92,7 +92,7 @@ class WriteDenialRoute:
             "issues": {issue_id: dict(issue) for issue_id, issue in self.provider_issues.items()},
         }
 
-    def call(self, alias, change="approved"):
+    def call(self, alias, change="approved", *, transport_id=None):
         if alias not in WRITE_TOOLS or change not in (*DENIALS, "approved"):
             raise ValueError("Unknown Jira write denial scenario")
         original = {"cloudId": "site-one"}
@@ -187,7 +187,7 @@ class WriteDenialRoute:
             headers=headers,
             json={
                 "jsonrpc": "2.0",
-                "id": binding["operation_id"],
+                "id": binding["operation_id"] if transport_id is None else transport_id,
                 "method": "tools/call",
                 "params": {"name": alias, "arguments": {**arguments, "adp_assertion": assertion}},
             },

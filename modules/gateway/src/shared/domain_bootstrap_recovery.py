@@ -4,24 +4,20 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from src.shared.domain_bootstrap_acquisition import KIND as ACQUISITION_KIND
-from src.shared.domain_bootstrap_acquisition import extension_boundary, validate_source_prefix
+from src.shared.domain_bootstrap_acquisition import extension_boundary, validate_precomponent_failures, validate_source_prefix
 from src.shared.domain_bootstrap_boundary import qualified_source, validate_attempt_extension
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import validate_denial
+from src.shared.domain_bootstrap_evidence import IDENTITY as IDENTITY
+from src.shared.domain_bootstrap_evidence import framing, record_id
 from src.shared.domain_bootstrap_retained import KIND as RETAINED_KIND
 from src.shared.domain_bootstrap_retained import validate_retained
 from src.shared.domain_bootstrap_revoked import KINDS as REVOKED_KINDS
 from src.shared.domain_bootstrap_revoked import NAMESPACE_KIND, validate_revoked
-from src.shared.domain_provider_contract import digest
-
-IDENTITY = ("org_id", "workspace_id", "operation_id", "plan_digest", "source_key", "source_fence")
 
 
-def record_id(value):
-    return "sppr1:bootstrap:" + digest({key: value[key] for key in IDENTITY})
-
-
-def validate(value):
+def validate(value, *, require_fresh=True):
+    framing(value, require_fresh=require_fresh)
     source = qualified_source(value.get("source_image", ""))
     checked = datetime.fromisoformat(value["checked_at"])
     expiry = datetime.fromisoformat(value["expires_at"])
@@ -31,7 +27,9 @@ def validate(value):
         or value.get("record_id") != record_id(value)
         or checked.tzinfo is None
         or expiry.tzinfo is None
-        or not checked <= datetime.now(UTC) < expiry <= checked + timedelta(hours=1)
+        or not checked <= datetime.now(UTC)
+        or not checked < expiry <= checked + timedelta(hours=1)
+        or (require_fresh and not datetime.now(UTC) < expiry)
         or source is None
         or value.get("source_revision") != source["revision"]
         or value.get("source_hashes") != source["hashes"]
@@ -66,10 +64,23 @@ def validate(value):
         if value["evidence_kind"] == ACQUISITION_KIND and source.get("acquisition_prefix") is not True:
             raise ValueError("source lacks grant acquisition qualification")
         validate_revoked(value)
+        validate_precomponent_failures(source, value, value["revoked_bootstrap"]["journals"])
         if value["evidence_kind"] == ACQUISITION_KIND:
             for journal in value["revoked_bootstrap"]["journals"]:
                 if "acquisition_prefix" in journal:
                     validate_source_prefix(source, journal)
+        if "settled_bootstrap" in value:
+            from src.internal.domain_operation_store import harness
+
+            closure = harness("settled_bootstrap").validate(value["settled_bootstrap"])
+            if (
+                value["evidence_kind"] != ACQUISITION_KIND
+                or any(closure["operation"][k] != value[k] for k in ("operation_id", "org_id", "workspace_id", "plan_digest"))
+                or closure["call"]["idempotency_key"] != value["source_key"]
+                or closure["call"]["fence_token"] != value["source_fence"]
+                or closure["source_audit"]["recorded_at"] != value["source_acquired_at"]
+            ):
+                raise ValueError("settled bootstrap source differs from closure")
     elif "revoked_bootstrap" in value:
         raise ValueError("revoked bootstrap grants require their distinct boundary")
     elif value["evidence_kind"] == RETAINED_KIND:

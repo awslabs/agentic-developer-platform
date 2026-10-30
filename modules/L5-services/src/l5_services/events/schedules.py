@@ -1,50 +1,220 @@
 """Freeze scheduled assessment targets at their configured UTC tick."""
 
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+import os
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from l5_services.models.configuration import Configuration, ConfigurationVersion
+from l5_services.models.binding import Binding
 from l5_services.models.event import EventReceipt, semantic_key
 from l5_services.run_input import validate_run_input
 
 
+SCHEDULE_CAPABILITIES = {"security": {"threat_model", "code_review"},
+                         "finops": {"cost_inquiry"},
+                         "transform": {"refactor", "dependency_upgrade"},
+                         "well_architected": {"architecture_review"}}
+
+
+def finops_admissions_enabled():
+    return os.environ.get("L5_FINOPS_ADMISSION_ENABLED") == "true"
+
+
+def previous_closed_month_query(template, tick):
+    report_end = tick.date().replace(day=1)
+    report_start = (report_end - timedelta(days=1)).replace(day=1)
+    return {**deepcopy(template), "start": report_start.isoformat(), "end": report_end.isoformat()}
+
+
 async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, trigger_id,
-                                scheduled_at, now=None):
+                                scheduled_at, now=None, service_id="security", resolve_branch=None):
     if (not all(isinstance(value, str) and 0 < len(value) <= 255 for value in (
             tenant_id, product_id, project_id, trigger_id))
+            or service_id not in SCHEDULE_CAPABILITIES
             or not isinstance(scheduled_at, datetime) or scheduled_at.tzinfo is None
             or scheduled_at.utcoffset() is None):
         raise HTTPException(422, detail={"code": "validation_error"})
-    instant = scheduled_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    tick = scheduled_at.astimezone(UTC)
+    instant = tick.isoformat().replace("+00:00", "Z")
     event_id = f"schedule:{instant}"
-    key = (tenant_id, product_id, project_id, "security", trigger_id, event_id)
+    configuration = None
+    version = None
+    if service_id in {"transform", "well_architected"}:
+        configuration = await session.scalar(select(Configuration).where(
+            Configuration.tenant_id == tenant_id, Configuration.product_id == product_id,
+            Configuration.project_id == project_id, Configuration.service_id == service_id,
+        ))
+        if configuration is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        version = await session.get(ConfigurationVersion, (
+            tenant_id, configuration.configuration_id, configuration.current_revision,
+        ))
+        if version is None:
+            raise HTTPException(409, detail={"code": "stale_revision"})
+        event_id = f"schedule:{instant}:revision:{version.revision}"
+    key = (tenant_id, product_id, project_id, service_id, trigger_id, event_id)
     original = await session.get(EventReceipt, key)
     if original is not None:
         return original
 
-    configuration = await session.scalar(select(Configuration).where(
-        Configuration.tenant_id == tenant_id, Configuration.product_id == product_id,
-        Configuration.project_id == project_id, Configuration.service_id == "security",
-    ))
     if configuration is None:
-        raise HTTPException(404, detail={"code": "not_found"})
-    version = await session.get(ConfigurationVersion, (
-        tenant_id, configuration.configuration_id, configuration.current_revision,
-    ))
+        configuration = await session.scalar(select(Configuration).where(
+            Configuration.tenant_id == tenant_id, Configuration.product_id == product_id,
+            Configuration.project_id == project_id, Configuration.service_id == service_id,
+        ))
+        if configuration is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        version = await session.get(ConfigurationVersion, (
+            tenant_id, configuration.configuration_id, configuration.current_revision,
+        ))
+        if version is None:
+            raise HTTPException(409, detail={"code": "stale_revision"})
     matches = [item for item in version.settings.get("triggers", []) if item.get("trigger_id") == trigger_id]
     trigger = matches[0] if len(matches) == 1 else None
     reason = None
     target = None
     run_input = None
-    if (version.state != "ready" or version.settings.get("enabled") is not True
+    if service_id == "finops" and not finops_admissions_enabled():
+        reason = "finops_admissions_disabled"
+    elif (version.state != "ready" or version.settings.get("enabled") is not True
             or trigger is None or trigger.get("enabled") is not True):
         reason = "trigger_disabled"
     elif trigger.get("kind") != "schedule":
         reason = "trigger_mismatch"
+    elif service_id == "finops":
+        template = trigger.get("query_template")
+        received_at = now or datetime.now(UTC)
+        if (not isinstance(received_at, datetime) or received_at.tzinfo is None
+                or received_at.utcoffset() is None):
+            raise HTTPException(422, detail={"code": "validation_error"})
+        if (tick.day, tick.hour, tick.minute, tick.second, tick.microsecond) != (1, 0, 0, 0, 0):
+            reason = "schedule_mismatch"
+        elif received_at.astimezone(UTC) > tick + timedelta(days=1):
+            reason = "missed_tick"
+        elif (trigger.get("schedule") != "0 0 1 * *"
+              or trigger.get("period_template") != "previous_closed_month"
+              or type(trigger.get("template_revision")) is not int or trigger["template_revision"] < 1
+              or not isinstance(template, dict) or set(template) != {
+                  "metric", "granularity", "group_by", "currency"}
+              or not isinstance(trigger.get("question"), str)
+              or not isinstance(trigger.get("binding_id"), str)
+              or not trigger["binding_id"]):
+            reason = "template_invalid"
+        else:
+            binding = await session.get(Binding, (tenant_id, trigger["binding_id"]))
+            if (binding is None or binding.service_id != service_id or binding.state != "ready"
+                    or binding.configuration_id != configuration.configuration_id
+                    or (binding.product_id, binding.project_id) != (product_id, project_id)
+                    or ("binding_generation" in trigger
+                        and trigger["binding_generation"] != binding.generation)):
+                reason = "binding_unavailable"
+            else:
+                query = previous_closed_month_query(template, tick)
+                run_input = {"service_id": "finops", "capability": "cost_inquiry",
+                             "configuration_revision": version.revision,
+                             "binding_id": trigger["binding_id"], "question": trigger["question"],
+                             "query": query, "sources": deepcopy(trigger.get("source_refs") or [])}
+                try:
+                    validate_run_input(run_input, today=tick.date())
+                except HTTPException:
+                    run_input = None
+                    reason = "template_invalid"
+                else:
+                    target = {**deepcopy(trigger), "binding_generation": binding.generation,
+                              "configuration_revision": version.revision, "scheduled_at": instant,
+                              "query": deepcopy(query)}
+    elif service_id == "well_architected":
+        sources = trigger.get("source_refs")
+        if (trigger.get("capability") != "architecture_review"
+                or not isinstance(trigger.get("schedule"), str) or not trigger["schedule"]
+                or not isinstance(trigger.get("binding_id"), str) or not trigger["binding_id"]
+                or not isinstance(sources, list) or not sources
+                or sources != version.settings.get("source_refs")):
+            reason = "source_scope_conflict"
+        else:
+            binding = await session.get(Binding, (tenant_id, trigger["binding_id"]))
+            if (binding is None or binding.service_id != service_id or binding.state != "ready"
+                    or binding.configuration_id != configuration.configuration_id
+                    or (binding.product_id, binding.project_id) != (product_id, project_id)
+                    or ("binding_generation" in trigger
+                        and trigger["binding_generation"] != binding.generation)):
+                reason = "binding_unavailable"
+            else:
+                run_input = {"service_id": service_id, "configuration_revision": version.revision,
+                             "binding_id": binding.binding_id, "capability": "architecture_review",
+                             "sources": deepcopy(sources)}
+                try:
+                    validate_run_input(run_input)
+                except HTTPException:
+                    run_input = None
+                    reason = "source_scope_conflict"
+                else:
+                    target = {**deepcopy(trigger), "binding_generation": binding.generation,
+                              "configuration_revision": version.revision, "scheduled_at": instant}
+    elif service_id == "transform":
+        selected = trigger.get("source_refs")
+        goal = trigger.get("goal")
+        source_policy = trigger.get("source_policy", "pinned")
+        branch_selector = trigger.get("branch_selector")
+        if (trigger.get("capability") not in SCHEDULE_CAPABILITIES[service_id]
+                or not isinstance(selected, list) or len(selected) != 1
+                or selected[0] not in version.settings.get("source_refs", [])
+                or not isinstance(selected[0], dict)
+                or selected[0].get("record_type") != "repository_commit"
+                or not isinstance(source_policy, str) or source_policy not in {"pinned", "branch"}
+                or (source_policy == "pinned" and branch_selector is not None)
+                or (source_policy == "branch" and (
+                    not isinstance(branch_selector, dict)
+                    or set(branch_selector) != {"tenant_id", "project_id", "source_connection_id",
+                                                 "record_type", "record_id", "record_revision"}
+                    or branch_selector["record_type"] != "repository_branch"
+                    or not isinstance(branch_selector["record_revision"], str)
+                    or not branch_selector["record_revision"].strip()
+                    or branch_selector["record_revision"].lower() in {"head", "latest", "null"}
+                    or any(branch_selector.get(field) != selected[0][field] for field in (
+                        "tenant_id", "project_id", "source_connection_id", "record_id"))))
+                or not isinstance(goal, dict) or goal.get("kind") != trigger.get("capability")
+                or not isinstance(trigger.get("schedule"), str) or not trigger["schedule"]
+                or not isinstance(trigger.get("binding_id"), str) or not trigger["binding_id"]):
+            reason = "source_scope_conflict"
+        else:
+            binding = await session.get(Binding, (tenant_id, trigger["binding_id"]))
+            if (binding is None or binding.service_id != service_id or binding.state != "ready"
+                    or binding.configuration_id != configuration.configuration_id
+                    or (binding.product_id, binding.project_id) != (product_id, project_id)):
+                reason = "binding_unavailable"
+            else:
+                pinned = deepcopy(selected[0])
+                if source_policy == "branch":
+                    if resolve_branch is None:
+                        reason = "source_resolution_unavailable"
+                    else:
+                        pinned = await resolve_branch(
+                            tenant_id=tenant_id, product_id=product_id, project_id=project_id,
+                            branch_selector=deepcopy(branch_selector), scheduled_at=tick,
+                            configuration_revision=version.revision)
+                        if (not isinstance(pinned, dict)
+                                or set(pinned) != set(selected[0])
+                                or any(pinned.get(field) != selected[0][field] for field in (
+                                    "tenant_id", "project_id", "source_connection_id", "record_type", "record_id"))):
+                            reason = "source_scope_conflict"
+                if reason is None:
+                    run_input = {"service_id": service_id, "configuration_revision": version.revision,
+                                 "binding_id": binding.binding_id, "capability": trigger["capability"],
+                                 "sources": [deepcopy(pinned)], "transform_input": {"goal": deepcopy(goal)}}
+                    try:
+                        validate_run_input(run_input)
+                    except HTTPException:
+                        run_input = None
+                        reason = "source_scope_conflict"
+                    else:
+                        target = {**deepcopy(trigger), "binding_generation": binding.generation,
+                                  "configuration_revision": version.revision, "scheduled_at": instant,
+                                  "pinned_source": deepcopy(pinned)}
     else:
         sources = trigger.get("source_refs") or []
         if (trigger.get("binding_id") is None or trigger.get("capability") is None
@@ -59,11 +229,11 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
             target = deepcopy(trigger)
 
     receipt = EventReceipt(
-        tenant_id=tenant_id, product_id=product_id, project_id=project_id, service_id="security",
+        tenant_id=tenant_id, product_id=product_id, project_id=project_id, service_id=service_id,
         trigger_id=trigger_id, event_id=event_id, event_kind="schedule", source_ref=None,
         configuration_id=configuration.configuration_id, configuration_revision=version.revision,
         target=target, run_input=run_input, state="rejected" if reason else "pending", reason=reason,
-        received_at=now or datetime.now(UTC), retry_at=scheduled_at.astimezone(UTC),
+        received_at=now or datetime.now(UTC), retry_at=tick,
     )
     receipt.idempotency_key = semantic_key(receipt)
     session.add(receipt)

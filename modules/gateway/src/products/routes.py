@@ -24,7 +24,7 @@ from src.admin.exceptions import AccessDeniedError
 from src.auth.dependencies import get_current_user
 from src.features.routes import _is_enabled_strict
 from src.product_onboarding.progress import profile_progress, required_checks
-from src.products.configuration import Financials, ProjectConfiguration, normalize_environments
+from src.products.configuration import Financials, ProjectConfiguration, manually_confirmed_paths, normalize_environments
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, ProductSourceBinding, Project
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -782,6 +782,46 @@ async def validate_financial_targets(db: AsyncSession, financials: Financials | 
         )
         if version is None:
             raise HTTPException(422, detail={"code": "validation_error", "field": "financials.allocations.target_ref"})
+
+
+def record_basic_source_edits(project: Project, product: Product, previous: dict, updated: dict, actor_id: str, revision: int) -> bool:
+    old_basic = previous.get("basic") or {}
+    new_basic = updated.get("basic") or {}
+    protected_paths = manually_confirmed_paths(project.provenance or [])
+    changed = {
+        f"/configuration/basic/{field}"
+        for field in ("repositories", "trackers")
+        if old_basic.get(field) != new_basic.get(field) or (field in new_basic and f"/configuration/basic/{field}" not in protected_paths)
+    }
+    if not changed:
+        return False
+    retained = []
+    for proof in project.provenance or []:
+        paths = [path for path in proof.get("paths", []) if path not in changed]
+        if paths:
+            retained.append({**proof, "paths": paths})
+    timestamp = utcnow().isoformat().replace("+00:00", "Z")
+    reference = {
+        "tenant_id": project.tenant_id,
+        "project_id": project.id,
+        "source_connection_id": "adp.profile",
+        "record_type": "product",
+        "record_id": product.id,
+        "record_revision": str(revision),
+    }
+    project.provenance = retained + [
+        {
+            "paths": [path],
+            "state": "accepted",
+            "method": "manual",
+            "source_refs": [reference],
+            "observed_at": timestamp,
+            "confirmed_by": {"kind": "user", "id": actor_id},
+            "confirmed_at": timestamp,
+        }
+        for path in sorted(changed)
+    ]
+    return True
 
 
 def record_financial_edits(project: Project, product: Product, previous: dict, updated: dict, actor_id: str, revision: int):
@@ -1592,6 +1632,10 @@ async def update_project(
     changed = {field: value for field, value in fields.items() if getattr(project, field) != value}
     if "configuration" in changed:
         record_financial_edits(project, product, project.configuration, changed["configuration"], member.id, expected_revision + 1)
+    if "configuration" in fields and record_basic_source_edits(
+        project, product, project.configuration, fields["configuration"], member.id, expected_revision + 1
+    ):
+        changed["provenance"] = project.provenance
     now = utcnow()
     if changed:
         applied = await db.execute(

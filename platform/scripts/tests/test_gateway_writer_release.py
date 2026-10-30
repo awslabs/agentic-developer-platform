@@ -460,7 +460,7 @@ def test_preview_retries_only_proven_pod_turnover():
     report = cluster.run(preview=True)
     assert report["status"] == "preview" and len(report["pods"]) == 3
     assert not cluster.patches
-    assert sum(c[0] == "exec" for c in cluster.calls) == 4
+    assert sum(c[0] == "exec" for c in cluster.calls) == 6  # Two complete concurrent inspections.
 
 
 def test_preview_does_not_retry_stable_exec_failure():
@@ -472,7 +472,7 @@ def test_preview_does_not_retry_stable_exec_failure():
     cluster.after_exec = failure
     with pytest.raises(RuntimeError, match="permission denied"):
         cluster.run(preview=True)
-    assert sum(c[0] == "exec" for c in cluster.calls) == 1
+    assert sum(c[0] == "exec" for c in cluster.calls) == 3  # One concurrent inspection, no retry.
     assert not cluster.patches
 
 
@@ -487,7 +487,7 @@ def test_preview_turnover_retry_is_bounded():
     cluster.after_exec = turnover
     with pytest.raises(script.InventoryTurnoverError):
         cluster.run(preview=True)
-    assert sum(c[0] == "exec" for c in cluster.calls) == 3
+    assert sum(c[0] == "exec" for c in cluster.calls) == 9  # Three bounded concurrent inspections.
 
 
 @pytest.mark.parametrize("surface", ["deployment", "pod"])
@@ -1104,3 +1104,32 @@ def test_apply_initial_init_does_not_delay_refusal_of_unknown_writer(monkeypatch
     with pytest.raises(ValueError, match="Unregistered"):
         cluster.run()
     assert not clock.sleeps and not cluster.patches
+
+
+def test_runtime_probes_overlap_but_join_before_inventory_recheck(monkeypatch):
+    import threading
+
+    cluster = ready_read_only_cluster()
+    managed, pods = cluster.inspect(cluster.snapshot())
+    barrier = threading.Barrier(len(pods))
+    original = cluster.observe
+    completed = []
+
+    def observe(*args):
+        barrier.wait(timeout=5)
+        result = original(*args)
+        completed.append(result["pod_uid"])
+        return result
+
+    original_snapshot = cluster.snapshot
+
+    def snapshot():
+        assert len(completed) == len(pods)
+        return original_snapshot()
+
+    monkeypatch.setattr(cluster, "observe", observe)
+    monkeypatch.setattr(cluster, "snapshot", snapshot)
+    observations = cluster.observe_stable(managed, pods)
+    assert [row["pod_uid"] for row in observations] == [
+        pod["metadata"]["uid"] for _, pod, _ in pods
+    ]

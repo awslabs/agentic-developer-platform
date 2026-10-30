@@ -3,10 +3,11 @@
 import json
 import os
 import re
-from decimal import Decimal, InvalidOperation
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
+
+from native_usage import verify_native_usage
 
 ROOT = Path(__file__).resolve().parents[5]
 MATRIX = ROOT / "docs/l5-services/devopsagnent/capability-matrix.json"
@@ -60,16 +61,22 @@ def load_manifest(path):
         os.close(descriptor)
 
 
-def verify_release(manifest, reader, *, now=None, qualification_run_id=None):
-    """Reader must fetch target state independently; submitted claims never count."""
+def verify_release_artifacts(manifest, reader, *, now=None):
     validate_manifest(manifest)
     release = manifest["release"]
-    target = manifest["target_ref"]
-    observed = reader.read_release(target)
+    observed = reader.read_release(manifest["target_ref"])
     if (not isinstance(observed, dict)
             or any(observed.get(key) != release[key] for key in ("source_sha", "deployment_id", "artifacts"))
             or not timestamp(release["deployed_at"]) <= timestamp(observed.get("observed_at")) <= (now or datetime.now(UTC))):
         raise ValueError("independent deployed release differs from pinned artifacts or is stale")
+    return observed
+
+
+def verify_release(manifest, reader, *, now=None, qualification_run_id=None):
+    """Reader must fetch target state independently; submitted claims never count."""
+    observed = verify_release_artifacts(manifest, reader, now=now)
+    release = manifest["release"]
+    target = manifest["target_ref"]
     ingress = reader.read_ingress(target)
     if (not isinstance(ingress, dict) or ingress.get("browser_launch_route") != "gateway"
             or ingress.get("function_urls") != [] or ingress.get("public_launchers") != []
@@ -90,16 +97,7 @@ def verify_release(manifest, reader, *, now=None, qualification_run_id=None):
         for result in results:
             usage = result.get("usage", {})
             limit = manifest["limits"][result["capability"]]
-            try:
-                spent = Decimal(str(usage["spend_usd"]))
-            except (KeyError, TypeError, InvalidOperation):
-                raise ValueError("native result lacks measured spend") from None
-            if (not spent.is_finite() or not 0 <= spent <= Decimal(str(limit["max_spend_usd"]))
-                    or type(usage.get("requests")) is not int
-                    or not 0 <= usage["requests"] <= limit["max_requests"]
-                    or type(usage.get("elapsed_seconds")) is not int
-                    or not 0 <= usage["elapsed_seconds"] <= limit["deadline_seconds"]):
-                raise ValueError("native capability exceeded its authorized budget")
+            verify_native_usage(usage, limit)
 
     journeys = reader.read_journeys(target)
     if (not isinstance(journeys, list) or len(journeys) != len(JOURNEYS)

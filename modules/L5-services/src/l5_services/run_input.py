@@ -334,7 +334,7 @@ class FinopsRunInput(BaseModel):
         return self
 
 
-def validate_run_input(value):
+def validate_run_input(value, *, today=None):
     try:
         if not isinstance(value, dict):
             raise ValueError("run input must be an object")
@@ -351,6 +351,6 @@ def validate_run_input(value):
             branch = DevOpsReleaseReadinessInput
         elif service_id == "devops" and value.get("capability") == "release_verification":
             branch = DevOpsVerificationInput
-        branch.model_validate(value)
+        branch.model_validate(value, context={"today": today} if today is not None else None)
     except (ValidationError, ValueError):
         raise HTTPException(422, detail={"code": "validation_error"}) from None

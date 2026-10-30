@@ -270,7 +270,7 @@ on:
       - main
 
 concurrency:
-  group: ${{ github.workflow }}-script-tests-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-script-tests-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
   cancel-in-progress: true
 
 jobs:

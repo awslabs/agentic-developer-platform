@@ -25,6 +25,11 @@ def bootstrap_runtime_review(operation, original, renewal, *, pending_recovery):
     terms = json.loads(raw) if raw is not None else None
     contract = harness("bootstrap_runtime_authorization")
     if scope == "unstarted-bootstrap":
+        settled_review = None
+        if isinstance(terms, dict) and terms.get("kind") == "settled-bootstrap-review-v1":
+            settled_review = terms
+            terms = harness("settled_bootstrap").review_runtime(terms)
+            operation["bootstrap_settled_review"] = settled_review
         if terms is not None:
             if original["max_runtime_seconds"] != operation["max_runtime_seconds"]:
                 raise ValueError("original runtime changed")
@@ -34,6 +39,12 @@ def bootstrap_runtime_review(operation, original, renewal, *, pending_recovery):
             _, deadline = contract.runtime_authorization(proof, operation["max_runtime_seconds"], scope)
             if terms != proof.get("runtime_amendment") or (terms is not None and deadline != renewal["expires_at"]):
                 raise ValueError("runtime receipt differs from current human decision")
+            if settled_review is not None:
+                closure = harness("settled_bootstrap").validate(proof.get("settled_bootstrap"))
+                if harness("settled_bootstrap").digest(closure) != settled_review["closure_sha256"]:
+                    raise ValueError("settled closure differs from current human decision")
+            elif "settled_bootstrap" in proof:
+                raise ValueError("settled closure requires explicit review")
         operation["bootstrap_runtime_amendment"] = terms
     elif isinstance(terms, dict) and terms.get("kind") == "bootstrap-runtime-extension-v1":
         raise ValueError("runtime amendment requires bootstrap scope")

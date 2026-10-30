@@ -2,9 +2,8 @@
 
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[4]
-INFRA = ROOT / "modules/L5-services/infra/security"
+INFRA = ROOT / "modules/L5-services/infra/modules/worker-runtime"
 
 
 def test_one_minute_repair_uses_pinned_worker_archive_and_private_access():
@@ -23,5 +22,7 @@ def test_one_minute_repair_uses_pinned_worker_archive_and_private_access():
     assert "L5_WORKER_FACTORY = var.worker_factory" in repair
     assert "L5_WORK_QUEUE_URL = aws_sqs_queue.work.url" in repair
     assert "security_group_ids = [aws_security_group.worker.id]" in repair
+    assert 'resource "aws_vpc_security_group_egress_rule" "gateway_api"' in worker
+    assert 'cidr_ipv4         = "0.0.0.0/0"' in worker
     assert "aws_cloudwatch_log_group.repair.name" in permissions
     assert 'schedule_expression = "rate(1 minute)"' not in worker

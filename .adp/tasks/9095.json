@@ -1,0 +1,646 @@
+{
+  "version": 2,
+  "issue": 9095,
+  "updated_at": "2026-10-28T16:03:19.865Z",
+  "node_address": "l5-transform-9077/epic-9077/w02-execution-clients/tf06-build",
+  "flow_id": "ad77ae4d-1a03-4466-a500-cc2a82ee77f5",
+  "plan": [
+    {
+      "id": "publication",
+      "title": "Publish each immutable result reliably without repeating paid work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t0"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "reuse",
+      "title": "Let authorized later work cite results while denying revoked or foreign reads",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "recurrence",
+      "title": "Admit only opted-in Transform occurrences under manual-run policy",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t0",
+        "AC-03-t-pin",
+        "AC-03-t-wire"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the three journeys with deterministic, independent evidence",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist versioned Context and Insights publication intents and recover lost acknowledgements without provider relaunch",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Frozen SQL intents at 15df4dd; recovery passed at 5f6346f.",
+      "planStep": {
+        "id": "publication",
+        "title": "Publish each immutable result reliably without repeating paid work"
+      },
+      "commits": [
+        "15df4dd"
+      ],
+      "started_at": "2026-10-28T15:32:05.585Z",
+      "finished_at": "2026-10-28T15:35:53.455Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Frozen SQL intents at 15df4dd; recovery passed at 5f6346f."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire each contribution to the installed peer transport and map independent consumer acknowledgements and readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Guarded producer-side wiring at 5f6346f; installed adapters remain unverified.",
+      "planStep": {
+        "id": "publication",
+        "title": "Publish each immutable result reliably without repeating paid work"
+      },
+      "commits": [
+        "5f6346f"
+      ],
+      "started_at": "2026-10-28T15:35:53.455Z",
+      "finished_at": "2026-10-28T15:39:56.589Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Guarded producer-side wiring at 5f6346f; installed adapters remain unverified."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run pinned integration fixtures asserting per-consumer digest, durable receipt and unchanged provider launch count",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Local publication recovery fixture passed; full relevant suite passed at a76cf87.",
+      "planStep": {
+        "id": "publication",
+        "title": "Publish each immutable result reliably without repeating paid work"
+      },
+      "started_at": "2026-10-28T15:39:56.589Z",
+      "finished_at": "2026-10-28T15:39:56.589Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Local publication recovery fixture passed; full relevant suite passed at a76cf87."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run lost-acknowledgement retry test asserting one contribution per consumer and no new paid attempt",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Local lost-acknowledgement recovery passed.",
+      "planStep": {
+        "id": "publication",
+        "title": "Publish each immutable result reliably without repeating paid work"
+      },
+      "started_at": "2026-10-28T15:39:56.589Z",
+      "finished_at": "2026-10-28T15:39:56.589Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Local lost-acknowledgement recovery passed."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify actual installed consumer acknowledgement and readback with TF07",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: TF07 needs confirmed installed Context and Insights adapters and independent acknowledgement/projection evidence; consumer ownership and routes remain unconfirmed in #9096.",
+      "planStep": {
+        "id": "publication",
+        "title": "Publish each immutable result reliably without repeating paid work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: TF07 needs confirmed installed Context and Insights adapters and independent acknowledgement/projection evidence; consumer ownership and routes remain unconfirmed in #9096."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose versioned result retrieval under current tenant, visibility and revocation rules",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Scoped citation endpoint at 58f97c4.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Let authorized later work cite results while denying revoked or foreign reads"
+      },
+      "commits": [
+        "58f97c4"
+      ],
+      "started_at": "2026-10-28T15:39:56.589Z",
+      "finished_at": "2026-10-28T15:44:00.104Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Scoped citation endpoint at 58f97c4."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect later entitled task use to the retrieved result citation rather than upload-only success",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Authorized citation at 58f97c4; installed later-task use remains unverified.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Let authorized later work cite results while denying revoked or foreign reads"
+      },
+      "started_at": "2026-10-28T15:44:00.104Z",
+      "finished_at": "2026-10-28T15:44:00.104Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Authorized citation at 58f97c4; installed later-task use remains unverified."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run later-task integration fixture asserting retrieved version, source marker and use trace",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Synthetic later-actor citation trace passed; full relevant suite passed at a76cf87.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Let authorized later work cite results while denying revoked or foreign reads"
+      },
+      "started_at": "2026-10-28T15:44:00.104Z",
+      "finished_at": "2026-10-28T15:44:00.104Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic later-actor citation trace passed; full relevant suite passed at a76cf87."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run foreign-tenant and revoked-access denial tests against actual retrieval",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Local foreign, revoked, invalidated and tampered reads were denied.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Let authorized later work cite results while denying revoked or foreign reads"
+      },
+      "started_at": "2026-10-28T15:44:00.104Z",
+      "finished_at": "2026-10-28T15:44:00.104Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Local foreign, revoked, invalidated and tampered reads were denied."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify installed later-task retrieval and denied consumer read with TF07",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: TF07 needs an installed entitled later task and foreign/revoked consumer-read evidence; target and consumer adapter remain unverified.",
+      "planStep": {
+        "id": "reuse",
+        "title": "Let authorized later work cite results while denying revoked or foreign reads"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: TF07 needs an installed entitled later task and foreign/revoked consumer-read evidence; target and consumer adapter remain unverified."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Generalize registered-service schedule selection to Transform without changing Security behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Service-aware selection at c1b8af1.",
+      "planStep": {
+        "id": "recurrence",
+        "title": "Admit only opted-in Transform occurrences under manual-run policy"
+      },
+      "commits": [
+        "c1b8af1"
+      ],
+      "started_at": "2026-10-28T15:44:00.104Z",
+      "finished_at": "2026-10-28T15:46:29.757Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Service-aware selection at c1b8af1."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Pin each UTC occurrence to one source revision and deduplicate replayed ticks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Versioned occurrence at fbab333; missing branch resolver rejects.",
+      "planStep": {
+        "id": "recurrence",
+        "title": "Admit only opted-in Transform occurrences under manual-run policy"
+      },
+      "commits": [
+        "fbab333"
+      ],
+      "started_at": "2026-10-28T15:46:29.757Z",
+      "finished_at": "2026-10-28T15:49:13.899Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Versioned occurrence at fbab333; missing branch resolver rejects."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Route enabled Transform occurrences through the existing manual admission, authority and budget checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/events/sources.py"
+      ],
+      "note": "Guarded shared admission at 6562b20.",
+      "planStep": {
+        "id": "recurrence",
+        "title": "Admit only opted-in Transform occurrences under manual-run policy"
+      },
+      "commits": [
+        "6562b20"
+      ],
+      "started_at": "2026-10-28T15:49:13.899Z",
+      "finished_at": "2026-10-28T15:55:46.320Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Guarded shared admission at 6562b20."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixed-clock integration fixtures comparing scheduled and manual admission, source revision and effects",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf06_admission.py"
+      ],
+      "note": "Local shared-admission SQL comparison passed; installed Gateway not exercised.",
+      "planStep": {
+        "id": "recurrence",
+        "title": "Admit only opted-in Transform occurrences under manual-run policy"
+      },
+      "commits": [
+        "ddfc3ca"
+      ],
+      "started_at": "2026-10-28T15:55:46.320Z",
+      "finished_at": "2026-10-28T15:57:28.655Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Local shared-admission SQL comparison passed; installed Gateway not exercised."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run disabled, revoked and duplicate-occurrence tests asserting denial or one admission without implicit opt-in",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf06_admission.py"
+      ],
+      "note": "Opt-in, revocation and duplicate-tick tests passed at fe684d5 and in the full relevant suite.",
+      "planStep": {
+        "id": "recurrence",
+        "title": "Admit only opted-in Transform occurrences under manual-run policy"
+      },
+      "commits": [
+        "fe684d5"
+      ],
+      "started_at": "2026-10-28T15:57:28.655Z",
+      "finished_at": "2026-10-28T15:59:28.062Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Opt-in, revocation and duplicate-tick tests passed at fe684d5 and in the full relevant suite."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify installed event receipts, source revision, run count and policy with TF07",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: TF07 needs an installed branch resolver, event/admission path and live receipt, source, run-count and policy evidence; no deployed target was verified.",
+      "planStep": {
+        "id": "recurrence",
+        "title": "Admit only opted-in Transform occurrences under manual-run policy"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: TF07 needs an installed branch resolver, event/admission path and live receipt, source, run-count and policy evidence; no deployed target was verified."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect pinned publication-recovery fixture to actual result, ledger and consumer receipt boundaries",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Isolated SQL and synthetic peer fixture at 5f6346f.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three journeys with deterministic, independent evidence"
+      },
+      "started_at": "2026-10-28T15:39:56.589Z",
+      "finished_at": "2026-10-28T15:39:56.589Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Isolated SQL and synthetic peer fixture at 5f6346f."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_publication_recovery with fixed clock, isolated tenant and independent digest and ledger assertions",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Named scenario passed in the full relevant suite at a76cf87.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three journeys with deterministic, independent evidence"
+      },
+      "started_at": "2026-10-28T15:39:56.589Z",
+      "finished_at": "2026-10-28T15:39:56.589Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed in the full relevant suite at a76cf87."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect later-use fixture to actual entitled and denied consumer retrieval paths",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Synthetic later actor uses versioned citation at 58f97c4.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three journeys with deterministic, independent evidence"
+      },
+      "started_at": "2026-10-28T15:44:00.104Z",
+      "finished_at": "2026-10-28T15:44:00.104Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic later actor uses versioned citation at 58f97c4."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_entitled_later_reuse with pinned source and independent citation and denial assertions",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Named scenario passed in the full relevant suite at a76cf87; installed task use pending.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three journeys with deterministic, independent evidence"
+      },
+      "started_at": "2026-10-28T15:44:00.104Z",
+      "finished_at": "2026-10-28T15:44:00.104Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed in the full relevant suite at a76cf87; installed task use pending."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect recurrence fixture to tick, manual admission, source pin and effect ledger",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf06.py"
+      ],
+      "note": "Isolated branch-movement and SQL fixture committed at 6dfd5ae.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three journeys with deterministic, independent evidence"
+      },
+      "commits": [
+        "6dfd5ae"
+      ],
+      "started_at": "2026-10-28T15:59:28.062Z",
+      "finished_at": "2026-10-28T16:01:21.884Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Isolated branch-movement and SQL fixture committed at 6dfd5ae."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_recurrence_admission with fixed UTC clock and independent policy, source and effect assertions",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf06.py"
+      ],
+      "note": "Named scenario passed in the full relevant suite at a76cf87; installed resolution remains unverified.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three journeys with deterministic, independent evidence"
+      },
+      "started_at": "2026-10-28T16:01:21.884Z",
+      "finished_at": "2026-10-28T16:01:21.884Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Named scenario passed in the full relevant suite at a76cf87; installed resolution remains unverified."
+    },
+    {
+      "id": "AC-01-t0",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify atomic Transform publication intents and pinned per-consumer identities",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Atomic SQL intent tests passed; full relevant suite passed at a76cf87.",
+      "planStep": {
+        "id": "publication",
+        "title": "Publish each immutable result reliably without repeating paid work"
+      },
+      "started_at": "2026-10-28T15:35:53.455Z",
+      "finished_at": "2026-10-28T15:35:53.455Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Atomic SQL intent tests passed; full relevant suite passed at a76cf87."
+    },
+    {
+      "id": "AC-03-t0",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify Transform schedule selection and unchanged Security and FinOps receipt behavior",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Neighboring receipt tests passed and were included in the full relevant suite.",
+      "planStep": {
+        "id": "recurrence",
+        "title": "Admit only opted-in Transform occurrences under manual-run policy"
+      },
+      "started_at": "2026-10-28T15:46:29.757Z",
+      "finished_at": "2026-10-28T15:46:29.757Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Neighboring receipt tests passed and were included in the full relevant suite."
+    },
+    {
+      "id": "AC-03-t-pin",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify pinned source, UTC replay and missing or foreign branch-resolution denial",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Local pinned-source and replay tests passed.",
+      "planStep": {
+        "id": "recurrence",
+        "title": "Admit only opted-in Transform occurrences under manual-run policy"
+      },
+      "started_at": "2026-10-28T15:49:13.899Z",
+      "finished_at": "2026-10-28T15:49:13.899Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Local pinned-source and replay tests passed."
+    },
+    {
+      "id": "AC-03-t-wire",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify scheduled Transform authority and budget gating through shared admission before effects",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/transform/test_tf06_admission.py"
+      ],
+      "note": "Local budget, authority and empty-ledger denial checks passed.",
+      "planStep": {
+        "id": "recurrence",
+        "title": "Admit only opted-in Transform occurrences under manual-run policy"
+      },
+      "started_at": "2026-10-28T15:55:46.320Z",
+      "finished_at": "2026-10-28T15:55:46.320Z",
+      "run_id": "orch:6ddf007b-06ad-59d1-9d73-526d033b4676",
+      "attempt": 1,
+      "checkpoint_note": "Local budget, authority and empty-ledger denial checks passed."
+    }
+  ]
+}

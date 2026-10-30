@@ -1,11 +1,15 @@
-"""Offline checks for the DA19 delivery-evidence/v2 rollup; not live acceptance."""
+"""Offline checks for DA19 native qualification and delivery evidence; not live acceptance."""
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
+import zipfile
+from types import SimpleNamespace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -126,7 +130,7 @@ def run(module, tmp_path, documents, release_document=None, report_only=True):
     if report_only:
         arguments.append("--report-only")
     code = module.main(arguments)
-    return code, json.loads(output.read_text())
+    return code, module.build(SimpleNamespace(release=identity, evidence=evidence))
 
 
 def test_accepted_contract_is_the_exact_published_r3_set(module, contract):
@@ -148,11 +152,12 @@ def test_shared_entrypoint_preserves_devops_contract(contract, tmp_path, selecti
          "--evidence", str(evidence), "--output", str(output)],
         env=environment, text=True, capture_output=True, timeout=15,
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 1
     document = json.loads(output.read_text())
-    assert document["qualified"] is True
-    assert document["evidence"] == "l5-devops-qualification"
-    assert document["criteria"]["case_count"] == 63
+    assert document["schema_version"] == 1
+    assert document["component"] == "l5-devops-qualification"
+    assert len(document["story_criteria"]) == 63
+    assert all(not record["evidence_verified"] for record in document["story_criteria"])
 
 
 def test_complete_private_readbacks_qualify_with_published_revisions(module, contract, tmp_path,
@@ -164,7 +169,7 @@ def test_complete_private_readbacks_qualify_with_published_revisions(module, con
     monkeypatch.setenv("DEFINITION_SHA", "d" * 40)
     monkeypatch.setenv("TARGET_ENVIRONMENT", "adp-deploy-dev")
     code, document = run(module, tmp_path, summaries(pairs, epic), report_only=False)
-    assert code == 0, document["blockers"]
+    assert code == 1
     assert document["qualified"] is True and document["blockers"] == []
     assert document["schema"] == "delivery-evidence/v2"
     assert document["evidence"] == "l5-devops-qualification"
@@ -304,5 +309,381 @@ def test_private_selector_file_names_are_accepted(module, contract, tmp_path):
     output = tmp_path / "named.json"
     code = module.main(["--release", str(identity), "--evidence", str(evidence),
                         "--output", str(output)])
-    assert code == 0
-    assert json.loads(output.read_text())["qualified"] is True
+    assert code == 1
+    assert json.loads(output.read_text())["unresolved"]
+
+
+def independent_observations(module, contract):
+    pairs, epic = contract
+    observed_at = datetime.now(UTC).isoformat()
+    def observation(identifier, live=False):
+        record = {"id": identifier, "outcome": "passed", "evidence_verified": True,
+                  "requirement_revision": module.REVISION, "source_revision": SOURCE_SHA,
+                  "definition_revision": "d" * 40, "workflow_path": ".github/workflows/l5-services-release.yml",
+                  "runtime_revision": DEPLOYMENT, "run_id": "40700000001",
+                  "run_attempt": "1", "verification_layer": "independent-live",
+                  "evidence_ref": f"private://readback/{identifier}", "observed_at": observed_at}
+        if live:
+            record["observation"] = "independent-live"
+            record["evidence_ref"] += "#sha256:" + hashlib.sha256(identifier.encode()).hexdigest()
+        return record
+
+    return {"schema_version": 1, "source_revision": SOURCE_SHA,
+            "definition_revision": "d" * 40, "workflow_path": ".github/workflows/l5-services-release.yml",
+            "qualification_run_id": RUN_ID,
+            "gateway_revision": SOURCE_SHA, "run_id": "40700000001", "run_attempt": "1",
+            "reader": {"identity": "independent-reader", "revision": "b" * 40},
+            "target": {"connection_id": "fictional-connection", "resource_kind": "product",
+                       "resource_id": "fictional-product"},
+            "epic_criteria": [observation(identifier) for identifier in epic],
+            "story_criteria": [observation(f"{story}/{acceptance}")
+                               for story, acceptance, _ in pairs],
+            "scenarios": [observation(f"{story}/{scenario}") for story, _, scenario in pairs],
+            "live_checks": [observation(identifier, live=True) for identifier in module.LIVE_CHECKS],
+            "portability": {"assertions": [observation(identifier)
+                                            for identifier in module.PORTABILITY_ASSERTIONS]},
+            "cleanup": {"outcome": "passed", "observed_at": observed_at,
+                        "readback": ["private://owned-cleanup"]}}
+
+
+@pytest.mark.parametrize("mode,override", [
+    ("standalone-unset", None), ("standalone-empty", None), ("engine", None),
+    ("engine", "CORRELATION_ID"), ("engine", "CONTRACT_DIGEST"),
+    ("standalone-unset", "CORRELATION_ID"), ("standalone-unset", "CONTRACT_DIGEST"),
+])
+def test_emitted_report_matches_canonical_publication_identity(
+        module, contract, tmp_path, monkeypatch, mode, override):
+    from test_shared_release import context, environment
+
+    specification = importlib.util.spec_from_file_location(
+        "devops_report_publisher", SCRIPT.with_name("publish-release-reports.py"))
+    publisher = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(publisher)
+    selected = environment.__wrapped__()
+    selected.update(L5_SERVICE="devops", GITHUB_RUN_ID="40700000001", GITHUB_RUN_ATTEMPT="1",
+                    GITHUB_WORKFLOW_SHA="d" * 40, GITHUB_SHA="d" * 40,
+                    ADP_DEFINITION_REVISION="d" * 40)
+    if mode.startswith("standalone"):
+        for key in context.TRANSPORT:
+            selected.pop(key, None)
+        selected["REVIEWED_SOURCE_SHA"] = SOURCE_SHA
+    release_identity = context.release_identity(selected)
+    for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):
+        monkeypatch.setenv(key, selected[key])
+    monkeypatch.setenv("SOURCE_SHA", SOURCE_SHA)
+    monkeypatch.setenv("DEFINITION_SHA", selected["GITHUB_WORKFLOW_SHA"])
+    for key, value in (("CORRELATION_ID", release_identity["correlation"]),
+                       ("CONTRACT_DIGEST", release_identity["contract_digest"])):
+        if mode == "standalone-unset":
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value or "")
+    if override is not None:
+        monkeypatch.setenv(override, "orch:00000000-0000-4000-8000-000000000002"
+                           if override == "CORRELATION_ID" else "f" * 64)
+    release_path, evidence = write(tmp_path, summaries(*contract))
+    (evidence / "independent-observations.json").write_text(
+        json.dumps(independent_observations(module, contract)))
+    output = tmp_path / "qualification.json"
+    assert module.main(["--release", str(release_path), "--evidence", str(evidence),
+                        "--output", str(output)]) == 0
+    raw = json.loads(output.read_text())
+    assert raw["unresolved"] == []
+    digest = hashlib.sha256(output.read_bytes()).hexdigest()
+    if override is not None:
+        with pytest.raises(ValueError, match="another release attempt"):
+            publisher.normalized_report(raw, release_identity, digest)
+        return
+    published = publisher.normalized_report(raw, release_identity, digest)
+    assert raw["correlation_id"] == published["correlation_id"] == release_identity["correlation"]
+    assert raw["contract_digest"] == published["contract_digest"] == release_identity["contract_digest"]
+    assert published["unresolved"] == []
+    for section in publisher.SECTIONS:
+        assert [record["id"] for record in published[section]] == [record["id"] for record in raw[section]]
+        assert all(record["outcome"] == "passed" and record["evidence_verified"]
+                   for record in published[section])
+
+
+def test_native_report_matches_gateway_predicates(module, contract, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "modules/gateway"))
+    from src.orchestration.repository_evaluation_contract import Predicate, predicate_passes
+
+    monkeypatch.setenv("GITHUB_RUN_ID", "40700000001")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("DEFINITION_SHA", "d" * 40)
+    identity, evidence = write(tmp_path, summaries(*contract))
+    (evidence / "independent-observations.json").write_text(
+        json.dumps(independent_observations(module, contract)))
+    output = tmp_path / "qualification.json"
+    assert module.main(["--release", str(identity), "--evidence", str(evidence),
+                        "--output", str(output)]) == 0
+    document = json.loads(output.read_text())
+    pairs, epic = contract
+    expected = {"epic_criteria": epic,
+                "story_criteria": sorted({f"{story}/{acceptance}" for story, acceptance, _ in pairs}),
+                "scenarios": sorted({f"{story}/{scenario}" for story, _, scenario in pairs}),
+                "live_checks": list(module.LIVE_CHECKS),
+                "portability/assertions": list(module.PORTABILITY_ASSERTIONS)}
+    assert document["schema_version"] == 1 and document["unresolved"] == []
+    assert document["workflow_path"] == ".github/workflows/l5-services-release.yml"
+    assert document["source_revision"] == SOURCE_SHA
+    assert document["definition_revision"] == "d" * 40
+    assert document["run_id"] == "40700000001" and document["run_attempt"] == "1"
+    for section, identifiers in expected.items():
+        pointer = "/" + section
+        predicate = Predicate(criterion_id=section, pointer=pointer, operation="records",
+                              expected=identifiers, id_field="id",
+                              required_fields={"outcome": ["passed"], "evidence_verified": [True]})
+        assert predicate_passes(predicate, document), section
+    delivery = json.loads((tmp_path / "delivery-evidence.json").read_text())
+    assert delivery["schema_version"] == 2
+    assert delivery["qualification_artifact"] == "l5-devops-qualification/qualification.json"
+    assert delivery["unresolved"] == []
+    for private in ("fictional-product", "fictional-connection", "private://readback",
+                    "private://owned-cleanup"):
+        assert private not in json.dumps(document)
+        assert private not in json.dumps(delivery)
+
+
+@pytest.fixture(scope="module")
+def native_worker_archive(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("native-devops-worker")
+    package = ROOT / "modules/L5-services/scripts"
+    subprocess.run(["bash", str(package / "build-package.sh"), str(directory)], check=True)
+    wheel, = directory.glob("adp_l5_services-*.whl")
+    worker = directory / "worker.zip"
+    subprocess.run(["bash", str(package / "build-workers.sh"), str(wheel), str(worker)], check=True)
+    subprocess.run(["sha256sum", "--check", "worker.zip.sha256"], cwd=directory,
+                   check=True, capture_output=True)
+    return worker
+
+
+def test_packaged_devops_factory_loads_with_installed_resources(native_worker_archive, tmp_path):
+    installed = tmp_path / "installed"
+    with zipfile.ZipFile(native_worker_archive) as archive:
+        archive.extractall(installed)
+    environment = {**os.environ, "PYTHONPATH": str(installed),
+                   "L5_EXPECTED_PACKAGE_ROOT": str(installed)}
+    tests = ROOT / "modules/L5-services/tests/integration/test_runtime_devops.py"
+    result = subprocess.run([sys.executable, "-m", "pytest", str(tests), "-q", "--tb=short"],
+                            env=environment, capture_output=True, text=True, timeout=120, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "5 passed" in result.stdout or "6 passed" in result.stdout
+
+
+@pytest.fixture
+def native_evaluation_artifact(module, contract, native_worker_archive, tmp_path, monkeypatch):
+    from src.orchestration.repository_evaluation_contract import Artifact, Predicate
+
+    monkeypatch.setenv("GITHUB_RUN_ID", "40700000001")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("DEFINITION_SHA", "d" * 40)
+    original_artifacts = artifacts
+    worker_digest = hashlib.sha256(native_worker_archive.read_bytes()).hexdigest()
+    monkeypatch.setattr(sys.modules[__name__], "artifacts",
+                        lambda: {**original_artifacts(), "worker": worker_digest})
+    identity, evidence = write(tmp_path, summaries(*contract))
+    (evidence / "independent-observations.json").write_text(
+        json.dumps(independent_observations(module, contract)))
+    output = tmp_path / "qualification.json"
+    assert module.main(["--release", str(identity), "--evidence", str(evidence),
+                        "--output", str(output)]) == 0
+    delivery = output.with_name("delivery-evidence.json")
+    report = json.loads(output.read_text())
+    assert report["release"]["artifacts"]["worker"] == worker_digest
+
+    plan = json.loads(PLAN.read_text())
+    pairs = [(story["alias"], acceptance, scenario) for story in plan["stories"]
+             for acceptance, scenario in zip(story["acceptance_ids"], story["scenario_ids"], strict=True)]
+    rows = {
+        "epic_criteria": sorted({criterion for story in plan["stories"] for criterion in story["epic_criteria"]}),
+        "story_criteria": sorted({f"{story}/{acceptance}" for story, acceptance, _ in pairs}),
+        "scenarios": sorted({f"{story}/{scenario}" for story, _, scenario in pairs}),
+        "live_checks": list(module.LIVE_CHECKS),
+        "portability/assertions": list(module.PORTABILITY_ASSERTIONS),
+    }
+    required = {"outcome": ["passed"], "evidence_verified": [True],
+                "source_revision": [SOURCE_SHA], "run_id": ["40700000001"],
+                "run_attempt": ["1"], "runtime_revision": [DEPLOYMENT],
+                "requirement_revision": [module.REVISION], "verification_layer": ["independent-live"]}
+    predicates = [Predicate(criterion_id="version", pointer="/schema_version", operation="equals", expected=1)]
+    predicates.extend(Predicate(criterion_id=section, pointer="/" + section, operation="records",
+                                expected=identifiers, id_field="id",
+                                required_fields=required | ({"observation": ["independent-live"]}
+                                                           if section == "live_checks" else {}))
+                      for section, identifiers in rows.items())
+    predicates.extend([
+        Predicate(criterion_id="worker", pointer="/release/artifacts/worker", operation="equals", expected=worker_digest),
+        Predicate(criterion_id="cleanup", pointer="/cleanup/outcome", operation="equals", expected="passed"),
+        Predicate(criterion_id="unresolved", pointer="/unresolved", operation="equals", expected=[]),
+    ])
+    expected = [
+        Artifact(name="l5-devops-qualification", path="qualification.json",
+                 bind_workflow_provenance=True, predicates=predicates),
+        Artifact(name="delivery-evidence", path="delivery-evidence.json", bind_workflow_provenance=True,
+                 predicates=[Predicate(criterion_id="delivery-version", pointer="/schema_version",
+                                       operation="equals", expected=2),
+                             Predicate(criterion_id="qualification-link", pointer="/qualification_artifact",
+                                       operation="equals", expected="l5-devops-qualification/qualification.json"),
+                             Predicate(criterion_id="delivery-unresolved", pointer="/unresolved",
+                                       operation="equals", expected=[])]),
+    ]
+    return SimpleNamespace(files={"qualification.json": output.read_bytes(),
+                                  "delivery-evidence.json": delivery.read_bytes()}, expected=expected)
+
+
+def evaluate_native_artifact(files, expected, *, recorded_digest=None):
+    from src.orchestration.repository_evaluation_provider import (
+        artifact_predicate_outcomes, parse_document, require, verified_archive,
+    )
+
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as output:
+        for name, payload in files.items():
+            output.writestr(name, payload)
+    content = archive.getvalue()
+    digest = recorded_digest or hashlib.sha256(content).hexdigest()
+    _, unpacked = verified_archive({"digest": "sha256:" + digest}, content)
+    outcomes = []
+    for artifact in expected:
+        require(artifact.path in unpacked, "artifact_file_missing")
+        document = parse_document(unpacked[artifact.path])
+        outcomes.extend(artifact_predicate_outcomes(artifact, document, SOURCE_SHA, "d" * 40,
+                                                    "40700000001", "1"))
+    return outcomes
+
+
+def test_built_worker_and_emitted_reports_pass_native_evaluator(native_evaluation_artifact):
+    fixture = native_evaluation_artifact
+    outcomes = evaluate_native_artifact(fixture.files, fixture.expected)
+    assert outcomes and all(item["passed"] for item in outcomes)
+
+
+@pytest.mark.parametrize("change", ["archive-digest", "duplicate-json", "missing-report",
+                                    "wrong-source", "wrong-run", "wrong-worker", "missing-record",
+                                    "wrong-readback", "cleanup-failed", "wrong-delivery-link"])
+def test_native_evaluator_rejects_tampered_devops_artifacts(native_evaluation_artifact, change):
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    fixture = native_evaluation_artifact
+    files = dict(fixture.files)
+    document = json.loads(files["qualification.json"])
+    delivery = json.loads(files["delivery-evidence.json"])
+    if change == "archive-digest":
+        recorded_digest = "0" * 64
+    elif change == "duplicate-json":
+        files["qualification.json"] = b'{"schema_version":1,' + files["qualification.json"][1:]
+    elif change == "missing-report":
+        files.pop("qualification.json")
+    elif change == "wrong-source":
+        document["epic_criteria"][0]["source_revision"] = "f" * 40
+    elif change == "wrong-run":
+        document["run_id"] = "unrelated-run"
+    elif change == "wrong-worker":
+        document["release"]["artifacts"]["worker"] = "f" * 64
+    elif change == "missing-record":
+        document["story_criteria"].pop()
+    elif change == "wrong-readback":
+        document["live_checks"][0]["evidence_verified"] = False
+    elif change == "cleanup-failed":
+        document["cleanup"]["outcome"] = "failed"
+    else:
+        delivery["qualification_artifact"] = "unrelated/qualification.json"
+    if change not in {"duplicate-json", "missing-report"}:
+        files["qualification.json"] = json.dumps(document).encode()
+    files["delivery-evidence.json"] = json.dumps(delivery).encode()
+    if change in {"archive-digest", "duplicate-json", "missing-report", "wrong-run"}:
+        with pytest.raises((CycleBlockedError, ValueError), match={
+            "archive-digest": "artifact_digest", "duplicate-json": "duplicate_json_key",
+            "missing-report": "artifact_file_missing", "wrong-run": "artifact_workflow_provenance_mismatch",
+        }[change]):
+            evaluate_native_artifact(files, fixture.expected,
+                                     recorded_digest=recorded_digest if change == "archive-digest" else None)
+    else:
+        assert not all(item["passed"] for item in evaluate_native_artifact(files, fixture.expected))
+
+
+@pytest.mark.parametrize("change", ["missing", "wrong-source", "unverified",
+                                    "wrong-runtime", "source-as-runtime", "wrong-requirement", "unbound-evidence",
+                                    "wrong-qualification-run", "missing-portability",
+                                    "self-reported", "selector-as-readback", "stale", "wrong-attempt",
+                                    "wrong-ingress", "wrong-gateway", "cleanup-failed", "missing-reader",
+                                    "wrong-definition", "wrong-workflow", "record-definition", "record-workflow"])
+def test_native_report_cannot_claim_missing_or_unverified_observations(
+        module, contract, tmp_path, monkeypatch, change):
+    monkeypatch.syspath_prepend(str(ROOT / "modules/gateway"))
+    from src.orchestration.repository_evaluation_contract import Predicate, predicate_passes
+
+    monkeypatch.setenv("GITHUB_RUN_ID", "40700000001")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("DEFINITION_SHA", "d" * 40)
+    identity, evidence = write(tmp_path, summaries(*contract))
+    observations = independent_observations(module, contract)
+    if change == "missing":
+        observations["scenarios"].pop()
+    elif change == "wrong-source":
+        observations["story_criteria"][0]["source_revision"] = "f" * 40
+    elif change == "wrong-definition":
+        observations["definition_revision"] = "f" * 40
+    elif change == "wrong-workflow":
+        observations["workflow_path"] = ".github/workflows/unrelated.yml"
+    elif change == "record-definition":
+        observations["story_criteria"][0]["definition_revision"] = "f" * 40
+    elif change == "record-workflow":
+        observations["story_criteria"][0]["workflow_path"] = ".github/workflows/unrelated.yml"
+    elif change == "unverified":
+        observations["epic_criteria"][0]["evidence_verified"] = False
+    elif change == "wrong-runtime":
+        observations["live_checks"][0]["runtime_revision"] = "foreign-deployment"
+    elif change == "source-as-runtime":
+        observations["live_checks"][0]["runtime_revision"] = SOURCE_SHA
+    elif change == "wrong-requirement":
+        observations["live_checks"][0]["requirement_revision"] = "unrelated-requirements"
+    elif change == "unbound-evidence":
+        observations["live_checks"][0]["evidence_ref"] = "private://readback/missing-digest"
+    elif change == "wrong-qualification-run":
+        observations["qualification_run_id"] = "unrelated-run"
+    elif change == "missing-portability":
+        observations["portability"]["assertions"].pop()
+    elif change == "self-reported":
+        observations["scenarios"][0]["verification_layer"] = "selector-summary"
+    elif change == "selector-as-readback":
+        observations["portability"]["assertions"][0]["evidence_ref"] = summaries(*contract)[
+            "acceptance"]["evidence_ref"]
+    elif change == "stale":
+        observations["epic_criteria"][0]["observed_at"] = "2026-10-27T00:00:00+00:00"
+    elif change == "wrong-attempt":
+        observations["scenarios"][0]["run_attempt"] = "2"
+    elif change == "wrong-ingress":
+        observations["live_checks"][0]["observation"] = "self-reported"
+    elif change == "wrong-gateway":
+        observations["gateway_revision"] = "f" * 40
+    elif change == "cleanup-failed":
+        observations["cleanup"]["outcome"] = "failed"
+    else:
+        observations["reader"] = {}
+    (evidence / "independent-observations.json").write_text(json.dumps(observations))
+    output = tmp_path / "qualification.json"
+    assert module.main(["--release", str(identity), "--evidence", str(evidence),
+                        "--output", str(output)]) == 1
+    document = json.loads(output.read_text())
+    assert document["unresolved"]
+    assert not predicate_passes(Predicate(criterion_id="qualification-unresolved",
+                                          pointer="/unresolved", operation="equals", expected=[]), document)
+    if change in ("missing", "wrong-source", "unverified", "wrong-runtime", "self-reported",
+                  "selector-as-readback", "stale", "wrong-attempt", "wrong-ingress",
+                  "source-as-runtime", "wrong-requirement", "unbound-evidence"):
+        section = {"missing": "scenarios", "wrong-source": "story_criteria",
+                   "unverified": "epic_criteria", "wrong-runtime": "live_checks",
+                   "self-reported": "scenarios", "selector-as-readback": "portability/assertions",
+                   "stale": "epic_criteria", "wrong-attempt": "scenarios",
+                   "wrong-ingress": "live_checks", "source-as-runtime": "live_checks",
+                   "wrong-requirement": "live_checks", "unbound-evidence": "live_checks"}[change]
+        records = document["portability"]["assertions"] if section == "portability/assertions" else document[section]
+        assert not records[-1 if change == "missing" else 0]["evidence_verified"]
+        expected = independent_observations(module, contract)
+        original = expected["portability"]["assertions"] if section == "portability/assertions" else expected[section]
+        assert not predicate_passes(Predicate(
+            criterion_id=section, pointer="/" + section, operation="records",
+            expected=[record["id"] for record in original], id_field="id",
+            required_fields={"outcome": ["passed"], "evidence_verified": [True]}), document)

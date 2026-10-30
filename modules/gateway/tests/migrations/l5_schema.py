@@ -20,8 +20,20 @@ def upgrade_l5_gateway_schema(connection, *, through_revision=None):
             "154_l5_finops_ownership",
             "154_l5_transform_cleanup",
             "155_l5_publication_retry",
+            "155_l5_wa_profile_claims",
+            "156_merge_wa_publication_retry",
             "156_l5_finops_inquiry",
+            "157_merge_wa_finops_inquiry",
+            "155_merge_finops_transform",
+            "156_merge_transform_retry",
+            "157_merge_transform_inquiry",
+            "158_merge_wa_transform",
             "158_l5_cost_collections",
+            "159_merge_wa_cost",
+            "165_l5_source_retention",
+            "166_l5_wa_generation",
+            "167_l5_wa_results",
+            "168_merge_security_wa",
         ):
             scripts.get_revision(revision).module.upgrade()
             if revision == through_revision:

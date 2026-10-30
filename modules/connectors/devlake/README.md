@@ -4,8 +4,14 @@ This optional build does not install, authorize or publish a connector. The API
 and collector worker are separate images, both built from the locked Apache
 DevLake commit and ADP customization commit. The API starts without a database
 or Insights; its health response reports **packaged**, not provider readiness.
-The worker's `--verify-package` inventories linked code; an authorized collection
-job and runtime are delivered separately by S03.
+The worker's `--verify-package` inventories linked code. Insights owns the
+[admitted collection runtime](../../../docs/engineering-insights/devlake-poc/collector-worker.md);
+the generic native decoders remain in this connector module.
+
+The source lock fetches official Docker Library base images through Google's
+`mirror.gcr.io` cache to avoid Docker Hub's shared unauthenticated pull limit.
+Both images retain their reviewed SHA-256 digests; a missing or different
+manifest fails the build instead of falling back to an unpinned tag.
 
 From a clean committed ADP checkout with Go 1.26.0, access to public Go
 modules and the pinned OCI runtime base, build the API as a local OCI layout

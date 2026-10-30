@@ -243,8 +243,12 @@ def test_failed_batch_joins_all_started_reads_before_returning(proof, failure):
 
 
 @pytest.mark.parametrize("withdraw_at", [None, "before-issue", "after-issue"])
+@pytest.mark.parametrize(
+    "session_name",
+    ["superplane-lifecycle", "sp-acquisition-cleanup-0123456789abcdef01234567"],
+)
 def test_read_triggered_actor_refresh_keeps_its_independent_gates(
-    proof, monkeypatch, withdraw_at
+    proof, monkeypatch, withdraw_at, session_name
 ):
     """Force real RefreshableCredentials to call production assume_session.refresh."""
     import boto3
@@ -267,6 +271,7 @@ def test_read_triggered_actor_refresh_keeps_its_independent_gates(
     def issue(**arguments):
         assert arguments["RoleArn"] == proof.roles["registrar"]
         assert arguments["DurationSeconds"] == 900
+        assert arguments["RoleSessionName"] == session_name
         events.append("issue")
         return {
             "Credentials": {
@@ -301,6 +306,7 @@ def test_read_triggered_actor_refresh_keeps_its_independent_gates(
         role_arn=proof.roles["registrar"],
         region=proof.target.region,
         verify=verify,
+        session_name=session_name,
     )
     sessions[0].credentials._expiry_time = datetime.now(UTC) - timedelta(seconds=1)
     events.clear()
@@ -319,3 +325,58 @@ def test_read_triggered_actor_refresh_keeps_its_independent_gates(
     if withdraw_at is None:
         expected.append("deadline")
     assert events == expected
+
+
+def test_cleanup_entry_session_keeps_exact_arn_and_named_trust(monkeypatch):
+    import json
+    from workspace_provisioning import cluster_clients
+
+    issued = []
+    eks = object()
+
+    def assume(source, **arguments):
+        issued.append((source, arguments))
+        return SimpleNamespace(client=lambda service, **kwargs: eks)
+
+    monkeypatch.setattr(cluster_clients, "assume_session", assume)
+    owner, verify = object(), lambda: None
+    role = (
+        "arn:aws:iam::123456789012:role/sp-acquisition-cleanup-0123456789abcdef01234567"
+    )
+    resolver = cluster_clients.scoped_entry_client(
+        owner,
+        role_arn=role,
+        region="us-east-1",
+        verify=verify,
+        session_name=role.rsplit("/", 1)[1],
+    )
+    entry = "arn:aws:eks:us-east-1:123456789012:access-entry/workspace/role/123456789012/original/immutable"
+    assert resolver(entry) is eks
+    assert issued[0][0] is owner
+    args = issued[0][1]
+    assert args["session_name"] == role.rsplit("/", 1)[1]
+    assert args["role_arn"] == role and args["verify"] is verify
+    policy = json.loads(args["policy"])
+    assert len(policy["Statement"]) == 1
+    assert policy["Statement"][0]["Resource"] == entry
+    assert set(policy["Statement"][0]["Action"]) == {
+        "eks:DeleteAccessEntry",
+        "eks:DisassociateAccessPolicy",
+        "eks:DescribeAccessEntry",
+        "eks:ListAssociatedAccessPolicies",
+    }
+    with pytest.raises(LifecycleRefused):
+        resolver(entry.replace("123456789012", "999999999999"))
+    assert len(issued) == 1
+
+
+@pytest.mark.parametrize("name", ["", "*", "nested/session", "x" * 65, None])
+def test_invalid_role_session_name_refused_before_aws(name):
+    with pytest.raises(LifecycleRefused, match="session name"):
+        assume_session(
+            object(),
+            role_arn="arn:aws:iam::123456789012:role/cleanup",
+            region="us-east-1",
+            verify=lambda: None,
+            session_name=name,
+        )

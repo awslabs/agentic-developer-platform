@@ -291,7 +291,7 @@ class Backend:
         require(set(saved["maps"]) == {value["namespace"] for value in self.selectors["workloads"].values()})
         require(set(saved["workloads"]) == set(self.selectors["workloads"]))
         previous = plan["before"]["release"]
-        if previous is not None:
+        if previous is not None and plan["before"]["status"] == "active":
             require(
                 all(previous[field] == plan["after"]["release"][field] for field in ("source_revision", "image_digest"))
             )
@@ -390,6 +390,12 @@ class Backend:
             "patch",
             "configmap/tool-adapters-contract",
             "--type=json",
+            # Name the same field manager the adapter release itself applies
+            # with. Without it kubectl patch records the default kubectl-patch
+            # manager for /data/config.json, and the next server-side apply of
+            # the replacement container is refused with a conflict on that
+            # field. Only this field's ownership is affected.
+            "--field-manager=adp-tool-adapters",
             "--patch=" + json.dumps(patch),
             mutation=True,
         )

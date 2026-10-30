@@ -86,9 +86,10 @@ data "aws_security_group" "l5_endpoints" {
   }
 }
 
+# Legacy existing-state compatibility only. New installations use the independent L5 roots.
 module "l5_security" {
   count                      = var.enable_l5_security ? 1 : 0
-  source                     = "../../L5-services/infra/security"
+  source                     = "../../L5-services/infra/modules/worker-runtime"
   environment                = var.environment
   vpc_id                     = local.vpc_id
   private_subnet_ids         = local.private_subnets
@@ -100,7 +101,18 @@ module "l5_security" {
   worker_artifact_key        = var.l5_worker_artifact_key
   worker_artifact_version    = var.l5_worker_artifact_version
   worker_artifact_sha256     = var.l5_worker_artifact_sha256
-  worker_factory             = var.l5_worker_factory
+  worker_factory             = var.l5_worker_factory != "" ? var.l5_worker_factory : "l5_services.runtime:factory"
+  gateway_api_arn            = "arn:${data.aws_partition.current.partition}:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:${module.api_gateway[0].api_gateway_id}/*/*/internal/*"
+  rds_connect_arn            = "arn:${data.aws_partition.current.partition}:rds-db:${var.aws_region}:${data.aws_caller_identity.current.account_id}:dbuser:${module.rds.db_instance_resource_id}/${var.rds_username}"
+  worker_environment = {
+    L5_GATEWAY_URL     = module.api_gateway[0].api_gateway_invoke_url
+    L5_RDS_CONNECT_ARN = "arn:${data.aws_partition.current.partition}:rds-db:${var.aws_region}:${data.aws_caller_identity.current.account_id}:dbuser:${module.rds.db_instance_resource_id}/${var.rds_username}"
+    L5_RDS_HOST        = module.rds.db_instance_address
+    L5_RDS_PORT        = tostring(module.rds.db_instance_port)
+    L5_RDS_DATABASE    = var.rds_db_name
+    L5_RDS_USER        = var.rds_username
+    L5_ARCHIVE_BUCKET  = var.l5_worker_artifact_bucket
+  }
 }
 
 resource "aws_ssm_parameter" "l5_work_queue_url" {

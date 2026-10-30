@@ -43,10 +43,13 @@ async def authorized_snapshot(
         grant = await service_product_scope(db, actor, body.delegation_id, product_id, project_id, "source:read")
         if grant is None:
             raise HTTPException(404, detail={"code": "not_found"})
-        if grant.revision != body.delegation_revision or (grant.operation_id, grant.attempt_id, grant.lease_fence) != (
-            body.operation_id,
-            body.attempt_id,
-            body.lease_fence,
+        if (
+            grant.revision != body.delegation_revision
+            or grant.operation_id != body.operation_id
+            or grant.attempt_id is None
+            or grant.lease_fence is None
+            or (grant.attempt_id == body.attempt_id and grant.lease_fence > body.lease_fence)
+            or (grant.attempt_id != body.attempt_id and not body.lease_owner)
         ):
             raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
         await scoped_product(db, actor, product_id, project_id, body.delegation_id)
@@ -86,6 +89,8 @@ async def authorized_snapshot(
         operation_id=body.operation_id,
         attempt_id=body.attempt_id,
         connection_ref=ConnectionRef.model_validate(row.source_ref),
+        lease_owner=body.lease_owner,
+        lease_fence=body.lease_fence,
     )
 
     async def current_work():

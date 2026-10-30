@@ -150,6 +150,17 @@ Product/project. The host must use verified scope at each API and worker boundar
 contract fixtures, not a replacement for runtime authorization. A valid schema
 is not evidence that AWS connector prerequisites or live qualification are met.
 
+## FinOps admission outputs (FO05)
+
+FinOps run submission, detail and list responses carry the same immutable
+admission. Its `service_id: finops` selects a scoped `native_agent_ref` and
+`billing_scope`, including the admitted scope generation and available billing
+snapshot references. Context `source_snapshots` may be empty; Security still
+requires at least one pinned source. Native-agent references are scoped record
+identifiers, not provider credentials or session URLs. The output schema keeps
+FinOps admissions separate from other services and rejects extra authority fields.
+These typed responses do not establish native qualification or live acceptance.
+
 ## Well-Architected architecture-review input (WA01)
 
 `service_id: well_architected` selects `architecture_review`, an explicit

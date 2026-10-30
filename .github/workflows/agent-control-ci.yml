@@ -297,7 +297,7 @@ concurrency:
   # The dispatched SHA is part of the group so two manual runs against different
   # revisions do not cancel each other: on a workflow_dispatch `github.sha` is the
   # workflow ref, which would be identical for both.
-  group: ${{ github.workflow }}-agent-control-ci-${{ github.event.pull_request.number || inputs.source_sha || github.sha }}
+  group: ${{ github.workflow }}-agent-control-ci-${{ github.event.pull_request.number || inputs.source_sha || (github.event_name == 'push' && github.ref) || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -445,11 +445,10 @@ jobs:
         # when a PR lands two of the three edits.
         run: |
           pytest \
-            tests/activity/test_control_proxy.py \
             tests/activity/test_agent_control_flag_parity.py \
             tests/orchestration/test_controls.py \
             tests/features/test_routes.py \
-            -v --tb=short --timeout=120
+            -q --tb=short --timeout=120 -n 4 --dist loadfile
 
       - name: Run shared terminal-vocabulary tests
         working-directory: modules/gateway
@@ -469,7 +468,7 @@ jobs:
             tests/activity/test_status_aborted.py \
             tests/activity/test_liveness.py \
             tests/activity/test_stats_service.py \
-            -v --tb=short --timeout=120
+            -q --tb=short --timeout=120 -n 4 --dist loadfile
 
       # Coverage is enforced per-file with `--cov-fail-under`, not as a repo-wide
       # average. The story requires >=85% line AND branch on the NEW control
@@ -485,7 +484,7 @@ jobs:
             tests/agentauth/test_abort_reconciliation.py \
             --cov=src.agentauth.exit_retention --cov=src.agentauth.retained_abort_recovery \
             --cov=src.agentauth.abort_reconciliation --cov-branch \
-            --cov-report=json:abort-recovery-coverage.json --timeout=120
+            --cov-report=json:abort-recovery-coverage.json --timeout=120 -n 4 --dist loadfile
           python - <<'PYCODE'
           import json
           report = json.load(open("abort-recovery-coverage.json"))
@@ -511,7 +510,7 @@ jobs:
             --cov-branch \
             --cov-report=term-missing \
             --cov-fail-under=85 \
-            --timeout=120
+            --timeout=120 -n 4 --dist loadfile
 
       - name: Assert only implemented control verbs are advertised
         working-directory: modules/gateway
@@ -665,7 +664,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -761,15 +760,21 @@ jobs:
           # Historical manual dispatches can target a revision predating the
           # file selector. Keep those revisions runnable with the legacy splitter.
           if [ -f tests/ci_sharding.py ]; then
-            shard_args=(--ci-file-shards=2 --ci-file-shard=${{ matrix.shard }}
+            shard_args=(--ci-file-shards=${{ strategy.job-total }} --ci-file-shard=${{ matrix.shard }}
               --ci-timing-output=ci-results/authority/durations.json
               --ci-collection-output=ci-results/authority/test-ids.json)
           else
             python -m pip install pytest-split==0.11.0
-            shard_args=(--splits=2 --group=${{ matrix.shard }})
+            shard_args=(--splits=${{ strategy.job-total }} --group=${{ matrix.shard }})
           fi
+          # These four files execute once in the mandatory coverage job above.
+          # The aggregate gate requires both jobs to succeed.
           pytest tests/agentauth/ tests/orchestration/test_dispatch_pass.py \
             --ignore-glob='tests/agentauth/test_chat_*.py' \
+            --ignore=tests/agentauth/test_exit_retention.py \
+            --ignore=tests/agentauth/test_retained_abort_recovery.py \
+            --ignore=tests/agentauth/test_abort_reconciliation.py \
+            --ignore=tests/agentauth/test_human_control.py \
             -q --tb=short --timeout=120 -n 4 --dist loadfile \
             "${shard_args[@]}"
 

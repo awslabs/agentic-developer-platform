@@ -11,6 +11,7 @@ from . import projection
 
 
 ROUTE = re.compile(r"^/engineering-insights/v1/projects/([^/]+)/results$")
+IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,255}\Z")
 RFC3339 = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
     r"(?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
@@ -38,7 +39,7 @@ def _instant(value):
 
 
 def _identifier(value):
-    if not isinstance(value, str) or not value or value != value.strip():
+    if not isinstance(value, str) or not IDENTIFIER.fullmatch(value):
         raise ReadError(400, "invalid_request")
     return value
 
@@ -47,10 +48,92 @@ def _ref_key(reference):
     return tuple(reference[field] for field in projection.REFERENCE_FIELDS)
 
 
+def policy_dependencies(policy, tenant_id, project_id):
+    if not isinstance(policy, dict) or set(policy) != {
+        "schema_version", "tenant_id", "project_id", "dataset_version", "snapshot_sha256", "policy_epoch", "envelopes"
+    } or policy["schema_version"] != "results-policy/1.0" or (
+        policy["tenant_id"], policy["project_id"]
+    ) != (tenant_id, project_id):
+        raise ReadError(409, "projection_incomplete")
+    if (not isinstance(policy["dataset_version"], str) or not policy["dataset_version"]
+            or not isinstance(policy["snapshot_sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", policy["snapshot_sha256"])
+            or type(policy["policy_epoch"]) is not int or policy["policy_epoch"] < 1
+            or not isinstance(policy["envelopes"], list) or not 1 <= len(policy["envelopes"]) <= 100):
+        raise ReadError(409, "projection_incomplete")
+    realm = None
+    identities = set()
+    for envelope in policy["envelopes"]:
+        if not isinstance(envelope, dict) or envelope.get("envelope_version") != 1 or envelope.get("audience") != "shared":
+            raise ReadError(409, "projection_incomplete")
+        required = envelope.get("required_policies")
+        dependencies = envelope.get("dependency_identities")
+        versions = envelope.get("dependency_versions")
+        if (not isinstance(required, list) or not 2 <= len(required) <= 100
+                or not isinstance(dependencies, list) or not 1 <= len(dependencies) <= 100
+                or not isinstance(versions, list) or len(versions) != len(dependencies)):
+            raise ReadError(409, "projection_incomplete")
+        current_realm = (envelope.get("realm_id"), envelope.get("realm_revision"), envelope.get("descriptor_digest"))
+        if (not isinstance(current_realm[0], str) or not current_realm[0]
+                or type(current_realm[1]) is not int or current_realm[1] < 1
+                or not isinstance(current_realm[2], str) or not re.fullmatch(r"[0-9a-f]{64}", current_realm[2])
+                or realm is not None and realm != current_realm):
+            raise ReadError(409, "projection_incomplete")
+        realm = current_realm
+        expressions = set()
+        for requirement in required:
+            if (not isinstance(requirement, dict)
+                    or set(requirement) != {"ref", "revision", "visibility", "audience_expression"}
+                    or requirement["visibility"] != "shared" or type(requirement["revision"]) is not int
+                    or requirement["revision"] < 1 or not isinstance(requirement["ref"], str)
+                    or not requirement["ref"] or not isinstance(requirement["audience_expression"], str)
+                    or not requirement["audience_expression"]):
+                raise ReadError(409, "projection_incomplete")
+            expressions.add(requirement["audience_expression"])
+        if expressions != {"current:project-readers"}:
+            raise ReadError(409, "projection_incomplete")
+        for identity, version in zip(dependencies, versions):
+            if (not isinstance(identity, dict) or set(identity) != set(projection.REFERENCE_FIELDS)
+                    or any(not isinstance(value, str) or not value for value in identity.values())
+                    or (identity["tenant_id"], identity["project_id"]) != (tenant_id, project_id)
+                    or not isinstance(version, dict) or version.get("identity") != identity
+                    or type(version.get("revision")) is not int or version["revision"] < 1
+                    or not isinstance(version.get("metadata_digest"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", version["metadata_digest"])):
+                raise ReadError(409, "projection_incomplete")
+            identities.add(_ref_key(identity))
+        if envelope.get("identity") not in dependencies:
+            raise ReadError(409, "projection_incomplete")
+    if len(identities) > 100:
+        raise ReadError(409, "projection_incomplete")
+    return identities
+
+
+def snapshot_references(value):
+    if isinstance(value, dict):
+        if set(projection.REFERENCE_FIELDS) <= value.keys():
+            yield _ref_key(value)
+        for item in value.values():
+            yield from snapshot_references(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from snapshot_references(item)
+
+
+def snapshot_digest(snapshot):
+    try:
+        canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    except (TypeError, ValueError, RecursionError):
+        raise ReadError(409, "projection_incomplete") from None
+    return hashlib.sha256(canonical).hexdigest()
+
+
 class ResultsReader:
-    def __init__(self, read_snapshot, can_read_project, cursor_secret):
+    def __init__(self, read_snapshot, can_read_project, cursor_secret, *, read_policy=None, can_read_policy=None):
         self.read_snapshot = read_snapshot
         self.can_read_project = can_read_project
+        self.read_policy = read_policy
+        self.can_read_policy = can_read_policy
         self.cursor_secret = cursor_secret.encode()
         if not self.cursor_secret:
             raise ValueError("cursor signing secret required")
@@ -63,9 +146,11 @@ class ResultsReader:
     def _position(self, cursor, scope):
         if cursor is None:
             return 0
+        if not isinstance(cursor, str) or len(cursor) > 512:
+            raise ReadError(400, "invalid_request")
         try:
             encoded, signature = cursor.split(".")
-            if not encoded.isdecimal():
+            if not re.fullmatch(r"[0-9]+", encoded) or not re.fullmatch(r"[0-9a-f]{64}", signature):
                 raise ValueError
             expected = hmac.new(self.cursor_secret, (encoded + json.dumps(scope)).encode(), hashlib.sha256).hexdigest()
             if not hmac.compare_digest(signature, expected):
@@ -89,6 +174,12 @@ class ResultsReader:
                 raise ReadError(404, "not_found")
 
         require_project_access()
+        if self.read_policy is None or self.can_read_policy is None:
+            raise ReadError(409, "projection_incomplete")
+        policy = self.read_policy(tenant_id, project_id)
+        policy_dependencies(policy, tenant_id, project_id)
+        if not self.can_read_policy(tenant_id, project_id, viewer_id, policy):
+            raise ReadError(404, "not_found")
         snapshot = self.read_snapshot(tenant_id, project_id)
         require_project_access()
         if snapshot is None:
@@ -108,7 +199,20 @@ class ResultsReader:
         if not isinstance(version, str) or not version or version in ("latest", "null") or not isinstance(mappings, list) or not mappings or any(
                 not isinstance(mapping, str) or not mapping or mapping in ("latest", "null") for mapping in mappings):
             raise ReadError(409, "projection_incomplete")
-        scope = [tenant_id, viewer_id, project_id, product_id, as_of, sorted(portfolio_ids), limit, version]
+        if (version != policy["dataset_version"] or snapshot_digest(snapshot) != policy["snapshot_sha256"]
+                or not set(snapshot_references(snapshot)) <= policy_dependencies(policy, tenant_id, project_id)):
+            raise ReadError(409, "projection_incomplete")
+        if "selection_as_of" in snapshot:
+            try:
+                selected_at = _instant(snapshot["selection_as_of"])
+            except ReadError:
+                raise ReadError(409, "projection_incomplete") from None
+            if effective != selected_at:
+                raise ReadError(409, "projection_incomplete")
+        policy_digest = hashlib.sha256(json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        scope = ["results/1.0", "business_context", tenant_id, viewer_id, project_id,
+                 product_id, as_of, sorted(portfolio_ids), limit, version, sorted(mappings),
+                 policy["policy_epoch"], policy_digest]
         position = self._position(cursor, scope)
         allowed = lambda tenant, project: self.can_read_project(tenant, project, viewer_id)
         facts = [fact for fact in snapshot["facts"] if _instant(fact["effective_at"]) <= effective
@@ -148,6 +252,8 @@ class ResultsReader:
             return {currency: format(amount, "f") for currency, amount in amounts.items()}
         end = position + len(page)
         require_project_access()
+        if not self.can_read_policy(tenant_id, project_id, viewer_id, policy):
+            raise ReadError(404, "not_found")
         return {
             "schema_version": "results/1.0", "view": "business_context", "project_id": project_id,
             "product_id": product_id, "as_of": as_of, "dataset_version": version,

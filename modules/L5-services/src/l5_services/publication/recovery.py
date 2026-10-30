@@ -12,9 +12,19 @@ from l5_services.publication.invalidation import validate_invalidation_receipt
 
 
 def _scope_conditions(client):
+    from l5_services.adapters.well_architected.runtime_callbacks import PublicationClient
+
+    if isinstance(client, PublicationClient):
+        return client.scope_conditions()
     if client.scope is None:
         raise ValueError("Context repair sweep requires a verified delegation scope")
+    kind = ("well_architected_result" if getattr(client, "well_architected", False) else
+            "transform_result" if getattr(client, "transform", False) else
+            "finops_cost_result" if getattr(client, "finops", False) else None)
     return (
+        Publication.destination == getattr(client, "destination", "product-context"),
+        (Publication.payload["kind"].as_string() == kind if kind
+         else Publication.payload["kind"].as_string().is_(None)),
         Publication.tenant_id == client.scope["tenant_id"],
         Publication.payload["scope"]["product_id"].as_string() == client.scope["product_id"],
         Publication.payload["scope"]["project_id"].as_string() == client.scope["project_id"],
@@ -110,6 +120,31 @@ async def repair_due_publications(sessions, client, *, now=None, limit=50):
     for tenant_id, publication_id in due:
         completed += bool(await repair_publication(sessions, client, tenant_id, publication_id, now=now))
     return completed
+
+
+async def activate_wa_publications(sessions, client, *, now=None, limit=50):
+    """Promote only blocked debts admitted by a scoped WA peer, never revoked rows."""
+    if not getattr(client, "well_architected", False) or not 1 <= limit <= 50:
+        raise ValueError("qualified WA consumer required")
+    now = now or datetime.now(UTC)
+    async with sessions() as session:
+        rows = (await session.scalars(select(Publication).where(
+            *_scope_conditions(client), Publication.state == "unavailable",
+            Publication.last_error == "consumer_schema_unadmitted",
+            Publication.result_version > 1,
+            Publication.invalidation_watermark == 0,
+        ).order_by(Publication.next_due_at, Publication.publication_id)
+            .limit(limit).with_for_update())).all()
+        activated = 0
+        for row in rows:
+            if client.can_publish(row):
+                row.state = "pending"
+                row.last_error = None
+                row.next_due_at = now
+                row.revision += 1
+                activated += 1
+        await session.commit()
+        return activated
 
 
 async def repair_invalidation(sessions, client, tenant_id, publication_id, *, now=None):

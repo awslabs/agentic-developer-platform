@@ -1,0 +1,127 @@
+"""DevOps credentials are confined to one verified native space and deadline."""
+
+import json
+import re
+from types import SimpleNamespace
+
+from fastapi import HTTPException
+
+READ_ACTIONS = (
+    "GetAgentSpace",
+    "GetBacklogTask",
+    "ListBacklogTasks",
+    "ListExecutions",
+    "ListJournalRecords",
+    "ListRecommendations",
+    "GetRecommendation",
+    "GetAssociation",
+)
+
+
+def space_arn(binding):
+    identity = binding.provider_identity or {}
+    reference = binding.native_resource_ref or {}
+    connection = binding.connection_ref or {}
+    account, region, role = (identity.get(field) for field in ("account_id", "region", "role_arn"))
+    space = reference.get("record_id")
+    if (
+        binding.service_id != "devops"
+        or reference.get("record_type") != "agent_space"
+        or (reference.get("tenant_id"), reference.get("project_id"), reference.get("source_connection_id"))
+        != (binding.tenant_id, binding.project_id, connection.get("source_connection_id"))
+        or not isinstance(account, str)
+        or not re.fullmatch(r"[0-9]{12}", account)
+        or not isinstance(region, str)
+        or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", region)
+        or not isinstance(role, str)
+        or not re.fullmatch(rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_/-]+", role)
+        or not isinstance(space, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", space)
+    ):
+        raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+    return f"arn:aws:aidevops:{region}:{account}:agentspace/{space}"
+
+
+def run_policy(binding, run, expires_at):
+    if (
+        run.service_id != "devops"
+        or run.input.get("capability") not in {"investigation", "release_readiness", "release_verification"}
+        or run.admission.get("native_space_ref") != binding.native_resource_ref
+        or run.admission.get("provider_identity") != binding.provider_identity
+    ):
+        raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+    return json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": ["aidevops:" + action for action in (*READ_ACTIONS, "CreateBacklogTask", "UpdateBacklogTask")],
+                    "Resource": space_arn(binding),
+                    "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
+                }
+            ],
+        },
+        separators=(",", ":"),
+    )
+
+
+def setup_policy(intent, verified, expires_at, binding=None):
+    from l5_services.devops.setup import setup_selection
+
+    denied = HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+    action = intent.request.get("action")
+    reference = binding.native_resource_ref if binding is not None else intent.request.get("native_resource_ref")
+    identity = {field: verified.get(field) for field in ("account_id", "region", "role_arn")}
+    if (
+        intent.service_id != "devops"
+        or action not in {"create", "link", "check"}
+        or (
+            binding is not None
+            and (
+                (binding.tenant_id, binding.product_id, binding.project_id, binding.service_id)
+                != (intent.tenant_id, intent.product_id, intent.project_id, "devops")
+                or any((binding.provider_identity or {}).get(field) != value for field, value in identity.items())
+                or binding.scope != intent.scope
+                or binding.state in {"cleaned", "cleanup_pending", "unlinked"}
+            )
+        )
+    ):
+        raise denied
+    target = SimpleNamespace(
+        tenant_id=intent.tenant_id,
+        project_id=intent.project_id,
+        service_id="devops",
+        provider_identity=identity,
+        connection_ref=verified["connection_ref"],
+        native_resource_ref=reference or {**verified["connection_ref"], "record_type": "agent_space", "record_id": "new-space"},
+    )
+    resource = space_arn(target)
+    condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}, "StringEquals": {"aws:RequestedRegion": verified["region"]}}
+    if action == "create":
+        fingerprint = setup_selection(intent, verified).fingerprint()
+        resource = resource.rsplit("/", 1)[0] + "/*"
+        statements = [
+            {
+                "Effect": "Allow",
+                "Action": ["aidevops:CreateAgentSpace"],
+                "Resource": resource,
+                "Condition": {
+                    **condition,
+                    "StringEquals": {**condition["StringEquals"], "aws:RequestTag/adp:scope": fingerprint},
+                    "ForAllValues:StringEquals": {"aws:TagKeys": ["adp:scope"]},
+                },
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["aidevops:GetAgentSpace", "aidevops:ListGoals", "aidevops:UpdateGoal"],
+                "Resource": resource,
+                "Condition": {**condition, "StringEquals": {**condition["StringEquals"], "aws:ResourceTag/adp:scope": fingerprint}},
+            },
+            {"Effect": "Allow", "Action": ["aidevops:ListAgentSpaces"], "Resource": "*", "Condition": condition},
+        ]
+    else:
+        if reference is None:
+            raise denied
+        statements = [{"Effect": "Allow", "Action": ["aidevops:GetAgentSpace", "aidevops:ListGoals"], "Resource": resource, "Condition": condition}]
+    return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))

@@ -1,0 +1,175 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  compareWellArchitectedResults, getWellArchitectedBindingOperation, getWellArchitectedPublicationStatus, getWellArchitectedResult, getWellArchitectedRun,
+  listWellArchitectedBindings, listWellArchitectedResults, listWellArchitectedRuns,
+  startWellArchitectedBinding, submitWellArchitectedRun, type SecurityBinding,
+  type SecurityBindingOperation, type SecurityRun, type Versioned,
+  type WellArchitectedComparison, type WellArchitectedConfiguration, type WellArchitectedPublicationStatus, type WellArchitectedResult,
+} from '@/services/l5Services';
+
+interface Props { productId: string; projectId: string; tenantId: string;
+  configuration: Versioned<WellArchitectedConfiguration>; eligible: boolean; onAccessDenied: () => void }
+const statusOf = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined;
+
+export default function WellArchitectedRunsResults({ productId, projectId, tenantId, configuration, eligible, onAccessDenied }: Props) {
+  const [bindings, setBindings] = useState<SecurityBinding[]>([]);
+  const [runs, setRuns] = useState<SecurityRun[]>([]);
+  const [results, setResults] = useState<WellArchitectedResult[]>([]);
+  const [operation, setOperation] = useState<SecurityBindingOperation | null>(null);
+  const [run, setRun] = useState<Versioned<SecurityRun> | null>(null);
+  const [result, setResult] = useState<Versioned<WellArchitectedResult> | null>(null);
+  const [publication, setPublication] = useState<WellArchitectedPublicationStatus | null>(null);
+  const [comparison, setComparison] = useState<WellArchitectedComparison | null>(null);
+  const [baselineId, setBaselineId] = useState('');
+  const [bindingId, setBindingId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const scoped = useCallback((item: { scope: { tenant_id: string; project_id: string; product_id: string; relationship_revision: string } }) =>
+    item.scope.tenant_id === tenantId && item.scope.product_id === productId && item.scope.project_id === projectId
+    && item.scope.relationship_revision === configuration.value.scope.relationship_revision,
+  [tenantId, productId, projectId, configuration.value.scope.relationship_revision]);
+  const deny = useCallback(() => {
+    setBindings([]); setRuns([]); setResults([]); setOperation(null); setRun(null); setResult(null); setPublication(null); setComparison(null); setBaselineId('');
+    onAccessDenied();
+  }, [onAccessDenied]);
+  const handleError = useCallback((failure: unknown) => {
+    if (statusOf(failure) === 403 || statusOf(failure) === 404) { deny(); return; }
+    setError(`Review request failed${typeof statusOf(failure) === 'number' ? ` (HTTP ${statusOf(failure)})` : ''}; no success is implied.`);
+  }, [deny]);
+
+  const load = useCallback(async () => {
+    setBusy(true); setError(''); setRun(null); setResult(null); setPublication(null); setComparison(null); setBaselineId('');
+    try {
+      const bindingPage = await listWellArchitectedBindings(productId, projectId);
+      const runPage = await listWellArchitectedRuns(productId, projectId);
+      if ([...bindingPage.items, ...runPage.items].some(item => !scoped(item))) { deny(); return; }
+      if (!runPage.items.length) {
+        setBindings(bindingPage.items); setRuns([]); setResults([]); return;
+      }
+      const resultPage = await listWellArchitectedResults(productId, projectId);
+      if (resultPage.items.some(item => !scoped(item) || (item.service_id && item.service_id !== 'well_architected'))) { deny(); return; }
+      setBindings(bindingPage.items); setRuns(runPage.items); setResults(resultPage.items);
+    } catch (failure) { handleError(failure); }
+    finally { setBusy(false); }
+  }, [productId, projectId, scoped, deny, handleError]);
+  useEffect(() => { void load(); }, [load]);
+
+  async function setup() {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const receipt = await startWellArchitectedBinding(productId, projectId, configuration.value.revision);
+      setOperation(receipt.value);
+      setMessage(`Setup ${receipt.value.state}; operation ${receipt.value.operation_id}. This is not proof that a native profile is ready.`);
+    } catch (failure) { handleError(failure); }
+    finally { setBusy(false); }
+  }
+  async function inspectOperation() {
+    if (!operation) return;
+    setBusy(true); setError('');
+    try {
+      const current = await getWellArchitectedBindingOperation(productId, projectId, operation.operation_id);
+      if (current.operation_id !== operation.operation_id) { deny(); return; }
+      setOperation(current);
+      await load();
+    } catch (failure) { handleError(failure); }
+    finally { setBusy(false); }
+  }
+  async function submit() {
+    const binding = bindings.find(item => item.binding_id === bindingId && item.state === 'ready'
+      && item.configuration_id === configuration.value.configuration_id && scoped(item));
+    if (!binding || configuration.value.state !== 'ready') return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const receipt = await submitWellArchitectedRun(productId, projectId, binding.binding_id,
+        configuration.value.revision, configuration.value.settings.source_refs);
+      if (!scoped(receipt.value)) { deny(); return; }
+      await load();
+      setRun(receipt); setMessage(`Run ${receipt.value.run_id} ${receipt.value.state}; intent accepted, not provider success.`);
+    } catch (failure) { handleError(failure); }
+    finally { setBusy(false); }
+  }
+  async function inspectRun(runId: string) {
+    setBusy(true); setError('');
+    try {
+      const read = await getWellArchitectedRun(productId, projectId, runId);
+      if (!scoped(read.value) || read.value.run_id !== runId) { deny(); return; }
+      setRun(read);
+    } catch (failure) { handleError(failure); }
+    finally { setBusy(false); }
+  }
+  async function inspectResult(resultId: string) {
+    setBusy(true); setError(''); setResult(null); setPublication(null); setComparison(null); setBaselineId('');
+    try {
+      const read = await getWellArchitectedResult(productId, projectId, resultId);
+      if (!scoped(read.value) || read.value.result_id !== resultId || (read.value.service_id && read.value.service_id !== 'well_architected')) { deny(); return; }
+      const status = await getWellArchitectedPublicationStatus(productId, projectId, resultId);
+      if (status.result_id !== resultId || status.revision !== read.value.revision) { deny(); return; }
+      setResult(read); setPublication(status);
+    } catch (failure) { handleError(failure); }
+    finally { setBusy(false); }
+  }
+
+
+  async function compare() {
+    if (!result || !baselineId || baselineId === result.value.result_id
+      || !results.some(item => item.result_id === baselineId && scoped(item))) return;
+    setBusy(true); setError(''); setComparison(null);
+    try {
+      const read = await compareWellArchitectedResults(productId, projectId, baselineId, result.value.result_id);
+      if (read.baseline_result_id !== baselineId || read.candidate_result_id !== result.value.result_id) { deny(); return; }
+      setComparison(read);
+    } catch (failure) { handleError(failure); }
+    finally { setBusy(false); }
+  }
+
+  return <section aria-label="Well-Architected runs and results" className="space-y-3">
+    <h3>Setup, runs and results</h3>
+    {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+    <button type="button" onClick={() => void load()} disabled={busy}>Refresh review status</button>
+    <button type="button" onClick={() => void setup()} disabled={busy || !eligible || bindings.length > 0}>Set up review binding</button>
+    {operation && <p>Setup operation {operation.operation_id}: {operation.state}; gaps: {operation.gaps.join(', ') || 'none'}.
+      <button type="button" onClick={() => void inspectOperation()} disabled={busy}>Read setup receipt</button></p>}
+    <p>Bindings: {bindings.map(item => `${item.binding_id}: ${item.state}`).join(', ') || 'none ready'}</p>
+    <label>Ready binding <select value={bindingId} onChange={event => setBindingId(event.target.value)}>
+      <option value="">Choose a ready binding</option>{bindings.filter(item => item.state === 'ready' && item.configuration_id === configuration.value.configuration_id)
+        .map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id}</option>)}
+    </select></label>
+    <button type="button" onClick={() => void submit()} disabled={busy || !eligible || !bindingId || configuration.value.state !== 'ready'}>Start source-only review</button>
+    <h4>Review runs</h4>{runs.map(item => <button key={item.run_id} type="button" onClick={() => void inspectRun(item.run_id)} disabled={busy}>
+      {item.run_id}: {item.state} ({item.provider_state})
+    </button>)}
+    {run && <div>
+      <p>Run revision {run.value.revision}: {run.value.state}; provider: {run.value.provider_state}; monitoring: {run.value.monitoring?.state || 'unobserved'}.</p>
+      {(['expired', 'cancelled', 'cancel_requested', 'outcome_unknown'].includes(run.value.state) || run.value.provider_state === 'unknown')
+        && run.value.provider_state !== 'cancelled' && <p>Local state does not confirm AWS cancellation. Native outcome needs provider readback.</p>}
+      {['overdue', 'degraded'].includes(run.value.monitoring?.state || '') && <p>Monitoring is stale or degraded; last successful check: {run.value.monitoring?.last_successful_poll_at || 'none'}. This is not a current provider observation.</p>}
+      {run.value.monitoring?.last_poll_error && <p>Last provider check error: {run.value.monitoring.last_poll_error.code}; cancellation is not confirmed.</p>}
+    </div>}
+    <h4>Review results</h4>{results.map(item => <button key={item.result_id} type="button" onClick={() => void inspectResult(item.result_id)} disabled={busy}>
+      {item.result_id}: coverage {Array.isArray(item.coverage) ? `${item.coverage.length} selected files` : item.coverage}
+    </button>)}
+    {result && publication && <div>
+      <p>Result revision {result.value.revision}; coverage: {Array.isArray(result.value.coverage) ? `${result.value.coverage.length} selected source files` : result.value.coverage}; mode: {result.value.review_mode || result.value.coverage_mode || 'not reported'};
+        pillars: {result.value.pillars?.join(', ') || 'not reported'}; limitations: {result.value.limitations?.join(', ') || 'none reported'}. Source-only evidence is not deployment verification.</p>
+      <p>Independent source comparison: {result.value.recommendations?.map(item => item.comparison?.status || 'not_checked').join(', ') || result.value.comparison_state || 'not reported'}.</p>
+      <ul>{result.value.recommendations?.map((item, index) => <li key={item.native_id ?? index}>
+        <h5>{item.title || 'Untitled recommendation'}</h5>
+        <p className="whitespace-pre-wrap">{item.description || 'No description reported.'}</p>
+        <p>Pillar: {item.pillar || 'not reported'}.</p>
+        <p>Native recommendation: {item.native_id || 'not reported'}; generation: {item.generation_id || 'not reported'}.</p>
+        <p>Source comparison: {item.comparison?.status || 'not_checked'}{item.comparison?.explanation && `; ${item.comparison.explanation}`}.</p>
+      </li>)}</ul>
+      <label>Baseline review result <select value={baselineId} onChange={event => { setBaselineId(event.target.value); setComparison(null); }}>
+        <option value="">Choose a baseline</option>{results.filter(item => item.result_id !== result.value.result_id)
+          .map(item => <option key={item.result_id} value={item.result_id}>{item.result_id}</option>)}
+      </select></label>
+      <button type="button" onClick={() => void compare()} disabled={busy || !baselineId}>Compare review results</button>
+      {comparison && <p>Result comparison: {comparison.comparability}; reasons: {comparison.reasons.join(', ') || 'none'}.</p>}
+      <p>Publication debt: {publication.consumers.filter(item => !item.projection_verified_on_ack)
+        .map(item => `${item.destination}: ${item.state}${item.last_error ? ` (${item.last_error})` : ''}`).join('; ') || 'none reported'}.</p>
+      <p>Publication receipts: {publication.consumers.filter(item => item.projection_verified_on_ack)
+        .map(item => `${item.destination}: ${item.receipt_id}`).join('; ') || 'none verified'}.</p>
+    </div>}
+  </section>;
+}

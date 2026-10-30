@@ -60,8 +60,24 @@ async def results_scenario(tmp_path, request):
         def __init__(self, session):
             self.session = session
 
+        def run_store(self, product_id, project_id, service_id):
+            if (product_id, project_id, service_id) != (current["product_id"], current.get("project_id", "project-one"), current.get("service_id", "security")):
+                raise HTTPException(404, detail={"code": "not_found"})
+            return RunStore(self.session, current["tenant_id"], product_id, project_id, service_id,
+                            current["actor_id"], current["relationship_revision"])
+
+        async def get_run(self, product_id, project_id, service_id, run_id):
+            if not current["sources_allowed"]:
+                raise HTTPException(404, detail={"code": "not_found"})
+            return await self.run_store(product_id, project_id, service_id).get(run_id)
+
+        async def list_runs(self, product_id, project_id, service_id, cursor=None):
+            if not current["sources_allowed"]:
+                return []
+            return await self.run_store(product_id, project_id, service_id).list(cursor=cursor)
+
         async def result_store(self, product_id, project_id, service_id):
-            if (product_id, project_id, service_id) != (current["product_id"], "project-one", "security"):
+            if (product_id, project_id, service_id) != (current["product_id"], current.get("project_id", "project-one"), current.get("service_id", "security")):
                 raise HTTPException(404, detail={"code": "not_found"})
             if not current["sources_allowed"]:
                 return ResultStore(self.session, [], actor_id=current["actor_id"], clock=lambda: NOW)

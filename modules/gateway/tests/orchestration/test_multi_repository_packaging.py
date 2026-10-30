@@ -48,6 +48,9 @@ def test_gateway_staging_copies_shared_validator_and_fixture(tmp_path):
     observer = repo / "modules/tools/adapters/runtime_evidence.py"
     observer.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / "modules/tools/adapters/runtime_evidence.py", observer)
+    qualification = Path("modules/domain-apps/superplane/installation/evidence/bootstrap-worker-61fcfc.json")
+    (repo / qualification).parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / qualification, repo / qualification)
     script = scripts / "stage-contracts.sh"
     subprocess.run(["bash", str(script)], check=True, capture_output=True, text=True)
     for name in ("models.py", "evaluation-receipt.golden.json"):

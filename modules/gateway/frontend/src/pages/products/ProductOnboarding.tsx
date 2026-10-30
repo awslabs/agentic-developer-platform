@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { confirmFinancialDate, getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, productReceipt, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type FinancialAllocation, type InitiativeRecord, type ProductContribution, type RecordReference, type OnboardingGuidance, type OnboardingSession, type ProductProfile } from '@/services/products';
+import { useFeaturesQuery } from '@/hooks/useFeatures';
+import { confirmFinancialDate, getOnboarding, getProduct, guideOnboarding, listInitiatives, listProductContributions, listProductChanges, listSourceBindings, productReceipt, retryOnboardingDiscovery, unlinkOnboardingSource, saveFinancialsStep, setFinancialsApplicabilityStep, startOnboarding, type FinancialAllocation, type InitiativeRecord, type ProductContribution, type RecordReference, type OnboardingGuidance, type OnboardingSession, type ProductProfile, type SourceBinding } from '@/services/products';
 
 type Props = { productId: string; projectId: string; revision: number; userId: string; orgId: string; onSaved?: () => void };
 
@@ -13,10 +14,15 @@ const referenceValue = (reference: RecordReference) => JSON.stringify({
 export default function ProductOnboarding({ productId, projectId, revision, userId, orgId, onSaved }: Props) {
   const storageKey = `product-onboarding:${orgId}:${userId}:${productId}:${projectId}`;
   const receiptKey = `${storageKey}:receipt`;
+  const discoveryReceiptKey = `${storageKey}:discovery-receipt`;
+  const unlinkReceiptKey = `${storageKey}:unlink-receipt`;
   const scopeRef = useRef(storageKey);
   scopeRef.current = storageKey;
+  const { data: features, isError: featuresError } = useFeaturesQuery();
+  const connectorsEnabled = !featuresError && features?.devlake_connectors === true;
   const [loadedKey, setLoadedKey] = useState('');
   const [session, setSession] = useState<OnboardingSession | null>(null);
+  const [bindings, setBindings] = useState<SourceBinding[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [guidanceInput, setGuidanceInput] = useState('');
@@ -39,6 +45,7 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     const sessionId = sessionStorage.getItem(storageKey);
     let active = true;
     setSession(null);
+    setBindings([]);
     documentRequest.current = null;
     setGuidanceMessage('');
     setGuidanceProposals([]);
@@ -56,6 +63,9 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     if (sessionId) {
       void getOnboarding(productId, projectId, sessionId).then((saved) => {
         if (active) { setSession(saved); setGuidanceProposals(saved.proposals ?? []); setLoadedKey(storageKey); }
+        return listSourceBindings(productId, projectId).then((sources) => {
+          if (active) setBindings(sources.items);
+        }).catch(() => { if (active) setError('Source bindings unavailable. Profile editing remains available.'); });
       }).catch(() => {
         if (active) { sessionStorage.removeItem(storageKey); setLoadedKey(storageKey); }
       });
@@ -238,6 +248,9 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       sessionStorage.setItem(storageKey, saved.id);
       sessionStorage.removeItem(receiptKey);
       setSession(saved);
+      void listSourceBindings(productId, projectId).then((sources) => {
+        if (scopeRef.current === storageKey) setBindings(sources.items);
+      }).catch(() => { if (scopeRef.current === storageKey) setError('Source bindings unavailable. Profile editing remains available.'); });
       setGuidanceProposals(saved.proposals ?? []);
       setLoadedKey(storageKey);
     } catch {
@@ -246,6 +259,72 @@ export default function ProductOnboarding({ productId, projectId, revision, user
     } finally {
       if (scopeRef.current === storageKey) setLoading(false);
     }
+  }
+
+  async function retryDiscovery(operationId: string) {
+    if (!session || loading) return;
+    const currentScope = storageKey;
+    setLoading(true);
+    setError('');
+    try {
+      const current = await getOnboarding(productId, projectId, session.id);
+      if (scopeRef.current !== currentScope) return;
+      setSession(current);
+      const attempt = current.discoveries?.find((item) => item.id === operationId);
+      if (!attempt?.cursor || !attempt.binding_ids?.length || !attempt.adapter || attempt.coverage === 'denied'
+        || (attempt.adapter === 'devlake' && !connectorsEnabled)) return;
+      const pending = sessionStorage.getItem(discoveryReceiptKey);
+      const stored = pending ? JSON.parse(pending) as { operationId: string; revision: number; receipt: string } : null;
+      const receipt = stored?.operationId === operationId && stored.revision === current.revision ? stored.receipt : productReceipt();
+      sessionStorage.setItem(discoveryReceiptKey, JSON.stringify({ operationId, revision: current.revision, receipt }));
+      await retryOnboardingDiscovery(productId, projectId, current.id, current.revision,
+        attempt.binding_ids, attempt.adapter, attempt.cursor, receipt);
+      const updated = await getOnboarding(productId, projectId, current.id);
+      if (scopeRef.current !== currentScope) return;
+      setSession(updated);
+      sessionStorage.removeItem(discoveryReceiptKey);
+    } catch {
+      if (scopeRef.current === currentScope) setError('Discovery outcome is unknown. Read the saved session before retrying with the same request.');
+    } finally { if (scopeRef.current === currentScope) setLoading(false); }
+  }
+
+  async function unlinkSource(bindingId: string) {
+    if (!session || loading) return;
+    const currentScope = storageKey;
+    setLoading(true);
+    setError('');
+    try {
+      const current = await getOnboarding(productId, projectId, session.id);
+      if (scopeRef.current !== currentScope) return;
+      setSession(current);
+      const pending = sessionStorage.getItem(unlinkReceiptKey);
+      const stored = pending ? JSON.parse(pending) as { bindingId: string; revision: number; receipt: string } : null;
+      const receipt = stored?.bindingId === bindingId ? stored.receipt : productReceipt();
+      const revision = stored?.bindingId === bindingId ? stored.revision : current.revision;
+      sessionStorage.setItem(unlinkReceiptKey, JSON.stringify({ bindingId, revision, receipt }));
+      await unlinkOnboardingSource(productId, projectId, bindingId, revision, receipt);
+      const [updated, sources] = await Promise.all([getOnboarding(productId, projectId, current.id), listSourceBindings(productId, projectId)]);
+      if (scopeRef.current !== currentScope) return;
+      setSession(updated);
+      setBindings(sources.items);
+      sessionStorage.removeItem(unlinkReceiptKey);
+      onSaved?.();
+    } catch (failure) {
+      if (scopeRef.current !== currentScope) return;
+      const rejection = failure as { status?: number; detail?: { code?: string } } | null;
+      if (rejection?.status === 412 && rejection.detail?.code === 'stale_revision') {
+        sessionStorage.removeItem(unlinkReceiptKey);
+        setError('Profile changed. Unlink was not applied. Review the saved bindings before trying again.');
+        try {
+          const [updated, sources] = await Promise.all([getOnboarding(productId, projectId, session.id), listSourceBindings(productId, projectId)]);
+          if (scopeRef.current !== currentScope) return;
+          setSession(updated);
+          setBindings(sources.items);
+        } catch {
+          if (scopeRef.current === currentScope) setError('Profile changed. Unlink was not applied. Saved bindings are unavailable; resume onboarding before trying again.');
+        }
+      } else setError('Unlink outcome is unknown. Check saved bindings before retrying with the same request.');
+    } finally { if (scopeRef.current === currentScope) setLoading(false); }
   }
 
   async function acceptSuggestedDate(proposalId: string) {
@@ -291,6 +370,18 @@ export default function ProductOnboarding({ productId, projectId, revision, user
       {loading ? 'Checking saved session…' : 'Start or resume onboarding'}
     </button>
     {error && <p role="alert">{error}</p>}
+    {saved && <section aria-label="Tool discovery">
+      <h3>Connected tools</h3>
+      {saved.discoveries?.map((item) => <div key={item.id}>
+        <p>Discovery {item.id}: {item.coverage} · {item.state} · {item.complete ? 'Complete' : 'Incomplete'} · {item.resource_count} resources</p>
+        {item.cursor && item.binding_ids?.length && item.coverage !== 'denied'
+          && (item.adapter === 'native' || (item.adapter === 'devlake' && connectorsEnabled)) &&
+          <button type="button" disabled={loading} onClick={() => void retryDiscovery(item.id)}>Retry discovery {item.id}</button>}
+      </div>)}
+      {bindings.filter((item) => item.status !== 'unlinked').map((item) =>
+        <p key={item.id}>Binding {item.id} · {item.status} <button type="button" disabled={loading}
+          onClick={() => void unlinkSource(item.id)}>Unlink binding {item.id}</button></p>)}
+    </section>}
     {saved && <div className="product-financial-import">
       <button type="button" disabled={loading} onClick={() => void importDocuments()}>Suggest values from connected documents</button>
       <p className="product-muted">Review suggestions before using them. Your saved values stay unchanged until you accept a field.</p>

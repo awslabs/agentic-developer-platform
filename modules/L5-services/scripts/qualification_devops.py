@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Roll DA19 private selector readbacks into one public delivery-evidence/v2 record.
+"""Roll DA19 private observations into native qualification and delivery evidence.
 
-The rollup publishes no private evidence and no target identities. It keeps only
-what an independent verifier holding the private evidence can re-derive: the
-reviewed source/definition/runtime revisions, the run identity, the exact
-accepted EC and AC/SCN sets, the two R3 live checks, salt-free SHA-256
-references for every private identity and readback, and the selected
-two-project scope expressed as digests, counts and distinctness.
+The native evaluator requires independently verified per-record observations.
+Selector summaries retain the selected two-project scope and readback digests,
+but cannot qualify any epic, story, scenario, portability or SSO check alone.
+Both output files are private, mode-0600 records with target references hashed.
 
 Success booleans alone never qualify. Every selector summary must carry a
 run-bound private evidence digest, artifact digests equal to the published
@@ -17,12 +15,14 @@ the job unless --report-only is requested.
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from functools import lru_cache
 
 ROOT = Path(__file__).resolve().parents[3]
 PLAN = ROOT / "docs/l5-services/devopsagnent/delivery-plan.json"
@@ -36,6 +36,30 @@ LIVE_CHECKS = ("sso-gateway-only-ingress", "sso-denial-before-federation")
 IDENTITY_FIELDS = ("product", "project", "repository", "team", "policy", "environment", "source_sha")
 EXPECTED_PAIRS = 63
 EXPECTED_EPIC = 10
+PORTABILITY_ASSERTIONS = ("two-non-adp-products", "non-eks-workload",
+                          "cross-account-role", "retained-assets-unchanged")
+
+
+def shared_rollup():
+    path = Path(__file__).with_name("qualification-rollup.py")
+    specification = importlib.util.spec_from_file_location("l5_shared_rollup", path)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    check_record = module.check_record
+
+    def check_devops_record(record, identifier, section, context, now, max_age_seconds):
+        if not isinstance(record, dict):
+            return check_record(record, identifier, section, context, now, max_age_seconds)
+        runtime_matches = (isinstance(context["runtime_revision"], str) and bool(context["runtime_revision"])
+                           and record.get("runtime_revision") == context["runtime_revision"])
+        selected = {**record, "runtime_revision": context["source_revision"]} if runtime_matches else record
+        reasons = check_record(selected, identifier, section, context, now, max_age_seconds)
+        if not runtime_matches and "wrong-runtime" not in reasons:
+            reasons.append("wrong-runtime")
+        return reasons
+
+    module.check_record = check_devops_record
+    return module
 
 
 def digest(value, size=64):
@@ -89,8 +113,25 @@ def load(path):
         return None
 
 
+@lru_cache(maxsize=1)
+def selector_evidence():
+    path = Path(__file__).resolve().parents[1] / "tests/live/devops/selector_evidence.py"
+    specification = importlib.util.spec_from_file_location("devops_selector_evidence", path)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
 def selector_document(directory, name):
-    return load(summary_path(directory, name)) or {}
+    summary = load(summary_path(directory, name)) or {}
+    if not isinstance(summary, dict):
+        return {}
+    if "selector_evidence_version" in summary:
+        try:
+            return selector_evidence().verified_summary(directory, name, summary)
+        except (OSError, TypeError, ValueError, KeyError, IndexError):
+            return {}
+    return summary
 
 
 def release_record(path, blockers):
@@ -108,8 +149,8 @@ def release_record(path, blockers):
 
 def selector_summary(directory, name, release, deployed_at, blockers):
     """Keep one selector's attested references; never trust a bare status flag."""
-    summary = load(summary_path(directory, name))
-    if summary is None:
+    summary = selector_document(directory, name)
+    if not summary:
         blockers.append(f"{name} selector produced no run-bound summary")
         return None
     observed_at = moment(summary.get("observed_at"))
@@ -328,24 +369,134 @@ def build(arguments):
     return document
 
 
+def independent_reasons(record, selector_refs):
+    if not isinstance(record, dict):
+        return []
+    reasons = []
+    if record.get("verification_layer") != "independent-live":
+        reasons.append("not-independent-live")
+    if record.get("evidence_ref") and reference(record["evidence_ref"]) in selector_refs:
+        reasons.append("selector-summary-is-not-readback")
+    return reasons
+
+
+def native_report(arguments, delivery):
+    """Require independent, per-record observations; selector counts are not proof."""
+    shared = shared_rollup()
+    pairs, epic = accepted_contract()
+    expected = {
+        "epic_criteria": epic,
+        "story_criteria": sorted({f"{story}/{acceptance}" for story, acceptance, _ in pairs}),
+        "scenarios": sorted({f"{story}/{scenario}" for story, _, scenario in pairs}),
+        "live_checks": list(LIVE_CHECKS),
+    }
+    observation_path = arguments.observations or Path(arguments.evidence) / "independent-observations.json"
+    bundle = load(observation_path)
+    context = {
+        "requirement_revision": REVISION,
+        "runtime_revision": delivery["revisions"]["runtime"]["deployment_id"],
+        "source_revision": delivery["revisions"]["source"],
+        "definition_revision": delivery["revisions"]["definition"],
+        "run_id": delivery["run"]["run_id"],
+        "run_attempt": delivery["run"]["run_attempt"],
+        "correlation_id": os.environ.get("CORRELATION_ID") or None,
+        "contract_digest": os.environ.get("CONTRACT_DIGEST") or None,
+    }
+    report = shared.roll_up(bundle, context, expected, datetime.now(UTC),
+                            arguments.max_age_seconds, component=EVIDENCE_NAME)
+    selector_refs = {item["evidence_ref"] for item in delivery["selectors"].values()
+                     if item.get("evidence_ref")}
+    if not context["run_id"] or not context["run_attempt"]:
+        report["unresolved"].append("workflow-run:missing")
+    if not digest(context["source_revision"], 40) or not digest(context["definition_revision"], 40):
+        report["unresolved"].append("workflow-revisions:missing")
+    if isinstance(bundle, dict):
+        if reference(bundle.get("qualification_run_id")) != delivery["run"]["qualification_run_id"]:
+            report["unresolved"].append("observations:wrong-qualification-run")
+        for section in expected:
+            records = bundle.get(section)
+            if isinstance(records, list) and len([row.get("id") for row in records
+                                                   if isinstance(row, dict)]) != len({row.get("id") for row in records
+                                                                                       if isinstance(row, dict)}):
+                report["unresolved"].append(f"{section}:duplicate-record")
+            for record in report[section]:
+                if record.get("evidence_verified"):
+                    reasons = []
+                    if (record.get("requirement_revision") != REVISION
+                            or record.get("runtime_revision") != delivery["revisions"]["runtime"]["deployment_id"]):
+                        reasons.append("wrong-requirement-or-runtime")
+                    reasons.extend(independent_reasons(record, selector_refs))
+                    if reasons:
+                        record["evidence_verified"] = False
+                        record["unresolved_reasons"] = reasons
+                        report["unresolved"].extend(f"{section}/{record['id']}:{reason}" for reason in reasons)
+        observed = {item.get("id"): item for item in bundle.get("portability", {}).get("assertions", [])
+                    if isinstance(item, dict) and isinstance(item.get("id"), str)} if isinstance(
+                        bundle.get("portability"), dict) and isinstance(
+                            bundle["portability"].get("assertions"), list) else {}
+    else:
+        observed = {}
+    assertions = []
+    for identifier in PORTABILITY_ASSERTIONS:
+        record = observed.get(identifier)
+        reasons = shared.check_record(record, identifier, "portability", context,
+                                      datetime.now(UTC), arguments.max_age_seconds)
+        if isinstance(record, dict) and record.get("requirement_revision") != REVISION:
+            reasons.append("wrong-requirement")
+        if isinstance(record, dict) and record.get("runtime_revision") != delivery["revisions"]["runtime"]["deployment_id"]:
+            reasons.append("wrong-runtime")
+        reasons.extend(independent_reasons(record, selector_refs))
+        assertions.append(shared.emit_record(record, identifier, "portability", reasons))
+        report["unresolved"].extend(f"portability/{identifier}:{reason}" for reason in reasons)
+    report["portability"] = {"assertions": assertions}
+    report["requirements_revision"] = REVISION
+    report["release"] = delivery["revisions"]["runtime"]
+    report["unresolved"].extend(f"selector:{blocker}" for blocker in delivery["blockers"])
+    report["unresolved"] = sorted(set(report["unresolved"]))
+    for section in expected:
+        for record in report[section]:
+            if record.get("evidence_ref"):
+                record["evidence_ref"] = reference(record["evidence_ref"])
+    for record in assertions:
+        if record.get("evidence_ref"):
+            record["evidence_ref"] = reference(record["evidence_ref"])
+    if "independent_reader" in report:
+        report["independent_reader"]["identity"] = reference(report["independent_reader"]["identity"])
+    if "target" in report:
+        for field in ("connection_id", "resource_id"):
+            report["target"][field] = reference(report["target"][field])
+    if isinstance(report.get("cleanup", {}).get("readback"), list):
+        report["cleanup"]["readback"] = [reference(item) for item in report["cleanup"]["readback"]]
+    report["release"]["deployment_id"] = reference(report["release"]["deployment_id"])
+    evidence = shared.delivery_evidence(
+        report, qualification_artifact="l5-devops-qualification/qualification.json")
+    return report, evidence
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Emit the DA19 delivery-evidence/v2 record")
+    parser = argparse.ArgumentParser(description="Emit native DA19 qualification and delivery evidence")
     parser.add_argument("--release", required=True, help="published release identity JSON")
     parser.add_argument("--evidence", required=True,
                         help="directory of run-bound private selector summaries")
     parser.add_argument("--output", required=True, help="qualification.json to write")
+    parser.add_argument("--delivery-evidence", help="separate delivery-evidence/v2 JSON output")
+    parser.add_argument("--observations", help="private independent per-record observation bundle")
+    parser.add_argument("--max-age-seconds", type=int, default=3600)
     parser.add_argument("--report-only", action="store_true",
                         help="write the record and keep blockers open without failing")
     arguments = parser.parse_args(argv)
-    document = build(arguments)
+    delivery = build(arguments)
+    document, evidence = native_report(arguments, delivery)
     output = Path(arguments.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
-    for blocker in document["blockers"]:
+    delivery_path = Path(arguments.delivery_evidence or output.with_name("delivery-evidence.json"))
+    if output.resolve() == delivery_path.resolve():
+        parser.error("qualification and delivery evidence must have distinct paths")
+    shared_rollup().write_private(output, document)
+    shared_rollup().write_private(delivery_path, evidence)
+    for blocker in document["unresolved"]:
         print(f"blocker: {blocker}", file=sys.stderr)
-    print(f"{EVIDENCE_NAME} {SCHEMA} qualified={document['qualified']} "
-          f"cases={document['criteria']['case_count']} blockers={len(document['blockers'])}")
-    return 0 if document["qualified"] or arguments.report_only else 1
+    print(f"{EVIDENCE_NAME} schema_version=1 unresolved={len(document['unresolved'])}")
+    return 0 if not document["unresolved"] or arguments.report_only else 1
 
 
 if __name__ == "__main__":

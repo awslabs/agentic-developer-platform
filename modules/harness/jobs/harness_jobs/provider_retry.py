@@ -29,7 +29,7 @@ async def receipt_for(connection, operation_id):
     )
 
 
-async def verify_partial_source_claim(connection, lease, call):
+async def verify_partial_source_claim(connection, lease, call, *, closed=False):
     """Accept only an uninterrupted chain of authenticated observation claims.
 
     A recovery observer fences a crashed execution without consuming an attempt
@@ -95,7 +95,10 @@ async def verify_partial_source_claim(connection, lease, call):
             or matching[0]["attempt_id"] != claim["attempt_id"]
         ):
             raise OperationRefused("partial source recovery provenance changed")
-    if any(claims[-1][k] != lease[k] for k in ("holder", "attempt_id")):
+    if any(
+        claims[-1][k] != lease[("closed_" if closed else "") + k]
+        for k in ("holder", "attempt_id")
+    ):
         raise OperationRefused("partial source current claim changed")
 
 
@@ -482,6 +485,24 @@ def _complete_acquisition_extension(owner):
 
 def bootstrap_boundary_identity(proof):
     owner = proof.get("owner_evidence", {})
+    if "settled_bootstrap" in proof or "settled_bootstrap" in owner:
+        from .settled_bootstrap import validate
+
+        closure = validate(proof.get("settled_bootstrap"))
+        if (
+            closure != owner.get("settled_bootstrap")
+            or proof.get("evidence_kind") != "bootstrap-acquisition-revoked-v1"
+            or any(
+                closure["operation"][k] != owner.get(k)
+                for k in ("operation_id", "org_id", "workspace_id", "plan_digest")
+            )
+            or closure["call"]["idempotency_key"] != owner.get("source_key")
+            or closure["call"]["fence_token"] != owner.get("source_fence")
+            or "attempt_extension" in proof
+        ):
+            raise OperationRefused(
+                "settled bootstrap closure differs from owner evidence"
+            )
     if "attempt_extension" in proof or "attempt_extension" in owner:
         extension = proof.get("attempt_extension")
         acquisition = proof.get("evidence_kind") == "bootstrap-acquisition-revoked-v1"
@@ -660,6 +681,7 @@ async def recover_uncredentialed(
     authorize,
     prove_not_started,
     recovery_scope="uncredentialed-planning",
+    settled_bootstrap=False,
 ):
     """Trusted owner callbacks, never worker-supplied absence or approval claims.
 
@@ -681,6 +703,8 @@ async def recover_uncredentialed(
             "partial-apply-repair",
             "unstarted-bootstrap",
         }
+        or settled_bootstrap
+        and recovery_scope != "unstarted-bootstrap"
         or connection.is_in_transaction()
         or "workspace:provision" not in principal.permissions
     ):
@@ -729,6 +753,13 @@ async def recover_uncredentialed(
                     raise OperationRefused(
                         "recovery decision differs from retained receipt"
                     )
+                if (
+                    bool(json.loads(previous["proof"]).get("settled_bootstrap"))
+                    != settled_bootstrap
+                ):
+                    raise OperationRefused(
+                        "recovery boundary differs from retained receipt"
+                    )
                 await active_call_rows(connection, operation_id, [])
                 return dict(previous)
             if receipts and recovery_scope == "uncredentialed-planning":
@@ -748,7 +779,7 @@ async def recover_uncredentialed(
             )
             now = await connection.fetchval("SELECT clock_timestamp()")
             if (
-                operation["state"] != "running"
+                operation["state"] != ("unknown" if settled_bootstrap else "running")
                 or operation["version"] != expected_version
                 or operation["cancel_requested_at"] is not None
                 or operation["cleanup_required"]
@@ -757,11 +788,14 @@ async def recover_uncredentialed(
                 or (paid["org_id"], paid["workspace_id"])
                 != (principal.org_id, principal.workspace_id)
                 or lease is None
-                or lease["closed_at"] is not None
-                or lease["holder"] is None
-                or lease["runtime_deadline"] is None
-                or lease["runtime_deadline"] > now
-                or lease["expires_at"] > now
+                or not settled_bootstrap
+                and (
+                    lease["closed_at"] is not None
+                    or lease["holder"] is None
+                    or lease["runtime_deadline"] is None
+                    or lease["runtime_deadline"] > now
+                    or lease["expires_at"] > now
+                )
             ):
                 raise OperationRefused(
                     "original execution is not eligible for credential recovery"
@@ -777,7 +811,12 @@ async def recover_uncredentialed(
                     "credential recovery requires one original admitted call"
                 )
             call, step = calls[0], steps[0]
-            if recovery_scope in {"partial-apply-repair", "unstarted-bootstrap"}:
+            closure = None
+            if settled_bootstrap:
+                from .settled_bootstrap import read
+
+                closure = await read(connection, operation, lease, call)
+            elif recovery_scope in {"partial-apply-repair", "unstarted-bootstrap"}:
                 await verify_partial_source_claim(connection, lease, call)
             if recovery_scope == "unstarted-bootstrap" and (
                 record.action != "provision"
@@ -802,8 +841,8 @@ async def recover_uncredentialed(
                 != await effective_step_key(connection, record, step)
                 or (call["provider"], call["operation_kind"], call["target"])
                 != (step.provider, step.operation_kind, step.target)
-                or call["stage"] != "intended"
-                or call["outcome"] is not None
+                or not settled_bootstrap
+                and (call["stage"] != "intended" or call["outcome"] is not None)
                 or call["provider_ref"] is not None
                 or (call["org_id"], call["workspace_id"], call["job_id"])
                 != (record.org_id, record.workspace_id, record.job_id)
@@ -819,6 +858,8 @@ async def recover_uncredentialed(
                 "harness_allocation_resource",
                 "harness_recovery_settlements",
             ):
+                if settled_bootstrap and table == "harness_recovery_settlements":
+                    continue  # Exact acknowledged retain receipt is bound above.
                 if await connection.fetchval(
                     "SELECT EXISTS(SELECT 1 FROM " + table + " WHERE operation_id=$1)",
                     operation_id,
@@ -829,6 +870,14 @@ async def recover_uncredentialed(
             deadline = await authorize(dict(operation), dict(paid))
             proof = await prove_not_started(dict(operation), dict(lease), dict(call))
             deadline = min(deadline, await authorize(dict(operation), dict(paid)))
+            if proof.get("settled_bootstrap") != closure:
+                raise OperationRefused(
+                    "protected settled source differs from current closure"
+                )
+            if settled_bootstrap and "runtime_amendment" not in proof:
+                raise OperationRefused(
+                    "settled bootstrap requires an explicit fresh runtime"
+                )
             from .bootstrap_runtime_authorization import runtime_authorization
 
             runtime_seconds, runtime_deadline = runtime_authorization(
@@ -1012,51 +1061,71 @@ async def recover_uncredentialed(
             # completion boundary. Neither permits replay of arbitrary planning.
             # Preserve this original key/producer; the next worker uses a distinct,
             # receipt-bound key, never a deleted or rewritten original intent.
-            await reconcile(
-                connection,
-                idempotency_key=call["idempotency_key"],
-                outcome=CallOutcome.FAILED,
-                detail=(
-                    "Protected owner verified revoked temporary authority and retained "
-                    "namespace intent; normal bootstrap must observe and validate the "
-                    "namespace before continuing; all history is retained"
-                    if recovery_scope == "unstarted-bootstrap"
-                    and proof.get("evidence_kind")
-                    in {
-                        "bootstrap-retained-namespace-v1",
-                        "bootstrap-acquisition-revoked-v1",
-                    }
-                    else "Protected owner verified native revocation before any "
-                    "namespace intent; all bootstrap journals and created-grant "
-                    "history are retained"
-                    if recovery_scope == "unstarted-bootstrap"
-                    and proof.get("evidence_kind")
-                    == "bootstrap-pre-namespace-revoked-v1"
-                    else "Protected owner verified the first bootstrap grant "
-                    "was denied; "
-                    "native revocation completed with no grants; journal retained"
-                    if recovery_scope == "unstarted-bootstrap"
-                    and proof.get("evidence_kind") == "bootstrap-denied-first-grant-v1"
-                    else "Protected owner qualified the later unstarted bootstrap; "
-                    "the predecessor's positively revoked journal is unchanged"
-                    if recovery_scope == "unstarted-bootstrap"
-                    and proof.get("evidence_kind")
-                    == "bootstrap-retained-revocation-barrier-v1"
-                    else "Protected owner qualified the bootstrap journal barrier; "
-                    "expired authority and absent protected mutation journals "
-                    "permit a retry"
-                    if recovery_scope == "unstarted-bootstrap"
-                    else "Protected owner observed retained resources "
-                    "from failed partial apply; "
-                    "a separately approved new repair plan may finish this allocation"
-                    if recovery_scope == "partial-apply-repair"
-                    else "Protected owner verified the retained initial proposal; "
-                    "only final validation remains"
-                    if recovery_scope == "saved-plan-completion"
-                    else "Protected owner proved initial planning did not start "
-                    "before source authority expired"
-                ),
-            )
+            if settled_bootstrap:
+                # Only this human-authorized boundary may supersede UNKNOWN.
+                # The unchanged original row, including its unknown outcome,
+                # is retained in the immutable receipt's source_intent/proof.
+                tag = await connection.execute(
+                    "UPDATE harness_provider_call_intent SET stage='reconciled', "
+                    "outcome=$2,updated_at=now() WHERE idempotency_key=$1 "
+                    "AND stage='unresolved' AND outcome=$3 AND provider_ref IS NULL",
+                    call["idempotency_key"],
+                    "failed: Fresh decision and positive native bootstrap "
+                    "revocation; prior unknown retained in receipt",
+                    call["outcome"],
+                )
+                if tag != "UPDATE 1":
+                    raise OperationRefused("settled bootstrap intent changed")
+            else:
+                await reconcile(
+                    connection,
+                    idempotency_key=call["idempotency_key"],
+                    outcome=CallOutcome.FAILED,
+                    detail=(
+                        "Protected owner verified revoked temporary authority and "
+                        "retained "
+                        "namespace intent; normal bootstrap must observe and "
+                        "validate the "
+                        "namespace before continuing; all history is retained"
+                        if recovery_scope == "unstarted-bootstrap"
+                        and proof.get("evidence_kind")
+                        in {
+                            "bootstrap-retained-namespace-v1",
+                            "bootstrap-acquisition-revoked-v1",
+                        }
+                        else "Protected owner verified native revocation before any "
+                        "namespace intent; all bootstrap journals and created-grant "
+                        "history are retained"
+                        if recovery_scope == "unstarted-bootstrap"
+                        and proof.get("evidence_kind")
+                        == "bootstrap-pre-namespace-revoked-v1"
+                        else "Protected owner verified the first bootstrap grant "
+                        "was denied; "
+                        "native revocation completed with no grants; journal retained"
+                        if recovery_scope == "unstarted-bootstrap"
+                        and proof.get("evidence_kind")
+                        == "bootstrap-denied-first-grant-v1"
+                        else "Protected owner qualified the later unstarted bootstrap; "
+                        "the predecessor's positively revoked journal is unchanged"
+                        if recovery_scope == "unstarted-bootstrap"
+                        and proof.get("evidence_kind")
+                        == "bootstrap-retained-revocation-barrier-v1"
+                        else "Protected owner qualified the bootstrap journal barrier; "
+                        "expired authority and absent protected mutation journals "
+                        "permit a retry"
+                        if recovery_scope == "unstarted-bootstrap"
+                        else "Protected owner observed retained resources "
+                        "from failed partial apply; "
+                        "a separately approved new repair plan may finish this "
+                        "allocation"
+                        if recovery_scope == "partial-apply-repair"
+                        else "Protected owner verified the retained initial proposal; "
+                        "only final validation remains"
+                        if recovery_scope == "saved-plan-completion"
+                        else "Protected owner proved initial planning did not start "
+                        "before source authority expired"
+                    ),
+                )
             replacement = (
                 "operation-retry:"
                 + hashlib.sha256(
@@ -1090,6 +1159,19 @@ async def recover_uncredentialed(
                 json.dumps(proof, default=str),
                 recovery_scope,
             )
+            if settled_bootstrap:
+                tag = await connection.execute(
+                    "UPDATE harness_operation_leases SET "
+                    "closed_at=NULL,closed_reason=NULL,"
+                    "closed_holder=NULL,closed_attempt_id=NULL WHERE operation_id=$1 "
+                    "AND fence_token=$2 AND closed_at=$3 AND "
+                    "closed_reason='recovery: unknown'",
+                    operation_id,
+                    lease["fence_token"],
+                    lease["closed_at"],
+                )
+                if tag != "UPDATE 1":
+                    raise OperationRefused("settled bootstrap closure changed")
             await connection.execute(
                 "UPDATE harness_operation_leases SET "
                 "fence_token=fence_token+1,holder=NULL,attempt_id=NULL,"
@@ -1098,12 +1180,18 @@ async def recover_uncredentialed(
                 operation_id,
                 ceiling,
             )
-            await connection.execute(
-                "UPDATE harness_operations SET version=version+1,detail='Original "
+            tag = await connection.execute(
+                "UPDATE harness_operations SET "
+                "state='running',version=version+1,detail='Original "
                 "operation continuation authorized from protected owner evidence',"
-                "updated_at=clock_timestamp() WHERE operation_id=$1",
+                "updated_at=clock_timestamp() WHERE operation_id=$1 "
+                "AND version=$2 AND state=$3",
                 operation_id,
+                expected_version,
+                "unknown" if settled_bootstrap else "running",
             )
+            if tag != "UPDATE 1":
+                raise OperationRefused("recovery operation version changed")
             if extension is not None:
                 await audit(
                     connection,
@@ -1130,7 +1218,9 @@ async def recover_uncredentialed(
                 attempt_id=call["attempt_id"],
                 fence_token=lease["fence_token"] + 1,
                 event=(
-                    "provider-credential-recovery"
+                    "bootstrap-settled-reopened"
+                    if settled_bootstrap
+                    else "provider-credential-recovery"
                     if recovery_scope == "uncredentialed-planning"
                     else "provider-planning-recovery"
                 ),

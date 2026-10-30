@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import re
 import secrets
 import time
 
@@ -14,6 +15,7 @@ from starlette.responses import JSONResponse, Response
 
 from tool_adapters.atlassian import READ_TOOLS, WRITE_TOOLS, read_tool, write_tool
 from tool_adapters.atlassian_observe import ProviderResponseError, canonical
+from tool_adapters.caller_identity import matches_role
 from tool_adapters.dispatch import _sign_dispatch, consume_dispatch
 from tool_adapters.identity_access import retrieve_access_token
 from tool_adapters.legacy_identity import legacy_identity
@@ -35,7 +37,8 @@ def require_gateway(request, configuration, *, require_reads=True):
             or not secrets.compare_digest(
                 hashlib.sha256(proof[0].encode()).hexdigest(), settings.edge_provenance_sha256
             )
-            or caller != [settings.gateway_role_arn]
+            or len(caller) != 1
+            or not matches_role(caller[0], settings.gateway_role_arn)
         ):
             raise ValueError("untrusted gateway")
     except Exception:
@@ -119,7 +122,8 @@ async def reconcile_readback(request: Request, body: ReadbackRequest, configurat
             or not settings.write_enabled
             or settings.read_schemas is None
             or settings.reconciler_role_arn is None
-            or caller != [settings.reconciler_role_arn]
+            or len(caller) != 1
+            or not matches_role(caller[0], settings.reconciler_role_arn)
             or len(proof) != 1
             or not secrets.compare_digest(
                 hashlib.sha256(proof[0].encode()).hexdigest(),
@@ -221,16 +225,26 @@ async def atlassian_mcp(request: Request, configuration):
             and packet.get("params", {}) == {}
         ):
             return Response(status_code=202)
-        if type(packet.get("id")) not in (str, int):
+        if type(packet.get("id")) not in (str, int) or not 0 < len(str(packet["id"])) <= 256:
             raise ValueError("invalid packet")
         method = packet.get("method")
         params = packet.get("params", {})
-        if method == "initialize" and params.get("protocolVersion") == "2025-03-26":
+        if (
+            method == "initialize"
+            and type(params) is dict
+            and type(params.get("protocolVersion")) is str
+            and re.fullmatch(r"\d{4}-\d{2}-\d{2}", params["protocolVersion"])
+        ):
+            # MCP clients propose a version; servers select a supported version.
+            # AgentCore's target handshake can differ from the user CLI's version.
+            proposed = params["protocolVersion"]
             result = {
-                "protocolVersion": "2025-03-26",
+                "protocolVersion": proposed if proposed in {"2024-11-05", "2025-03-26", "2025-06-18"} else "2025-06-18",
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "adp-private-atlassian", "version": "1.0"},
             }
+        elif method == "ping" and params == {}:
+            result = {}
         elif method == "tools/list" and params == {}:
             await publish_reads(configuration)
             schemas = dict(configuration.observation.read_schemas)
@@ -263,10 +277,12 @@ async def atlassian_mcp(request: Request, configuration):
             arguments = {name: value for name, value in supplied.items() if name != "adp_assertion"}
             claims = json.loads(decode(assertion))["claims"]
             binding = OperationBinding.model_validate(claims["binding"])
+            # The interceptor verifies the signed ingress ID before AgentCore
+            # creates a separate target request. Keep authority and dispatch
+            # bound to that signed ID; the target's transport ID is only echoed.
             if (
                 type(claims.get("rpc_id")) not in (str, int)
-                or type(claims["rpc_id"]) is not type(packet["id"])
-                or claims["rpc_id"] != packet["id"]
+                or not 0 < len(str(claims["rpc_id"])) <= 256
                 or binding.operation_id != str(claims["rpc_id"])
                 or claims.get("tool") != "atlassian___" + alias
                 or claims.get("arguments_sha256") != hashlib.sha256(canonical(arguments)).hexdigest()

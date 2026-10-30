@@ -209,7 +209,15 @@ def kubernetes_client(process, outputs, *, name):
     return DeferredDiscovery()
 
 
-def scoped_entry_client(source, *, role_arn, region, verify, external_id=None):
+def scoped_entry_client(
+    source,
+    *,
+    role_arn,
+    region,
+    verify,
+    external_id=None,
+    session_name="superplane-lifecycle",
+):
     """Return only exact immutable-entry revocation sessions required by EksGrants."""
 
     def resolve(entry_arn):
@@ -248,6 +256,7 @@ def scoped_entry_client(source, *, role_arn, region, verify, external_id=None):
             verify=verify,
             external_id=external_id,
             policy=policy,
+            session_name=session_name,
         ).client("eks", region_name=region)
 
     return resolve

@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from l5_services.configuration_population import populate_settings
 from l5_services.configuration_readiness import assess_readiness
 from l5_services.models.configuration import Configuration, ConfigurationReceipt, ConfigurationVersion
+from l5_services.wa_fence import active_generation
 
 
 def view(configuration: Configuration, version: ConfigurationVersion) -> dict:
@@ -113,24 +114,29 @@ class ConfigurationStore:
             raise HTTPException(412, detail={"code": "stale_revision"}) from None
         return configuration, version
 
-    async def refresh(self, configuration, previous, profile, profile_ref, authorized_sources, if_match):
+    async def refresh(self, configuration, previous, profile, profile_ref, authorized_sources, if_match, *, choices=None):
+        if configuration.owner_id != self.owner_id:
+            raise HTTPException(404, detail={"code": "not_found"})
         if if_match != f'"{previous.hash}"':
             raise HTTPException(412, detail={"code": "stale_revision"})
-        if profile_ref == previous.settings["profile_ref"]:
+        if choices is not None and not isinstance(choices, dict):
+            raise HTTPException(422, detail={"code": "validation_error"})
+        if profile_ref == previous.settings["profile_ref"] and not choices:
             return configuration, previous
         inherited = set(previous.inherited_fields)
-        choices = {
+        explicit = {
             field: json.loads(json.dumps(value)) for field, value in previous.settings.items()
             if field != "profile_ref" and field not in inherited
         }
+        explicit.update(json.loads(json.dumps(choices or {})))
         try:
             settings, inherited_fields = populate_settings(
-                profile, profile_ref, authorized_sources, choices, configuration.service_id, refreshing=True,
+                profile, profile_ref, authorized_sources, explicit, configuration.service_id, refreshing=True,
             )
         except ValueError as error:
             raise HTTPException(409, detail={"code": "source_scope_conflict", "message": str(error)}) from None
         source_change = False
-        if "source_refs" in inherited:
+        if "source_refs" in inherited and "source_refs" not in (choices or {}):
             old_sources = previous.settings["source_refs"]
             new_sources = settings["source_refs"]
             settings["source_refs"] = [source for source in old_sources if source in new_sources]
@@ -146,6 +152,10 @@ class ConfigurationStore:
             if state == "ready":
                 state = "needs_input"
         settings["monitoring"] = policy
+        if (settings, inherited_fields, gaps, state) == (
+            previous.settings, previous.inherited_fields, previous.gaps, previous.state
+        ):
+            return configuration, previous
         return await self.append(configuration, previous, settings, inherited_fields, gaps, state, if_match)
 
     async def edit(self, configuration, previous, profile, authorized_sources, changes, if_match):
@@ -173,6 +183,17 @@ class ConfigurationStore:
             )
         except ValueError as error:
             raise HTTPException(422, detail={"code": "validation_error", "message": str(error)}) from None
+        if configuration.service_id == "well_architected" and "source_refs" in previous.inherited_fields:
+            old_sources = previous.settings["source_refs"]
+            selected_sources = settings["source_refs"]
+            if not any(override["field"] == "source_refs" for override in settings["overrides"]):
+                if any(source not in selected_sources for source in old_sources):
+                    raise HTTPException(409, detail={"code": "source_scope_conflict"})
+                settings["source_refs"] = json.loads(json.dumps(old_sources))
+                if selected_sources != old_sources or "source_scope_changed" in previous.gaps:
+                    gaps.append("source_scope_changed")
+                    if state == "ready":
+                        state = "needs_input"
         settings["monitoring"] = policy
         if (settings, inherited_fields, gaps, state) == (
             previous.settings, previous.inherited_fields, previous.gaps, previous.state,
@@ -192,6 +213,13 @@ class ConfigurationStore:
         if applied.rowcount != 1:
             await self.session.rollback()
             raise HTTPException(412, detail={"code": "stale_revision"})
+        if (configuration.service_id == "well_architected"
+                and any(settings.get(field) != previous.settings.get(field) for field in (
+                    "source_refs", "connection_ref", "region", "well_architected", "profile_ref"))
+                and await active_generation(self.session, self.tenant_id,
+                                            configuration_id=configuration.configuration_id)):
+            await self.session.rollback()
+            raise HTTPException(409, detail={"code": "native_generation_active"})
         version = ConfigurationVersion(
             tenant_id=self.tenant_id, configuration_id=configuration.configuration_id,
             revision=previous.revision + 1, settings=settings,

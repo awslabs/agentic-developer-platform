@@ -7,7 +7,7 @@ from botocore.exceptions import ClientError
 import json
 from hashlib import sha256
 
-from l5_services.devops.release_prerequisites import release_eligible
+from l5_services.devops.release_prerequisites import release_association_matches, release_eligible
 from l5_services.adapters.protocol import AdapterOutcome
 
 
@@ -25,6 +25,9 @@ def _selection(run, manifest, provider_session):
             or space.get("source_connection_id") != admission["connection_ref"]["source_connection_id"]
             or space.get("record_type") != "agent_space" or not space.get("record_id")
             or manifest != run.manifest or manifest.get("scope") != scope
+            or manifest.get("admission_hash") != sha256(json.dumps(admission, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            or manifest.get("source_snapshot_ids") != [snapshot["snapshot_id"] for snapshot in admission.get("source_snapshots", [])]
+            or manifest.get("sources") != [snapshot["source_ref"] for snapshot in admission.get("source_snapshots", [])]
             or manifest.get("run_id") != run.run_id
             or manifest.get("configuration_revision") != run.configuration_revision
             or manifest.get("binding_generation") != run.binding_generation
@@ -90,6 +93,12 @@ class ReleaseReadinessAdapter:
         space_id, client, eligibility = _selection(run, manifest, provider_session)
         description = _description(run, manifest, attempt)
         reference = _reference(eligibility)
+        if "source_indexing" in eligibility:
+            association = await asyncio.to_thread(client.get_association, agentSpaceId=space_id,
+                                                   associationId=eligibility["association_id"])
+            if not release_association_matches(association.get("association"), manifest["repository_ref"],
+                                               space_id, eligibility["association_id"]):
+                return AdapterOutcome("definitive_failure", observation={"code": "native_association_changed"})
         observed = await asyncio.to_thread(client.get_agent_space, agentSpaceId=space_id)
         if (observed.get("agentSpace") or {}).get("agentSpaceId") != space_id:
             raise ValueError("provider space readback differs from pinned binding")

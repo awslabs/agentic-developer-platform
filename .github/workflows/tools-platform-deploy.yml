@@ -73,6 +73,7 @@ concurrency:
   cancel-in-progress: false
 env:
   ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
+  ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
 
 jobs:
   guard:
@@ -304,17 +305,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.adp_source_revision }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Bind handoff implementation to the reviewed workflow
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$ADP_SOURCE_REVISION"
-          git merge-base --is-ancestor HEAD refs/remotes/origin/main
-          for file in modules/tools/adapters/deploy.sh modules/tools/adapters/prepare_handoff.py modules/tools/adapters/handoff_release.py modules/tools/adapters/handoff_delivery.py modules/tools/adapters/guard_release.py modules/tools/adapters/pyproject.toml modules/tools/adapters/uv.lock modules/gateway/scripts/publish-deployment-evidence.py modules/gateway/deployment_evidence/store.py; do
-            git show "$ADP_DEFINITION_REVISION:$file" | cmp - "$file"
-          done
+          test "$(git rev-parse HEAD)" = "$ADP_DEFINITION_REVISION"
+          git merge-base --is-ancestor "$ADP_SOURCE_REVISION" refs/remotes/origin/main
+          git merge-base --is-ancestor "$ADP_SOURCE_REVISION" "$ADP_DEFINITION_REVISION"
+          # The protected workflow owns control code. The separately verified
+          # source/image tuple still identifies the adapter being transitioned,
+          # including rollback of an older image after a controller repair.
       - name: Verify current native deployment authority
         run: python3 modules/tools/adapters/guard_release.py
       - name: Assume protected workflow mutation role
@@ -355,10 +357,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py; do
+          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py src/__init__.py src/orchestration/__init__.py src/orchestration/delivery_contract.py; do
             mkdir -p "$RUNNER_TEMP/adp-deployment-evidence/$(dirname "$file")"
             git show "$ADP_DEFINITION_REVISION:modules/gateway/$file" > "$RUNNER_TEMP/adp-deployment-evidence/$file"
           done
+          python3 -m venv "$RUNNER_TEMP/adp-deployment-evidence/runtime"
+          "$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" -m pip install --quiet pydantic==2.14.1
       - name: Publish signed pre-mutation handoff context
         env:
           ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
@@ -391,12 +395,12 @@ jobs:
               raise SystemExit("Completed handoff context differs from signed dispatch")
           PY
       - name: Publish correlated generic handoff delivery evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: delivery-evidence-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/adp-adapter-handoff/release/delivery.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: dev
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+        run: '"$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" delivery delivery-evidence "$RUNNER_TEMP/adp-adapter-handoff/release/delivery.json"'
       - name: Publish sanitized handoff readback
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
@@ -603,10 +607,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py; do
+          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py src/__init__.py src/orchestration/__init__.py src/orchestration/delivery_contract.py; do
             mkdir -p "$RUNNER_TEMP/adp-deployment-evidence/$(dirname "$file")"
             git show "$ADP_DEFINITION_REVISION:modules/gateway/$file" > "$RUNNER_TEMP/adp-deployment-evidence/$file"
           done
+          python3 -m venv "$RUNNER_TEMP/adp-deployment-evidence/runtime"
+          "$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" -m pip install --quiet pydantic==2.14.1
       - name: Record original dispatch context before any release mutation
         run: bash modules/tools/adapters/deploy.sh dispatch-context
       - name: Publish signed original dispatch context
@@ -660,12 +666,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Publish correlated generic delivery evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: delivery-evidence-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/adp-adapter-stage/delivery.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: dev
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+        run: '"$RUNNER_TEMP/adp-deployment-evidence/runtime/bin/python" "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" delivery delivery-evidence "$RUNNER_TEMP/adp-adapter-stage/delivery.json"'
       - name: Remove private stage inputs
         if: always()
         shell: bash

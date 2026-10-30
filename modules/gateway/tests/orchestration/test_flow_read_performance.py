@@ -1395,14 +1395,14 @@ async def test_activity_http_deadline_for_twenty_mixed_stories(activity_session,
             return InvocationChainResponse(correlation_id=run_id, total_count=0, items=[])
 
     monkeypatch.setattr(node_activity, "_bounded_activity_service", Reader)
-    started = time.monotonic()
-    try:
-        response = activity_fixtures.client_for(activity_app_with_router).get(
-            f"{activity_fixtures.route(flow.id)}/activity", params=[("node_ids", node.id) for node in nodes]
-        )
-    finally:
-        release.set()
-    assert time.monotonic() - started <= 5.5
+    with activity_fixtures.client_for(activity_app_with_router) as client:
+        started = time.monotonic()
+        try:
+            response = client.get(f"{activity_fixtures.route(flow.id)}/activity", params=[("node_ids", node.id) for node in nodes])
+            elapsed = time.monotonic() - started
+        finally:
+            release.set()
+    assert elapsed <= 5.5
     assert response.status_code == 200, response.text
     assert [item["node_id"] for item in response.json()["items"]] == [node.id for node in nodes]
     assert [item["availability"] for item in response.json()["items"]] == ["available"] * 4 + ["unavailable"] * 16
