@@ -42,6 +42,7 @@
     "native_credentials_enabled",
     "orchestration_agent_authority_enabled",
     "orchestration_engine_enabled",
+    "orchestration_product_story_dispatch_enabled",
     "orchestration_tick_schedule_enabled",
     "persona_model_mapping_enabled",
     "persona_model_probe_destination_enabled",

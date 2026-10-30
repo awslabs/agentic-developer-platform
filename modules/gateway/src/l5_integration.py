@@ -2466,6 +2466,9 @@ async def call_l5_mcp_tool(
     actor: TokenContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    # The internal agent facade also calls this function directly, so resolve
+    # the same workspace owner as REST here rather than only as a dependency.
+    actor = await l5_actor(db, actor)
     arguments = body.arguments
     if arguments.get("service_id") not in {"security", "devops", "finops", "well_architected"}:
         raise HTTPException(404, detail={"code": "not_found"})

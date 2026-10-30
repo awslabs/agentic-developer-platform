@@ -156,6 +156,7 @@ gateway_role_policy_cutover() { :; }
                 env = dict(os.environ, ROOT_DIR=str(ROOT), SCRIPT_DIR=str(ROOT / 'platform/scripts'),
                            UPDATE_MODE='true', DEPLOY_GATEWAY='true', ACCOUNT_ID='123456789012',
                            ENVIRONMENT='dev', AWS_REGION='us-east-1', GATEWAY_UPDATE_VAR_FILE='gateway.json',
+                           UPGRADE_RUN_DIR=tmp,
                            CALLS=str(calls), OLD_DIGEST=digest, DISCOVERY_FAIL=str(failure).lower())
                 result = subprocess.run(['bash', '-c', prefix + block], env=env, capture_output=True, text=True)
                 if failure:
