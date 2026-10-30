@@ -208,17 +208,18 @@ run "encrypted_registry" {
   command = apply
   variables {
     agent_registry_kms_key_arn = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000001"
+    transform_cluster_name     = "example-cluster"
+    gateway_role_name          = "example-gateway-with-a-long-role-name-to-check-policy-size"
   }
   assert {
     condition = alltrue([for policy in [aws_iam_policy.deployment.policy, aws_iam_policy.grants["storage"].policy] :
-      one([for s in jsondecode(policy).Statement : s if contains(s.Action, "kms:Decrypt")]).Resource == [var.agent_registry_kms_key_arn] &&
-      one([for s in jsondecode(policy).Statement : s if contains(s.Action, "kms:Decrypt")]).Condition.StringEquals["kms:ViaService"] == "dynamodb.us-east-1.amazonaws.com"
+      one([for s in jsondecode(policy).Statement : s if contains(s.Action, "kms:Decrypt")]).Resource == [var.agent_registry_kms_key_arn]
       ]) && one([for s in jsondecode(aws_iam_policy.grants["storage"].policy).Statement : s if s.Sid == "RegistryKey"]).Condition.StringEquals == {
       "kms:ViaService"                               = "dynamodb.us-east-1.amazonaws.com",
       "kms:CallerAccount"                            = "000000000000",
       "kms:EncryptionContext:aws:dynamodb:tableName" = "example-registry"
     }
-    error_message = "Registry decryption must match the selected key, table, account and DynamoDB service in both identity and boundary policies."
+    error_message = "Registry decryption must match the selected key in both policies and the table, account and DynamoDB service in the identity policy."
   }
   assert {
     condition     = alltrue([for policy in concat([aws_iam_policy.deployment.policy], [for p in aws_iam_policy.grants : p.policy]) : length(policy) <= 6144])

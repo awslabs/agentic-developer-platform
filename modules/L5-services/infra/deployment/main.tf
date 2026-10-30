@@ -124,11 +124,9 @@ resource "aws_iam_policy" "deployment" {
     { Effect = "Allow", Action = local.lambda_calls, Resource = local.lambdas },
     { Effect = "Allow", Action = local.ecr_actions, Resource = local.executor_repositories }
     ], [for grant in local.registry_key_grants : {
-      # The identity policy additionally pins the table encryption context. Keep
-      # the single boundary below IAM's 6,144-byte limit while retaining exact
-      # key and service restrictions in both documents.
-      Effect    = grant.Effect, Action = grant.Action, Resource = grant.Resource,
-      Condition = { StringEquals = { "kms:ViaService" = "dynamodb.${var.aws_region}.amazonaws.com" } }
+      # The identity policy pins the service, account and table context. The
+      # boundary independently limits the key, within its 6,144-byte limit.
+      Effect = grant.Effect, Action = grant.Action, Resource = grant.Resource
   }]) })
   lifecycle { prevent_destroy = true }
 }
