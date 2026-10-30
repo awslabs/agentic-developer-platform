@@ -59,3 +59,18 @@ repository and connection, and Well-Architected requires pinned authorized
 sources even for disabled drafts. The source-free progress runner excludes
 those services; missing fixtures must not be replaced with invented sources
 or changes to service admission.
+
+### Installed publication evidence readback
+
+Security qualification reads the retained publication through
+`GET /v1/products/{product_id}/projects/{project_id}/services/security/runs/{run_id}/publications/{publication_id}`.
+It uses the current Product access session; no separate custom publication URL
+or publication credential is required. The endpoint checks current owner,
+source and delegation access, the exact result/native/source lineage, payload
+hash, durable result receipt and invalidation watermark, then repeats the
+current authorization and publication checks before releasing the copy.
+
+This readback does not establish Context acceptance by itself. Qualification
+still compares the consumer's independently stored receipt and projection,
+the later authorized agent's exact citations, and denied-scope observations.
+An installed endpoint or passing offline test does not complete SA16.

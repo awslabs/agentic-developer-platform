@@ -164,6 +164,15 @@ def create_runs_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return await backend.security_recovery_state(product_id, project_id, run_id)
 
+    @router.get("/runs/{run_id}/publications/{publication_id}", operation_id="readSecurityPublicationEvidence")
+    async def publication_evidence(product_id: str, project_id: str, service_id: str, run_id: str,
+                                   publication_id: str, response: Response,
+                                   backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.security_publication(product_id, project_id, run_id, publication_id)
+
     @router.post("/runs/{run_id}/cancel", operation_id="cancelRun", status_code=202)
     async def cancel_run(
         product_id: str, project_id: str, service_id: str, run_id: str, body: dict, response: Response,

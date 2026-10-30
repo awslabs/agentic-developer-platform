@@ -1664,6 +1664,11 @@ class GatewayConfigurationBackend:
 
         return await read_recovery_state(self, product_id, project_id, run_id)
 
+    async def security_publication(self, product_id, project_id, run_id, publication_id):
+        from src.products.l5_security_readback import read_publication
+
+        return await read_publication(self, product_id, project_id, run_id, publication_id)
+
     async def security_submission_receipt(self, product_id, project_id, receipt_id):
         from src.products.l5_security_readback import read_submission_receipt
 
