@@ -18,6 +18,7 @@ from src.agentauth.envelope import SIGNING_KEY_ID_ENV, _signing_key
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_product_routes import service_actor
 from src.l5_consumer_authority import authorize_assertion, claims_for, current, denied
+from src.l5_consumer_config import consumer_targets
 from src.shared.database import get_session_factory
 from src.shared.models.vault import CredentialServiceDelegation
 
@@ -30,7 +31,10 @@ def verification_keys():
 
 
 def consumer_url(destination):
-    configured = json.loads(os.environ.get("L5_CONSUMER_TARGETS", "{}"))
+    try:
+        configured = consumer_targets(os.environ.get("L5_CONSUMER_TARGETS", "{}"))
+    except (ValueError, TypeError):
+        raise HTTPException(503, detail={"code": "consumer_not_installed"}) from None
     value = configured.get(destination, "")
     parsed = urlsplit(value)
     if (
