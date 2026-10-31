@@ -111,7 +111,7 @@ async def _authority(session, actor, flow, plan):
 async def prepare(session, *, flow_id, actor, request, provider, lock=False):
     from .deployment_manifest import load_packaged_manifest
     from .dispatch_pass import attempt_run_id, resolve_installation_id
-    from .maintenance_adoption_resolution import prior_contract_for_adoption, verified_adoption
+    from .maintenance_adoption_resolution import inherited_squash_proofs, prior_contract_for_adoption, verified_adoption
     from .operations_release_resolution import _release_source, operational_execution_pins
     from .operations_release_retry_contract import settled_retry_contract
     from .operations_repair import repair_revisions
@@ -294,7 +294,11 @@ async def prepare(session, *, flow_id, actor, request, provider, lock=False):
         "proof": proof,
         "reviewed_job_mutation_role_arn": request.job_mutation_role_arn,
         "request_digest": digest(request.model_dump(mode="json", exclude={"expected_snapshot"})),
-        **({"prior_adoption_digest": digest(prior_adoption)} if prior_adoption is not None else {}),
+        **(
+            {"prior_adoption_digest": digest(prior_adoption), "inherited_squash_proofs": inherited_squash_proofs(prior_adoption)}
+            if prior_adoption is not None
+            else {}
+        ),
     }
     return flow, plan, node, data
 

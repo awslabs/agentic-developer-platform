@@ -14,6 +14,13 @@ from .plan_lineage import ancestor_plan
 MAX_CHECKPOINTS = 100
 
 
+def inherited_squash_proofs(parent):
+    """Deterministic coverage inherited only from an already verified parent."""
+    proofs = [*parent.get("inherited_squash_proofs", []), *parent["proof"].get("squashed_repair_history", [])]
+    unique = {digest(proof): proof for proof in proofs}
+    return [unique[key] for key in sorted(unique)]
+
+
 def _before_contract(current, data):
     from .proposal import ProposedNode
 
@@ -45,11 +52,14 @@ async def _verified_chain(session, node, contract):
             if chain:
                 newer = chain[-1][1]
                 require(
-                    newer.get("prior_adoption_digest") == digest(data) and data["checkpoint_cycle"] <= newer["checkpoint_cycle"],
+                    newer.get("prior_adoption_digest") == digest(data)
+                    and newer.get("inherited_squash_proofs", []) == inherited_squash_proofs(data)
+                    and data["checkpoint_cycle"] <= newer["checkpoint_cycle"],
                     "receipt_chain_changed",
                 )
             chain.append((contract, data))
             contract = _before_contract(contract, data)
+        require(not chain or not chain[-1][1].get("inherited_squash_proofs"), "receipt_chain_changed")
         return chain
     except (AttributeError, KeyError, ValueError, TypeError):
         require(False, "receipt_unverified")
