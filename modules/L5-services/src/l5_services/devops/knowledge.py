@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 
+from l5_services.devops.knowledge_contract import MAPPING_VERSION, native_contract
+
 
 class KnowledgeAccessDenied(ValueError):
     pass
@@ -19,6 +21,7 @@ class KnowledgeAsset:
     active: bool
     visibility: str
     content: str
+    native_metadata: dict
 
 
 async def resolve_knowledge(product, tenant_id: str, product_id: str, project_id: str,
@@ -54,13 +57,18 @@ async def resolve_knowledge(product, tenant_id: str, product_id: str, project_id
                            and reference in item.get("resources", []) for item in discovered["items"])):
             raise KnowledgeAccessDenied("source outside selected project or publication scope")
         seen.add(identity)
-        selected.append((reference, kind, scope, active))
+        try:
+            _, _, metadata, limit = native_contract(kind, scope, active, policy["visibility"],
+                                                     publication.get("native_metadata"))
+        except ValueError as error:
+            raise KnowledgeAccessDenied(str(error)) from error
+        selected.append((reference, kind, scope, active, metadata, limit))
 
     assets = []
-    for reference, kind, scope, active in selected:
+    for reference, kind, scope, active, metadata, limit in selected:
         pin = {
             "delegation_id": delegation_id, "delegation_revision": delegation_revision,
-            "source_ref": reference, "exclusions": [], "max_bytes": 1024 * 1024,
+            "source_ref": reference, "exclusions": [], "max_bytes": limit,
             "max_files": 1, "retain_until": retain_until,
         }
         key = sha256(json.dumps([tenant_id, product_id, project_id, operation_id, reference],
@@ -88,8 +96,8 @@ async def resolve_knowledge(product, tenant_id: str, product_id: str, project_id
             text = content.decode("utf-8")
         except UnicodeDecodeError as error:
             raise KnowledgeAccessDenied("knowledge source is not UTF-8 text") from error
-        assets.append(KnowledgeAsset(reference, digest, 1, kind, scope, active,
-                                     policy["visibility"], text))
+        assets.append(KnowledgeAsset(reference, digest, MAPPING_VERSION, kind, scope, active,
+                                     policy["visibility"], text, metadata))
     return assets
 
 
