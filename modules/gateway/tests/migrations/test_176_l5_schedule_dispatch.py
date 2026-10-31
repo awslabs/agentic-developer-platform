@@ -3,13 +3,13 @@
 from datetime import UTC, datetime
 
 import pytest
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-from alembic.script import ScriptDirectory
 from l5_services.migrations.versions import l5_schedule_dispatch
 from l5_services.models.schedule import EventObservation, ScheduleState
 from sqlalchemy import create_engine, inspect, select
 
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT
 from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 from tests.migrations.l5_schema import upgrade_l5_gateway_schema
