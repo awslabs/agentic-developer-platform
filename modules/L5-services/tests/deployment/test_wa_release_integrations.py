@@ -92,3 +92,22 @@ def test_executed_original_integration_rows_advance_without_claiming_installed_o
     integration["source_revision"] = "b" * 40
     with pytest.raises(ValueError, match="original selected source"):
         acceptance.evaluate(cases, observations, {"source_revision": "a" * 40}, integration)
+
+
+def test_receipt_progress_does_not_replace_unobserved_revocation_or_provider_evidence():
+    scope = {"tenant_id": "tenant", "product_id": "product", "project_id": "project"}
+    cases = [{"run_id": "run-" + str(number), "result_revision": 1, "result": {"scope": scope}} for number in range(2)]
+    observations = [{"run_id": case["run_id"], "result_revision": 1, "scope": scope,
+        "clients": {"publication": {"consumers": []}, "clients": {"api": "a" * 64},
+            "usage": {"task": {"status": "completed"}, "retained_authorization": {"authorization": {}}, "provider_effect_count": None},
+            "denial": {"status": 404, "source_revocation_observed": False}}} for case in cases]
+    report = acceptance.evaluate(cases, observations, {"source_revision": "a" * 40})
+    assert report["client_progress"][0]["canonical_completed_task_observed"] is True
+    assert report["client_progress"][0]["retained_result_consent_observed"] is True
+    assert report["client_progress"][0]["source_revocation_observed"] is False
+    assert report["client_progress"][0]["provider_effect_count_observed"] is False
+    assert next(row for row in report["live_checks"] if row["id"] == "context-reuse")["outcome"] == "incomplete"
+    due = next(row for row in report["unresolved"] if row["code"] == "context-reuse:not-observed")
+    assert "source revocation denial" in due["required_evidence"]
+    assert "independent provider call count before/after reuse" in due["required_evidence"]
+    assert report["outcome"] == "incomplete"

@@ -113,7 +113,7 @@ class ResultStore:
     def __init__(self, session, runs, *, actor_id=None, clock=None,
                  transform_artifact_store=None, artifact_authority=None, service_id=None,
                  wa_source_authority=None, wa_context_client=None, wa_insights_client=None,
-                 finops_answer_reader=None, contribution_authority=None, task_authority=None):
+                 finops_answer_reader=None, contribution_authority=None, task_authority=None, wa_reuse_authority=None):
         self.session = session
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
@@ -127,6 +127,7 @@ class ResultStore:
         self.wa_insights_client = wa_insights_client
         self.contribution_authority = contribution_authority
         self.task_authority = task_authority
+        self.wa_reuse_authority = wa_reuse_authority
 
     async def _authorize_contribution(self, run, publication):
         # The initial run list is only a selection snapshot. The host must check
@@ -193,6 +194,10 @@ class ResultStore:
         if not callable(self.task_authority) or await self.task_authority(run, task_id, self.actor_id) is not True:
             raise HTTPException(404, detail={"code": "not_found"})
 
+    async def _wa_reuse_authorize(self, run, result_id):
+        if callable(self.wa_reuse_authority) and await self.wa_reuse_authority(run, result_id) is not True:
+            raise HTTPException(404, detail={"code": "not_found"})
+
     async def use_wa_result(self, result_id, task_id, *, read_only=False):
         result = await self.get(result_id)
         run = self.runs[result["run_id"]]
@@ -223,11 +228,13 @@ class ResultStore:
         key = (run.tenant_id, context.publication_id, task_id)
         existing = await self.session.get(WellArchitectedUsage, key)
         await self._wa_task_authorize(run, task_id)
+        await self._wa_reuse_authorize(run, result_id)
         if existing is not None:
             if existing.actor_id != self.actor_id or existing.result_id != result_id:
                 raise HTTPException(404, detail={"code": "not_found"})
             await self._wa_authorize(run)
             await self._wa_task_authorize(run, task_id)
+            await self._wa_reuse_authorize(run, result_id)
             return {"result": result, "citation": citation,
                     "retrieval_receipt": existing.retrieval_receipt,
                     "usage_receipt": existing.usage_receipt}
@@ -237,6 +244,7 @@ class ResultStore:
             retrieval = await self.wa_context_client.reuse_receipt(
                 context, task_id=task_id, actor_id=self.actor_id, citation=citation)
             await self._wa_task_authorize(run, task_id)
+            await self._wa_reuse_authorize(run, result_id)
             usage = await self.wa_insights_client.reuse_receipt(
                 insights, task_id=task_id, actor_id=self.actor_id, citation=citation,
                 retrieval_receipt_id=retrieval["receipt_id"])
@@ -244,6 +252,7 @@ class ResultStore:
             raise HTTPException(503, detail={"code": "consumer_reuse_unavailable"}) from error
         await self._wa_authorize(run)
         await self._wa_task_authorize(run, task_id)
+        await self._wa_reuse_authorize(run, result_id)
         self.session.add(WellArchitectedUsage(
             tenant_id=run.tenant_id, publication_id=context.publication_id,
             task_id=task_id, result_id=result_id, actor_id=self.actor_id,
@@ -255,6 +264,7 @@ class ResultStore:
             raise HTTPException(409, detail={"code": "usage_conflict"}) from None
         await self._wa_authorize(run)
         await self._wa_task_authorize(run, task_id)
+        await self._wa_reuse_authorize(run, result_id)
         return {"result": result, "citation": citation,
                 "retrieval_receipt": retrieval, "usage_receipt": usage}
 

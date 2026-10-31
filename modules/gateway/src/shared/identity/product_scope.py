@@ -58,6 +58,10 @@ def owner_scope(member: User, tenant_id: str):
 
 
 async def current_l5_parent(db: AsyncSession, grant: CredentialServiceDelegation) -> bool:
+    from src.auth.l5_execution_scope import current_execution_scope
+
+    if not await current_execution_scope(db, grant):
+        return False
     if grant.parent_delegation_id is None:
         return True
     parent = await db.get(CredentialServiceDelegation, grant.parent_delegation_id, populate_existing=True)
@@ -73,6 +77,7 @@ async def current_l5_parent(db: AsyncSession, grant: CredentialServiceDelegation
         and parent.product_id == grant.product_id
         and parent.project_id == grant.project_id
         and parent.created_by == grant.created_by
+        and parent.execution_scope == grant.execution_scope
         and parent.binding_generation == grant.binding_generation
         and set(grant.operations).issubset(parent.operations)
         and set(grant.capabilities).issubset(parent.capabilities)

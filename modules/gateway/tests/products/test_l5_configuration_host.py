@@ -240,7 +240,11 @@ async def test_project_verified_aws_reference_reaches_configuration_and_setup(db
         version = SimpleNamespace(revision=1, settings=settings, state="ready", inherited_fields=[], gaps=[], hash="a" * 64)
         backend.current = AsyncMock(return_value=(configuration, version))
         grant = SimpleNamespace(
-            id="delegation-one", revision=1, operations=["credential:session"], sources=[{**reference, "record_type": "credential"}]
+            execution_scope=None,
+            id="delegation-one",
+            revision=1,
+            operations=["credential:session"],
+            sources=[{**reference, "record_type": "credential"}],
         )
         monkeypatch.setattr(db_session, "scalar", AsyncMock(return_value=grant))
         _, verified = await backend.binding_authority("product-one", project_id, service_id)

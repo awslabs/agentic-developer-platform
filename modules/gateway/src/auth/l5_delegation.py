@@ -1,12 +1,15 @@
 """Issue a work-scoped L5 grant from the owner's current Product and vault rights."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException
+from l5_services.models.event import EventReceipt, semantic_key
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
+from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.vault_service import _visible_credential_filter
 from src.l5_service_identity import worker_id
 from src.products.models import Product
@@ -25,6 +28,10 @@ async def issue_l5_work_delegation(
     db, actor, template, credential, binding, connection, sources, capability, deadline_seconds, operation, idempotency_key, previous_id=None
 ):
     denied = HTTPException(403, detail={"code": "delegation_denied"})
+    if template.execution_scope is not None:
+        await require_execution_scope(db, template, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
+        if binding.configuration_id != template.execution_scope["configuration_id"]:
+            raise denied
     member = await product_member(db, user_id=actor.user_id, org_id=actor.org_id)
     visible = _visible_credential_filter(actor)
     if (
@@ -69,6 +76,7 @@ async def issue_l5_work_delegation(
     if existing is not None:
         if (
             existing.parent_delegation_id != template.id
+            or existing.execution_scope != template.execution_scope
             or existing.service_id != template.service_id
             or existing.revoked_at is not None
             or existing.credential_id != credential.id
@@ -96,6 +104,7 @@ async def issue_l5_work_delegation(
         revision=1,
         binding_generation=binding.generation,
         parent_delegation_id=template.id,
+        execution_scope=template.execution_scope,
         expires_at=min(expiry, datetime.now(UTC) + timedelta(days=1)),
     )
     try:
@@ -112,3 +121,46 @@ async def issue_l5_work_delegation(
 
 def _expired(value):
     return (value.replace(tzinfo=UTC) if value.tzinfo is None else value) <= datetime.now(UTC)
+
+
+async def issue_l5_incident_delegation(db, receipt, template, credential, binding, connection, deadline_seconds):
+    """Derive work from existing owner consent for a durable signed incident.
+
+    The principal below is a server-resolved authorization subject, not a login
+    token or a claim that the human submitted this event. The event source stays
+    on the run; source-supplied identity never supplies execution authority.
+    """
+    stored = await db.get(
+        EventReceipt,
+        (receipt.tenant_id, receipt.product_id, receipt.project_id, receipt.service_id, receipt.trigger_id, receipt.event_id),
+        populate_existing=True,
+    )
+    if (
+        stored is None
+        or template is None
+        or binding is None
+        or credential is None
+        or stored.state not in {"pending", "admitted"}
+        or stored.event_kind != "native_event"
+        or stored.service_id != "devops"
+        or stored.configuration_id != binding.configuration_id
+        or (stored.run_input or {}).get("binding_id") != binding.binding_id
+        or (stored.run_input or {}).get("capability") != "investigation"
+        or (stored.tenant_id, stored.product_id, stored.project_id) != (template.tenant_id, template.product_id, template.project_id)
+        or template.service_id != worker_id("devops")
+    ):
+        raise HTTPException(403, detail={"code": "delegation_denied"})
+    owner_subject = SimpleNamespace(org_id=template.tenant_id, user_id=template.created_by, team_id="", is_admin=False)
+    return await issue_l5_work_delegation(
+        db,
+        owner_subject,
+        template,
+        credential,
+        binding,
+        connection,
+        [],
+        "investigation",
+        deadline_seconds,
+        "submit",
+        "devops-incident:" + semantic_key(stored),
+    )

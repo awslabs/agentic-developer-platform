@@ -34,6 +34,17 @@ NEXT = {
 }
 
 
+REMAINING = {
+    "schema-compatible": ["installed migration compatibility before/after", "retained-row-safe rollback proof"],
+    "uncertain-generation-recovery": ["lost-Start-response trace", "worker restart trace", "local-timeout/remote-running trace", "independent Start call count"],
+    "source-retention": ["source object/version presence during remote uncertainty", "reader revocation denial", "terminal proof and policy-safe hold release"],
+    "ui-cli-mcp-parity": ["manual installed UI configure/check/replay/result journey", "installed API/CLI/MCP full journeys at exact release digests"],
+    "periodic-admission": ["enabled tick admission", "disabled tick refusal", "duplicate event deduplication", "revoked-authority refusal"],
+    "context-reuse": ["both consumer receipts at one result revision", "completed later canonical task and linked usage receipts", "foreign-reader denial", "source revocation denial", "independent provider call count before/after reuse"],
+    "two-non-adp-projects": ["independent non-ADP project provenance", "pinned distinct IaC and goals", "three unchanged installed artifact checkpoints"],
+}
+
+
 def catalog():
     document = json.loads(CATALOG.read_text())
     stories = [(story["alias"] + "/" + check["id"], check) for story in document["stories"] for check in story["checks"]]
@@ -62,6 +73,10 @@ def evaluate(cases, observations, context, integration=None, installed=None):
                 or len(installed.get("snapshot_sha256", [])) != 3):
             raise ValueError("installed artifact observations differ from the two selected native cases")
         available.update({"same-artifacts", "runtime-revisions"})
+        if any("portability" in item for item in observations):
+            from qualification_well_architected_portability import verify
+            verify(cases, observations, installed, context)
+            available.add("two-non-adp-projects")
     if all(item.get("runtime", {}).get("profile_claim_matches") is True for item in observations):
         available.add("native-profile-scope-claim")
     if (any(item.get("cleanup", {}).get("owned_absent") is True
@@ -109,7 +124,8 @@ def evaluate(cases, observations, context, integration=None, installed=None):
         passed = identifier in available
         checks.append(row(identifier, passed, "installed_case_not_exercised"))
         if not passed:
-            unresolved.append({"code": identifier + ":not-observed", "next_action": NEXT[identifier]})
+            unresolved.append({"code": identifier + ":not-observed", "next_action": NEXT[identifier],
+                               "required_evidence": REMAINING.get(identifier, [NEXT[identifier]])})
     progress = []
     for observed in observations:
         clients = observed.get("clients")
@@ -121,6 +137,10 @@ def evaluate(cases, observations, context, integration=None, installed=None):
                 "consumer_acknowledgements": [item["destination"] for item in consumers
                     if item.get("state") == "published" and item.get("projection_verified_on_ack") is True],
                 "later_task_receipt_observed": "usage" in clients,
+                "canonical_completed_task_observed": clients.get("usage", {}).get("task", {}).get("status") == "completed",
+                "retained_result_consent_observed": clients.get("usage", {}).get("retained_authorization") is not None,
+                "source_revocation_observed": clients.get("denial", {}).get("source_revocation_observed") is True,
+                "provider_effect_count_observed": type(clients.get("usage", {}).get("provider_effect_count")) is int,
                 "selected_reader_denied": clients.get("denial", {}).get("status") == 404,
             })
     runtime_progress = [{"run_id": item["run_id"], "result_revision": item["result_revision"],

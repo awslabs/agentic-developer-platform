@@ -70,10 +70,10 @@ reconcile its normal startup mount against the merged shared dependency; the
 supplied export contract is tested locally. Source capture preserves the shared
 repository, document and sparse-file implementation and its pinned manifests.
 
-For later-task peer reuse, the Gateway also requires a request delegation and
+For later-task peer reuse, the Gateway requires current authority and
 qualified `L5_WA_PEER_CONTRACTS`. Add `task_fencing=true` and `query_path` for
 Product Context or `usage_path` for Engineering Insights, each under the peer's
-own admitted path prefix. Missing configuration or delegation leaves peer reuse
+own admitted path prefix. Missing configuration or authority leaves peer reuse
 disabled without hiding the original Product result. Consumers verify scoped
 receipts and projections; configuration alone does not grant authority. The
 Gateway signs peer HTTP requests with its workload IAM credentials through the
@@ -81,6 +81,28 @@ internal API Gateway address in `L5_GATEWAY_URL`; it does not require Lambda
 environment variables, follow redirects or fall back to unsigned requests.
 The release owner must qualify peer contracts before enabling consumers. No
 Support enrollment is performed, and final peer-reuse acceptance remains due.
+
+After verified cleanup of an ADP-created Profile, the original human owner can
+explicitly authorize the exact retained result through the Product API. Under
+`/v1/products/{product_id}/projects/{project_id}/services/well_architected/results/{result_id}`,
+read `GET /reuse-scope`, then submit its `scope_digest` and an explicit
+`expires_at` to `POST /reuse-authorizations`, with the returned ETag in
+`If-Match` and a fresh `Idempotency-Key`. Lifetime is limited to one minute
+through 24 hours. List current receipts with `GET /reuse-authorizations` and
+revoke one with `DELETE /reuse-authorizations/{authorization_id}` using its
+revision ETag. These requests require the owner's verified human access token.
+
+Cleanup alone grants no reuse permission. The separate consent covers reading
+and later canonical-task use of exactly one result and both acknowledged
+Context/Insights publications. Every read and use rechecks the owner, current
+source access, terminal owned-cleanup proof, publication revisions, receipts,
+invalidation state and expiry. A revoked or expired authorization cannot be
+restored by replay, and replacement consent cannot revive an earlier signed
+request. It never authorizes a worker, credential session, publication admission
+or native operation. Source loss or archival blocks reads while consent listing
+and revocation remain available to the current owner. Retained consent rows
+prevent destructive schema rollback. This is an offline-tested capability;
+installed later-task and cleanup acceptance still requires observed evidence.
 
 Reproduce offline checks from the repository root with the module and Gateway
 test dependencies installed:
@@ -320,3 +342,55 @@ second control plane. The operation matrix, OpenAPI paths and MCP declarations
 must agree on operation IDs and declared input/output schema names. A matching
 matrix is contract evidence only: installed gateway/worker and live provider
 access remain separately qualified by WA07.
+
+
+The installed readback collector accepts an optional
+`qualification_clients.design_task_id`. It resolves the authenticated human and
+the canonical completed task, verifies a later creation time and the same
+Product/project, then checks both consumer receipts against that user, task,
+result revision and each other. Collection rechecks identity and task after the
+read. Set `qualification_clients.retained_reuse=true` only when an existing
+explicit owner authorization is expected after owned cleanup; the collector
+reads its exact scope and receipt before and after reuse and never issues or
+renews consent. Evidence emission reads an existing usage receipt, so it does
+not repeat the usage write.
+
+An independently selected denied token proves only the returned content denial.
+It cannot establish source revocation or zero provider effects. Those facts
+require their own observed revocation and independent native call-count traces.
+The acceptance report lists the remaining evidence under each unresolved
+original check and keeps all original story, scenario and epic criteria. Manual
+UI, installed fault recovery, retention, schedule and two-project provenance
+remain due until their actual observations are collected at the selected release.
+
+For each native case, `qualification_portability` may select
+`architecture_path` and `goal_path` within its pinned architecture repository and
+goal document. The collector reads the current Product GitHub binding twice,
+checks its immutable commit and freshness, reads the actual retained source
+archive, and verifies every selected byte against the manifest. It parses
+CloudFormation JSON or Terraform JSON as data and compares canonical resource
+structures and normalized goal content. Each selected file is bounded to 32 KiB
+for private evidence; other formats or larger selected files remain unqualified
+by this collector. It never executes IaC or derives a format from a pass flag.
+
+With all three unchanged installed artifact checkpoints, these observations can
+complete `two-non-adp-projects`: two distinct Product projects and GitHub
+repositories, neither equal to the workflow's actual platform repository ID,
+different architecture resources, and different goals. Tampered bytes,
+incomplete pagination, revoked or stale sources, missing checkpoints and
+changed structures fail verification. This check does not waive the original
+WA07 criterion's provider-ingestion evidence or complete other acceptance rows.
+
+Several remaining checks need runtime evidence interfaces, not another retry
+of the release driver. The current native runtime observation exposes present
+attempt/work/collection state but explicitly lacks an installed fault journal
+and an independent count of actual provider Start calls. It cannot establish
+lost responses, worker crashes, or a local timeout while AWS was still running.
+The schedule receiver is internal to the worker; the selected-run observation
+cannot expose rejected/disabled events that have no run. Source snapshot reads
+currently expire independently of remote source holds, so a 410 response cannot
+prove that an object was deleted or retained. A scoped experiment controller,
+durable journal, real provider-attempt observations, and hold/release and event
+readbacks are required before those checks can complete. Current schema hashes
+likewise cannot establish an earlier migration/rollback experiment. Manual UI
+acceptance remains separate while UI automation is prohibited.
