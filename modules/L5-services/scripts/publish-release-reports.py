@@ -107,6 +107,12 @@ def normalized_report(raw, identity, digest):
         from qualification_well_architected_acceptance import validate_catalog
 
         validate_catalog(raw)
+    if identity["service"] == "transform":
+        from qualification_transform_acceptance import validate_catalog
+
+        if raw.get("release_context") != identity:
+            raise ValueError("Transform collector belongs to another validated release identity")
+        validate_catalog(raw)
     result = {"schema_version": 1, **expected, "workflow_path": WORKFLOW,
               "correlation_id": identity["correlation"], "contract_digest": identity["contract_digest"],
               "input_sha256": digest}
@@ -127,6 +133,22 @@ def normalized_report(raw, identity, digest):
         result["diagnostics"] = [{"code": identifier + ":not-observed", "next_action": NEXT[identifier]}
                                  for identifier in sorted(incomplete) if identifier in NEXT]
         result["unresolved"].extend(item["code"] for item in result["diagnostics"])
+    if identity["service"] == "transform":
+        from qualification_transform_acceptance import NEXT
+
+        result["diagnostics"] = [{"code": name + ":not-observed", "next_action": NEXT[name]}
+                                 for name in sorted(NEXT) if name not in raw["observed_criteria"]]
+        from qualification_transform_retained import COLLECTION_ACTIONS
+
+        progress = raw.get("progress", [])
+        if not isinstance(progress, list) or len(progress) > 128 or any(not isinstance(item, dict) for item in progress):
+            raise ValueError("Transform collection progress exceeds its bound")
+        failures = sorted({item.get("kind") for item in progress if item.get("outcome") == "incomplete"
+                           and isinstance(item.get("kind"), str) and item["kind"] in COLLECTION_ACTIONS})
+        collection_diagnostics = [{"code": "transform-collection:" + kind, "next_action": COLLECTION_ACTIONS[kind]}
+                                  for kind in failures]
+        result["diagnostics"].extend(collection_diagnostics)
+        result["unresolved"].extend(item["code"] for item in collection_diagnostics)
 
     def records(values, section):
         if not isinstance(values, list) or len(values) > 1024:
@@ -258,6 +280,10 @@ def main(environment=None):
         source = Path(environment["PRIVATE_EVIDENCE_DIR"]) / run_id / "l5-devops-qualification/qualification.json"
     raw, digest = private_json(source)
     report = normalized_report(raw, identity, digest)
+    if service == "transform" and raw.get("qualification_scope") == "transform_release_acceptance":
+        from qualification_transform_acceptance import validate_journal
+
+        validate_journal(raw, source.parent, digest)
     stage = root / "l5-published-reports"
     write_new(stage / f"l5-{service}-qualification/qualification.json", report)
     output_flag(environment, "service", service)

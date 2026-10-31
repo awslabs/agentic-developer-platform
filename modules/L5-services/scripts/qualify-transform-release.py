@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Read and evaluate the selected Transform runs without starting provider work."""
+"""Collect selected Transform runs and original release acceptance observations."""
 
-from l5_services.adapters.transform.qualification_release import main
+from qualification_transform_release import main
 
 
 if __name__ == "__main__":
