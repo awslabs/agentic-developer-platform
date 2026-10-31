@@ -25,7 +25,7 @@ PATH = "/internal/v1/l5/well-architected/schedule-admissions"
 
 
 @pytest.fixture
-async def periodic_wa(installed_wa, db_session, app, source_member):
+async def periodic_wa(installed_wa, db_session, app, source_member):  # noqa: F811 - imported pytest fixture
     state = installed_wa
     state.native["eligibleForScheduledGeneration"] = True
     trigger = {**state.version.settings["triggers"][0], "kind": "schedule", "trigger_id": "weekly-review", "schedule": "* * * * *"}

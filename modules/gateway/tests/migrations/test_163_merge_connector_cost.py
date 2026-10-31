@@ -1,8 +1,8 @@
 """Connector authority and billing collections converge from either deployed head."""
 
 import pytest
-from alembic.script import ScriptDirectory
 
+from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT
 from tests.migrations.head_contract import GATEWAY_HEAD
 
