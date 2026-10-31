@@ -114,14 +114,50 @@ Static display evidence does not establish configuration changes, check/replay
 effects, successful native jobs, independent artifacts, or full UI/CLI/MCP parity.
 Each original release criterion still requires its own complete evidence.
 
-This foundation provides no service-authenticated driver retrieval/export route.
-Copied response JSON, screenshots, and browser state must not be treated as
-verified release success. A future read-only adapter should:
+The release publisher can retrieve the exact human facts through
+`POST /orchestration/operations-release-job/l5-observations/export`. It authenticates
+with its current GitHub OIDC identity using the existing release-job audience.
+The request contains the existing `NativeJobRequest` in `job`, a `challenge_id`,
+the expected `snapshot_sha256`, and an exact `selection`:
 
-1. Authenticate the existing protected execution identity or verified workflow
-   OIDC identity, then derive its release authority without accepting a human
-   identity from the caller.
-2. Revalidate the stored observation against the exact source/definition,
+```json
+{
+  "product_id": "selected-product",
+  "project_id": "selected-project",
+  "service_id": "transform",
+  "binding_id": "selected-binding",
+  "configuration_id": "selected-configuration",
+  "configuration_revision": 1,
+  "check_id": "ui-cli-mcp-parity",
+  "subject": "result",
+  "result_id": "selected-result",
+  "result_revision": 1,
+  "result_run_id": "selected-run"
+}
+```
+
+The three result fields are null for other subjects. These fields are expectations
+to compare, not grants of access. The publisher must still hold the exact active
+release assignment and claim. The server revalidates current Product ownership
+and team/workspace access, verifies historical collection and endorsement times,
+and refuses another run, source or contract. An expired human collection window
+does not invalidate an observation already recorded inside that window; it does
+not authenticate the old human session either.
+
+The response uses `l5-human-observation-export/v1`, includes immutable source
+decision references and an append-only export receipt, and retains both partial
+flags as false. It contains no raw configuration settings or provider credentials.
+`qualification_human_observations.collect_into(journal, selectors)` performs the
+current OIDC call, checks the exact release and selected fixture, and appends
+`human-observation-export` records to the driver's existing private journal.
+Fixtures cannot supply a response or a pass declaration in place of that call.
+
+Copied response JSON, screenshots, and browser state must not be treated as
+verified release success. The complete release integration must:
+
+1. Use the protected export consumer to derive release authority without
+   accepting a human identity from the caller.
+2. Compare the stored observation against the exact source/definition,
    workflow run and attempt, correlation, original delivery contract digest,
    Product scope, fixture, result, and check selected by the driver.
 3. Return the verified partial observation and immutable decision references,
@@ -140,5 +176,8 @@ must not demand an active historical claim after execution has concluded or
 treat today's authority as proof of historical validity. Expired human sessions
 cannot be reused to authenticate the current reader.
 
-That integration requires separate review; no new signing service or key is
-introduced here.
+The active publisher exports before its workflow concludes. A later machine
+archival verifier must use its own current purpose and storage authority to
+validate the existing immutable OIDC publisher records and exact export hashes;
+it cannot mint a fresh OIDC token for a completed historical run or reuse its
+acceptance in another run. No new signing service or key is introduced here.
