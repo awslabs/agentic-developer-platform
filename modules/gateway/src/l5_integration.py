@@ -1348,8 +1348,7 @@ class GatewayConfigurationBackend:
                     capability in {"investigation", "release_verification"}
                     and trigger.get("resource_refs") == options.get("resource_refs", [])
                     and trigger.get("telemetry_refs") == options.get("telemetry_refs", [])
-                    and (capability != "release_verification"
-                         or trigger.get("test_profile_ref") == options.get("test_profile_ref"))
+                    and (capability != "release_verification" or trigger.get("test_profile_ref") == options.get("test_profile_ref"))
                     or capability == "release_readiness"
                     and selected_repository(trigger, options.get("repository_ref"))
                 )
