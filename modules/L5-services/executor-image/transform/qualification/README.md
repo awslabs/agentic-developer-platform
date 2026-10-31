@@ -10,6 +10,8 @@ Git) and Node 22.23.4. It copies only Node's executable and checks the toolchain
 There is no package-manager update or mutable base tag. Its published digest
 must come from an actual reviewed build and independently verified ECR receipt.
 The existing unproven base tag is not interchangeable with this recipe.
+Both bases default to numeric user `10000:10000`. Derived executor recipes
+explicitly use root only for installation, then restore that non-root user.
 
 For `Dockerfile.check-base`, prepare a private build directory containing that
 Dockerfile, `requirements.lock`, `wheelhouse.sha256`, the dependency selector,
