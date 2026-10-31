@@ -269,9 +269,10 @@ class QueueFixture:
                 latest = await self.read_deployment(self.options["deployment_ref"], self.options["target_ref"])
                 if any(latest.get(key) != pinned.get(key) for key in latest if key not in {"checked_at", "expires_at"}):
                     raise ValueError("fixture changed before bounded invocation")
-                if not await run_in_threadpool(self.evidence.payload_present, name, manifest):
+                stored_payload = await run_in_threadpool(self.evidence.read_payload, name, manifest)
+                if stored_payload is None:
                     raise ValueError("fixture data was cleaned; this run cannot start another invocation")
-                request = {**owner, "function_version_arn": self.selection["function_version_arn"], "input": SCENARIO[kind]}
+                request = {**owner, "function_version_arn": self.selection["function_version_arn"], "input": stored_payload["requests"][kind]}
                 first, _ = await run_in_threadpool(self.evidence.create, name + "/" + kind + "/started", request)
                 if not first:
                     raise ValueError("queue_oracle_outcome_unknown: inspect retained invocation evidence; do not reinvoke this run")
@@ -282,7 +283,7 @@ class QueueFixture:
                     FunctionName=self.selection["function_version_arn"],
                     InvocationType="RequestResponse",
                     LogType="None",
-                    Payload=canonical(SCENARIO[kind]),
+                    Payload=canonical(request["input"]),
                 )
                 try:
                     raw = await run_in_threadpool(response["Payload"].read, 32769)

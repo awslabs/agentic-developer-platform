@@ -158,10 +158,13 @@ class QueueEvidence:
         self.create(name + "/cleanup", {"payload_ref": reference, "deletion_token": token, "absent": True})
 
     def payload_present(self, name, manifest):
+        return self.read_payload(name, manifest) is not None
+
+    def read_payload(self, name, manifest):
         key = self.selection["prefix"] + name + "/payload"
         if manifest["payload_ref"]["key"] != key:
             raise ValueError("fixture payload reference differs from the owned key")
         result = self._read(key, reference=manifest["payload_ref"])
         if result is not None and result[0] != {"key": key, "data": manifest["payload"]}:
             raise ValueError("fixture data differs from its owned receipt")
-        return result is not None
+        return None if result is None else result[0]["data"]
