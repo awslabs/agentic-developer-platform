@@ -169,6 +169,16 @@ def validate_devops_selection(devops, tenant_id, project_id, selected_sources, c
             raise ValueError("DevOps reference must belong to selected project")
         if reference["record_type"] == "connection" and reference not in connections:
             raise ValueError("DevOps connection must be explicitly authorized")
+    from l5_services.run_input import TestProfileRef
+
+    for trigger in devops.get("trigger_policies", []):
+        if trigger.get("capability") == "release_verification":
+            profile = TestProfileRef.model_validate(trigger.get("test_profile_ref"))
+            if (trigger.get("kind") != "manual" or profile.source_connection_id !=
+                    (devops.get("hosting_connection_ref") or {}).get("source_connection_id")):
+                raise ValueError("verification profile must use the selected AWS connection")
+        elif "test_profile_ref" in trigger:
+            raise ValueError("test profiles require release verification")
 
 
 def manual_investigation_selection(settings):

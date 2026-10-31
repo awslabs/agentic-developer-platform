@@ -62,7 +62,9 @@ def create_runs_router(backend_dependency):
             raise HTTPException(428, detail={"code": "precondition_required"})
         if re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None:
             raise HTTPException(422, detail={"code": "validation_error"})
-        validate_run_input(run_input)
+        # Syntax only: the backend permits the old shape solely for an exact
+        # existing receipt. New admission always applies the current contract.
+        validate_run_input(run_input, allow_historical=True)
         if run_input.get("service_id", "security") != service_id:
             raise HTTPException(422, detail={"code": "validation_error"})
         run = await backend.submit(product_id, project_id, service_id, run_input, idempotency_key)

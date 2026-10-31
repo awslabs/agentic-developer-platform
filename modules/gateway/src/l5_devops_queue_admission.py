@@ -116,6 +116,10 @@ class QueueAdmissionAuthority:
         binding = await service.binding(configuration, version, verified["binding_id"])
         options = {key: selection[key] for key in ("source_ref", "deployment_ref", "target_ref", "credential_ref")}
         options.update(kind="release_verification", scenarios=[SCENARIO_ARTIFACT])
+        if "test_profile_ref" in verified["trigger"]:
+            # This is the owner's native selector, not a queue fixture URL or
+            # application credential claim. The fixture remains an independent oracle.
+            options["test_profile_ref"] = verified["trigger"]["test_profile_ref"]
         if (
             view(configuration, version)["scope"] != scope
             or (configuration.configuration_id, version.revision, version.hash)

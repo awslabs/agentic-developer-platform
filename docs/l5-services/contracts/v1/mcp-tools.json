@@ -1699,6 +1699,9 @@
               },
               "maxItems": 100
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "severities": {
               "type": "array",
               "items": {
@@ -1749,6 +1752,32 @@
                   "environment_refs"
                 ]
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "release_verification"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "test_profile_ref"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "manual"
+                  }
+                }
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "test_profile_ref"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -1781,6 +1810,44 @@
           "type": "string",
           "format": "date-time",
           "pattern": "Z$"
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "DevopsKnowledgePolicy": {
           "type": "object",
@@ -3818,6 +3885,9 @@
               },
               "maxItems": 100
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "severities": {
               "type": "array",
               "items": {
@@ -3868,6 +3938,32 @@
                   "environment_refs"
                 ]
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "release_verification"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "test_profile_ref"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "manual"
+                  }
+                }
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "test_profile_ref"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -3900,6 +3996,44 @@
           "type": "string",
           "format": "date-time",
           "pattern": "Z$"
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "DevopsKnowledgePolicy": {
           "type": "object",
@@ -5913,6 +6047,9 @@
               },
               "maxItems": 100
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "severities": {
               "type": "array",
               "items": {
@@ -5963,6 +6100,32 @@
                   "environment_refs"
                 ]
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "release_verification"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "test_profile_ref"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "manual"
+                  }
+                }
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "test_profile_ref"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -5995,6 +6158,44 @@
           "type": "string",
           "format": "date-time",
           "pattern": "Z$"
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "DevopsKnowledgePolicy": {
           "type": "object",
@@ -7913,6 +8114,9 @@
               },
               "maxItems": 100
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "severities": {
               "type": "array",
               "items": {
@@ -7963,6 +8167,32 @@
                   "environment_refs"
                 ]
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "release_verification"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "test_profile_ref"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "manual"
+                  }
+                }
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "test_profile_ref"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -7995,6 +8225,44 @@
           "type": "string",
           "format": "date-time",
           "pattern": "Z$"
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "DevopsKnowledgePolicy": {
           "type": "object",
@@ -9944,6 +10212,9 @@
               },
               "maxItems": 100
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "severities": {
               "type": "array",
               "items": {
@@ -9994,6 +10265,32 @@
                   "environment_refs"
                 ]
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "release_verification"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "test_profile_ref"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "manual"
+                  }
+                }
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "test_profile_ref"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -10026,6 +10323,44 @@
           "type": "string",
           "format": "date-time",
           "pattern": "Z$"
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "DevopsKnowledgePolicy": {
           "type": "object",
@@ -12611,6 +12946,9 @@
               },
               "maxItems": 100
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "severities": {
               "type": "array",
               "items": {
@@ -12661,6 +12999,32 @@
                   "environment_refs"
                 ]
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "capability": {
+                    "const": "release_verification"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "test_profile_ref"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "manual"
+                  }
+                }
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "test_profile_ref"
+                  ]
+                }
+              }
             }
           ]
         },
@@ -12693,6 +13057,44 @@
           "type": "string",
           "format": "date-time",
           "pattern": "Z$"
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "DevopsKnowledgePolicy": {
           "type": "object",
@@ -17279,12 +17681,15 @@
             "credential_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "scenarios": {
               "type": "array",
               "items": {
                 "$ref": "#/$defs/ArtifactRef"
               },
-              "maxItems": 100,
+              "maxItems": 20,
               "minItems": 1
             }
           },
@@ -17294,6 +17699,7 @@
             "deployment_ref",
             "target_ref",
             "credential_ref",
+            "test_profile_ref",
             "scenarios"
           ]
         },
@@ -17331,6 +17737,44 @@
         "Hash": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
         },
         "DevopsReadinessInput": {
           "type": "object",
@@ -17530,7 +17974,7 @@
               "$ref": "#/$defs/Version"
             },
             "input": {
-              "$ref": "#/$defs/RunInput"
+              "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
               "type": "string",
@@ -18840,6 +19284,78 @@
             "name"
           ]
         },
+        "StoredRunInput": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RunInput"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "service_id": {
+                  "const": "devops"
+                },
+                "configuration_revision": {
+                  "$ref": "#/$defs/Version"
+                },
+                "binding_id": {
+                  "$ref": "#/$defs/Id"
+                },
+                "capability": {
+                  "const": "release_verification"
+                },
+                "devops_input": {
+                  "$ref": "#/$defs/HistoricalDevopsVerificationInput"
+                }
+              },
+              "required": [
+                "service_id",
+                "configuration_revision",
+                "binding_id",
+                "capability",
+                "devops_input"
+              ]
+            }
+          ]
+        },
+        "HistoricalDevopsVerificationInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "release_verification"
+            },
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "deployment_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "target_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "credential_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "scenarios": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtifactRef"
+              },
+              "maxItems": 20,
+              "minItems": 1
+            }
+          },
+          "required": [
+            "kind",
+            "source_ref",
+            "deployment_ref",
+            "target_ref",
+            "credential_ref",
+            "scenarios"
+          ]
+        },
         "RunInput": {
           "oneOf": [
             {
@@ -19429,12 +19945,15 @@
             "credential_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "scenarios": {
               "type": "array",
               "items": {
                 "$ref": "#/$defs/ArtifactRef"
               },
-              "maxItems": 100,
+              "maxItems": 20,
               "minItems": 1
             }
           },
@@ -19444,7 +19963,46 @@
             "deployment_ref",
             "target_ref",
             "credential_ref",
+            "test_profile_ref",
             "scenarios"
+          ]
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsReadinessInput": {
@@ -19858,7 +20416,7 @@
               "$ref": "#/$defs/Version"
             },
             "input": {
-              "$ref": "#/$defs/RunInput"
+              "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
               "type": "string",
@@ -21168,6 +21726,78 @@
             "name"
           ]
         },
+        "StoredRunInput": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RunInput"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "service_id": {
+                  "const": "devops"
+                },
+                "configuration_revision": {
+                  "$ref": "#/$defs/Version"
+                },
+                "binding_id": {
+                  "$ref": "#/$defs/Id"
+                },
+                "capability": {
+                  "const": "release_verification"
+                },
+                "devops_input": {
+                  "$ref": "#/$defs/HistoricalDevopsVerificationInput"
+                }
+              },
+              "required": [
+                "service_id",
+                "configuration_revision",
+                "binding_id",
+                "capability",
+                "devops_input"
+              ]
+            }
+          ]
+        },
+        "HistoricalDevopsVerificationInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "release_verification"
+            },
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "deployment_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "target_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "credential_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "scenarios": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtifactRef"
+              },
+              "maxItems": 20,
+              "minItems": 1
+            }
+          },
+          "required": [
+            "kind",
+            "source_ref",
+            "deployment_ref",
+            "target_ref",
+            "credential_ref",
+            "scenarios"
+          ]
+        },
         "RunInput": {
           "oneOf": [
             {
@@ -21757,12 +22387,15 @@
             "credential_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "scenarios": {
               "type": "array",
               "items": {
                 "$ref": "#/$defs/ArtifactRef"
               },
-              "maxItems": 100,
+              "maxItems": 20,
               "minItems": 1
             }
           },
@@ -21772,7 +22405,46 @@
             "deployment_ref",
             "target_ref",
             "credential_ref",
+            "test_profile_ref",
             "scenarios"
+          ]
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsReadinessInput": {
@@ -22161,7 +22833,7 @@
               "$ref": "#/$defs/Version"
             },
             "input": {
-              "$ref": "#/$defs/RunInput"
+              "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
               "type": "string",
@@ -23471,6 +24143,78 @@
             "name"
           ]
         },
+        "StoredRunInput": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RunInput"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "service_id": {
+                  "const": "devops"
+                },
+                "configuration_revision": {
+                  "$ref": "#/$defs/Version"
+                },
+                "binding_id": {
+                  "$ref": "#/$defs/Id"
+                },
+                "capability": {
+                  "const": "release_verification"
+                },
+                "devops_input": {
+                  "$ref": "#/$defs/HistoricalDevopsVerificationInput"
+                }
+              },
+              "required": [
+                "service_id",
+                "configuration_revision",
+                "binding_id",
+                "capability",
+                "devops_input"
+              ]
+            }
+          ]
+        },
+        "HistoricalDevopsVerificationInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "release_verification"
+            },
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "deployment_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "target_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "credential_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "scenarios": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtifactRef"
+              },
+              "maxItems": 20,
+              "minItems": 1
+            }
+          },
+          "required": [
+            "kind",
+            "source_ref",
+            "deployment_ref",
+            "target_ref",
+            "credential_ref",
+            "scenarios"
+          ]
+        },
         "RunInput": {
           "oneOf": [
             {
@@ -24060,12 +24804,15 @@
             "credential_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "scenarios": {
               "type": "array",
               "items": {
                 "$ref": "#/$defs/ArtifactRef"
               },
-              "maxItems": 100,
+              "maxItems": 20,
               "minItems": 1
             }
           },
@@ -24075,7 +24822,46 @@
             "deployment_ref",
             "target_ref",
             "credential_ref",
+            "test_profile_ref",
             "scenarios"
+          ]
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsReadinessInput": {
@@ -24490,7 +25276,7 @@
               "$ref": "#/$defs/Version"
             },
             "input": {
-              "$ref": "#/$defs/RunInput"
+              "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
               "type": "string",
@@ -25800,6 +26586,78 @@
             "name"
           ]
         },
+        "StoredRunInput": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RunInput"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "service_id": {
+                  "const": "devops"
+                },
+                "configuration_revision": {
+                  "$ref": "#/$defs/Version"
+                },
+                "binding_id": {
+                  "$ref": "#/$defs/Id"
+                },
+                "capability": {
+                  "const": "release_verification"
+                },
+                "devops_input": {
+                  "$ref": "#/$defs/HistoricalDevopsVerificationInput"
+                }
+              },
+              "required": [
+                "service_id",
+                "configuration_revision",
+                "binding_id",
+                "capability",
+                "devops_input"
+              ]
+            }
+          ]
+        },
+        "HistoricalDevopsVerificationInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "release_verification"
+            },
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "deployment_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "target_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "credential_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "scenarios": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtifactRef"
+              },
+              "maxItems": 20,
+              "minItems": 1
+            }
+          },
+          "required": [
+            "kind",
+            "source_ref",
+            "deployment_ref",
+            "target_ref",
+            "credential_ref",
+            "scenarios"
+          ]
+        },
         "RunInput": {
           "oneOf": [
             {
@@ -26389,12 +27247,15 @@
             "credential_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "scenarios": {
               "type": "array",
               "items": {
                 "$ref": "#/$defs/ArtifactRef"
               },
-              "maxItems": 100,
+              "maxItems": 20,
               "minItems": 1
             }
           },
@@ -26404,7 +27265,46 @@
             "deployment_ref",
             "target_ref",
             "credential_ref",
+            "test_profile_ref",
             "scenarios"
+          ]
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsReadinessInput": {
@@ -26819,7 +27719,7 @@
               "$ref": "#/$defs/Version"
             },
             "input": {
-              "$ref": "#/$defs/RunInput"
+              "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
               "type": "string",
@@ -28129,6 +29029,78 @@
             "name"
           ]
         },
+        "StoredRunInput": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RunInput"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "service_id": {
+                  "const": "devops"
+                },
+                "configuration_revision": {
+                  "$ref": "#/$defs/Version"
+                },
+                "binding_id": {
+                  "$ref": "#/$defs/Id"
+                },
+                "capability": {
+                  "const": "release_verification"
+                },
+                "devops_input": {
+                  "$ref": "#/$defs/HistoricalDevopsVerificationInput"
+                }
+              },
+              "required": [
+                "service_id",
+                "configuration_revision",
+                "binding_id",
+                "capability",
+                "devops_input"
+              ]
+            }
+          ]
+        },
+        "HistoricalDevopsVerificationInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "release_verification"
+            },
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "deployment_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "target_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "credential_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "scenarios": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtifactRef"
+              },
+              "maxItems": 20,
+              "minItems": 1
+            }
+          },
+          "required": [
+            "kind",
+            "source_ref",
+            "deployment_ref",
+            "target_ref",
+            "credential_ref",
+            "scenarios"
+          ]
+        },
         "RunInput": {
           "oneOf": [
             {
@@ -28718,12 +29690,15 @@
             "credential_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "scenarios": {
               "type": "array",
               "items": {
                 "$ref": "#/$defs/ArtifactRef"
               },
-              "maxItems": 100,
+              "maxItems": 20,
               "minItems": 1
             }
           },
@@ -28733,7 +29708,46 @@
             "deployment_ref",
             "target_ref",
             "credential_ref",
+            "test_profile_ref",
             "scenarios"
+          ]
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsReadinessInput": {
@@ -29148,7 +30162,7 @@
               "$ref": "#/$defs/Version"
             },
             "input": {
-              "$ref": "#/$defs/RunInput"
+              "$ref": "#/$defs/StoredRunInput"
             },
             "state": {
               "type": "string",
@@ -30458,6 +31472,78 @@
             "name"
           ]
         },
+        "StoredRunInput": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RunInput"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "service_id": {
+                  "const": "devops"
+                },
+                "configuration_revision": {
+                  "$ref": "#/$defs/Version"
+                },
+                "binding_id": {
+                  "$ref": "#/$defs/Id"
+                },
+                "capability": {
+                  "const": "release_verification"
+                },
+                "devops_input": {
+                  "$ref": "#/$defs/HistoricalDevopsVerificationInput"
+                }
+              },
+              "required": [
+                "service_id",
+                "configuration_revision",
+                "binding_id",
+                "capability",
+                "devops_input"
+              ]
+            }
+          ]
+        },
+        "HistoricalDevopsVerificationInput": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "release_verification"
+            },
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "deployment_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "target_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "credential_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "scenarios": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ArtifactRef"
+              },
+              "maxItems": 20,
+              "minItems": 1
+            }
+          },
+          "required": [
+            "kind",
+            "source_ref",
+            "deployment_ref",
+            "target_ref",
+            "credential_ref",
+            "scenarios"
+          ]
+        },
         "RunInput": {
           "oneOf": [
             {
@@ -31047,12 +32133,15 @@
             "credential_ref": {
               "$ref": "#/$defs/RecordRef"
             },
+            "test_profile_ref": {
+              "$ref": "#/$defs/TestProfileRef"
+            },
             "scenarios": {
               "type": "array",
               "items": {
                 "$ref": "#/$defs/ArtifactRef"
               },
-              "maxItems": 100,
+              "maxItems": 20,
               "minItems": 1
             }
           },
@@ -31062,7 +32151,46 @@
             "deployment_ref",
             "target_ref",
             "credential_ref",
+            "test_profile_ref",
             "scenarios"
+          ]
+        },
+        "TestProfileRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "const": "test_profile"
+            },
+            "record_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-zA-Z0-9_.-]+$"
+            },
+            "record_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10,
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
           ]
         },
         "DevopsReadinessInput": {

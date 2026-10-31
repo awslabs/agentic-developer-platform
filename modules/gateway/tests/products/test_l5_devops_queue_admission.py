@@ -7,7 +7,6 @@ from decimal import Decimal
 
 import pytest
 from fastapi import HTTPException
-from l5_services.models.run import Run
 
 from src.l5_devops_queue_admission import QueueVerificationReader, admission_policies
 from src.l5_devops_verification import VerificationReader
@@ -173,7 +172,7 @@ async def test_two_admissions_keep_distinct_signed_references(admission):
     assert await first.read_scenarios(fixture.producer.options["scenarios"]) == fixture.producer.specs()
 
 
-async def test_gateway_retry_binds_and_transports_fresh_owner_evidence(admission, db_session):
+async def test_legacy_queue_retry_requires_native_profile(admission, db_session):
     fixture = admission
     original = fixture.run
     original.input = fixture.request
@@ -203,14 +202,14 @@ async def test_gateway_retry_binds_and_transports_fresh_owner_evidence(admission
     )
     await db_session.commit()
     fixture.backend.verification_reader = QueueVerificationReader(fixture.backend)
-    response = await fixture.backend.retry_run(
-        fixture.product_id, fixture.project_id, "devops", original.run_id, "retry exact fixture", "queue-retry-transport-00001"
-    )
-    retry = await db_session.get(Run, (original.tenant_id, response["run_id"]))
-    assert retry.retry_of == original.run_id
-    assert retry.admission["verification"]["deployed_sha"] == fixture.head["record_revision"]
+    with pytest.raises(HTTPException) as denied:
+        await fixture.backend.retry_run(
+            fixture.product_id, fixture.project_id, "devops", original.run_id, "retry exact fixture", "queue-retry-transport-00001"
+        )
+    assert denied.value.detail["code"] == "native_test_profile_required"
+    assert original.input == fixture.request and original.state == "failed"
     assert fixture.backend.verification_reader.reference is None
-    assert fixture.assumed.call_count == 2 and fixture.aws.invokes == []
+    assert fixture.assumed.call_count == 0 and fixture.aws.invokes == []
 
 
 async def test_global_reference_and_ambient_credentials_cannot_enable_reader(admission, monkeypatch):

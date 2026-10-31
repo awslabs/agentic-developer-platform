@@ -345,6 +345,16 @@ class ExecutionService:
             if not guarded and not already_accepted and not finops_native_reconcile and claim.kind in {"submit", "reconcile"}:
                 attempt, created = await prepare_submit_attempt(
                     self.sessions, claim, now=self.clock() if initial.service_id == "transform" else now)
+            verification_read = (initial.service_id == "devops"
+                                 and initial.input.get("capability") == "release_verification"
+                                 and claim.kind in {"poll", "collect"})
+            if not guarded and verification_read:
+                async with self.sessions() as session:
+                    attempt = await session.scalar(select(WorkerAttempt).where(
+                        WorkerAttempt.tenant_id == claim.tenant_id,
+                        WorkerAttempt.run_id == claim.run_id, WorkerAttempt.operation == "submit"))
+                if attempt is None or attempt.native_job_ref != claim.native_job_ref:
+                    raise ValueError("verification read requires the original accepted attempt")
             if not guarded and initial.service_id != "transform" and (claim.kind == "poll" or finops_native_reconcile
                                 or finops_late and claim.kind == "collect"):
                 can_poll = await record_poll_attempt(self.sessions, claim, now=now)
@@ -411,6 +421,11 @@ class ExecutionService:
                             manifest.update(verification=run.admission["verification"],
                                             scenarios=options["scenarios"],
                                             coverage_mode="deployment_verification")
+                            if "test_profile_ref" in options:
+                                manifest.update(adapter_revision=run.admission["adapter_revision"],
+                                                test_profile_ref=options["test_profile_ref"])
+                                if "test_profile_preparation" in run.admission:
+                                    manifest["test_profile_preparation"] = run.admission["test_profile_preparation"]
                         else:
                             manifest.update(resource_refs=options["resource_refs"],
                                             telemetry_refs=options["telemetry_refs"])
@@ -608,7 +623,8 @@ class ExecutionService:
                         provider_session = await self._authorize(run, claim, "observe")
                         adapter = (self.finops_adapter if run.service_id == "finops" else
                                    self.well_architected_adapter if run.service_id == "well_architected" else self._adapter_for(run))
-                        outcome = await adapter.observe(run, claim.native_job_ref, claim, provider_session)
+                        outcome = await adapter.observe(run, claim.native_job_ref,
+                                                        attempt if verification_read else claim, provider_session)
                     except AuthorityRevoked:
                         if run.service_id == "well_architected":
                             return retry_poll("status_read_denied")
@@ -694,7 +710,8 @@ class ExecutionService:
                     adapter = (self.transform_adapter if run.service_id == "transform" else
                                self.finops_adapter if run.service_id == "finops" else
                                self.well_architected_adapter if run.service_id == "well_architected" else self._adapter_for(run))
-                    outcome = await adapter.collect(run, claim.native_job_ref, claim, provider_session)
+                    outcome = await adapter.collect(run, claim.native_job_ref,
+                                                    attempt if verification_read else claim, provider_session)
                     if run.service_id == "finops":
                         answer = outcome.result or {}
                         artifact = answer.get("answer_artifact") or {}

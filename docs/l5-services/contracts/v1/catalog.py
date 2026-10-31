@@ -47,6 +47,11 @@ def schemas():
     definitions["MonitoringPolicy"] = obj({"poll_interval_seconds": {"type": "integer", "minimum": 60, "maximum": 900, "default": 600}, "poll_grace_seconds": {"type": "integer", "minimum": 60, "maximum": 900, "default": 300}, "stall_after_seconds": {"type": "integer", "minimum": 600, "maximum": 86400}}, optional=("poll_interval_seconds", "poll_grace_seconds", "stall_after_seconds"))
     definitions["EffectiveMonitoringPolicy"] = {**definitions["MonitoringPolicy"], "required": ["poll_interval_seconds", "poll_grace_seconds"]}
     definitions["RecordRef"] = obj({key: ref("Id") for key in ("tenant_id", "project_id", "source_connection_id", "record_type", "record_id")} | {"record_revision": ref("Revision")})
+    definitions["TestProfileRef"] = obj({
+        key: ref("Id") for key in ("tenant_id", "project_id", "source_connection_id")
+    } | {"record_type": {"const": "test_profile"},
+         "record_id": {**text(128), "pattern": "^[a-zA-Z0-9_.-]+$"},
+         "record_revision": {**text(10), "pattern": "^[1-9][0-9]*$"}})
     definitions["Scope"] = obj({key: ref("Id") for key in ("tenant_id", "product_id", "project_id", "relationship_revision", "owner_id")} | {"visibility": ref("Visibility")})
     definitions["ArtifactRef"] = obj({"artifact_id": ref("Id"), "version": ref("Revision"), "sha256": ref("Hash"), "media_type": text(128), "bytes": {"type": "integer", "minimum": 0}})
     definitions["Limits"] = obj({"deadline_seconds": {"type": "integer", "minimum": 60, "maximum": 86400}, "max_provider_attempts": {"type": "integer", "minimum": 1, "maximum": 10}, "max_polls": {"type": "integer", "minimum": 1, "maximum": 2880}, "concurrency": {"type": "integer", "minimum": 1, "maximum": 10}, "max_cost": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"}, "currency": enum("USD"), "policy_ref": ref("RecordRef")})
@@ -98,15 +103,19 @@ def schemas():
                                                "source_refs": array(ref("RecordRef")),
                                                "resource_refs": array(ref("RecordRef")),
                                                "telemetry_refs": array(ref("RecordRef")),
+                                               "test_profile_ref": ref("TestProfileRef"),
                                                "severities": {**array(text(32), 20), "minItems": 1},
                                                "environment_refs": {**array(ref("RecordRef")), "minItems": 1},
                                                "maintenance_windows": array(ref("DevopsMaintenanceWindow"))},
                                               optional=("trigger_id", "binding_id", "paused", "source_refs",
                                                         "resource_refs", "telemetry_refs", "severities",
-                                                        "environment_refs", "maintenance_windows"))
+                                                        "environment_refs", "maintenance_windows", "test_profile_ref"))
     definitions["DevopsTriggerPolicy"]["allOf"] = [
         {"if": {"properties": {"kind": {"const": "native_event"}}},
          "then": {"required": ["trigger_id", "binding_id", "resource_refs", "telemetry_refs", "severities", "environment_refs"]}},
+        {"if": {"properties": {"capability": {"const": "release_verification"}}},
+         "then": {"required": ["test_profile_ref"], "properties": {"kind": {"const": "manual"}}},
+         "else": {"not": {"required": ["test_profile_ref"]}}},
     ]
     definitions["DevopsKnowledgeAgentType"] = enum("GENERIC", "CHAT", "INCIDENT_TRIAGE", "INCIDENT_RCA", "INCIDENT_MITIGATION", "INCIDENT_UI", "PREVENTION", "RELEASE_READINESS_REVIEW", "RELEASE_TESTING")
     definitions["DevopsSkillMetadata"] = obj({
@@ -327,7 +336,15 @@ def schemas():
     definitions["DevopsVerificationInput"] = obj({"kind": {"const": "release_verification"},
                                                    "source_ref": ref("RecordRef"), "deployment_ref": ref("RecordRef"),
                                                    "target_ref": ref("RecordRef"), "credential_ref": ref("RecordRef"),
-                                                   "scenarios": {**array(ref("ArtifactRef")), "minItems": 1}})
+                                                   "test_profile_ref": ref("TestProfileRef"),
+                                                   "scenarios": {**array(ref("ArtifactRef"), 20), "minItems": 1}})
+    definitions["HistoricalDevopsVerificationInput"] = obj({
+        key: value for key, value in definitions["DevopsVerificationInput"]["properties"].items()
+        if key != "test_profile_ref"})
+    definitions["StoredRunInput"] = {"oneOf": [ref("RunInput"), obj({
+        "service_id": {"const": "devops"}, "configuration_revision": ref("Version"),
+        "binding_id": ref("Id"), "capability": {"const": "release_verification"},
+        "devops_input": ref("HistoricalDevopsVerificationInput")})]}
     definitions["DevopsRunOptions"] = {"oneOf": [ref(name) for name in
                                              ("DevopsInvestigationInput", "DevopsReadinessInput", "DevopsVerificationInput")]}
     definitions["RunInput"] = obj({"configuration_revision": ref("Version"), "binding_id": ref("Id"), "capability": ref("SharedCapability"), "sources": {**array(ref("RecordRef")), "minItems": 1}, "pr_base": ref("Revision"), "pr_head": ref("Revision"), "parent_task_ref": ref("RecordRef")}, optional=("pr_base", "pr_head", "parent_task_ref"))
@@ -446,6 +463,9 @@ def schemas():
     definitions["Run"]["properties"]["monitoring"] = ref("RunMonitoring")
     definitions["RunMonitoring"]["properties"]["progress_baseline_at"] = ref("Instant")
     definitions["Run"]["properties"]["admission"] = ref("Admission")
+    # Readback retains historical accepted input. Submit operations continue to
+    # use only RunInput; an old shape cannot authorize a new native effect.
+    definitions["Run"]["properties"]["input"] = ref("StoredRunInput")
     definitions["Run"]["required"].remove("input")
     definitions["Run"]["allOf"] = [
         {"if": {"required": ["origin"], "properties": {"origin": {"const": "native"}}},
