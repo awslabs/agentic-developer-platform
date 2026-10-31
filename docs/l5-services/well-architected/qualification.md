@@ -70,10 +70,10 @@ reconcile its normal startup mount against the merged shared dependency; the
 supplied export contract is tested locally. Source capture preserves the shared
 repository, document and sparse-file implementation and its pinned manifests.
 
-For later-task peer reuse, the Gateway also requires a request delegation and
+For later-task peer reuse, the Gateway requires current authority and
 qualified `L5_WA_PEER_CONTRACTS`. Add `task_fencing=true` and `query_path` for
 Product Context or `usage_path` for Engineering Insights, each under the peer's
-own admitted path prefix. Missing configuration or delegation leaves peer reuse
+own admitted path prefix. Missing configuration or authority leaves peer reuse
 disabled without hiding the original Product result. Consumers verify scoped
 receipts and projections; configuration alone does not grant authority. The
 Gateway signs peer HTTP requests with its workload IAM credentials through the
@@ -81,6 +81,28 @@ internal API Gateway address in `L5_GATEWAY_URL`; it does not require Lambda
 environment variables, follow redirects or fall back to unsigned requests.
 The release owner must qualify peer contracts before enabling consumers. No
 Support enrollment is performed, and final peer-reuse acceptance remains due.
+
+After verified cleanup of an ADP-created Profile, the original human owner can
+explicitly authorize the exact retained result through the Product API. Under
+`/v1/products/{product_id}/projects/{project_id}/services/well_architected/results/{result_id}`,
+read `GET /reuse-scope`, then submit its `scope_digest` and an explicit
+`expires_at` to `POST /reuse-authorizations`, with the returned ETag in
+`If-Match` and a fresh `Idempotency-Key`. Lifetime is limited to one minute
+through 24 hours. List current receipts with `GET /reuse-authorizations` and
+revoke one with `DELETE /reuse-authorizations/{authorization_id}` using its
+revision ETag. These requests require the owner's verified human access token.
+
+Cleanup alone grants no reuse permission. The separate consent covers reading
+and later canonical-task use of exactly one result and both acknowledged
+Context/Insights publications. Every read and use rechecks the owner, current
+source access, terminal owned-cleanup proof, publication revisions, receipts,
+invalidation state and expiry. A revoked or expired authorization cannot be
+restored by replay, and replacement consent cannot revive an earlier signed
+request. It never authorizes a worker, credential session, publication admission
+or native operation. Source loss or archival blocks reads while consent listing
+and revocation remain available to the current owner. Retained consent rows
+prevent destructive schema rollback. This is an offline-tested capability;
+installed later-task and cleanup acceptance still requires observed evidence.
 
 Reproduce offline checks from the repository root with the module and Gateway
 test dependencies installed:

@@ -705,7 +705,7 @@ async def test_wa_reuse_does_not_treat_normal_cleanup_as_revocation(tmp_path):
 
 async def test_ac_03(tmp_path):
     engine, sessions = await _database(tmp_path)
-    state = {"visible": True, "actor": "design-owner", "bad_receipt": False, "lost_ack": True}
+    state = {"visible": True, "actor": "design-owner", "bad_receipt": False, "lost_ack": True, "reuse_active": True}
     reuse_admissions, publication_admissions, calls = {}, {}, []
     invalidations = {}
     result_id = "compared-result-example"
@@ -840,6 +840,9 @@ async def test_ac_03(tmp_path):
             async def source_authority(run):
                 return state["visible"] and state["actor"] == "design-owner"
 
+            async def reuse_authority(run, result_id):
+                return state["reuse_active"]
+
             async def task_authority(run, selected_task, actor):
                 task = tasks.get(selected_task)
                 return bool(task and task["actor_id"] == actor and task["scope"] == run.admission["scope"])
@@ -859,6 +862,7 @@ async def test_ac_03(tmp_path):
                                        actor_id=state["actor"], clock=lambda: NOW,
                                        wa_source_authority=source_authority,
                                        task_authority=task_authority,
+                                       wa_reuse_authority=reuse_authority,
                                        wa_context_client=clients["product-context"],
                                        wa_insights_client=clients["engineering-insights"])
 
@@ -899,6 +903,12 @@ async def test_ac_03(tmp_path):
                 readback = await client.get(path + "/" + task_id)
                 assert readback.status_code == 200 and readback.json() == receipt
                 assert readback.headers["cache-control"] == "no-store"
+                # Cached receipts remain private after retained-result consent is revoked.
+                state["reuse_active"] = False
+                assert (await client.get(path + "/" + task_id)).status_code == 404
+                assert (await request()).status_code == 404
+                assert calls == ["product-context", "engineering-insights"]
+                state["reuse_active"] = True
                 original_task = tasks.pop(task_id)
                 assert (await client.get(path + "/" + task_id)).status_code == 404
                 assert (await request()).status_code == 404

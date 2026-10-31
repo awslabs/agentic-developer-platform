@@ -91,6 +91,7 @@ def snapshot(run, publication):
                     "receipt",
                 )
             },
+            "retained_result_authorization": getattr(run, "_wa_reuse_authorization", None),
         }
     )
 
@@ -121,6 +122,7 @@ async def current(db, actor, *, tenant_id, contribution_id, destination, action,
         or str(publication.result_version) != publication.payload.get("result_ref", {}).get("record_revision")
     ):
         raise denied()
+    run._wa_reuse_authorization = None
     admission = run.admission or {}
     grant = await db.get(CredentialServiceDelegation, admission.get("delegation_id"), populate_existing=True)
     if (
@@ -154,6 +156,18 @@ async def current(db, actor, *, tenant_id, contribution_id, destination, action,
         raise denied()
     if publication.state not in {"pending", "publishing", "retry_wait", "published"} or publication.invalidation_watermark:
         raise denied()
+    # Explicit result-only consent is separate from execution delegation. It is
+    # available solely to its human owner for existing copies after proven owned
+    # cleanup; it cannot admit a publication or authorize a provider operation.
+    if run.service_id == "well_architected" and actor.account_type == "human" and action in {"read", "use"}:
+        from src.l5_wa_reuse_authorization import current_reuse
+
+        reuse = await current_reuse(GatewayConfigurationBackend(db, actor), run, publication)
+        if reuse is not None:
+            if action == "use" and not await task_authorized(db, actor, run, task_id):
+                raise denied()
+            run._wa_reuse_authorization = reuse
+            return run, publication
     sources = (
         (run.manifest or {}).get("sources", [])
         if run.service_id == "devops" and run.input.get("capability") == "release_readiness"

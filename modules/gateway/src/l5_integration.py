@@ -63,6 +63,7 @@ from src.internal.tools_l5 import available_l5_catalogue, dispatch_l5, l5_http_r
 from src.l5_queue_registry import publisher as service_publisher
 from src.l5_readiness import project_readiness
 from src.l5_service_identity import worker_id
+from src.l5_wa_reuse_authorization import create_router as create_wa_reuse_router
 from src.product_onboarding.handoffs import link_l5_configuration
 from src.product_onboarding.source_discovery import authorized_connections
 from src.products import routes as product_routes
@@ -1813,6 +1814,32 @@ class GatewayConfigurationBackend:
             async with self.sessions() as current:
                 return await task_authorized(current, self.actor, run, task_id)
 
+        async def wa_reuse_authority(run, result_id):
+            from src.l5_consumer_authority import current as current_consumer
+
+            async with self.sessions() as current:
+                publication = await current.scalar(
+                    select(Publication).where(
+                        Publication.tenant_id == run.tenant_id,
+                        Publication.result_id == result_id,
+                        Publication.destination == "product-context",
+                    )
+                )
+                if publication is None:
+                    return False
+                try:
+                    await current_consumer(
+                        current,
+                        self.actor,
+                        tenant_id=run.tenant_id,
+                        contribution_id=publication.publication_id,
+                        destination="product-context",
+                        action="read",
+                    )
+                except HTTPException:
+                    return False
+                return True
+
         return ResultStore(
             self.db,
             runs,
@@ -1825,6 +1852,7 @@ class GatewayConfigurationBackend:
             wa_context_client=consumers.get("product-context"),
             wa_insights_client=consumers.get("engineering-insights"),
             task_authority=task_authority if service_id == "well_architected" else None,
+            wa_reuse_authority=wa_reuse_authority if service_id == "well_architected" else None,
             artifact_authority={"tenant_id": self.actor.org_id, "actor_id": self.actor.user_id, "product_id": product_id, "project_id": project_id}
             if service_id == "transform"
             else None,
@@ -2517,6 +2545,8 @@ def incident_work_backend():
 router = APIRouter()
 router.include_router(create_router(backend))
 router.include_router(create_owner_delegation_router(backend))
+
+router.include_router(create_wa_reuse_router(backend))
 
 
 class L5ToolCall(BaseModel):
