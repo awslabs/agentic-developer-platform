@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8698,
-  "updated_at": "2026-10-31T08:03:03.890241+00:00",
+  "updated_at": "2026-10-31T08:11:42.743565+00:00",
   "node_address": "l5-security-8682/epic-8682/w04-release-qualification/security-working-release",
   "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
   "plan": [
@@ -832,7 +832,7 @@
       "status": "open",
       "covers": [],
       "files": [],
-      "note": "Complete the manual setup selector, independent readback, stable receipt recovery and migration integration. Offline tests exist; reviewed merge and final-source checks remain. No browser or console automation.",
+      "note": "Security setup/save/recovery source is reviewed in PR9391 at d36995571ebc1804e0f8a6c910b07bf290dabc5c. Final-source hosted CI and merge remain. Includes original selector/readback, single-save reconciliation, actual binding validation, and migration178 after177. No browser or console automation.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -841,7 +841,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Complete the manual setup selector, independent readback, stable receipt recovery and migration integration. Offline tests exist; reviewed merge and final-source checks remain. No browser or console automation."
+      "checkpoint_note": "Security setup/save/recovery source is reviewed in PR9391 at d36995571ebc1804e0f8a6c910b07bf290dabc5c. Final-source hosted CI and merge remain. Includes original selector/readback, single-save reconciliation, actual binding validation, and migration178 after177. No browser or console automation."
     },
     {
       "id": "SEC-t1",
@@ -853,7 +853,7 @@
         "SEC-c1"
       ],
       "files": [],
-      "note": "Run original selector through real authorization, API, CLI, MCP and SQL; verify single-save and original-run recovery, immutable history and migration177 to178. Retain exact-head hosted CI.",
+      "note": "Offline original-selector integration passed3; full PostgreSQL migration/history checks passed219; targeted Gateway Security suite passed163. These are offline evidence only. Retain successful exact-head Gateway and L5 hosted CI for PR9391 before marking this task done.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -862,19 +862,19 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Run original selector through real authorization, API, CLI, MCP and SQL; verify single-save and original-run recovery, immutable history and migration177 to178. Retain exact-head hosted CI."
+      "checkpoint_note": "Offline original-selector integration passed3; full PostgreSQL migration/history checks passed219; targeted Gateway Security suite passed163. These are offline evidence only. Retain successful exact-head Gateway and L5 hosted CI for PR9391 before marking this task done."
     },
     {
       "id": "SEC-i1",
       "kind": "infra",
       "criterion": "AC-01",
       "title": "Reconcile the retained story branch and resume through the supported source and retry controls",
-      "status": "open",
+      "status": "blocked",
       "covers": [
         "SEC-c1"
       ],
       "files": [],
-      "note": "Preserve agent/issue-8698 changes and original flow history. Adopt reviewed current source, validate original repair ancestry, and grant only one bounded additional release attempt. Resume with this board; existing scope, spend and time limits remain.",
+      "note": "Recovery preview is blocked by maintenance_accepted_document_changed. PR9392 (abb0e424711b56dbfa95dd11a8c27562eeaa63bc) fixes duplicate serialization that injected an absent null field into older plans. All 31 retained plan hashes now match offline; 270 targeted tests and independent 20-test review pass. Await reviewed merge/deployment, then fresh source-adoption and bounded retry 6-to-7 previews. Never edit stored plan hashes. Preserve agent/issue-8698 changes, all original attempts, cost/time limits and accepted checks; resume with this board and mirror unfinished tasks in TodoWrite.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -883,7 +883,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Preserve agent/issue-8698 changes and original flow history. Adopt reviewed current source, validate original repair ancestry, and grant only one bounded additional release attempt. Resume with this board; existing scope, spend and time limits remain."
+      "checkpoint_note": "Blocked by maintenance_accepted_document_changed. PR9392 fixes older plan serialization; 31/31 retained hashes match and 270 tests pass. After deployment, repeat source-adoption and bounded retry 6-to-7 previews. Preserve branch changes, plan hashes, attempt history and cost/time limits. Resume with this board and mirror unfinished tasks in TodoWrite."
     },
     {
       "id": "SEC-t2",
