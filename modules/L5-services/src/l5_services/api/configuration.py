@@ -27,10 +27,22 @@ def view(configuration: Configuration, version: ConfigurationVersion) -> dict:
 
 
 class ConfigurationStore:
-    def __init__(self, session, tenant_id: str, owner_id: str):
+    def __init__(self, session, tenant_id: str, owner_id: str, *, activation_authority=None):
         self.session = session
         self.tenant_id = tenant_id
         self.owner_id = owner_id
+        self.activation_authority = activation_authority
+
+    async def _readiness(self, settings, configuration_id, bindings, *, delegation_active, service_id):
+        state, gaps, policy = assess_readiness(settings, configuration_id, bindings,
+                                              delegation_active=delegation_active, service_id=service_id)
+        if service_id == "devops" and settings.get("enabled") is True:
+            if self.activation_authority is None or configuration_id == "unassigned":
+                raise HTTPException(409, detail={"code": "setup_activation_required",
+                    "message": "Save a disabled draft, complete its retained native setup, then explicitly activate manual investigation."})
+            await self.activation_authority(configuration_id, settings)
+            state, gaps = "ready", []
+        return state, gaps, policy
 
     async def current(self, product_id: str, project_id: str, service_id: str):
         configuration = await self.session.scalar(select(Configuration).where(
@@ -78,7 +90,7 @@ class ConfigurationStore:
             raise HTTPException(412, detail={"code": "stale_revision"})
         try:
             settings, inherited_fields = populate_settings(profile, profile_ref, authorized_sources, choices, service_id)
-            state, gaps, policy = assess_readiness(settings, "unassigned", [], delegation_active=False, service_id=service_id)
+            state, gaps, policy = await self._readiness(settings, "unassigned", [], delegation_active=False, service_id=service_id)
         except ValueError as error:
             raise HTTPException(422, detail={"code": "validation_error", "message": str(error)}) from None
         settings["monitoring"] = policy
@@ -142,7 +154,7 @@ class ConfigurationStore:
             settings["source_refs"] = [source for source in old_sources if source in new_sources]
             source_change = new_sources != old_sources
         try:
-            state, gaps, policy = assess_readiness(
+            state, gaps, policy = await self._readiness(
                 settings, configuration.configuration_id, [], delegation_active=False, service_id=configuration.service_id
             )
         except ValueError as error:
@@ -178,7 +190,7 @@ class ConfigurationStore:
             explicit[field] = value
         try:
             settings, inherited_fields = populate_settings(profile, pinned_ref, authorized_sources, explicit, configuration.service_id)
-            state, gaps, policy = assess_readiness(
+            state, gaps, policy = await self._readiness(
                 settings, configuration.configuration_id, [], delegation_active=False, service_id=configuration.service_id
             )
         except ValueError as error:

@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.aws_connection_authority import require_assumed_identity, verified_connection_evidence
 from src.auth.l5_cleanup_scope import current_cleanup_scope, is_cleanup_scope
+from src.auth.l5_devops_setup_scope import current_devops_setup_scope, is_devops_setup_scope
 from src.auth.l5_execution_scope import current_execution_scope
 from src.auth.vault_service import _visible_credential_filter
 from src.internal.assume_role_routes import AssumeRoleRequestBody, assume_bound_role, get_secrets_manager
@@ -353,6 +354,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
     operation = await db.get(BindingOperation, (grant.tenant_id, work.operation_id), populate_existing=True)
     service_id = service_for_worker(grant.service_id)
     cleanup_only = is_cleanup_scope(grant)
+    setup_only = is_devops_setup_scope(grant)
     capabilities = {
         "security": {"code_review", "threat_model"},
         "devops": {"investigation", "release_readiness", "prevention"},
@@ -385,7 +387,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         or _aware(grant.expires_at) <= now
         or body.connection_ref.model_dump() not in (grant.sources or [])
         or "credential:session" not in (grant.operations or [])
-        or (not cleanup_only and not capabilities.intersection(grant.capabilities or []))
+        or (not (cleanup_only or setup_only) and not capabilities.intersection(grant.capabilities or []))
         or (
             cleanup_only
             and (
@@ -398,8 +400,31 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
     ):
         raise denied
     config = await db.get(Configuration, (grant.tenant_id, intent.configuration_id), populate_existing=True)
+    if setup_only and (
+        operation.action != "create"
+        or intent.authorization.get("control_action") != "devops_setup"
+        or intent.authorization.get("purpose") != "devops_setup"
+    ):
+        raise denied
+    if setup_only:
+        retained = (
+            await db.scalars(
+                select(SetupIntent.operation_id)
+                .where(
+                    SetupIntent.tenant_id == grant.tenant_id,
+                    SetupIntent.configuration_id == intent.configuration_id,
+                    SetupIntent.service_id == "devops",
+                    SetupIntent.request["action"].as_string() == "create",
+                )
+                .limit(2)
+            )
+        ).all()
+        if retained != [intent.operation_id]:
+            raise denied
     valid_scope = (
-        await current_cleanup_scope(db, grant, binding_id=operation.binding_id, binding_generation=intent.binding_generation, admitted=True)
+        await current_devops_setup_scope(db, grant, action=operation.action, binding_generation=intent.binding_generation)
+        if setup_only
+        else await current_cleanup_scope(db, grant, binding_id=operation.binding_id, binding_generation=intent.binding_generation, admitted=True)
         if cleanup_only
         else await current_execution_scope(
             db, grant, check_binding=True, binding_id=operation.binding_id, binding_generation=intent.binding_generation
@@ -421,7 +446,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         or config.service_id != service_id
         or (config.product_id, config.project_id, config.owner_id, config.current_revision, config.handoff_state)
         != (grant.product_id, grant.project_id, grant.created_by, revision, "linked")
-        or (not cleanup_only and version.settings.get("enabled") is not True)
+        or (not (cleanup_only or setup_only) and version.settings.get("enabled") is not True)
         or hosting.get("hosting_connection_ref" if intent.service_id == "devops" else "connection_ref") != connection
         or (intent.service_id == "security" and hosting.get("region") != "us-east-1")
         or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", hosting.get("region", ""))
@@ -430,7 +455,8 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         raise denied
     if intent.service_id == "devops" and (
         operation.action not in {"create", "link", "check"}
-        or not (set(grant.capabilities or []) & set(settings.get("capabilities") or []) & {"investigation", "release_readiness", "prevention"})
+        or not setup_only
+        and not (set(grant.capabilities or []) & set(settings.get("capabilities") or []) & {"investigation", "release_readiness", "prevention"})
     ):
         raise denied
     binding = None
@@ -987,7 +1013,11 @@ async def credential_session(
     if grant is None:
         raise HTTPException(403, detail={"code": "delegation_denied"})
     cleanup_only = is_cleanup_scope(grant)
-    if cleanup_only:
+    setup_only = is_devops_setup_scope(grant)
+    if setup_only:
+        if actor.agent_registry_id != grant.service_id or not await current_devops_setup_scope(db, grant):
+            raise HTTPException(403, detail={"code": "delegation_denied"})
+    elif cleanup_only:
         if actor.agent_registry_id != grant.service_id or not await current_cleanup_scope(db, grant, admitted=True):
             raise HTTPException(403, detail={"code": "delegation_denied"})
     else:
@@ -996,7 +1026,7 @@ async def credential_session(
         raise HTTPException(403, detail={"code": "delegation_denied"})
     if body.connection_ref.model_dump() not in (grant.sources or []):
         raise HTTPException(403, detail={"code": "delegation_denied"})
-    if not cleanup_only:
+    if not (cleanup_only or setup_only):
         await scoped_product(db, actor, grant.product_id, grant.project_id, grant.id)
     credential = await db.get(UserCredential, grant.credential_id)
     if (
