@@ -168,6 +168,11 @@ one invocation. `status` reads selected root outputs without artifact inputs.
 The CLI deliberately does not enable consumers or claim service success. Keep
 receipts, Terraform plans/state and logs private; they can contain target details.
 The workflow retains receipts in existing private CI evidence storage.
+Rejected plans also retain a failure receipt with the selected service, resource
+addresses, requested actions and whether replacement was caused by taint. The
+receipt excludes resource values. Check the live resource and backed-up state
+before repairing a tainted entry; a rejected plan never authorizes replacement
+or an automatic state repair.
 
 Infrastructure mutation is serialized by the existing release coordinator. A
 service flow should finish its deployment stage and release that exclusion before

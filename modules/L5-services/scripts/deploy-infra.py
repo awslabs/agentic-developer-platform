@@ -92,14 +92,27 @@ def variables(config, service, artifact):
     return values
 
 
+class PlanRejected(ValueError):
+    def __init__(self, message, category, changes, next_action):
+        super().__init__(message)
+        self.diagnosis = {"category": category, "changes": changes, "next_action": next_action}
+
+
 def review_plan(plan):
     """A normal release may add/update resources; migration/destruction is separate."""
     if plan.get("errored") or plan.get("complete") is False:
-        raise ValueError("Terraform plan is incomplete")
-    destructive = [change["address"] for change in plan.get("resource_changes", [])
+        raise PlanRejected("Terraform plan is incomplete", "incomplete_plan", [],
+                           "Inspect the selected service's private Terraform log and complete its plan before retrying.")
+    destructive = [{"address": change["address"], "actions": change["change"]["actions"],
+                    "reason": "tainted" if change.get("action_reason") == "replace_because_tainted" else "replacement_or_deletion"}
+                   for change in plan.get("resource_changes", [])
                    if "delete" in change.get("change", {}).get("actions", [])]
     if destructive:
-        raise ValueError("Release plan deletes or replaces resources; use the state migration procedure")
+        raise PlanRejected("Release plan deletes or replaces resources; use the state migration procedure",
+                           "destructive_plan", destructive,
+                           "Compare these exact resources with live identities and backed-up state. For tainted entries, "
+                           "verify creation completed before a reviewed state repair; otherwise follow the state migration procedure. "
+                           "Do not delete resources, remove the guard or blindly retry.")
     return [{"address": change["address"], "actions": change["change"]["actions"]}
             for change in plan.get("resource_changes", []) if change["change"]["actions"] != ["no-op"]]
 
@@ -174,7 +187,15 @@ def deploy(args):
         planfile = directory / "install.tfplan"
         terraform(service, ["plan", "-input=false", "-lock-timeout=5m", f"-var-file={varfile}", f"-out={planfile}"], directory, environment)
         plan = json.loads(terraform(service, ["show", "-json", str(planfile)], directory, environment))
-        receipt["changes"] = review_plan(plan)
+        try:
+            receipt["changes"] = review_plan(plan)
+        except PlanRejected as error:
+            failure = {**receipt, "stage": "review_plan", "result": "failed", **error.diagnosis}
+            failure_path = directory / "failure-receipt.json"
+            failure_path.write_text(json.dumps(failure, indent=2) + "\n")
+            resources = ", ".join(f"{change['address']} ({change['reason']})" for change in error.diagnosis["changes"][:8])
+            raise ValueError(f"{service}: {error}. {resources}. {error.diagnosis['next_action']} "
+                             f"Private receipt: {service}/failure-receipt.json") from error
         receipt["result"] = "planned"
         (directory / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
         prepared.append((service, directory, environment, planfile, receipt))
