@@ -84,7 +84,7 @@ def assess_readiness(
             gaps.append("native_unqualified")
         return ("disabled" if not settings["enabled"] else "needs_input" if gaps else "ready"), gaps, policy
     if service_id == "devops":
-        return "disabled", readiness_gaps(settings), policy
+        return ("needs_input" if settings.get("enabled") else "disabled"), readiness_gaps(settings), policy
     if service_id == "well_architected":
         gaps = ["catalog_mapping_unresolved", "provider_unqualified"]
         if settings.get("enabled"):

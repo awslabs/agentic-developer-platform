@@ -56,6 +56,7 @@ from src.auth.dependencies import get_current_user
 from src.auth.l5_cleanup_scope import SUPPORTED_SERVICES as CLEANUP_SERVICES
 from src.auth.l5_cleanup_scope import owned_cleanup_proof, require_cleanup_scope
 from src.auth.l5_delegation import issue_l5_incident_delegation, issue_l5_work_delegation
+from src.auth.l5_devops_setup_scope import is_devops_setup_scope, require_devops_setup_scope
 from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_owner_delegation import create_owner_delegation_router
 from src.auth.native_launch_revocation import require_native_launch_session
@@ -184,7 +185,7 @@ class GatewayConfigurationBackend:
         self.actor = actor
         self.delegation_id = delegation_id
         self.grant = None
-        self.store = ConfigurationStore(db, actor.org_id, actor.user_id)
+        self.store = ConfigurationStore(db, actor.org_id, actor.user_id, activation_authority=self._activate_devops)
         self.sessions = async_sessionmaker(db.bind, expire_on_commit=False)
         self.publish = publish
         self.devops_integration_observer = devops_integration_observer
@@ -521,7 +522,7 @@ class GatewayConfigurationBackend:
             },
         }
 
-    async def binding_authority(self, product_id, project_id, service_id):
+    async def binding_authority(self, product_id, project_id, service_id, *, setup_action=None):
         from src.l5_service_identity import worker_id
 
         configuration, version = await self.current(product_id, project_id, service_id)
@@ -589,10 +590,18 @@ class GatewayConfigurationBackend:
         session_ref = {**connection, "record_type": "credential"}
         if grant is None or "credential:session" not in grant.operations or session_ref not in grant.sources:
             raise HTTPException(403, detail={"code": "delegation_denied"})
-        await require_execution_scope(self.db, grant)
-        if service_id == "devops" and not (
-            set(grant.capabilities or []) & set(version.settings.get("capabilities") or []) & {"investigation", "release_readiness", "prevention"}
-            and "product:read" in grant.operations
+        setup_only = is_devops_setup_scope(grant)
+        if setup_only:
+            await require_devops_setup_scope(self.db, grant, action=setup_action)
+        else:
+            await require_execution_scope(self.db, grant)
+        if (
+            service_id == "devops"
+            and not setup_only
+            and not (
+                set(grant.capabilities or []) & set(version.settings.get("capabilities") or []) & {"investigation", "release_readiness", "prevention"}
+                and "product:read" in grant.operations
+            )
         ):
             raise HTTPException(403, detail={"code": "delegation_denied"})
         store = BindingStore(self.db, self.store.tenant_id, product_id, project_id, service_id)
@@ -644,7 +653,50 @@ class GatewayConfigurationBackend:
             verified["finops"] = version.settings.get("finops") or {}
         if service_id == "devops":
             verified["authorization"]["binding_generation"] = grant.binding_generation
+            if setup_only:
+                verified["authorization"].update(purpose="devops_setup", control_action="devops_setup")
         return store, verified
+
+    async def _activate_devops(self, configuration_id, settings):
+        from src.l5_devops_activation import authorize_activation
+
+        await authorize_activation(self, configuration_id, settings)
+
+    async def _single_devops_setup(self, grant, key):
+        # Serialize creation intents for this configuration, including distinct
+        # grants. A lost response must reuse its retained operation, never create
+        # another native space under a new idempotency key.
+        await self.db.scalar(
+            select(Configuration)
+            .where(
+                Configuration.tenant_id == grant.tenant_id,
+                Configuration.configuration_id == grant.execution_scope["configuration_id"],
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        existing = (
+            await self.db.scalars(
+                select(SetupIntent).where(
+                    SetupIntent.tenant_id == grant.tenant_id,
+                    SetupIntent.configuration_id == grant.execution_scope["configuration_id"],
+                    SetupIntent.service_id == "devops",
+                    SetupIntent.request["action"].as_string() == "create",
+                )
+            )
+        ).all()
+        if any(item.idempotency_key != key or item.authorization.get("delegation_id") != grant.id for item in existing):
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "setup_already_retained",
+                    "operation_id": existing[0].operation_id,
+                    "message": (
+                        "Read the existing binding operation and reconcile it with its original consent; "
+                        "another space cannot be created for this configuration."
+                    ),
+                },
+            )
 
     async def dispatch_binding(self, operation):
         work = await self.db.scalar(
@@ -677,8 +729,10 @@ class GatewayConfigurationBackend:
             operation = await store.control(request, key, if_match, verified)
             await self.dispatch_binding(operation)
             return operation
-        store, verified = await self.binding_authority(product_id, project_id, service_id)
+        store, verified = await self.binding_authority(product_id, project_id, service_id, setup_action=request.get("action"))
         grant = await self.db.get(CredentialServiceDelegation, verified["authorization"]["delegation_id"], populate_existing=True)
+        if is_devops_setup_scope(grant):
+            await self._single_devops_setup(grant, key)
         generation = 1
         if request.get("action") in {"check", "update", "suspend", "resume", "unlink", "cleanup"}:
             binding = await store.binding(request.get("binding_id"))
@@ -695,7 +749,12 @@ class GatewayConfigurationBackend:
             )
             if previous is not None:
                 generation = previous.binding_generation
-        await require_execution_scope(self.db, grant, check_binding=True, binding_id=request.get("binding_id"), binding_generation=generation)
+        if is_devops_setup_scope(grant):
+            if request.get("binding_id") is not None:
+                raise HTTPException(422, detail={"code": "setup_scope_invalid"})
+            await require_devops_setup_scope(self.db, grant, action=request.get("action"), binding_generation=generation)
+        else:
+            await require_execution_scope(self.db, grant, check_binding=True, binding_id=request.get("binding_id"), binding_generation=generation)
         if service_id == "devops" and request.get("action") not in {"create", "link", "check"}:
             raise HTTPException(409, detail={"code": "setup_action_unavailable"})
         if request.get("action") in {"check", "update", "suspend", "resume", "unlink", "cleanup"}:
@@ -714,14 +773,21 @@ class GatewayConfigurationBackend:
             operation = await store.request_reconcile(operation_id, reason, key, verified)
             await self.dispatch_binding(operation)
             return operation
-        store, verified = await self.binding_authority(product_id, project_id, service_id)
+        store, verified = await self.binding_authority(
+            product_id, project_id, service_id, setup_action=intent.request.get("action") if intent else None
+        )
         grant = await self.db.get(CredentialServiceDelegation, verified["authorization"]["delegation_id"], populate_existing=True)
         intent = await self.db.get(SetupIntent, (self.store.tenant_id, operation_id), populate_existing=True)
         if intent is None:
             raise HTTPException(404, detail={"code": "not_found"})
-        await require_execution_scope(
-            self.db, grant, check_binding=True, binding_id=intent.request.get("binding_id"), binding_generation=intent.binding_generation
-        )
+        if is_devops_setup_scope(grant):
+            await require_devops_setup_scope(self.db, grant, action=intent.request.get("action"), binding_generation=intent.binding_generation)
+            if intent.authorization.get("delegation_id") != grant.id or intent.authorization.get("purpose") != "devops_setup":
+                raise HTTPException(403, detail={"code": "setup_consent_required"})
+        else:
+            await require_execution_scope(
+                self.db, grant, check_binding=True, binding_id=intent.request.get("binding_id"), binding_generation=intent.binding_generation
+            )
         operation = await store.request_reconcile(operation_id, reason, key, verified)
         await self.dispatch_binding(operation)
         return operation
