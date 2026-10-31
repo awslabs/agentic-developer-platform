@@ -345,16 +345,11 @@ class ExecutionService:
             if not guarded and not already_accepted and not finops_native_reconcile and claim.kind in {"submit", "reconcile"}:
                 attempt, created = await prepare_submit_attempt(
                     self.sessions, claim, now=self.clock() if initial.service_id == "transform" else now)
-            verification_read = (initial.service_id == "devops"
-                                 and initial.input.get("capability") == "release_verification"
-                                 and claim.kind in {"poll", "collect"})
-            if not guarded and verification_read:
-                async with self.sessions() as session:
-                    attempt = await session.scalar(select(WorkerAttempt).where(
-                        WorkerAttempt.tenant_id == claim.tenant_id,
-                        WorkerAttempt.run_id == claim.run_id, WorkerAttempt.operation == "submit"))
-                if attempt is None or attempt.native_job_ref != claim.native_job_ref:
-                    raise ValueError("verification read requires the original accepted attempt")
+            devops_release_read = (initial.service_id == "devops"
+                                   and initial.input.get("capability") in {"release_verification", "release_readiness"}
+                                   and claim.kind in {"poll", "collect"})
+            if not guarded and devops_release_read:
+                attempt = await self._devops_release_attempt(initial, claim)
             if not guarded and initial.service_id != "transform" and (claim.kind == "poll" or finops_native_reconcile
                                 or finops_late and claim.kind == "collect"):
                 can_poll = await record_poll_attempt(self.sessions, claim, now=now)
@@ -594,7 +589,8 @@ class ExecutionService:
                                         "code", "verification_target_unverified")}}
                         if run.service_id == "devops" and run.input.get("capability") == "release_readiness":
                             return {"state": "blocked", "provider_state": "not_started",
-                                    "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
+                                    "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure",
+                                    "poll_error": outcome.observation}
                         return {"state": "failed", "provider_state": "failed",
                                 "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
                     retry_seconds = (run.admission["monitoring_policy"]["poll_interval_seconds"]
@@ -624,7 +620,7 @@ class ExecutionService:
                         adapter = (self.finops_adapter if run.service_id == "finops" else
                                    self.well_architected_adapter if run.service_id == "well_architected" else self._adapter_for(run))
                         outcome = await adapter.observe(run, claim.native_job_ref,
-                                                        attempt if verification_read else claim, provider_session)
+                                                        attempt if devops_release_read else claim, provider_session)
                     except AuthorityRevoked:
                         if run.service_id == "well_architected":
                             return retry_poll("status_read_denied")
@@ -711,7 +707,7 @@ class ExecutionService:
                                self.finops_adapter if run.service_id == "finops" else
                                self.well_architected_adapter if run.service_id == "well_architected" else self._adapter_for(run))
                     outcome = await adapter.collect(run, claim.native_job_ref,
-                                                    attempt if verification_read else claim, provider_session)
+                                                    attempt if devops_release_read else claim, provider_session)
                     if run.service_id == "finops":
                         answer = outcome.result or {}
                         artifact = answer.get("answer_artifact") or {}
@@ -754,6 +750,13 @@ class ExecutionService:
                                                     "artifact_refs": outcome.result,
                                                     "observed_at": now.isoformat().replace("+00:00", "Z")}}
                         return await self._retain_transform_result(run, outcome.result, provider_session, now)
+                    if run.service_id == "devops" and run.input.get("capability") == "release_readiness":
+                        from l5_services.adapters.devops.release_readiness import (
+                            QUALIFICATION_CODE, QUALIFICATION_MESSAGE,
+                        )
+
+                        return {"state": "partial", "provider_state": "completed", "result": outcome.result,
+                                "poll_error": {"code": QUALIFICATION_CODE, "message": QUALIFICATION_MESSAGE}}
                     verification = (run.service_id == "devops"
                                     and run.input.get("capability") == "release_verification")
                     native_failed = verification and run.provider_state == "failed"
@@ -1133,6 +1136,19 @@ class ExecutionService:
         return {"state": run.state, "provider_state": "running", "observation": outcome.observation,
                 "next_kind": "poll" if due_at > now and not manual_read else None, "due_at": due_at}
 
+    async def _devops_release_attempt(self, run, claim):
+        from sqlalchemy import select
+        from l5_services.models.attempt import WorkerAttempt
+
+        async with self.sessions() as session:
+            attempt = await session.scalar(select(WorkerAttempt).where(
+                WorkerAttempt.tenant_id == claim.tenant_id,
+                WorkerAttempt.run_id == claim.run_id, WorkerAttempt.operation == "submit"))
+        if (attempt is None or attempt.native_job_ref != claim.native_job_ref
+                or run.native_job_ref != claim.native_job_ref):
+            raise ValueError("release read requires the original accepted attempt")
+        return attempt
+
     async def _stop_remote(self, run, claim, now, reason):
         from datetime import timedelta
 
@@ -1222,15 +1238,18 @@ class ExecutionService:
         if not callable(getattr(self._adapter_for(run), "cancel", None)):
             return {"state": "expired" if reason == "expired" else "outcome_unknown",
                     "provider_state": run.provider_state}
+        adapter_attempt = (await self._devops_release_attempt(run, claim)
+                           if run.service_id == "devops" and run.input.get("capability") in {
+                               "release_readiness", "release_verification"} else claim)
         if claim.kind == "cancel" and claim.fence > 1:
             provider_session = await self._authorize(run, claim, "observe")
-            outcome = await self._adapter_for(run).observe(run, claim.native_job_ref, claim, provider_session)
+            outcome = await self._adapter_for(run).observe(run, claim.native_job_ref, adapter_attempt, provider_session)
             if outcome.observation is None:
                 return {"state": "expired" if reason == "expired" else "outcome_unknown",
                         "provider_state": "unknown"}
         else:
             provider_session = await self._authorize(run, claim, "cancel")
-            outcome = await self._adapter_for(run).cancel(run, claim.native_job_ref, claim, provider_session)
+            outcome = await self._adapter_for(run).cancel(run, claim.native_job_ref, adapter_attempt, provider_session)
         if (outcome.observation is not None
                 and outcome.observation.get("native_job_ref") != claim.native_job_ref):
             raise ValueError("cancellation does not match pinned job")

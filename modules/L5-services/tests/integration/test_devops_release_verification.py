@@ -856,3 +856,75 @@ async def test_materialization_preserves_legacy_and_pins_v2_profile(tmp_path, hi
         assert manifest["adapter_revision"] == verified["adapter_revision"]
         assert manifest["test_profile_ref"] == request["devops_input"]["test_profile_ref"]
     await engine.dispose()
+
+
+@pytest.mark.parametrize("changed_attempt", [False, True])
+async def test_historical_verification_cancel_retry_uses_original_attempt(tmp_path, changed_attempt):
+    """Cancellation stays unsupported; a retried read must use the SQL attempt."""
+    from l5_services.work_store import WorkClaim
+
+    scope, request, observation, verified = fixture_data(historical=True)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'cancel-retry.db'}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    reader, provider = EvidenceReader(observation), NativeProvider()
+    adapter = ReleaseVerificationAdapter(reader)
+    async with sessions() as session:
+        run = await seed_historical_run(session, request, observation, verified,
+                                        "historical-cancel-retry-0001", status="accepted")
+        attempt = (await session.scalars(select(WorkerAttempt))).one()
+        description = adapter._description(run, attempt)
+        provider.task = {"agentSpaceId": "space-one", "taskType": "RELEASE_TESTING", "description": description,
+                         "taskId": "task-one", "executionId": "execution-one", "status": "IN_PROGRESS"}
+        native = adapter._outcome(run, "space-one", provider.task, description).native_job_ref
+        run.native_job_ref = attempt.native_job_ref = native
+        run.state, run.provider_state = "cancel_requested", "running"
+        work = (await session.scalars(select(Work))).one()
+        work.kind = "cancel"
+        envelope = {"schema_version": "1.0", "work_id": work.work_id, "generation": 1}
+        original_id, original_token = attempt.attempt_id, attempt.idempotency_token
+        await session.commit()
+    authority = []
+    current = {"now": NOW}
+
+    async def authorize(run, claim, operation):
+        assert isinstance(claim, WorkClaim)
+        authority.append((claim.fence, operation))
+        return SimpleNamespace(**verified["provider_identity"], client=lambda name: provider)
+
+    async def publish(envelope, delay):
+        pass
+
+    class InterruptedCancellation(ReleaseVerificationAdapter):
+        async def cancel(self, run, native_job_ref, attempt, provider_session):
+            assert attempt.attempt_id == original_id
+            assert (await super().cancel(run, native_job_ref, attempt, provider_session)).classification == "unknown"
+            raise RuntimeError("offline crash after unsupported cancellation")
+
+    worker = ExecutionService(sessions, None, InterruptedCancellation(reader), publish, authorize,
+                              clock=lambda: current["now"])
+    try:
+        with pytest.raises(RuntimeError, match="crash after unsupported cancellation"):
+            await worker.execute(envelope)
+        worker.adapter = adapter
+        current["now"] += timedelta(seconds=61)
+        provider.task["status"] = "CANCELED"
+        if changed_attempt:
+            changed = json.loads(description)
+            changed["attempt_id"] = "foreign-attempt"
+            provider.task["description"] = json.dumps(changed, sort_keys=True, separators=(",", ":"))
+            with pytest.raises(ValueError, match="native task differs from pinned verification"):
+                await worker.execute(envelope)
+        else:
+            assert await worker.execute(envelope) is True
+        async with sessions() as session:
+            stored = await session.get(Run, (scope["tenant_id"], run.run_id))
+            original = (await session.scalars(select(WorkerAttempt))).one()
+            assert stored.state == ("cancel_requested" if changed_attempt else "cancelled")
+            assert original.native_job_ref == stored.native_job_ref == native
+            assert (original.attempt_id, original.idempotency_token) == (original_id, original_token)
+        assert authority == [(1, "cancel"), (2, "observe")]
+        assert provider.calls == 0
+    finally:
+        await engine.dispose()
