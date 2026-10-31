@@ -10,6 +10,7 @@ from hashlib import sha256
 from l5_services.adapters.transform.cleanup import cleanup_resources, snapshot_resources, termination
 from l5_services.adapters.transform.provider_runner import MAX_PAYLOAD_BYTES
 from l5_services.adapters.transform.provider_endpoint import TransformProviderEndpoint
+from l5_services.adapters.transform.pod_isolation import input_sources, pod_manifest, validate_pod
 from l5_services.workers.execution import AuthorityRevoked
 
 
@@ -65,7 +66,34 @@ class TransformPodControl:
     def _request(self, method, path, **kwargs):
         return self.api.request(method, path, timeout_seconds=2, **kwargs)
 
-    def _read(self, intent, authority):
+    def _validate_pod(self, pod, intent, authority):
+        if self.provider_image is None:
+            return
+        if not isinstance(pod, dict):
+            raise AuthorityRevoked("Transform provider Pod readback is unavailable")
+        spec = pod.get("spec", {})
+        if not isinstance(spec, dict):
+            raise AuthorityRevoked("Transform provider Pod specification is unavailable")
+        deadline = spec.get("activeDeadlineSeconds")
+        admitted = getattr(authority, "provider_deadline_seconds", None)
+        if (type(admitted) is not int or not 60 <= admitted <= 86400
+                or type(deadline) is not int or not 1 <= deadline <= admitted
+                or self.provider_image.split("@", 1)[1] != intent["image_digest"]):
+            raise AuthorityRevoked("Transform provider image or admitted deadline changed")
+        volumes = spec.get("volumes", [])
+        if (not isinstance(volumes, list) or len(volumes) != 2 or not isinstance(volumes[0], dict)
+                or not isinstance(volumes[0].get("projected"), dict)
+                or not isinstance(volumes[0]["projected"].get("sources"), list)):
+            raise AuthorityRevoked("Transform provider source projection changed")
+        sources = input_sources(intent["executor_name"], len(volumes[0]["projected"]["sources"]))
+        expected = pod_manifest(name=intent["executor_name"], namespace=self.namespace,
+            labels={"adp.dev/transform-work": self._owner(intent, authority)}, node_name=self.node_name,
+            image=self.provider_image, container="provider",
+            command=["python", "-m", "l5_services.adapters.transform.provider_runner"],
+            sources=sources, deadline=deadline, environment=self._provider_environment())
+        validate_pod(pod, expected)
+
+    def _read(self, intent, authority, *, validate_isolation=True):
         owner = self._owner(intent, authority)
         node = self._request("GET", "/api/v1/nodes/" + self.node_name)
         if (not isinstance(node, dict) or node.get("metadata", {}).get("uid") != self.node_uid
@@ -84,6 +112,8 @@ class TransformPodControl:
                 or not isinstance(metadata.get("uid"), str) or not metadata["uid"]
                 or pod.get("spec", {}).get("nodeName") not in {None, self.node_name}):
             raise AuthorityRevoked("Transform Pod identity or qualified node changed")
+        if validate_isolation:
+            self._validate_pod(pod, intent, authority)
         return pod, path
 
     async def read_provider(self, *, intent, authority):
@@ -159,14 +189,7 @@ class TransformPodControl:
     async def _observation(self, pod, intent, authority):
         if self.provider_image is None:
             return None
-        containers = pod.get("spec", {}).get("containers", [])
-        if (len(containers) != 1 or containers[0].get("name") != "provider"
-                or containers[0].get("image") != self.provider_image
-                or containers[0].get("env", []) != self._provider_environment() or pod["spec"].get("initContainers")
-                or pod["spec"].get("serviceAccountName") != "l5-transform-sandbox"
-                or pod["spec"].get("automountServiceAccountToken") is not False
-                or self.provider_image.split("@", 1)[1] != intent["image_digest"]):
-            raise AuthorityRevoked("Transform provider image changed")
+        self._validate_pod(pod, intent, authority)
         path = f"/api/v1/namespaces/{self.namespace}/pods/{intent['executor_name']}/log"
         raw = await asyncio.to_thread(self._request, "GET", path,
                                       params={"container": "provider", "limitBytes": MAX_PAYLOAD_BYTES},
@@ -213,6 +236,11 @@ class TransformPodControl:
                 or job.get("attempt_token") != intent["attempt_token"]
                 or job.get("input_hash") != intent["input_hash"]):
             raise AuthorityRevoked("Transform provider job is not the pinned NDJSON command")
+        admitted = getattr(authority, "provider_deadline_seconds", None)
+        if (type(admitted) is not int or not 60 <= admitted <= 86400
+                or type(job.get("active_deadline_seconds")) is not int
+                or job["active_deadline_seconds"] != admitted):
+            raise AuthorityRevoked("Transform provider deadline differs from admitted work")
         retained = await self._retained(intent, authority)
         if retained is not None:
             return {key: value for key, value in retained.items()
@@ -265,36 +293,21 @@ class TransformPodControl:
         deadline = min(job["active_deadline_seconds"], int((authority.expires_at - datetime.now(UTC)).total_seconds()))
         if deadline < 1:
             raise AuthorityRevoked("Transform credentials expire before launch")
-        body = {"apiVersion": "v1", "kind": "Pod",
-                "metadata": {"name": name, "namespace": self.namespace, "labels": labels,
-                             "finalizers": ["adp.dev/transform-termination-observed"]},
-                "spec": {"restartPolicy": "Never", "automountServiceAccountToken": False,
-                         "serviceAccountName": "l5-transform-sandbox",
-                         "enableServiceLinks": False, "nodeName": self.node_name,
-                         "activeDeadlineSeconds": deadline,
-                         "securityContext": {"runAsNonRoot": True, "runAsUser": 10000, "runAsGroup": 10000,
-                                             "fsGroup": 10000, "seccompProfile": {"type": "RuntimeDefault"}},
-                         "containers": [{"name": "provider", "image": self.provider_image,
-                             "command": ["python", "-m", "l5_services.adapters.transform.provider_runner"],
-                             "envFrom": [{"secretRef": {"name": name}}],
-                             "securityContext": {"allowPrivilegeEscalation": False,
-                                                 "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
-                             "resources": {"requests": {"cpu": "500m", "memory": "1Gi"},
-                                           "limits": {"cpu": "2", "memory": "4Gi"}},
-                             "volumeMounts": [{"name": "input", "mountPath": "/input", "readOnly": True},
-                                              {"name": "work", "mountPath": "/work"}]}],
-                         "volumes": [{"name": "input", "projected": {"sources": sources}},
-                                     {"name": "work", "emptyDir": {"sizeLimit": "1Gi"}}]}}
+        body = pod_manifest(name=name, namespace=self.namespace, labels=labels, node_name=self.node_name,
+            image=self.provider_image, container="provider",
+            command=["python", "-m", "l5_services.adapters.transform.provider_runner"],
+            sources=sources, deadline=deadline, environment=self._provider_environment())
         authority.assert_current()
-        if self.provider_endpoint is not None:
-            body["spec"]["containers"][0]["env"] = self._provider_environment()
-        await asyncio.to_thread(self._request, "POST", path.rsplit("/", 1)[0], body=body)
+        created = await asyncio.to_thread(self._request, "POST", path.rsplit("/", 1)[0], body=body)
+        validate_pod(created, body)
+        self._validate_pod(created, intent, authority)
         authority.assert_current()
         return await self.read_provider(intent=intent, authority=authority)
 
     async def request_stop(self, *, intent, native_job_ref, authority):
         def stop():
-            pod, path = self._read(intent, authority)
+            # Isolation drift must not prevent termination of the exact owned UID.
+            pod, path = self._read(intent, authority, validate_isolation=False)
             if (pod is None or not isinstance(native_job_ref, dict)
                     or native_job_ref.get("executor_uid") != pod["metadata"]["uid"]
                     or native_job_ref.get("executor_name") != intent["executor_name"]):

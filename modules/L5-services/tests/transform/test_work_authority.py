@@ -26,6 +26,7 @@ def fixtures():
                  "transform_settings": {"connection_ref": deepcopy(CONNECTION), "region": "us-east-1"},
                  "delegation_id": "delegation-a", "delegation_version": 2, "binding_generation": 3,
                  "monitoring_policy": {"poll_grace_seconds": 30},
+                 "limits": {"deadline_seconds": 900},
                  "provider_identity": deepcopy(IDENTITY)}
     run = SimpleNamespace(tenant_id="tenant-a", product_id="product-a", project_id="project-a",
                           run_id="run-a", service_id="transform", state="queued", revision=4,
@@ -68,6 +69,7 @@ async def test_scoped_work_gets_only_pinned_session_and_source_request():
     authorize = TransformWorkAuthorizer(broker, clock=lambda: NOW)
     authority = await authorize(run, claim, "submit")
     assert authority.scope == SCOPE and authority.capture_limits == run.capture_limits
+    assert authority.provider_deadline_seconds == 900
     assert authority.source_request == {
         "delegation_id": "delegation-a", "delegation_revision": 2,
         "operation_id": "run-a", "attempt_id": "work-a",

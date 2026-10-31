@@ -73,6 +73,32 @@ collecting the other original case. Safe actions identify the failing collection
 stage. Raw provider responses and credentials are not copied into public report
 diagnostics. No failed read authorizes replacement native work.
 
+## Installed executor readback enforcement
+
+The actual provider and check controls construct and verify Pods from one
+source-owned manifest shape. On initial read, restart and after reading logs,
+they verify the immutable command and image, exact allowed identity sources,
+input projections and mounts, node, security contexts, resource bounds and
+deadline. Provider deadline bounds come from the current durable Work admission,
+not a Pod annotation or caller-supplied Task identity. Ordinary Kubernetes
+defaults are recognized explicitly; extra containers, execution hooks, host
+access, credentials or security overrides prevent results from being retained.
+Diagnostics name only the affected source-owned field, never untrusted values.
+The exact owned Pod UID can still be stopped if its isolation shape has drifted.
+
+The initial provider response must match the exact launch request, including
+its projected part count and credential-bounded deadline. A resumed provider
+read verifies ordered owned projection names, a bounded part count and the
+current admitted deadline bound. Original launch count and deadline are not
+separately retained for recovery; resumed readback alone cannot prove those
+exact original values.
+
+These runtime checks and offline mutation regressions do not establish live
+executor qualification or mark TF01 AC-02 complete. An admission controller can
+mutate a Pod before the first readback; installed admission and node isolation
+controls remain necessary to prevent such execution. The controls refuse to
+accept evidence from that changed workload.
+
 ## Credential-free executor component observations
 
 An original private fixture may opt in with
