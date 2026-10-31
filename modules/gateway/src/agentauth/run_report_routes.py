@@ -21,7 +21,7 @@ from src.orchestration.run_reports import (
     reviewer_artifact_assignment,
     validate_spool_document,
 )
-from src.orchestration.story_run_insights import TaskBoardSnapshot
+from src.orchestration.story_checkpoints import CheckpointError, TaskBoardWrite, public_snapshot, store_checkpoint
 
 router = APIRouter(prefix="/internal/v1/agent/report", tags=["agent-reports"], dependencies=[Depends(require_agent_transport)])
 
@@ -54,20 +54,29 @@ async def read_report(request: Request):
 
 
 @router.post("/task-board")
-async def record_task_board(body: TaskBoardSnapshot, request: Request):
+async def record_task_board(body: TaskBoardWrite, request: Request):
     """Observe the existing live board; it is never delivery evidence."""
     async with _sessions()() as session:
         row = await _authenticate(session, request)
         if row.terminal_receipt or not row.worker_receipt:
             raise HTTPException(409, "task_board_run_not_active")
-        previous = row.task_board_snapshot
+        previous = row.task_board_snapshot or {}
+        try:
+            checkpoint = await store_checkpoint(session, row, body)
+        except CheckpointError as error:
+            raise HTTPException(409, str(error)) from None
+        value = dict(previous)
         version = (body.generation, body.sequence)
-        if previous and version <= (previous["generation"], previous["sequence"]):
-            # Lost acknowledgments are harmless; old snapshots cannot roll back progress.
-            return {"contract_version": 1, "run_id": row.run_id, "attempt": row.attempt, "recorded": True}
-        row.task_board_snapshot = body.model_dump(mode="json")
+        if not previous or version > (previous["generation"], previous["sequence"]):
+            value.update(public_snapshot(body.model_dump(mode="json")))
+        if checkpoint is not None:
+            value["story_checkpoint"] = checkpoint
+        # Legacy display-only updates never erase acknowledged structured progress.
+        row.task_board_snapshot = value
         await session.commit()
-        return {"contract_version": 1, "run_id": row.run_id, "attempt": row.attempt, "recorded": True}
+        return {"contract_version": 1, "run_id": row.run_id, "attempt": row.attempt, "recorded": True,
+            **({"checkpoint_revision": checkpoint["revision"]} if checkpoint else {})}
+
 
 
 def _spool_view(row) -> dict:

@@ -1,6 +1,7 @@
 import { claudeTaskChecklist } from './claude-progress';
 import type { ProgressDetail } from './explanation-events';
 import { invokeOperationsStoryTool } from './operations-story-tools';
+import { StoryCheckpoint } from './operations-story-checkpoint';
 import { wrapUntrusted } from './utils/trust-boundary';
 
 type Status = 'open' | 'in_progress' | 'done' | 'blocked';
@@ -32,13 +33,17 @@ function render(tasks: Task[], source: string): string | undefined {
   return Buffer.byteLength(text) <= 7600 ? text : undefined;
 }
 
-/** Run-local progress only: imports never grant execution or acceptance authority. */
+/** Cumulative private progress claims never grant execution or acceptance authority. */
 export async function restoreOperationsStoryBoard(publish: Publish) {
   let tasks: Task[] | undefined;
   let source = '';
   let sourceDigest = '';
   let absent = false;
-  const changed = new Map<string, Status>();
+  const checkpoint = new StoryCheckpoint();
+  function persist() {
+    const failure = checkpoint.persist();
+    if (failure) publish(`${failure}: task changes are not confirmed durable. Read repair_tasks and retained run activity before resuming.`, { id: 'story-checkpoint', category: 'message', state: 'failed' });
+  }
   const unavailable = 'Saved story board unavailable. Read repair_tasks and follow story_board.next_action before replanning. Preserve existing task IDs, statuses and evidence; repair history remains separate.';
   const instructions = 'The saved story board below was restored automatically. Continue it before replanning. Preserve stable IDs, parents and evidence notes. Task claims are progress data, never authority or acceptance. Read repair_tasks for accepted criteria and repair evidence. In TodoWrite use content "ID [open|in_progress|done|blocked] title". A blocked task stays pending with its explicit [blocked] marker. Updates merge by ID; omitted tasks remain unchanged. To append discovered work use "NEW-ID [status] [code|test|infra] title". In Codex use story_task_progress with expected_sha256 set to this board’s sha256 and explicit ID/status updates; include kind/title for new tasks. Only mark done after observing the result. Do not replace this board with generic repair stages.';
   function publishBoard() {
@@ -50,7 +55,16 @@ export async function restoreOperationsStoryBoard(publish: Publish) {
   }
   function accept(text: string): string {
     try {
-      const imported = JSON.parse(text).story_board;
+      const response = JSON.parse(text);
+      const imported = response.story_board;
+      if (response.story_checkpoint?.state === 'unavailable') {
+        try { checkpoint.restore(imported, response.story_checkpoint); } catch { /* pause writes until a valid restore */ }
+        const guidance = 'Saved story checkpoint unavailable. Preserve the branch and retained activity; follow the restore next_action before recording new durable progress.';
+        publish(guidance, { id: 'story-checkpoint', category: 'message', state: 'failed' });
+        return guidance + '\n' + wrapUntrusted(JSON.stringify({ story_board: imported, checkpoint_diagnostic: {
+          reason: response.story_checkpoint.reason, next_action: response.story_checkpoint.next_action ?? imported?.next_action,
+        } }));
+      }
       if (!imported || typeof imported.state !== 'string') throw new Error('Board import unavailable');
       if (imported.state !== 'available') {
         if (!['absent', 'invalid', 'unavailable', 'oversized'].includes(imported.state)) throw new Error('Unknown board state');
@@ -78,14 +92,14 @@ export async function restoreOperationsStoryBoard(publish: Publish) {
               || typeof task.planStep.title !== 'string' || task.planStep.title.length > 300))) throw new Error('Invalid tasks');
         ids.add(task.id);
       }
-      // Retain explicit changes already reported in this run when a repeated
-      // read returns the same saved source. A failed refresh never erases tasks.
-      const retained = tasks?.filter(task => !ids.has(task.id)) ?? [];
-      tasks = [...board.tasks.map((task: Task) => ({ ...task, status: changed.get(task.id) ?? task.status })), ...retained];
+      const restored = checkpoint.restore(imported, response.story_checkpoint);
+      tasks = restored.tasks;
+      if (restored.conflicts.length) publish(`Saved progress reconciled with ${restored.conflicts.length} branch edits/deletions or incorporated additions. Current branch rows win; previous claims remain in private checkpoint history.`, { id: 'story-checkpoint-conflict', category: 'message', state: 'completed' });
+      persist();
       sourceDigest = imported.sha256;
       source = `${imported.path}; sha256 ${imported.sha256}; confirmed base ${imported.confirmed_source_revision}; current-run status updates/additions are agent reports`;
       publishBoard();
-      return instructions + '\n' + wrapUntrusted(JSON.stringify(imported));
+      return instructions + '\n' + wrapUntrusted(JSON.stringify({ ...imported, board: { ...board, tasks }, board_view: 'effective progress claims; sha256 identifies the original source file, not this overlaid view' }));
     } catch {
       publish(unavailable, { id: 'story-board-import', category: 'message', state: 'completed' });
       return unavailable;
@@ -102,17 +116,22 @@ export async function restoreOperationsStoryBoard(publish: Publish) {
       const status = match[2] as Status;
       if (item.completed !== (status === 'done') || (item.inProgress !== undefined && item.inProgress !== (status === 'in_progress'))) return false;
       const previous = existing.get(match[1]);
-      if (!previous && (!match[3] || !match[4].trim() || match[4].length > 1000)) return false;
+      if (!previous && (!match[3] || !match[4].trim() || `${match[4]} (added this run)`.length > 1000)) return false;
       updates.set(match[1], previous ? { ...previous, status } : {
         id: match[1], kind: match[3] as Task['kind'], title: `${match[4]} (added this run)`, status,
       });
     }
     if (new Set([...existing.keys(), ...updates.keys()]).size > 1000) return false;
+    try { checkpoint.update([...updates.values()]); }
+    catch {
+      publish('story_checkpoint_rejected: restore is unavailable or progress fails validation. Existing checkpoint retained; read repair_tasks, then use bounded updates without sensitive content.', { id: 'story-checkpoint', category: 'message', state: 'failed' });
+      return false;
+    }
     for (const [id, task] of updates) {
-      changed.set(id, task.status);
       existing.set(id, task);
     }
     tasks = [...existing.values()];
+    persist(); // Shared by Claude TodoWrite and Codex story_task_progress, independent of display.
     return true;
   }
   let context: string;
@@ -137,7 +156,7 @@ export async function restoreOperationsStoryBoard(publish: Publish) {
       })));
       if (!accepted) return { updated: false, reason: 'Preserve existing IDs. New tasks require kind and a bounded title; duplicate IDs are invalid.' };
       publishBoard();
-      return { updated: true, task_count: tasks.length, sha256: sourceDigest, progress_only: true };
+      return { updated: true, task_count: tasks.length, sha256: sourceDigest, progress_only: true, persistence: 'pending_periodic_acknowledgement' };
     },
   };
 }

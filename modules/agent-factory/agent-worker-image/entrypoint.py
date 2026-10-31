@@ -3149,6 +3149,7 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
 
             board_file = Path(diagnostic_dir) / "task-board.json"
             agent_env["ADP_TASK_BOARD_SNAPSHOT_FILE"] = str(board_file)
+            agent_env["ADP_STORY_CHECKPOINT_FILE"] = str(board_file) + ".checkpoint"
             with TaskBoardReporter(board_file, message_id):
                 result = run_agent(command, **run_options)
             if operations_story:

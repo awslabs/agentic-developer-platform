@@ -403,7 +403,10 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
             tasks["repair_paths"] = sorted(authorized.policy.repair_paths)
             if getattr(authorized.policy, "repair_scope", None) is not None:
                 tasks["repair_scope"] = authorized.policy.repair_scope
-            return {"operations_tasks": tasks}
+            from src.orchestration.story_checkpoints import read_story_checkpoint
+
+            checkpoint = await read_story_checkpoint(session, assignment)
+            return {"operations_tasks": tasks, "story_checkpoint": checkpoint}
     if body.operation is GitHubOperation.VALIDATE_REPAIR_EDIT:
         from hashlib import sha256
 
