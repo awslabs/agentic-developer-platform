@@ -50,7 +50,8 @@ def schedule_window_reason(trigger, tick, now):
 
 
 async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, trigger_id,
-                                scheduled_at, now=None, service_id="security", resolve_branch=None, configuration_revision=None):
+                                scheduled_at, now=None, service_id="security", resolve_branch=None, configuration_revision=None,
+                                defer_transform_branch=False):
     if (not all(isinstance(value, str) and 0 < len(value) <= 255 for value in (
             tenant_id, product_id, project_id, trigger_id))
             or service_id not in SCHEDULE_CAPABILITIES
@@ -227,7 +228,11 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
             else:
                 pinned = deepcopy(selected[0])
                 if source_policy == "branch":
-                    if resolve_branch is None:
+                    if defer_transform_branch:
+                        pinned = None
+                        target = {**deepcopy(trigger), "binding_generation": binding.generation,
+                                  "configuration_revision": version.revision, "scheduled_at": instant}
+                    elif resolve_branch is None:
                         reason = "source_resolution_unavailable"
                     else:
                         pinned = await resolve_branch(
@@ -239,7 +244,7 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
                                 or any(pinned.get(field) != selected[0][field] for field in (
                                     "tenant_id", "project_id", "source_connection_id", "record_type", "record_id"))):
                             reason = "source_scope_conflict"
-                if reason is None:
+                if reason is None and pinned is not None:
                     run_input = {"service_id": service_id, "configuration_revision": version.revision,
                                  "binding_id": binding.binding_id, "capability": trigger["capability"],
                                  "sources": [deepcopy(pinned)], "transform_input": {"goal": deepcopy(goal)}}

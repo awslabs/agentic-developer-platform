@@ -8,6 +8,7 @@ cannot downgrade a scoped grant to legacy authority.
 from fastapi import HTTPException
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 
+from src.auth.l5_transform_branch_scope import BRANCHES, OCCURRENCE, branch_selections, current_occurrence, occurrence_source
 from src.l5_service_identity import service_for_worker
 from src.shared.models.vault import UserCredential
 
@@ -19,6 +20,9 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
     if not isinstance(scope, dict) or scope.get("purpose") is not None or not isinstance(scope.get("configuration_id"), str):
         return False
     service = service_for_worker(grant.service_id)
+    occurrence = occurrence_source(grant)
+    if OCCURRENCE in scope and (occurrence is None or not await current_occurrence(db, grant)):
+        return False
     config = await db.get(Configuration, (grant.tenant_id, scope["configuration_id"]), populate_existing=True)
     if (
         config is None
@@ -32,7 +36,7 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
         or not all(isinstance(scope.get(field), list) for field in ("operations", "capabilities", "sources"))
         or not set(grant.operations or []).issubset(scope["operations"])
         or not set(grant.capabilities or []).issubset(scope["capabilities"])
-        or any(source not in scope["sources"] for source in (grant.sources or []))
+        or any(source not in scope["sources"] and source != occurrence for source in (grant.sources or []))
     ):
         return False
     version = await db.get(ConfigurationVersion, (grant.tenant_id, config.configuration_id, config.current_revision), populate_existing=True)
@@ -40,6 +44,12 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
     if version is None or credential is None or version.hash != scope.get("configuration_hash"):
         return False
     settings = version.settings or {}
+    if BRANCHES in scope:
+        try:
+            if service != "transform" or scope[BRANCHES] != branch_selections(settings, grant.tenant_id, grant.project_id):
+                return False
+        except HTTPException:
+            return False
     selected = settings.get(service, {}) if service in {"devops", "transform"} else settings
     connection = selected.get("hosting_connection_ref" if service == "devops" else "connection_ref")
     if (

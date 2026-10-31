@@ -1,5 +1,6 @@
 """Issue a work-scoped L5 grant from the owner's current Product and vault rights."""
 
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
@@ -10,6 +11,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
 from src.auth.l5_execution_scope import require_execution_scope
+from src.auth.l5_transform_branch_scope import OCCURRENCE, current_occurrence
 from src.auth.vault_service import _visible_credential_filter
 from src.l5_service_identity import worker_id
 from src.products.models import Product
@@ -25,7 +27,20 @@ def required_l5_work_operations(service_id, sources, capability=None):
 
 
 async def issue_l5_work_delegation(
-    db, actor, template, credential, binding, connection, sources, capability, deadline_seconds, operation, idempotency_key, previous_id=None
+    db,
+    actor,
+    template,
+    credential,
+    binding,
+    connection,
+    sources,
+    capability,
+    deadline_seconds,
+    operation,
+    idempotency_key,
+    previous_id=None,
+    *,
+    source_occurrence=None,
 ):
     denied = HTTPException(403, detail={"code": "delegation_denied"})
     if template.execution_scope is not None:
@@ -60,8 +75,37 @@ async def issue_l5_work_delegation(
     session_ref = {**connection, "record_type": "credential"}
     if session_ref not in template.sources:
         raise denied
-    visible = await service_visible_bindings(db, template)
-    if any(not any(source_ref_authorized(template, item, source) for item in visible) for source in sources):
+    execution_scope = deepcopy(template.execution_scope)
+    source_authority = template
+    if source_occurrence is not None:
+        if not isinstance(execution_scope, dict) or OCCURRENCE in execution_scope:
+            raise denied
+        execution_scope[OCCURRENCE] = deepcopy(source_occurrence)
+        source_authority = SimpleNamespace(
+            **{
+                field: getattr(template, field)
+                for field in (
+                    "tenant_id",
+                    "product_id",
+                    "project_id",
+                    "service_id",
+                    "credential_id",
+                    "created_by",
+                    "binding_generation",
+                    "visibility",
+                    "operations",
+                    "capabilities",
+                    "installation_id",
+                )
+            },
+            parent_delegation_id=template.id,
+            execution_scope=execution_scope,
+            sources=[session_ref, *sources],
+        )
+        if not await current_occurrence(db, source_authority) or source_occurrence.get("idempotency_key") != idempotency_key:
+            raise denied
+    visible = await service_visible_bindings(db, source_authority)
+    if any(not any(source_ref_authorized(source_authority, item, source) for item in visible) for source in sources):
         raise denied
     expiry = template.expires_at.replace(tzinfo=UTC) if template.expires_at.tzinfo is None else template.expires_at
     if expiry <= datetime.now(UTC) + timedelta(seconds=deadline_seconds):
@@ -72,7 +116,7 @@ async def issue_l5_work_delegation(
     if existing is not None:
         if (
             existing.parent_delegation_id != template.id
-            or existing.execution_scope != template.execution_scope
+            or existing.execution_scope != execution_scope
             or existing.service_id != template.service_id
             or existing.revoked_at is not None
             or existing.credential_id != credential.id
@@ -100,7 +144,7 @@ async def issue_l5_work_delegation(
         revision=1,
         binding_generation=binding.generation,
         parent_delegation_id=template.id,
-        execution_scope=template.execution_scope,
+        execution_scope=execution_scope,
         expires_at=min(expiry, datetime.now(UTC) + timedelta(days=1)),
     )
     try:
@@ -109,7 +153,15 @@ async def issue_l5_work_delegation(
             await db.flush()
     except IntegrityError:
         existing = await db.get(CredentialServiceDelegation, grant_id, populate_existing=True)
-        if existing is None or existing.parent_delegation_id != template.id:
+        if (
+            existing is None
+            or existing.parent_delegation_id != template.id
+            or existing.execution_scope != execution_scope
+            or existing.sources != [session_ref, *sources]
+            or existing.capabilities != [capability]
+            or existing.revoked_at is not None
+            or _expired(existing.expires_at)
+        ):
             raise denied from None
         return existing
     return grant

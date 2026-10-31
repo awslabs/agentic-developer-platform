@@ -454,6 +454,10 @@ async def list_sources(
 
 
 def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourceBinding) -> dict | None:
+    from src.auth.l5_transform_branch_scope import OCCURRENCE, occurrence_binding, occurrence_source
+
+    if isinstance(grant.execution_scope, dict) and OCCURRENCE in grant.execution_scope:
+        return occurrence_source(grant) if occurrence_binding(grant, binding) else None
     revision = (binding.observed or {}).get("source_revision") or (binding.desired or {}).get("source_revision")
     required_fields = {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
     for ref in grant.sources:
@@ -508,6 +512,11 @@ def source_ref_authorized(grant, binding, reference):
 
 
 async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDelegation) -> list[ProductSourceBinding]:
+    from src.auth.l5_transform_branch_scope import OCCURRENCE
+    from src.shared.identity.product_scope import current_l5_parent
+
+    if isinstance(grant.execution_scope, dict) and OCCURRENCE in grant.execution_scope and not await current_l5_parent(db, grant):
+        return []
     if "source:read" not in grant.operations or not grant.sources:
         return []
     rows = (
@@ -558,6 +567,7 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
                 or mapping.provider != binding.provider
                 or mapping.ownership_disputed
                 or not mapping.installation_id
+                or (mapping.provider_scope_id.startswith("personal:") and mapping.installed_by_user_id != grant.created_by)
             ):
                 continue
             try:

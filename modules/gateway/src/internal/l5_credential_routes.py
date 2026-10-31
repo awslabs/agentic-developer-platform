@@ -764,13 +764,18 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             raise denied
     selected = body.connection_ref.model_dump()
     if run.service_id == "transform":
+        from src.auth.l5_transform_branch_scope import occurrence_source
+
         sources = run.input.get("sources")
         visible = await service_visible_bindings(db, grant)
         permitted = [allowed_source_ref(grant, source) for source in visible]
         if (
             not isinstance(sources, list)
             or len(sources) != 1
-            or any(source not in version.settings.get("source_refs", []) or source not in permitted for source in sources)
+            or any(
+                (source not in version.settings.get("source_refs", []) and source != occurrence_source(grant)) or source not in permitted
+                for source in sources
+            )
             or [snapshot.get("source_ref") for snapshot in run.admission.get("source_snapshots", [])] != sources
         ):
             raise denied
