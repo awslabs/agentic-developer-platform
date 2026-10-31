@@ -2009,6 +2009,11 @@ class GatewayConfigurationBackend:
 
         return await read_recovery_state(self, product_id, project_id, run_id)
 
+    async def devops_recovery_state(self, product_id, project_id, run_id):
+        from src.products.l5_devops_recovery import read_recovery_state
+
+        return await read_recovery_state(self, product_id, project_id, run_id)
+
     async def security_publication(self, product_id, project_id, run_id, publication_id):
         from src.products.l5_security_readback import read_publication
 
