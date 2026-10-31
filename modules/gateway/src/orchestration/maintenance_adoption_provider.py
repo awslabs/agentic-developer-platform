@@ -31,8 +31,25 @@ class MaintenanceProvider(ReleaseProvider):
         return token
 
 
-async def verify_maintenance(provider, binding, request, release, sources, published_heads):
+async def verified_checks(provider, binding, revision, names):
+    checks = await provider.pages(binding, f"/repos/{binding.repo}/commits/{revision}/check-runs", "check_runs")
+    latest = {}
+    for check in checks:
+        require(check.get("head_sha") == revision, "check_head_changed")
+        name = check.get("name")
+        if name not in latest or check.get("id", 0) > latest[name].get("id", 0):
+            latest[name] = check
+    require(
+        all(name in latest and latest[name].get("status") == "completed" and latest[name].get("conclusion") == "success" for name in names),
+        "checks_unverified",
+    )
+    return [{key: latest[name].get(key) for key in ("id", "name", "head_sha", "status", "conclusion")} for name in sorted(names)]
+
+
+async def verify_maintenance(provider, binding, request, release, sources, published_heads, publications):
     """Owner approval is explicit; GitHub independently proves merge/check facts."""
+    from .maintenance_squash_history import verify_squashed_history
+
     repo = (await provider.request(binding, "GET", f"/repos/{binding.repo}")).json()
     require(repo.get("id") == binding.provider_repository_id and repo.get("default_branch") == release.default_branch, "repository_changed")
     pr = (await provider.request(binding, "GET", f"/repos/{binding.repo}/pulls/{request.pull_number}")).json()
@@ -55,7 +72,8 @@ async def verify_maintenance(provider, binding, request, release, sources, publi
     branch = (await provider.request(binding, "GET", f"/repos/{binding.repo}/branches/{quote(release.default_branch, safe='')}")).json()
     main = branch.get("commit", {}).get("sha")
     require(isinstance(main, str) and len(main) == 40, "default_revision_missing")
-    for source in sorted(set(sources) | set(published_heads)):
+    squash_proofs, covered = await verify_squashed_history(provider, binding, request, release, publications)
+    for source in sorted(set(sources) | (set(published_heads) - covered)):
         if source != request.source_revision:
             await provider.contains(binding, source, request.source_revision)
     if main != request.source_revision:
@@ -63,20 +81,7 @@ async def verify_maintenance(provider, binding, request, release, sources, publi
     files = await provider.pages(binding, f"/repos/{binding.repo}/pulls/{request.pull_number}/files")
     paths = sorted({path for row in files for path in (row.get("filename"), row.get("previous_filename")) if path})
     require(paths and paths == sorted(set(request.reviewed_paths)), "reviewed_paths_changed")
-    checks = await provider.pages(binding, f"/repos/{binding.repo}/commits/{request.reviewed_head}/check-runs", "check_runs")
-    latest = {}
-    for check in checks:
-        require(check.get("head_sha") == request.reviewed_head, "check_head_changed")
-        name = check.get("name")
-        if name not in latest or check.get("id", 0) > latest[name].get("id", 0):
-            latest[name] = check
-    require(
-        all(
-            name in latest and latest[name].get("status") == "completed" and latest[name].get("conclusion") == "success"
-            for name in request.required_checks
-        ),
-        "checks_unverified",
-    )
+    checks = await verified_checks(provider, binding, request.reviewed_head, request.required_checks)
     path = ".github/workflows/" + release.workflows[0]
     blobs = []
     for revision in (request.reviewed_head, request.source_revision, main):
@@ -102,9 +107,8 @@ async def verify_maintenance(provider, binding, request, release, sources, publi
         "workflow_sha256": request.workflow_sha256,
         "reviewed_paths": paths,
         "owner_review_ref": request.review_ref,
-        "required_checks": [
-            {key: latest[name].get(key) for key in ("id", "name", "head_sha", "status", "conclusion")} for name in sorted(request.required_checks)
-        ],
+        "required_checks": checks,
         "included_sources": sorted(set(sources)),
         "included_published_heads": sorted(set(published_heads)),
+        **({"squashed_repair_history": squash_proofs} if squash_proofs else {}),
     }

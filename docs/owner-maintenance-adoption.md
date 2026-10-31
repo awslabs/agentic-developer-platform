@@ -45,7 +45,19 @@ the adopted source before constructing the workspace. Later repairs still need
 their own native merge receipts; old publications are reconciled only by the
 verified adoption checkpoint.
 
+If a published repair was squash-merged, explicitly include
+`squashed_repair_history` entries with `pull_number`, `reviewed_head`,
+`merge_revision`, and the original `published_heads`. Each entry must match the
+original publication receipts. GitHub must prove that every declared publication
+is an ancestor of that PR's final head, that the real one-parent squash merge and
+final head have identical Git trees, and that the squash merge is an ancestor of
+the maintenance source. Required checks must pass on both the historical repair
+head and the maintenance head. The original baseline and effective source still
+require direct ancestry. The receipt retains this distinct provenance and every
+original publication; it does not invent a native repair-merge action. Unequal
+trees, rewritten heads, ambiguous mappings, and missing publications are refused.
+
 This initial recovery supports generic delivery contracts and one maintenance
-adoption per story. Further adoption attempts fail explicitly. A source with
-squashed or rewritten historical repair heads fails ancestry verification rather
-than silently discarding them. No browser automation is involved.
+adoption per story. Further adoption attempts fail explicitly. Squashed history
+without the explicit proof above, and other rewritten history, fail verification
+rather than silently discarding published repairs. No browser automation is involved.

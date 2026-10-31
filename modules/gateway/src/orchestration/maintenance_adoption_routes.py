@@ -20,6 +20,11 @@ from .shared_amendment import SharedAppendError
 router = APIRouter()
 
 RECOVERY_ACTIONS = {
+    "maintenance_squash_tree_mismatch": "The reviewed repair head and its reported squash merge have different file trees. "
+    "Reconcile the missing or changed code; do not bypass publication-history verification.",
+    "maintenance_squash_merge_changed": "Read the actual merged repair PR and supply its exact final head and squash merge in a fresh preview.",
+    "maintenance_squash_publication_mismatch": "Match every declared repair head to its original recorded PR receipt; "
+    "preserve all historical publications.",
     "maintenance_preview_changed": "The plan, execution history, reviewed source, checks, or role changed. "
     "Read a fresh preview and review its differences before accepting.",
     "maintenance_policy_expired": "Renew the original flow's execution window with its owner, then preview maintenance adoption again.",
