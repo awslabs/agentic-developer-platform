@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { configureDevOpsPrevention, getDevOpsBinding, getDevOpsBindingOperation, getDevOpsPrevention, getDevOpsPublication, getDevOpsRun, launchDevOpsBrowser, listDevOpsBindings, listDevOpsEvents, listDevOpsFindings, listDevOpsResults, listDevOpsRuns, retryDevOpsPublication, startDevOpsBindingOperation, submitDevOpsRun, matchesSecurityScope, type BindingRequest, type DevOpsBinding, type DevOpsConfiguration, type DevOpsEvent, type DevOpsPrevention, type DevOpsResult, type DevOpsRun, type DevOpsRunInput, type SecurityBindingOperation, type SecurityFinding, type SecurityPublication, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
 import DevOpsReleaseEvidence, { type DevOpsObservation } from './DevOpsReleaseEvidence';
+import DevOpsKnowledgeEvidence from './DevOpsKnowledgeEvidence';
+import type { NativeArrival } from '@/services/devopsKnowledgeEvidence';
 
 interface Props { productId: string; projectId: string; configuration: Versioned<DevOpsConfiguration>; onAccessDenied: () => void }
 const denied = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error && (error.status === 403 || error.status === 404);
@@ -21,6 +23,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   const [selectedResult, setSelectedResult] = useState('');
   const [capability, setCapability] = useState<DevOpsRunInput['capability']>('investigation');
   const [evidence, setEvidence] = useState<DevOpsObservation | null>(null);
+  const [nativeArrival, setNativeArrival] = useState<NativeArrival | null>(null);
   const [evidenceRun, setEvidenceRun] = useState<string | null>(null);
   const [evidenceLaunch, setEvidenceLaunch] = useState<string | null>(null);
   const [issuedLaunchUrl, setIssuedLaunchUrl] = useState<{ url: string; expiresAt: string } | null>(null);
@@ -221,7 +224,8 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     <label>Existing DevOps bindings <select value={bindingId} onChange={event => void inspectBinding(event.target.value)}><option value="">Select a binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} ({item.state})</option>)}</select></label>
     {detail && <div>
       {issuedLaunchUrl && <button type="button" onClick={() => { if (evidence && Date.parse(evidence.expires_at) > Date.now() && Date.parse(issuedLaunchUrl.expiresAt) > Date.now()) window.open(issuedLaunchUrl.url, '_blank', 'noopener,noreferrer'); else setError('The issued SSO launch expired. Read its original receipt before further action.'); }}>Continue with issued SSO launch</button>}
-      <DevOpsReleaseEvidence productId={productId} projectId={projectId} bindingId={detail.value.binding_id} configurationId={configuration.value.configuration_id} revision={configuration.value.revision} runId={evidenceRun} launchReceipt={evidenceLaunch} onSelect={selectEvidence} />
+      <DevOpsReleaseEvidence productId={productId} projectId={projectId} bindingId={detail.value.binding_id} configurationId={configuration.value.configuration_id} revision={configuration.value.revision} runId={evidenceRun} launchReceipt={evidenceLaunch} onSelect={selectEvidence} onNativeArrival={setNativeArrival} />
+      <DevOpsKnowledgeEvidence key={`${detail.value.binding_id}:${detail.value.generation}:${configuration.value.revision}`} selection={{ tenant_id: scope.tenant_id, product_id: productId, project_id: projectId, configuration_id: configuration.value.configuration_id, configuration_revision: configuration.value.revision, binding_id: detail.value.binding_id, binding_generation: detail.value.generation }} disabled={configuration.value.state === 'disabled'} nativeArrival={nativeArrival} onAccessDenied={onAccessDenied} />
       <p>Binding {detail.value.binding_id}: {detail.value.state}; ownership: {detail.value.ownership}; generation {detail.value.generation}.</p>
       <p>Binding gaps: {detail.value.gaps.join(', ') || 'none reported'}</p>
       <ul>{detail.value.readiness.map(item => <li key={item.capability}>{item.capability}: {item.state} ({item.reason_codes.join(', ') || 'no reason'}); {ready(item.capability) ? 'current' : 'stale or unverified'}</li>)}</ul>
