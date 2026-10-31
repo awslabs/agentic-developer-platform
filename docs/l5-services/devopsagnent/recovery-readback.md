@@ -31,13 +31,14 @@ after the existing work settles. A successful read proves retained metadata,
 not that recovery ran or that a native result is qualified.
 
 This is one prerequisite for WA07/AC-01 and WA07/SCN-01. Installed Gateway
-deployment and compatibility collector integration remain required, followed by
-original before-transition, after-transition and after-recovery observations.
-The collector in draft PR #9411 currently requests only Security recovery and
-caps Product readbacks at 64 KiB. Its future DevOps recovery read must use this
-8 MiB bound while preserving the smaller bound for ordinary reads; it must
-retain and compare the complete four-key envelope. This export alone does not
-make that collector compatible with long DevOps histories.
+deployment and original before-transition, after-transition and after-recovery
+observations remain required. The compatibility collector reads this complete
+four-key envelope twice and compares it with the exact selected run, result,
+scope and human reader. Its DevOps recovery read uses the 8 MiB streaming and
+compact serialization bound while ordinary reads retain 64 KiB. Compatibility
+checkpoints have a separate 9 MiB journal bound so long histories can be retained
+without truncation. Original checkpoints without DevOps recovery remain readable
+and incomplete; later observations never fill that historical gap.
 Imported native runs, setup history, old CLI/MCP/UI journeys, worker/repair
 transport, an actual rollback/recovery receipt, Product-origin linkage and native
 acceptance remain outside this export. Preserve original board IDs and evidence;

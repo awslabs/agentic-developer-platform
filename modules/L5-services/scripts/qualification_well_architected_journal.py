@@ -17,7 +17,10 @@ def encoded(value):
 
 
 class Journal:
-    def __init__(self, directory, context):
+    def __init__(self, directory, context, *, max_bytes=256 * 1024):
+        if type(max_bytes) is not int or max_bytes < 1:
+            raise ValueError("journal byte limit must be positive")
+        self.max_bytes = max_bytes
         self.directory = Path(directory)
         if (not self.directory.is_absolute()
                 or any(path.is_symlink() for path in (self.directory, *self.directory.parents))):
@@ -36,7 +39,7 @@ class Journal:
         try:
             metadata = os.fstat(descriptor)
             if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid()
-                    or metadata.st_mode & 0o077 or metadata.st_size > 256 * 1024):
+                    or metadata.st_mode & 0o077 or metadata.st_size > self.max_bytes):
                 raise ValueError("bootstrap checkpoint is unsafe")
             with os.fdopen(descriptor, "rb", closefd=False) as stream:
                 return json.load(stream)
@@ -45,7 +48,7 @@ class Journal:
 
     def retain(self, name, value):
         content = encoded(value)
-        if len(content) > 256 * 1024:
+        if len(content) > self.max_bytes:
             raise ValueError("bootstrap checkpoint exceeds its bound")
         try:
             descriptor = os.open(self.directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)

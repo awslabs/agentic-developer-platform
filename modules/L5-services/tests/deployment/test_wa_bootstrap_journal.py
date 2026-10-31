@@ -86,3 +86,11 @@ def test_actionable_failure_does_not_echo_private_provider_error(capsys):
     text = capsys.readouterr().err
     assert "transport_response_unknown" in text and "bootstrap-journal" in text and "idempotency key" in text
     assert "PRIVATE-" not in text
+
+
+def test_ordinary_journal_keeps_its_original_size_bound(setup):
+    _, directory, context = setup
+    journal = Journal(directory, context)
+    with pytest.raises(ValueError, match="exceeds its bound"):
+        journal.retain("large.json", {"value": "x" * (256 * 1024)})
+    assert not (directory / "large.json").exists()

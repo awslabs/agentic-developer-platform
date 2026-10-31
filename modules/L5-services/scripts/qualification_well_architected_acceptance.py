@@ -61,13 +61,13 @@ def evaluate(cases, observations, context, integration=None, installed=None, com
     if len(cases) != 2 or len(observations) != 2:
         raise ValueError("two independently collected WA cases required")
     if compatibility is not None:
-        from qualification_well_architected_compatibility import LIMITATIONS
+        from qualification_well_architected_compatibility import LEGACY_LIMITATIONS, LIMITATIONS
         if (compatibility.get("contract") != "wa-installed-compatibility-progress/v1"
                 or compatibility.get("source_revision") != context["source_revision"]
                 or compatibility.get("environment") != context.get("environment")
                 or compatibility.get("id") != "WA07/AC-01" or compatibility.get("scenario") != "WA07/SCN-01"
                 or compatibility.get("outcome") != "incomplete" or compatibility.get("native_qualified") is not False
-                or compatibility.get("limitations") != LIMITATIONS):
+                or compatibility.get("limitations") not in (LIMITATIONS, LEGACY_LIMITATIONS)):
             raise ValueError("compatibility progress cannot promote unobserved original acceptance")
     for case, observed in zip(cases, observations, strict=True):
         if (observed["run_id"] != case["run_id"] or observed["result_revision"] != case["result_revision"]

@@ -18,14 +18,27 @@ import httpx
 from l5_services.installed_release_probe import InstalledFixture
 import qualification_installed_artifacts as artifacts
 import qualification_well_architected as driver
-from qualification_well_architected_journal import Journal
+from qualification_well_architected_journal import Journal, encoded
 
 
 STAGES = ("before-transition", "after-transition", "after-recovery")
-LIMITATIONS = ["rollback_operation_not_observed", "devops_durable_recovery_rows_not_exposed",
+LEGACY_LIMITATIONS = ["rollback_operation_not_observed", "devops_durable_recovery_rows_not_exposed",
               "old_cli_mcp_and_ui_callers_not_exercised", "worker_transport_and_repair_not_observed",
               "product_origin_not_bound_to_gateway_probe", "native_acceptance_not_evaluated"]
+LIMITATIONS = [value for value in LEGACY_LIMITATIONS if value != "devops_durable_recovery_rows_not_exposed"]
+PRODUCT_READ_BYTES = 64 * 1024
+DEVOPS_RECOVERY_BYTES = 8 * 1024 * 1024
+# Bound each response using the export's compact ASCII-escaped encoding as well
+# as wire bytes, so Journal cannot amplify Unicode past the retained byte limit.
+# One 8MiB export plus the separately 64KiB-bounded records fits within 9MiB.
+CHECKPOINT_BYTES = DEVOPS_RECOVERY_BYTES + 16 * PRODUCT_READ_BYTES
+CHECKPOINT_CONTRACT = "wa-installed-compatibility-checkpoint/v2"
+LEGACY_CHECKPOINT_CONTRACT = "wa-installed-compatibility-checkpoint/v1"
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,255}\Z")
+
+
+class LegacyRecoveryMissing(ValueError):
+    """Original observations cannot be supplemented retroactively."""
 
 
 def instant(value):
@@ -118,18 +131,58 @@ def stable_runtime(value):
     return {key: item for key, item in value.items() if key != "proofs_sha256"}
 
 
-def get(client, path):
+def get(client, path, *, max_bytes=PRODUCT_READ_BYTES):
     with client.stream("GET", path) as response:
         response.raise_for_status()
         raw = bytearray()
         for chunk in response.iter_bytes():
             raw.extend(chunk)
-            if len(raw) > 65536:
+            if len(raw) > max_bytes:
                 raise ValueError("compatibility Product readback exceeds its bound")
         value = json.loads(raw)
     if not isinstance(value, dict):
         raise ValueError("compatibility Product readback must be an object")
+    if len(encoded(value)) > max_bytes:
+        raise ValueError("compatibility Product readback exceeds its retained byte bound")
     return value
+
+
+def validate_record(record, selected, *, legacy=False):
+    if not isinstance(record, dict):
+        raise ValueError("compatibility record must be an object")
+    scope = selected["scope"]
+    actor, run, result = (record.get(key) for key in ("actor", "run", "result"))
+    if (record.get("service_id") != selected["service_id"] or record.get("scope") != scope
+            or any(not isinstance(value, dict) for value in (actor, run, result))
+            or actor.get("account_type") != "human" or actor.get("org_id") != scope["tenant_id"]
+            or not isinstance(actor.get("user_id"), str) or not actor["user_id"]
+            or run.get("run_id") != selected["run_id"] or result.get("run_id") != selected["run_id"]
+            or result.get("result_id") != selected["result_id"]
+            or type(result.get("revision")) is not int or result["revision"] != selected["result_revision"]
+            or type(run.get("revision")) is not int or run["revision"] < 1
+            or any(not isinstance(document.get("scope"), dict)
+                   or any(document["scope"].get(key) != value for key, value in scope.items())
+                   for document in (run, result))):
+        raise ValueError("compatibility API returned another reader, run, result, revision or scope")
+    # /auth/me retains the login subject; L5 resolves the canonical workspace
+    # owner server-side. Keep the raw actor bookends without equating namespaces.
+    owner_id = run["scope"].get("owner_id")
+    if not isinstance(owner_id, str) or not owner_id or result["scope"].get("owner_id") != owner_id:
+        raise ValueError("compatibility run and result belong to different owners")
+    recovery = record.get("recovery")
+    if legacy and selected["service_id"] == "devops" and recovery is None:
+        return  # An original absence stays absent; never fill historical facts.
+    # Security admission validates its optional default without materializing
+    # it in the stored input. Only absence means Security; explicit null/wrong
+    # values still fail, and an absent DevOps service cannot match DevOps.
+    if not isinstance(run.get("input"), dict) or run["input"].get("service_id", "security") != selected["service_id"]:
+        raise ValueError("compatibility recovery belongs to another service")
+    if (not isinstance(recovery, dict) or set(recovery) != {"run", "attempts", "work", "publications"}
+            or recovery["run"] != run or not recovery["attempts"] or not recovery["work"]
+            or any(not isinstance(recovery[field], list)
+                   or any(not isinstance(row, dict) for row in recovery[field])
+                   for field in ("attempts", "work", "publications"))):
+        raise ValueError("compatibility recovery readback lacks the original run, attempts or work")
 
 
 def records_read(selection, connection=driver.product_connection):
@@ -147,26 +200,17 @@ def records_read(selection, connection=driver.product_connection):
             run_path = path + "/runs/" + quote(item["run_id"], safe="")
             result_path = path + "/results/" + quote(item["result_id"], safe="")
             run, result = get(client, run_path), get(client, result_path)
-            if (run.get("run_id") != item["run_id"] or result.get("run_id") != item["run_id"]
-                    or result.get("result_id") != item["result_id"] or result.get("revision") != item["result_revision"]
-                    or type(run.get("revision")) is not int or run["revision"] < 1
-                    or any(document.get("scope", {}).get(key) != value
-                           for document in (run, result) for key, value in scope.items())):
-                raise ValueError("compatibility API returned another run, result, revision or scope")
-            recovery = get(client, run_path + "/recovery-state") if item["service_id"] == "security" else None
-            # The Security export includes an independently scoped run. Retain
-            # the whole bounded response privately, without inventing a DevOps analogue.
-            if recovery is not None and (set(recovery) != {"run", "attempts", "work", "publications"}
-                    or recovery["run"] != run or not recovery["attempts"] or not recovery["work"]
-                    or any(not isinstance(recovery[field], list) for field in ("attempts", "work", "publications"))):
-                raise ValueError("Security recovery readback lacks the original run, attempts or work")
+            recovery_bytes = DEVOPS_RECOVERY_BYTES if item["service_id"] == "devops" else PRODUCT_READ_BYTES
+            recovery = get(client, run_path + "/recovery-state", max_bytes=recovery_bytes)
+            record = {"service_id": item["service_id"], "scope": scope, "actor": actor,
+                      "run": run, "result": result, "recovery": recovery}
+            validate_record(record, item)
             current_owner = get(client, "/api/auth/me")
             if (get(client, run_path) != run or get(client, result_path) != result
-                    or recovery is not None and get(client, run_path + "/recovery-state") != recovery
+                    or get(client, run_path + "/recovery-state", max_bytes=recovery_bytes) != recovery
                     or {key: current_owner.get(key) for key in actor} != actor):
                 raise ValueError("compatibility records or reader changed during collection")
-        records.append({"service_id": item["service_id"], "scope": scope, "actor": actor,
-                        "run": run, "result": result, "recovery": recovery})
+        records.append(record)
     return records
 
 
@@ -174,13 +218,14 @@ class CompatibilitySeries:
     def __init__(self, directory, selection, *, read_runtime=runtime_read, read_records=records_read):
         validate(selection)
         self.selection, self.read_runtime, self.read_records = selection, read_runtime, read_records
-        self.journal = Journal(directory, {"contract": "wa-installed-compatibility/v1", "selection": selection})
+        self.journal = Journal(directory, {"contract": "wa-installed-compatibility/v1", "selection": selection},
+                               max_bytes=CHECKPOINT_BYTES)
 
     def read(self, stage):
         value = self.journal.read(stage + ".json")
         if value is None:
             raise ValueError("missing original compatibility checkpoint; do not backfill historical evidence")
-        if (value.get("contract") != "wa-installed-compatibility-checkpoint/v1" or value.get("stage") != stage
+        if (value.get("contract") not in {CHECKPOINT_CONTRACT, LEGACY_CHECKPOINT_CONTRACT} or value.get("stage") != stage
                 or value.get("selection_sha256") != artifacts.canonical(self.selection)
                 or value.get("snapshot_sha256") != artifacts.canonical(value["snapshot"])):
             raise ValueError("compatibility checkpoint differs from its original selection or facts")
@@ -188,10 +233,10 @@ class CompatibilitySeries:
         now = datetime.now(UTC)
         if not now - timedelta(hours=24) <= started <= observed <= now + timedelta(seconds=30):
             raise ValueError("compatibility checkpoint is historical or has an invalid interval")
-        self.validate_snapshot(value["snapshot"], stage)
+        self.validate_snapshot(value["snapshot"], stage, legacy=value["contract"] == LEGACY_CHECKPOINT_CONTRACT)
         return value
 
-    def validate_snapshot(self, snapshot, stage):
+    def validate_snapshot(self, snapshot, stage, *, legacy=False):
         fixture = fixture_for(self.selection, stage)
         runtime = snapshot["runtime"]
         region, account, _, _ = artifacts.queue_scope(fixture.queue_arn)
@@ -211,12 +256,7 @@ class CompatibilitySeries:
                 or not isinstance(snapshot["records"], list) or len(snapshot["records"]) != 2):
             raise ValueError("compatibility snapshot differs from the pinned installed target")
         for record, selected in zip(snapshot["records"], self.selection["records"], strict=True):
-            if (record.get("service_id") != selected["service_id"] or record.get("scope") != selected["scope"]
-                    or record.get("run", {}).get("run_id") != selected["run_id"]
-                    or record.get("result", {}).get("run_id") != selected["run_id"]
-                    or record.get("result", {}).get("result_id") != selected["result_id"]
-                    or record.get("result", {}).get("revision") != selected["result_revision"]):
-                raise ValueError("compatibility checkpoint belongs to different old records")
+            validate_record(record, selected, legacy=legacy)
 
     def snapshot(self, stage):
         before = self.read_runtime(self.selection, stage)
@@ -241,7 +281,7 @@ class CompatibilitySeries:
         snapshot = self.snapshot(stage)
         if prior and instant(prior["observed_at"]) >= instant(started):
             raise ValueError("compatibility checkpoint intervals overlap")
-        value = {"contract": "wa-installed-compatibility-checkpoint/v1", "stage": stage,
+        value = {"contract": CHECKPOINT_CONTRACT, "stage": stage,
                  "selection_sha256": artifacts.canonical(self.selection), "read_started_at": started,
                  "observed_at": datetime.now(UTC).isoformat(), "previous_sha256": artifacts.canonical(prior) if prior else None,
                  "snapshot": snapshot, "snapshot_sha256": artifacts.canonical(snapshot)}
@@ -258,6 +298,9 @@ class CompatibilitySeries:
         snapshots = [value["snapshot"] for value in values]
         if any(snapshot["records"] != snapshots[0]["records"] for snapshot in snapshots[1:]):
             raise ValueError("old public records, recovery state or caller identity changed")
+        if any(record["service_id"] == "devops" and record.get("recovery") is None
+               for snapshot in snapshots for record in snapshot["records"]):
+            raise LegacyRecoveryMissing("compatibility remains incomplete: original DevOps recovery was not collected; retain legacy checkpoints")
         runtimes = [snapshot["runtime"] for snapshot in snapshots]
         if (runtimes[0]["source_revision"] == self.selection["source_revision"]
                 or any(runtime["source_revision"] != self.selection["source_revision"] for runtime in runtimes[1:])
@@ -320,6 +363,9 @@ def main(argv=None):
             series.checkpoint(args.action)
         print("Original compatibility readback retained privately; WA07 acceptance remains incomplete")
         return 0
+    except LegacyRecoveryMissing:
+        raise SystemExit("Compatibility remains incomplete: the original checkpoints did not collect DevOps recovery. "
+                         "Retain that journal; later observations cannot fill its historical gap or establish WA07 acceptance.") from None
     except (ValueError, KeyError, TypeError, OSError, httpx.HTTPError, BotoCoreError, ClientError, CycleBlockedError):
         raise SystemExit("Compatibility readback unavailable or changed. Retain original checkpoints; verify scoped reader authority, exact installed pins and unchanged old records. Never backfill a baseline or restart native work.") from None
 
