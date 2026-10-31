@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.request import build_opener
 
 from release_context import NoRedirect, release_identity, verify_principal
+from transform_image_transport import ImageTransport
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -33,9 +34,10 @@ def digest(value):
     return hashlib.sha256(value).hexdigest()
 
 
-def execute(command, *, input=None):
+def execute(command, *, input=None, env=None, stdout=None):
     try:
-        return subprocess.run(command, input=input, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        return subprocess.run(command, input=input, env=env,
+                              stdout=stdout if stdout is not None else subprocess.PIPE, stderr=subprocess.PIPE,
                               timeout=900, check=True).stdout
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         # Build/registry output may contain private configuration or credentials.
@@ -133,7 +135,7 @@ def registry_image(run, region, repository, account, tag):
     return {"digest": identity["imageDigest"], "config_digest": config_digest}
 
 
-def inspect_image(run, reference, label, identity, expected_image=None):
+def inspect_image(run, reference, label, identity, expected_image=None, *, details=False):
     observed = json.loads(run(["docker", "image", "inspect", reference]))
     if len(observed) != 1:
         raise ValueError("Transform local image identity is missing")
@@ -152,11 +154,12 @@ def inspect_image(run, reference, label, identity, expected_image=None):
             or (expected_image is not None and image["Id"] not in {
                 expected_image["config_digest"], expected_image["digest"]})):
         raise ValueError("Transform image contents or build identity differ from the selected executor")
-    return image["Id"]
+    return image if details else image["Id"]
 
 
 def publish(context, artifacts, wheel, environment, *, run=execute, download=download_vendor):
     config = build_configuration(environment)
+    ImageTransport.validate(environment)
     if (context != release_identity(environment) or context["service"] != "transform"
             or any(artifacts.get(key) != value for key, value in context.items())
             or any(not SHA256.fullmatch(artifacts.get("artifacts", {}).get(name, {}).get("sha256", ""))
@@ -186,22 +189,14 @@ def publish(context, artifacts, wheel, environment, *, run=execute, download=dow
     if (len(observed) != 1 or observed[0].get("repositoryUri") != reference
             or observed[0].get("imageTagMutability") != "IMMUTABLE"):
         raise ValueError("Bootstrap the selected immutable Transform executor repository first")
-    password = run(["aws", "ecr", "get-login-password", "--region", region])
-    if not password.strip():
-        raise ValueError("Transform registry login is unavailable")
     images, builds = {}, {}
     # Do not retain the registry token in the runner's shared Docker configuration.
     with tempfile.TemporaryDirectory(prefix="l5-transform-images-") as directory:
         staging = Path(directory)
-        docker_config = staging / "docker-config"
-        docker_config.mkdir(mode=0o700)
-
-        def local_run(command, **kwargs):
-            if command[0] == "docker":
-                command = ["docker", "--config", str(docker_config), *command[1:]]
-            return run(command, **kwargs)
-
-        local_run(["docker", "login", "--username", "AWS", "--password-stdin", registry], input=password)
+        transport = ImageTransport(environment, staging, run, registry, region)
+        local_run = transport.docker
+        if transport.mode == "docker":
+            transport.login_docker()
         for label, filename in DOCKERFILES.items():
             dockerfile = ROOT / "modules/L5-services/executor-image/transform" / filename
             base = config["provider_base_image" if label == "provider" else "check_base_image"]
@@ -217,13 +212,18 @@ def publish(context, artifacts, wheel, environment, *, run=execute, download=dow
             existing = registry_image(run, region, repository, account, tag)
             if existing is not None:
                 pinned = reference + "@" + existing["digest"]
-                local_run(["docker", "pull", "--platform", "linux/amd64", pinned])
-                inspect_image(local_run, pinned, label, labels, existing)
+                if transport.mode == "archive":
+                    imported = transport.import_pinned(pinned, label + "-cached", existing["config_digest"])
+                    inspect_image(local_run, imported, label, labels)
+                else:
+                    local_run(["docker", "pull", "--platform", "linux/amd64", pinned])
+                    inspect_image(local_run, pinned, label, labels, existing)
             else:
                 # Exact cached provider images need no vendor-network access.
                 vendor = download() if label == "provider" else None
                 if vendor is not None:
                     verify_vendor(vendor)
+                build_base = transport.import_pinned(base, label + "-base") if transport.mode == "archive" else base
                 build = staging / label
                 build.mkdir(mode=0o700)
                 (build / "worker.whl").write_bytes(wheel_bytes)
@@ -232,14 +232,23 @@ def publish(context, artifacts, wheel, environment, *, run=execute, download=dow
                     vendor if label == "provider" else canonical(config["check_policy"]))
                 target = reference + ":" + tag
                 command = ["docker", "build", "--platform", "linux/amd64", "--provenance=false",
-                           "--build-arg", f"BASE_IMAGE={base}", "-f", str(build / "Dockerfile"), "-t", target]
+                           "--build-arg", f"BASE_IMAGE={build_base}", "-f", str(build / "Dockerfile"), "-t", target]
+                if transport.mode == "archive":
+                    command.append("--pull=false")
                 for key, value in labels.items():
                     command.extend(["--label", key + "=" + value])
                 local_run([*command, str(build)])
-                local_digest = inspect_image(local_run, target, label, labels)
-                local_run(["docker", "push", target])
+                inspected = inspect_image(local_run, target, label, labels, details=True)
+                local_digest = inspected["Id"]
+                config_digest = None
+                if transport.mode == "archive":
+                    archive, config_digest = transport.export(inspected, label)
+                    transport.push_archive(archive, target)
+                else:
+                    local_run(["docker", "push", target])
                 existing = registry_image(run, region, repository, account, tag)
-                if existing is None or local_digest not in {existing["config_digest"], existing["digest"]}:
+                if existing is None or (existing["config_digest"] != config_digest if config_digest else
+                                        local_digest not in {existing["config_digest"], existing["digest"]}):
                     raise ValueError("Transform pushed image differs from the local build")
                 pinned = reference + "@" + existing["digest"]
             images[label] = pinned

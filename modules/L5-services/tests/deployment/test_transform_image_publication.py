@@ -69,7 +69,7 @@ class Runner:
         self.containerd_store = False
         self.manifests = {}
 
-    def __call__(self, command, *, input=None):
+    def __call__(self, command, *, input=None, env=None, stdout=None):
         if command[:2] == ["docker", "--config"]:
             assert Path(command[2]).stat().st_mode & 0o777 == 0o700
             command = ["docker", *command[3:]]

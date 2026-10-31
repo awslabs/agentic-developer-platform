@@ -1,5 +1,6 @@
 """Parse pinned Python dependency manifests and reject unrelated lock changes."""
 
+import copy
 import re
 import tomllib
 from hashlib import sha256
@@ -79,6 +80,32 @@ def _lock(files):
     return {key: value for key, value in document.items() if key != "package"}, indexed
 
 
+def _unrelated_lock_packages(packages, project, requested, version):
+    """Normalize only uv's required mirror of the selected root requirement."""
+    remaining = {name: value for name, value in packages.items() if name != requested}
+    root_name = project.get("name")
+    if not isinstance(root_name, str):
+        return remaining
+    root = remaining.get(_name(root_name))
+    if (root is None or root.get("source") not in ({"virtual": "."}, {"editable": "."})
+            or root.get("version") != project.get("version")):
+        return remaining
+    metadata = root.get("metadata")
+    if not isinstance(metadata, dict) or "requires-dist" not in metadata:
+        return remaining
+    requirements = metadata["requires-dist"]
+    if not isinstance(requirements, list) or any(not isinstance(entry, dict) for entry in requirements):
+        raise ValueError("root lock requirements are invalid")
+    selected = [index for index, entry in enumerate(requirements) if _name(entry.get("name")) == requested]
+    if len(selected) != 1 or requirements[selected[0]].get("specifier") != "==" + version:
+        raise ValueError("root lock requirement differs from the selected manifest version")
+    normalized = copy.deepcopy(root)
+    # Name, marker, extras and every other root field still compare exactly.
+    # Only this one version mirror changes when uv regenerates a real lock.
+    normalized["metadata"]["requires-dist"][selected[0]]["specifier"] = "==<selected-upgrade>"
+    return {**remaining, _name(root_name): normalized}
+
+
 def compare_dependency_upgrade(base_files: dict[str, bytes], candidate_files: dict[str, bytes],
                                target: dict, expected_artifact_hashes: list[str]):
     if (not isinstance(target, dict) or target.get("kind") != "dependency"
@@ -111,8 +138,8 @@ def compare_dependency_upgrade(base_files: dict[str, bytes], candidate_files: di
     candidate_metadata, candidate_lock = _lock(candidate_files)
     if (base_metadata != candidate_metadata or requested not in base_lock
             or requested not in candidate_lock or
-            {name: value for name, value in base_lock.items() if name != requested} !=
-            {name: value for name, value in candidate_lock.items() if name != requested}):
+            _unrelated_lock_packages(base_lock, base_document["project"], requested, base_manifest[requested][1]) !=
+            _unrelated_lock_packages(candidate_lock, candidate_document["project"], requested, target["version"])):
         raise ValueError("unrelated lock package changed")
     old, new = base_lock[requested], candidate_lock[requested]
     if (old["version"] != base_manifest[requested][1]
