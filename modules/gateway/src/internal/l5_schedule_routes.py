@@ -14,6 +14,7 @@ from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_product_routes import service_actor
 from src.l5_integration import backend
 from src.l5_service_identity import worker_id
+from src.l5_transform_schedule import freeze_branch_occurrence
 from src.l5_transform_schedule import schedule_authority as transform_schedule_authority
 from src.l5_wa_schedule import schedule_authority
 from src.shared.database import get_db
@@ -58,6 +59,9 @@ async def _admit_schedule(service_id, authority, body, request, response, db):
 
     now = datetime.now(UTC)
     try:
+        if service_id == "transform":
+            await freeze_branch_occurrence(selected, receipt)
+            now = datetime.now(UTC)
         run = await admit_source_receipt(
             db, selected.sessions, receipt, verify_target, selected.publish, now=now, budget_guard=selected._require_devops_budget
         )

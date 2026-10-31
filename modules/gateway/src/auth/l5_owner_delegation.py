@@ -23,6 +23,7 @@ from src.auth.aws_connection_authority import owned_aws_connection, verified_con
 from src.auth.l5_cleanup_scope import CLEANUP_OPERATIONS, SUPPORTED_SERVICES, owned_cleanup_proof
 from src.auth.l5_delegation import required_l5_work_operations
 from src.auth.l5_devops_setup_scope import RESOURCE_OPERATIONS, SETUP_OPERATIONS, setup_selection_valid
+from src.auth.l5_transform_branch_scope import BRANCHES, branch_selections
 from src.l5_service_identity import WORKER_IDS, worker_id
 from src.products.models import Product, Project
 from src.shared.identity.product_scope import owner_scope, product_member
@@ -217,6 +218,10 @@ async def delegation_scope(
         **({"purpose": "devops_setup", "control_action": "devops_setup"} if setup else {}),
         **({"purpose": "owned_cleanup", "control_action": "cleanup", "owned_resource": proof} if cleanup else {}),
     }
+    if service_id == "transform" and not for_control:
+        branches = branch_selections(settings, backend.actor.org_id, project_id)
+        if branches:
+            scope[BRANCHES] = branches
     return {"scope": scope, "scope_digest": _digest(scope), "maximum_lifetime_seconds": 86400}
 
 
