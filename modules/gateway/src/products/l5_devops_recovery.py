@@ -54,22 +54,21 @@ async def selection(backend, product_id, project_id, run_id):
     binding = await (await backend.binding_store(product_id, project_id, "devops")).binding(run.binding_id)
     grant = await backend.db.get(CredentialServiceDelegation, authority["authorization"]["delegation_id"], populate_existing=True)
     if (
-        (run.tenant_id, run.product_id, run.project_id, run.service_id, run.run_id)
-        != (actor.org_id, product_id, project_id, "devops", run_id)
+        (run.tenant_id, run.product_id, run.project_id, run.service_id, run.run_id) != (actor.org_id, product_id, project_id, "devops", run_id)
         or run.origin != "adp_submitted"
         or not isinstance(run.admission, dict)
         or not isinstance(run.input, dict)
         or not isinstance(run.admission.get("scope"), dict)
         or run.admission["scope"].get("owner_id") != actor.user_id
         or run.admission["scope"] != authority["scope"]
-        or run.scope is not None and run.scope != authority["scope"]
+        or run.scope is not None
+        and run.scope != authority["scope"]
         or run.admission.get("connection_ref") != authority["connection_ref"]
         or run.admission.get("provider_identity") != binding.provider_identity
         or run.admission.get("native_space_ref") != binding.native_resource_ref
         or run.configuration_id != authority["configuration_id"]
         or run.configuration_revision != authority["configuration_revision"]
-        or (binding.tenant_id, binding.product_id, binding.project_id, binding.service_id)
-        != (actor.org_id, product_id, project_id, "devops")
+        or (binding.tenant_id, binding.product_id, binding.project_id, binding.service_id) != (actor.org_id, product_id, project_id, "devops")
         or binding.configuration_id != run.configuration_id
         or binding.generation != run.binding_generation
         or binding.state != "ready"
@@ -83,59 +82,133 @@ async def selection(backend, product_id, project_id, run_id):
         or run.input.get("capability") not in (grant.capabilities or [])
     ):
         raise denied()
-    return deepcopy({
-        "actor": (actor.org_id, actor.user_id, actor.account_type, actor.auth_source, actor.token_use, instant(actor.expires_at)),
-        "authority": {**authority, "authorization": {
-            key: value for key, value in authority["authorization"].items() if key != "authorized_at"}},
-        "run": view_run(run),
-        "binding": (binding.binding_id, binding.revision, binding.generation, binding.state, binding.scope,
-                    binding.connection_ref, binding.provider_identity, binding.native_resource_ref),
-        "grant": (grant.revision, grant.binding_generation, grant.capabilities, grant.revoked_at, instant(grant.expires_at)),
-    })
+    return deepcopy(
+        {
+            "actor": (actor.org_id, actor.user_id, actor.account_type, actor.auth_source, actor.token_use, instant(actor.expires_at)),
+            "authority": {**authority, "authorization": {key: value for key, value in authority["authorization"].items() if key != "authorized_at"}},
+            "run": view_run(run),
+            "binding": (
+                binding.binding_id,
+                binding.revision,
+                binding.generation,
+                binding.state,
+                binding.scope,
+                binding.connection_ref,
+                binding.provider_identity,
+                binding.native_resource_ref,
+            ),
+            "grant": (grant.revision, grant.binding_generation, grant.capabilities, grant.revoked_at, instant(grant.expires_at)),
+        }
+    )
 
 
 async def rows(backend, tenant_id, run_id):
-    attempts = (await backend.db.scalars(select(WorkerAttempt).where(
-        WorkerAttempt.tenant_id == tenant_id, WorkerAttempt.run_id == run_id,
-    ).order_by(WorkerAttempt.attempt_id).limit(ROW_LIMITS["attempts"] + 1))).all()
-    work = (await backend.db.scalars(select(Work).where(
-        Work.tenant_id == tenant_id, Work.run_id == run_id,
-    ).order_by(Work.work_id).limit(ROW_LIMITS["work"] + 1))).all()
-    publications = (await backend.db.scalars(select(Publication).join(
-        AssessmentResult, (Publication.tenant_id == AssessmentResult.tenant_id)
-        & (Publication.result_id == AssessmentResult.result_id),
-    ).where(AssessmentResult.tenant_id == tenant_id, AssessmentResult.run_id == run_id)
-        .order_by(Publication.publication_id).limit(ROW_LIMITS["publications"] + 1))).all()
-    if any(len(items) > ROW_LIMITS[kind] for kind, items in (
-        ("attempts", attempts), ("work", work), ("publications", publications),
-    )):
-        raise HTTPException(409, detail={"code": "recovery_readback_incomplete",
-            "message": "Retained history exceeds this export's row limits. Preserve the original records; "
-                       "a reviewed larger or paginated export is required.", "row_limits": ROW_LIMITS})
-    return deepcopy({
-        "attempts": [{
-            "attempt_id": item.attempt_id, "operation": item.operation, "status": item.status,
-            "first_work_id": item.first_work_id, "first_fence": item.first_fence,
-            "idempotency_token": item.idempotency_token, "input_hash": item.input_hash,
-            "native_job_ref": item.native_job_ref, "reconcile_checks": item.reconcile_checks,
-            "started_at": instant(item.started_at),
-        } for item in attempts],
-        "work": [{
-            "work_id": item.work_id, "kind": item.kind, "generation": item.generation, "step": item.step,
-            "fence": item.fence, "attempts": item.attempts, "due_at": instant(item.due_at),
-            "completed_at": instant(item.completed_at), "last_enqueued_at": instant(item.last_enqueued_at),
-            "blocked_at": instant(item.blocked_at), "lease_until": instant(item.lease_until),
-            "dispatch_until": instant(item.dispatch_until), "redeliver_after": instant(item.redeliver_after),
-        } for item in work],
-        "publications": [{
-            "publication_id": item.publication_id, "result_id": item.result_id,
-            "result_version": item.result_version, "destination": item.destination, "revision": item.revision,
-            "state": item.state, "schema_version": item.schema_version, "attempts": item.attempts,
-            "receipt": item.receipt, "invalidation_attempts": item.invalidation_attempts,
-            "invalidation_watermark": item.invalidation_watermark, "applied_watermark": item.applied_watermark,
-            "invalidation_receipt": item.invalidation_receipt,
-        } for item in publications],
-    })
+    attempts = (
+        await backend.db.scalars(
+            select(WorkerAttempt)
+            .where(
+                WorkerAttempt.tenant_id == tenant_id,
+                WorkerAttempt.run_id == run_id,
+            )
+            .order_by(WorkerAttempt.attempt_id)
+            .limit(ROW_LIMITS["attempts"] + 1)
+        )
+    ).all()
+    work = (
+        await backend.db.scalars(
+            select(Work)
+            .where(
+                Work.tenant_id == tenant_id,
+                Work.run_id == run_id,
+            )
+            .order_by(Work.work_id)
+            .limit(ROW_LIMITS["work"] + 1)
+        )
+    ).all()
+    publications = (
+        await backend.db.scalars(
+            select(Publication)
+            .join(
+                AssessmentResult,
+                (Publication.tenant_id == AssessmentResult.tenant_id) & (Publication.result_id == AssessmentResult.result_id),
+            )
+            .where(AssessmentResult.tenant_id == tenant_id, AssessmentResult.run_id == run_id)
+            .order_by(Publication.publication_id)
+            .limit(ROW_LIMITS["publications"] + 1)
+        )
+    ).all()
+    if any(
+        len(items) > ROW_LIMITS[kind]
+        for kind, items in (
+            ("attempts", attempts),
+            ("work", work),
+            ("publications", publications),
+        )
+    ):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "recovery_readback_incomplete",
+                "message": "Retained history exceeds this export's row limits. Preserve the original records; "
+                "a reviewed larger or paginated export is required.",
+                "row_limits": ROW_LIMITS,
+            },
+        )
+    return deepcopy(
+        {
+            "attempts": [
+                {
+                    "attempt_id": item.attempt_id,
+                    "operation": item.operation,
+                    "status": item.status,
+                    "first_work_id": item.first_work_id,
+                    "first_fence": item.first_fence,
+                    "idempotency_token": item.idempotency_token,
+                    "input_hash": item.input_hash,
+                    "native_job_ref": item.native_job_ref,
+                    "reconcile_checks": item.reconcile_checks,
+                    "started_at": instant(item.started_at),
+                }
+                for item in attempts
+            ],
+            "work": [
+                {
+                    "work_id": item.work_id,
+                    "kind": item.kind,
+                    "generation": item.generation,
+                    "step": item.step,
+                    "fence": item.fence,
+                    "attempts": item.attempts,
+                    "due_at": instant(item.due_at),
+                    "completed_at": instant(item.completed_at),
+                    "last_enqueued_at": instant(item.last_enqueued_at),
+                    "blocked_at": instant(item.blocked_at),
+                    "lease_until": instant(item.lease_until),
+                    "dispatch_until": instant(item.dispatch_until),
+                    "redeliver_after": instant(item.redeliver_after),
+                }
+                for item in work
+            ],
+            "publications": [
+                {
+                    "publication_id": item.publication_id,
+                    "result_id": item.result_id,
+                    "result_version": item.result_version,
+                    "destination": item.destination,
+                    "revision": item.revision,
+                    "state": item.state,
+                    "schema_version": item.schema_version,
+                    "attempts": item.attempts,
+                    "receipt": item.receipt,
+                    "invalidation_attempts": item.invalidation_attempts,
+                    "invalidation_watermark": item.invalidation_watermark,
+                    "applied_watermark": item.applied_watermark,
+                    "invalidation_receipt": item.invalidation_receipt,
+                }
+                for item in publications
+            ],
+        }
+    )
 
 
 async def read_recovery_state(backend, product_id, project_id, run_id):
@@ -152,7 +225,13 @@ async def read_recovery_state(backend, product_id, project_id, run_id):
     require_actor(backend.actor)
     response = {"run": selected["run"], **retained}
     if len(json.dumps(response, sort_keys=True, separators=(",", ":")).encode()) > BYTE_LIMIT:
-        raise HTTPException(409, detail={"code": "recovery_readback_incomplete",
-            "message": "Retained history exceeds this export's byte limit. Preserve the original records; "
-                       "a reviewed paginated export is required.", "byte_limit": BYTE_LIMIT})
+        raise HTTPException(
+            409,
+            detail={
+                "code": "recovery_readback_incomplete",
+                "message": "Retained history exceeds this export's byte limit. Preserve the original records; "
+                "a reviewed paginated export is required.",
+                "byte_limit": BYTE_LIMIT,
+            },
+        )
     return response
