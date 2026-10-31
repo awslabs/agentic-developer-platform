@@ -1,8 +1,8 @@
 """Connector authority and billing collections converge from either deployed head."""
 
 import pytest
-
 from alembic.script import ScriptDirectory
+
 from tests.migrations.conftest_postgres import GATEWAY_ROOT
 from tests.migrations.head_contract import GATEWAY_HEAD
 
@@ -69,6 +69,7 @@ def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, pend
         "172_story_task_board",
         "173_l5_execution_scope",
         "174_l5_wa_owner_records",
+        "175_l5_setup_authority",
         GATEWAY_HEAD,
     }
     revisions = list(scripts.iterate_revisions("head", previous_heads, implicit_base=True))

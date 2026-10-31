@@ -109,11 +109,13 @@ resource "aws_iam_role_policy" "repair" {
       {
         Effect = "Allow"
         Action = ["execute-api:Invoke"]
-        Resource = flatten([for consumer in(var.service_id == "security" ? ["context"] : ["context", "insights"]) : [
+        Resource = concat(flatten([for consumer in(var.service_id == "security" ? ["context"] : ["context", "insights"]) : [
           "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/POST/internal/v1/${consumer}/${local.contribution_suffix}",
           "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/POST/internal/v1/${consumer}/${local.contribution_suffix}/*/invalidate",
           "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/GET/internal/v1/${consumer}/${local.contribution_suffix}/*"
-        ]])
+          ]]), var.service_id == "well_architected" ? [
+          "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/POST/internal/v1/l5/well-architected/schedule-admissions"
+        ] : [])
       }
     ]
   })

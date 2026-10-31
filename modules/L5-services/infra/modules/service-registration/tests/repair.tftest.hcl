@@ -11,6 +11,21 @@ variables {
   work_queue_url            = "https://sqs.us-east-1.amazonaws.com/000000000000/example-work"
 }
 
+run "wa_repair_has_schedule_admission_without_worker_credentials" {
+  command = plan
+  variables {
+    service_id = "well_architected"
+  }
+  assert {
+    condition = (
+      jsondecode(aws_dynamodb_table_item.repair.item).agent_id.S == "l5-well-architected-repair" &&
+      jsondecode(aws_dynamodb_table_item.repair.item).credential_scopes.SS == ["l5:contribution-repair", "l5:schedule-admission"] &&
+      jsondecode(aws_dynamodb_table_item.worker.item).credential_scopes.SS == ["l5:credential-session"]
+    )
+    error_message = "Only WA repair may request schedule admission; provider credentials stay worker-only."
+  }
+}
+
 run "distinct_contribution_only_repair_registry" {
   command = apply
   assert {

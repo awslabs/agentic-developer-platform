@@ -1,0 +1,63 @@
+"""IAM-only dispatch of existing schedule receipts through common L5 admission."""
+
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from l5_services.events.observations import observe
+from l5_services.events.sources import admit_source_receipt
+from l5_services.models.event import EventReceipt
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.auth.l5_schedule_scope import schedule_worker_id
+from src.internal.auth_deps import verify_internal_or_irsa
+from src.internal.l5_product_routes import service_actor
+from src.l5_integration import backend
+from src.l5_service_identity import worker_id
+from src.l5_wa_schedule import schedule_authority
+from src.shared.database import get_db
+
+router = APIRouter(prefix="/internal/v1/l5/well-architected", tags=["internal-l5"], dependencies=[Depends(verify_internal_or_irsa)])
+
+
+class ScheduleReceiptKey(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    tenant_id: str = Field(min_length=1, max_length=255)
+    product_id: str = Field(min_length=1, max_length=255)
+    project_id: str = Field(min_length=1, max_length=255)
+    trigger_id: str = Field(min_length=1, max_length=255)
+    event_id: str = Field(min_length=1, max_length=255)
+
+
+@router.post("/schedule-admissions", operation_id="admitScheduledWellArchitectedReview")
+async def admit_schedule(body: ScheduleReceiptKey, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    actor = service_actor(request)
+    if schedule_worker_id(actor) != worker_id("well_architected"):
+        raise HTTPException(403, detail={"code": "access_denied"})
+    response.headers["Cache-Control"] = "no-store"
+    key = (body.tenant_id, body.product_id, body.project_id, "well_architected", body.trigger_id, body.event_id)
+    receipt = await db.get(EventReceipt, key)
+    if receipt is None or receipt.event_kind != "schedule":
+        raise HTTPException(404, detail={"code": "not_found"})
+    selected = backend("well_architected", request=request, db=db, actor=actor, x_l5_delegation_id=None)
+    if not callable(selected.publish):
+        raise HTTPException(503, detail={"code": "work_queue_unavailable"})
+
+    async def verify_target(current):
+        return await schedule_authority(selected, current)
+
+    now = datetime.now(UTC)
+    try:
+        run = await admit_source_receipt(
+            db, selected.sessions, receipt, verify_target, selected.publish, now=now, budget_guard=selected._require_devops_budget
+        )
+    except HTTPException as error:
+        await db.rollback()
+        receipt = await db.get(EventReceipt, key, populate_existing=True)
+        code = error.detail.get("code") if isinstance(error.detail, dict) else None
+        observe(db, receipt, "admission_denied", now, reason=code if isinstance(code, str) and len(code) <= 64 else "admission_unavailable")
+        await db.commit()
+        raise
+    observe(db, receipt, "admitted", now)
+    await db.commit()
+    return {"event_id": receipt.event_id, "state": "admitted", "run_id": run.run_id}

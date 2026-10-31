@@ -54,7 +54,7 @@ class ExecutionService:
                  transform_adapter=None, transform_context_client=None, transform_insights_client=None,
                  well_architected_adapter=None, well_architected_verifier=None,
                  well_architected_context_client=None, well_architected_insights_client=None,
-                 security_threat_adapter=None, well_architected_preflight=None, service_id=None):
+                 security_threat_adapter=None, well_architected_preflight=None, service_id=None, admit_event=None):
         self.service_id = service_id
         self.sessions = sessions
         self.source_client = source_client
@@ -66,6 +66,7 @@ class ExecutionService:
         self.clock = clock or (lambda: datetime.now(UTC))
         self.binding_authorize = binding_authorize
         self.verify_event_target = verify_event_target
+        self.admit_event = admit_event
         self.context_client = context_client
         self.devops_context_client = devops_context_client
         self.devops_insights_client = devops_insights_client

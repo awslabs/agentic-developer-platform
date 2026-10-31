@@ -467,6 +467,8 @@ async def admit_run(
         if run_input["capability"] == "release_readiness":
             admission["release_eligibility"] = verified["release_eligibility"]
     elif service_id == "well_architected":
+        if verified.get("event_kind") == "schedule":
+            admission.update(actor_type="service", event_kind="schedule")
         coverage_reader = getattr(source_client, "architecture_coverage", None)
         coverage = (await coverage_reader(snapshots) if callable(coverage_reader)
                     else verified["architecture_coverage"])

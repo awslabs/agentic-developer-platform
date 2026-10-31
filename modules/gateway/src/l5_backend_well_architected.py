@@ -162,12 +162,26 @@ class WellArchitectedService:
     def __init__(self, backend):
         self.backend = backend
 
-    async def selected_provider(self, credential, settings, *, session_policy=None, audit_run_id=None):
+    async def selected_provider(self, credential, settings, *, session_policy=None, audit_run_id=None, service_grant=None):
+        from src.auth.l5_schedule_scope import schedule_product_scope
+
+        actor = self.backend.actor
+        tenant_id, owner_id = actor.org_id, actor.user_id
+        if service_grant is not None:
+            current = await schedule_product_scope(
+                self.backend.db, actor, service_grant.id, service_grant.product_id, service_grant.project_id, "credential:session"
+            )
+            from src.l5_service_identity import worker_id
+
+            if current is None or current.service_id != worker_id("well_architected") or current.credential_id != credential.id:
+                raise HTTPException(404, detail={"code": "not_found"})
+            tenant_id, owner_id = current.tenant_id, current.created_by
         verified_connection_evidence(credential)
         connection = settings.get("connection_ref") or {}
         if (
-            self.backend.actor.account_type != "human"
-            or credential.org_id != self.backend.actor.org_id
+            (actor.account_type != "human" and service_grant is None)
+            or credential.org_id != tenant_id
+            or credential.user_id != owner_id
             or credential.id != connection.get("record_id")
             or credential.id != connection.get("source_connection_id")
             or credential.aws_verified_version_id != connection.get("record_revision")
@@ -207,7 +221,7 @@ class WellArchitectedService:
                 external_id=external_id,
                 session_duration_seconds=900,
                 default_region=settings["region"],
-                user_id=self.backend.actor.user_id,
+                user_id=owner_id,
                 agent_id="l5-well-architected-admission",
                 task_id=audit_run_id or self.backend.admission_key or "profile-readback",
                 label=credential.label,
@@ -228,6 +242,14 @@ class WellArchitectedService:
             await self.backend.db.refresh(credential)
             if verified_connection_evidence(credential) != evidence:
                 raise ValueError("selected connection changed")
+            if (
+                service_grant is not None
+                and await schedule_product_scope(
+                    self.backend.db, actor, service_grant.id, service_grant.product_id, service_grant.project_id, "credential:session"
+                )
+                is None
+            ):
+                raise ValueError("selected service consent changed")
             return provider, {"account_id": account, "region": settings["region"], "role_arn": role}
         except Exception as error:
             raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from error

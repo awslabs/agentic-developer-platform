@@ -58,6 +58,7 @@ UNIT_MODULES = [
     "src.products.collection_jobs",
     "src.l5_integration",
     "src.internal.l5_snapshot_routes",
+    "src.internal.l5_schedule_routes",
     "src.products.source_snapshot_routes",
     "src.internal.l5_credential_routes",
     "src.internal.task_credentials",  # Existing customer trust principal, restricted task session

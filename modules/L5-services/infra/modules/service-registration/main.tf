@@ -52,7 +52,7 @@ resource "aws_dynamodb_table_item" "repair" {
     team_id           = { S = "__agents__" }
     owner             = { S = "platform" }
     scope             = { S = "internal" }
-    credential_scopes = { SS = ["l5:contribution-repair"] }
+    credential_scopes = { SS = concat(["l5:contribution-repair"], var.service_id == "well_architected" ? ["l5:schedule-admission"] : []) }
     status            = { S = "active" }
   })
 }

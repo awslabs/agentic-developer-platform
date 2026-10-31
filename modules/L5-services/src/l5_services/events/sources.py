@@ -1,7 +1,7 @@
 """Admit a durable source receipt only through current Product work authority."""
 
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -12,6 +12,7 @@ from l5_services.models.configuration import Configuration
 from l5_services.models.event import EventReceipt, semantic_key
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
+from l5_services.events.cron import matches
 
 
 def _verify_finops_schedule(receipt, verified):
@@ -126,6 +127,15 @@ async def admit_source_receipt(session, sessions, receipt, verify_target, publis
              else receipt.event_id.removeprefix("schedule:")).replace("Z", "+00:00"))
         if (now or datetime.now(UTC)) < scheduled_at:
             raise HTTPException(409, detail={"code": "schedule_not_due"})
+        if receipt.service_id == "well_architected":
+            try:
+                due = matches(receipt.target.get("schedule"), scheduled_at)
+            except ValueError:
+                due = False
+            if not due:
+                raise HTTPException(409, detail={"code": "schedule_mismatch"})
+            if receipt.state == "pending" and (now or datetime.now(UTC)) > scheduled_at + timedelta(minutes=5):
+                raise HTTPException(409, detail={"code": "missed_tick"})
 
     key = semantic_key(receipt)
     selected_authority = None
