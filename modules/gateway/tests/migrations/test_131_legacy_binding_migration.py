@@ -30,6 +30,7 @@ from src.orchestration.repository_binding import VerifiedRepository
 from src.products.models import ProductProjectBinding, Project
 from src.shared.models.organization import Organization
 from tests.migrations.conftest_postgres import run_alembic, to_async_url, upgrade
+from tests.migrations.head_contract import HEAD_DOWNGRADE_REFUSAL
 from tests.orchestration.legacy_plan import persist_legacy_plan
 from tests.orchestration.product_fixture import seed_product
 from tests.orchestration.test_compile import valid_proposal
@@ -129,7 +130,7 @@ async def test_product_attribution_replays_without_mutating_accepted_or_assignme
         assert await inventory_legacy_bindings(session, org_id="different-tenant") == []
     rejected_downgrade = run_alembic(pg_url, "downgrade", "130_shared_publication_intent")
     assert rejected_downgrade.returncode != 0
-    assert "The delivery release retains task history and cannot safely be reversed" in rejected_downgrade.stderr
+    assert HEAD_DOWNGRADE_REFUSAL in rejected_downgrade.stderr
 
 
 async def test_verified_untouched_binding_amends_once_and_rejects_ambiguous_target(legacy, monkeypatch):
@@ -380,7 +381,7 @@ async def test_scn_04_rollback_preserves_multi_repository_assignments_and_refuse
     assert await snapshot() == before
     rejected = run_alembic(pg_url, "downgrade", "130_shared_publication_intent")
     assert rejected.returncode != 0
-    assert "The delivery release retains task history and cannot safely be reversed" in rejected.stderr
+    assert HEAD_DOWNGRADE_REFUSAL in rejected.stderr
     assert await snapshot() == before
 
 

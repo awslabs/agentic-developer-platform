@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 
+from tests.migrations.head_contract import GATEWAY_HEAD
+
 
 @pytest.fixture
 def repair():
@@ -160,6 +162,6 @@ def test_postgres_upgrade_repairs_only_verified_placement_and_retains_replay(pg_
             assert connection.scalar(select(Configuration.owner_id)) == "owner-example"
             assert dict(connection.execute(select(ConfigurationVersion)).mappings().one()) == before_version
             assert dict(connection.execute(select(ConfigurationReceipt)).mappings().one()) == {**before_receipt, "principal_id": "owner-example"}
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
     finally:
         engine.dispose()

@@ -8,6 +8,7 @@ from src.admin.models import RequestLog
 from src.shared.models.usage import UsageLog
 from tests.admin.test_request_log_queue import record
 from tests.migrations.conftest_postgres import run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 @pytest.mark.parametrize(
@@ -96,9 +97,9 @@ def test_merge_preserves_receipts_and_request_logs_from_either_head(pg_url, prev
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "141_normalize_environments")
         assert refused.returncode != 0
-        assert "The delivery release retains task history and cannot safely be reversed" in refused.stderr
+        assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             for name, table in tables.items():
                 assert dict(connection.execute(select(table)).mappings().one()) == snapshots[name]
     finally:

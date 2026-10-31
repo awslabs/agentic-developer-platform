@@ -6,6 +6,7 @@ import sqlalchemy as sa
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 @pytest.mark.parametrize("previous_head", ["128_native_epic_issue_links", "128_atlassian_setup_recovery"])
@@ -15,7 +16,7 @@ def test_both_upgrade_paths_preserve_native_links_and_atlassian_recovery(pg_url,
     engine = sa.create_engine(pg_url)
     try:
         with engine.begin() as connection:
-            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
+            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert {"parent_repository_id", "parent_issue_id", "link_confirmed_at"} <= {
                 column["name"] for column in sa.inspect(connection).get_columns("orchestration_amendment_issue_bindings")
             }
@@ -32,10 +33,10 @@ def test_both_upgrade_paths_preserve_native_links_and_atlassian_recovery(pg_url,
             )
         rejected = run_alembic(pg_url, "downgrade", "127_authoring_assignment")
         assert rejected.returncode != 0
-        assert "The delivery release retains task history and cannot safely be reversed" in rejected.stderr
+        assert HEAD_DOWNGRADE_REFUSAL in rejected.stderr
         with engine.connect() as connection:
             assert connection.scalar(sa.text("SELECT count(*) FROM oauth_setup_states WHERE deployment_key='setup'")) == 1
-            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
+            assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
     finally:
         engine.dispose()
 
@@ -47,7 +48,7 @@ def test_both_branch_parents_converge_to_one_head():
     config = Config(str(root / "alembic.ini"))
     config.set_main_option("script_location", str(root / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["172_story_task_board"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert set(scripts.get_revision("129_merge_native_epic_atlassian").down_revision) == {
         "128_native_epic_issue_links",
         "128_atlassian_setup_recovery",

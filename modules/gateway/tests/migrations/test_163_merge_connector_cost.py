@@ -4,11 +4,12 @@ import pytest
 
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_join_preserves_connector_and_billing_parent_histories():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["172_story_task_board"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("163_merge_connector_cost").down_revision == (
         "162_merge_connector_transform",
         "158_l5_cost_collections",
@@ -66,6 +67,8 @@ def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, pend
         "170_l5_canonical_draft_owners",
         "171_l5_linked_draft_owners",
         "172_story_task_board",
+        "173_l5_execution_scope",
+        GATEWAY_HEAD,
     }
     revisions = list(scripts.iterate_revisions("head", previous_heads, implicit_base=True))
     assert {revision.revision for revision in revisions} == pending_revisions

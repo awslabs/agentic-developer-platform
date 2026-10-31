@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 
+from tests.migrations.head_contract import GATEWAY_HEAD
+
 
 @pytest.fixture
 def repair():
@@ -126,6 +128,6 @@ def test_real_upgrade_preserves_draft_version_and_receipt(pg_url):
             assert connection.scalar(select(Configuration.owner_id)) == "owner-example"
             assert dict(connection.execute(select(ConfigurationVersion)).mappings().one()) == version_before
             assert dict(connection.execute(select(ConfigurationReceipt)).mappings().one()) == {**receipt_before, "principal_id": "owner-example"}
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
     finally:
         engine.dispose()
