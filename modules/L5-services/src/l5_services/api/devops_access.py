@@ -23,6 +23,14 @@ class PreventionInput(BaseModel):
 def create_devops_access_router(backend_dependency):
     router = APIRouter()
 
+    @router.get("/bindings/{binding_id}/access-policy", operation_id="getDevopsAccessPolicy")
+    async def get_access_policy(product_id: str, project_id: str, service_id: str, binding_id: str,
+                                response: Response, backend=Depends(backend_dependency)):
+        response.headers["Cache-Control"] = "no-store"
+        if service_id != "devops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        return await backend.devops_access_policy(product_id, project_id, binding_id)
+
     @router.get("/bindings/{binding_id}/prevention", operation_id="getDevopsPrevention")
     async def get_prevention(product_id: str, project_id: str, service_id: str, binding_id: str,
                              response: Response, backend=Depends(backend_dependency)):

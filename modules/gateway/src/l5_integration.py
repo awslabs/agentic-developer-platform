@@ -1847,13 +1847,18 @@ class GatewayConfigurationBackend:
             )
         )
 
-    async def current(self, product_id, project_id, service_id):
+    async def current(self, product_id, project_id, service_id, *, repair_access_policy=False):
         await self.profile(product_id, project_id)
         configuration, version = await self.store.current(product_id, project_id, service_id)
         relationship = await self.relationship(product_id, project_id)
         if relationship is None or configuration.relationship_revision != str(relationship.relationship_revision):
             raise HTTPException(404, detail={"code": "not_found"})
-        await self.authorize_sources(version, project_id)
+        if repair_access_policy and service_id == "devops":
+            from src.l5_devops_access_policy import without_policy
+
+            await self.authorize_settings(without_policy(version.settings), project_id, service_id)
+        else:
+            await self.authorize_sources(version, project_id)
         return configuration, version
 
     async def source_rights(self, project_id):
@@ -1971,7 +1976,14 @@ class GatewayConfigurationBackend:
                 ],
             }
             connection_refs = authorized_connection_refs(available, self.store.tenant_id, project_id)
-            for reference in _record_refs(devops if devops is not None else well_architected):
+            selected = devops if devops is not None else well_architected
+            if devops is not None and devops.get("access_policy_ref") is not None:
+                from src.l5_devops_access_policy import resolve_access_policy
+
+                await resolve_access_policy(self, project_id=project_id,
+                                            reference=devops["access_policy_ref"], settings=settings)
+                selected = {key: value for key, value in devops.items() if key != "access_policy_ref"}
+            for reference in _record_refs(selected):
                 if reference.get("tenant_id") != self.store.tenant_id or reference.get("project_id") != project_id:
                     raise HTTPException(404, detail={"code": "not_found"})
                 if reference.get("record_type") == "connection":
@@ -1985,6 +1997,11 @@ class GatewayConfigurationBackend:
                     permitted = (reference.get("source_connection_id"), reference.get("record_id")) in allowed
                 if not permitted:
                     raise HTTPException(404, detail={"code": "not_found"})
+
+    async def devops_access_policy(self, product_id, project_id, binding_id):
+        from src.l5_devops_access_policy import resolve_access_policy
+
+        return await resolve_access_policy(self, product_id=product_id, project_id=project_id, binding_id=binding_id)
 
     async def get(self, product_id, project_id, service_id):
         return view(*await self.current(product_id, project_id, service_id))
@@ -2274,7 +2291,7 @@ class GatewayConfigurationBackend:
     async def refresh(self, product_id, project_id, service_id, profile_ref, idempotency_key, if_match, *, choices=None):
         if self.actor.account_type != "human":
             raise HTTPException(404, detail={"code": "not_found"})
-        configuration, previous = await self.current(product_id, project_id, service_id)
+        configuration, previous = await self.current(product_id, project_id, service_id, repair_access_policy=True)
         profile = await self.profile(product_id, project_id)
         _, current_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
         if profile_ref != current_ref:
@@ -2325,7 +2342,7 @@ class GatewayConfigurationBackend:
                 request_settings=settings,
             )
         else:
-            configuration, previous = await self.current(product_id, project_id, service_id)
+            configuration, previous = await self.current(product_id, project_id, service_id, repair_access_policy=True)
             pinned_revision = int(previous.settings["profile_ref"]["record_revision"])
             profile = await _product_call(
                 product_routes.get_revision(
