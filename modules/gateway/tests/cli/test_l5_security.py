@@ -1523,3 +1523,30 @@ def test_installed_product_cli_offers_transform_without_provider_setup(installed
         )
         assert completed.returncode == 0, completed.stderr
         assert "transform" in completed.stdout
+
+
+def test_explicit_effect_challenge_reaches_installed_canonical_cli(tmp_path):
+    client = FakeClient()
+    challenge = "00000000-0000-4000-8000-000000000001"
+    run(client, "check", "--observation-effect", challenge)
+    assert client.calls[-1][3]["extra_headers"] == {"X-ADP-Observation-Effect": challenge}
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"enabled": False}))
+    run(
+        client,
+        "config",
+        "update",
+        "--input",
+        str(settings),
+        "--idempotency-key",
+        "selected-key-0001",
+        "--if-match",
+        '"etag"',
+        "--observation-effect",
+        challenge,
+    )
+    assert client.calls[-1][3]["extra_headers"] == {
+        "X-ADP-Observation-Effect": challenge,
+        "If-Match": '"etag"',
+        "Idempotency-Key": "selected-key-0001",
+    }

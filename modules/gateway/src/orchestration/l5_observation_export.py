@@ -138,7 +138,7 @@ async def current_content_authority(db, *, parent, selection):
     )
 
 
-async def historical_observation(db, *, parent, expected, dispatch, now):
+async def historical_challenge(db, *, parent, expected, dispatch, now):
     """Validate immutable collection-time facts; no old session is authenticated."""
     require(parent is not None and parent.kind == PREPARED and parent.actor_kind == "human", "not_found", 404)
     execution = await db.get(OrchestrationExecution, dispatch.execution_id)
@@ -252,6 +252,13 @@ async def historical_observation(db, *, parent, expected, dispatch, now):
         and request.check_id in accepted.delivery_contract.required_checks,
         "l5_observation_check_not_accepted",
     )
+    return data, request, selected, release, actual, created, expired
+
+
+async def historical_observation(db, *, parent, expected, dispatch, now):
+    data, request, selected, release, actual, created, expired = await historical_challenge(
+        db, parent=parent, expected=expected, dispatch=dispatch, now=now
+    )
     observed = await db.get(OrchestrationDecision, str(uuid5(NAMESPACE_URL, CONTRACT + ":observation:" + parent.id)))
     require(
         observed is not None
@@ -315,18 +322,57 @@ async def historical_observation(db, *, parent, expected, dispatch, now):
 
 
 async def export_observation(service, body, claims):
-    require(body.job.contract_digest is not None, "l5_observation_export_mismatch")
+    return await export_document(
+        service,
+        body,
+        claims,
+        collector=historical_observation,
+        contract=EXPORT_CONTRACT,
+        kind=EXPORTED,
+        actor="system:l5-observation-export",
+        field="observation",
+    )
+
+
+async def export_document(service, body, claims, *, collector, contract, kind, actor, field):
+    async def read(db, action):
+        parent = await db.get(OrchestrationDecision, body.challenge_id)
+        require(parent is not None and parent.org_id == action.org_id, "not_found", 404)
+        facts = await collector(db, parent=parent, expected=body, dispatch=action, now=datetime.now(UTC))
+        value = {"contract": contract, field: facts, "release_check_completed": False, "native_qualified": False}
+        identity = str(uuid5(NAMESPACE_URL, contract + ":" + digest(value)))
+        row = await db.get(OrchestrationDecision, identity)
+        if row is None:
+            row = append(db, identity=parent, kind=kind, actor_id=actor, actor_kind="service", data=value, row_id=identity)
+            await db.flush()
+        else:
+            require(
+                row.kind == kind
+                and row.actor_kind == "service"
+                and row.actor_id == actor
+                and (row.org_id, row.flow_id, row.node_id) == (parent.org_id, parent.flow_id, parent.node_id)
+                and json.loads(row.reason) == value,
+                "l5_observation_unverifiable",
+            )
+        result = {**value, "export_receipt": decision_reference(row)}
+        return result
+
+    return await authorized_read(service, body.job, claims, read)
+
+
+async def authorized_read(service, job, claims, reader):
+    require(job.contract_digest is not None, "l5_observation_export_mismatch")
     async with service.factory() as db:
-        action, binding = await job_snapshot(service, db, body.job, claims)
+        action, binding = await job_snapshot(service, db, job, claims)
         require(
             action.status == "succeeded"
             and action.detail.get("release_job") == {"run_id": claims.get("run_id"), "run_attempt": claims.get("run_attempt")},
             "l5_observation_workflow_unverified",
         )
         action_id = action.id
-    started_at = await service.verify_run(claims, binding, body.job)
+    started_at = await service.verify_run(claims, binding, job)
     async with service.factory() as db:
-        action, _ = await job_snapshot(service, db, body.job, claims, expected_action=action_id, started_at=started_at)
+        action, _ = await job_snapshot(service, db, job, claims, expected_action=action_id, started_at=started_at)
         execution = await db.get(OrchestrationExecution, action.execution_id, populate_existing=True)
         claim = await db.get(OrchestrationWorkClaim, execution.claim_id, populate_existing=True) if execution is not None else None
         flow = await db.get(OrchestrationFlow, execution.flow_id, populate_existing=True) if execution is not None else None
@@ -346,31 +392,11 @@ async def export_observation(service, body, claims):
             and claim.owner_kind == "engine_flow"
             and claim.owner_ref == execution.flow_id
             and claim.generation == execution.claim_generation
-            and claim.active_run_id == (execution.handoff_receipt_ref or body.job.correlation)
+            and claim.active_run_id == (execution.handoff_receipt_ref or job.correlation)
             and claim.lease_expires_at is not None
             and aware(claim.lease_expires_at) > datetime.now(UTC),
             "l5_observation_claim_changed",
         )
-        parent = await db.get(OrchestrationDecision, body.challenge_id)
-        require(parent is not None and parent.org_id == action.org_id, "not_found", 404)
-        facts = await historical_observation(db, parent=parent, expected=body, dispatch=action, now=datetime.now(UTC))
-        value = {"contract": EXPORT_CONTRACT, "observation": facts, "release_check_completed": False, "native_qualified": False}
-        identity = str(uuid5(NAMESPACE_URL, EXPORT_CONTRACT + ":" + digest(value)))
-        row = await db.get(OrchestrationDecision, identity)
-        if row is None:
-            row = append(
-                db, identity=parent, kind=EXPORTED, actor_id="system:l5-observation-export", actor_kind="service", data=value, row_id=identity
-            )
-            await db.flush()
-        else:
-            require(
-                row.kind == EXPORTED
-                and row.actor_kind == "service"
-                and row.actor_id == "system:l5-observation-export"
-                and (row.org_id, row.flow_id, row.node_id) == (parent.org_id, parent.flow_id, parent.node_id)
-                and json.loads(row.reason) == value,
-                "l5_observation_unverifiable",
-            )
-        result = {**value, "export_receipt": decision_reference(row)}
+        result = await reader(db, action)
         await db.commit()
         return result

@@ -1757,7 +1757,13 @@ class GatewayConfigurationBackend:
             raise HTTPException(409, detail={"code": "budget_exhausted"})
         return None
 
-    async def submit(self, product_id, project_id, service_id, run_input, idempotency_key):
+    async def submit(self, product_id, project_id, service_id, run_input, idempotency_key, *, replay_only=False):
+        if replay_only:
+            existing = await self.db.get(
+                RunReceipt, (self.actor.org_id, product_id, project_id, service_id, self.actor.user_id, "submit", idempotency_key)
+            )
+            if existing is None:
+                raise HTTPException(409, detail={"code": "l5_effect_existing_replay_required"})
         if service_id == "finops" and getattr(self, "finops_authority", None) is None:
             raise HTTPException(409, detail={"code": "native_unqualified"})
         if service_id == "finops" and not finops_admissions_enabled():
@@ -1820,6 +1826,7 @@ class GatewayConfigurationBackend:
             idempotency_key,
             budget_guard=self._require_devops_budget,
             verification_reader=reader,
+            **({"replay_only": True} if replay_only else {}),
         )
 
     def admission_reader(self, verified, run_input):
@@ -2809,6 +2816,7 @@ def backend(
     db: AsyncSession = Depends(get_db),
     actor: TokenContext = Depends(l5_actor),
     x_l5_delegation_id: str | None = Header(None, alias="X-L5-Delegation-ID"),
+    response: Response = None,
 ):
     publish = None
     if service_id in {"security", "well_architected"}:
@@ -2850,6 +2858,16 @@ def backend(
     if service_id == "transform" and callable(selected.transform_work_authority):
         publish = getattr(request.app.state, "l5_transform_work_publisher", None) or service_publisher("transform")
         selected.publish = publish if callable(publish) else None
+    from src.l5_observation_effects import HEADER, EffectBackend
+
+    if getattr(request, "scope", {}).get("headers") and request.headers.get(HEADER) is not None:
+        path = request.url.path
+        allowed = (request.method == "PUT" and path.endswith("/configuration")) or (
+            request.method == "POST" and path.endswith(("/configuration/check", "/runs", "/l5/mcp/tools/call"))
+        )
+        if not allowed:
+            raise HTTPException(422, detail={"code": "l5_effect_operation_unsupported"})
+        return EffectBackend(selected, request, response)
     return selected
 
 
@@ -2916,6 +2934,7 @@ async def list_l5_mcp_tools(actor: TokenContext = Depends(get_current_user)):
 async def call_l5_mcp_tool(
     body: L5ToolCall,
     request: Request,
+    response: Response = None,
     actor: TokenContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -2923,11 +2942,15 @@ async def call_l5_mcp_tool(
     # the same workspace owner as REST here rather than only as a dependency.
     actor = await l5_actor(db, actor)
     arguments = body.arguments
-    if arguments.get("service_id") not in {"security", "devops", "finops", "well_architected"}:
+    if arguments.get("service_id") not in {"security", "devops", "finops", "well_architected", "transform"}:
         raise HTTPException(404, detail={"code": "not_found"})
     if body.tool not in {tool["name"].replace(".", "___", 1) for tool in available_l5_catalogue()["tools"]}:
         raise HTTPException(503, "L5 tool operation unavailable")
-    l5_http_request(body.tool, arguments)
+    operation = l5_http_request(body.tool, arguments)
+    if getattr(request, "scope", {}).get("headers") and request.headers.get("X-ADP-Observation-Effect") is not None:
+        method, path = operation[:2]
+        if not ((method == "PUT" and path.endswith("/configuration")) or (method == "POST" and path.endswith(("/configuration/check", "/runs")))):
+            raise HTTPException(422, detail={"code": "l5_effect_operation_unsupported"})
     delegation_id = None
     if actor.account_type == "service":
         if not actor.agent_registry_id:
@@ -2947,7 +2970,7 @@ async def call_l5_mcp_tool(
         if len(grants) != 1:
             raise HTTPException(404, detail={"code": "not_found"})
         delegation_id = grants[0]
-    selected_backend = backend(arguments["service_id"], request=request, db=db, actor=actor, x_l5_delegation_id=delegation_id)
+    selected_backend = backend(arguments["service_id"], request=request, db=db, actor=actor, x_l5_delegation_id=delegation_id, response=response)
     return await dispatch_l5(body.tool, arguments, selected_backend)
 
 

@@ -132,3 +132,19 @@ async def endorse_observation(
     human = await human_session(request, current_user, db)
     await AccessControl(db).check_permission(current_user, Permission.PLAN_APPROVE, target_org_id=current_user.org_id)
     return await invoke(endorse, db, response, flow_id=flow_id, challenge_id=challenge_id, human=human, body=body)
+
+
+@router.get("/flows/{flow_id}/l5-observations/{challenge_id}/effects")
+async def read_request_effect(
+    flow_id: str,
+    challenge_id: str,
+    request: Request,
+    response: Response,
+    current_user: TokenContext = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from .l5_effect_read import read_effect
+
+    human = await human_session(request, current_user, db)
+    await AccessControl(db).check_permission(current_user, Permission.PLAN_APPROVE, target_org_id=current_user.org_id)
+    return await invoke(read_effect, db, response, flow_id=flow_id, challenge_id=challenge_id, human=human)

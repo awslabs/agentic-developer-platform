@@ -91,6 +91,8 @@ def parser():
     command(artifact, "show", target="artifact_id")
     command(artifact, "download", target="artifact_id")
     artifact.choices["download"].add_argument("--output", required=True)
+    for leaf in (groups.choices["check"], groups.choices["run"], config.choices["update"]):
+        leaf.add_argument("--observation-effect", help="Prepared original-check challenge for a durable partial request effect")
     return root
 
 
@@ -432,6 +434,11 @@ def execute(args, client):
             if body.get("action") != args.verb:
                 raise common.CliError("Binding input action must match the command.", "usage_error", 1)
     request_headers = headers(args) if method != "GET" else None
+    effect = getattr(args, "observation_effect", None)
+    if effect is not None:
+        if re.fullmatch(r"[a-f0-9-]{36}", effect) is None:
+            raise common.CliError("--observation-effect must name a prepared challenge.", "usage_error", 1)
+        request_headers["X-ADP-Observation-Effect"] = effect
     if hasattr(client, "last_etag") and method != "GET" and args.category not in {"check", "compare"}:
         common.ensure_can_mutate("service.mutate", refresh=True, request=client.request, require_known=True)
     result = (client.request(method, path, body, extra_headers=request_headers) if method != "GET" else
