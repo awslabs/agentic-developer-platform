@@ -606,6 +606,12 @@ class TestOrchestrationRouterIsOperatorPlane:
             # session, preserving worker failure and recording attributed evidence.
             ("/orchestration/flows/{flow_id}/external-completion/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/external-completion/accept", "POST"): "Permission.PLAN_APPROVE",
+            # Partial human observations read accepted scope and append attributed
+            # decisions; they retain plan authority without completing release checks.
+            ("/orchestration/flows/{flow_id}/l5-observations/prepare", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/l5-observations/{challenge_id}", "GET"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/l5-observations/{challenge_id}/observe", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/l5-observations/{challenge_id}/endorse", "POST"): "Permission.PLAN_APPROVE",
             # Read-only acknowledgment projection; no worker capability,
             # acceptance identity, ownership nonce or raw envelope is exposed.
             ("/orchestration/flows/{flow_id}/run-reports", "GET"): "Permission.USAGE_READ",
