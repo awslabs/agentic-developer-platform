@@ -13,7 +13,7 @@ class ProfileIdentityError(ValueError):
 
 
 @dataclass(frozen=True)
-class ProfileSelection:
+class ProfileIdentitySelection:
     tenant_id: str
     product_id: str
     project_id: str
@@ -22,9 +22,8 @@ class ProfileSelection:
     broker_role_arn: str
     execution_role_arn: str
     pillars: tuple[str, ...]
-    role_qualification: dict
 
-    def fingerprint(self) -> str:
+    def scope_fingerprint(self) -> str:
         identity = (self.tenant_id, self.product_id, self.project_id, self.account_id,
                     self.region, self.broker_role_arn, self.execution_role_arn)
         if any(not isinstance(value, str) or not value for value in identity):
@@ -36,6 +35,17 @@ class ProfileSelection:
         if (not isinstance(self.pillars, tuple) or not 1 <= len(self.pillars) <= 5
                 or len(set(self.pillars)) != len(self.pillars) or not set(self.pillars) <= PILLARS):
             raise ProfileIdentityError("unsupported Profile pillars")
+        return hashlib.sha256(json.dumps((self.tenant_id, self.product_id, self.project_id,
+                                          self.account_id, self.region, self.execution_role_arn,
+                                          self.pillars), separators=(",", ":")).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class ProfileSelection(ProfileIdentitySelection):
+    role_qualification: dict
+
+    def fingerprint(self) -> str:
+        fingerprint = self.scope_fingerprint()
         qualification = self.role_qualification
         if (not isinstance(qualification, dict)
                 or qualification.get("account_id") != self.account_id
@@ -46,9 +56,7 @@ class ProfileSelection:
                 or qualification.get("source_permissions") != "qualified"
                 or qualification.get("support") != "eligible"):
             raise ProfileIdentityError("source-only role or provider eligibility not qualified")
-        return hashlib.sha256(json.dumps((self.tenant_id, self.product_id, self.project_id,
-                                          self.account_id, self.region, self.execution_role_arn,
-                                          self.pillars), separators=(",", ":")).encode()).hexdigest()
+        return fingerprint
 
 
 @dataclass(frozen=True)
@@ -59,6 +67,7 @@ class ProfileReadback:
     gaps: tuple[str, ...]
     eligibility: bool | None
     scheduled_eligibility: bool | None
+    deletion_protection: bool | None
 
 
 class ProfileAdapter:
@@ -136,7 +145,7 @@ class ProfileAdapter:
         snapshot_hash = hashlib.sha256(json.dumps(evidence, sort_keys=True, default=str).encode()).hexdigest()
         return ProfileReadback(profile_arn, snapshot_hash, "ready" if not gaps else "blocked", tuple(gaps),
                                profile.get("eligibleForArchitectureGeneration"),
-                               profile.get("eligibleForScheduledGeneration"))
+                               profile.get("eligibleForScheduledGeneration"), profile.get("deletionProtection"))
 
     def adopt(self, selection: ProfileSelection, profile_arn: str) -> ProfileReadback:
         self._check_target(selection)
@@ -310,5 +319,59 @@ class ProfileBindingProvider:
                 or not isinstance(receipt.get("operation_id"), str) or not receipt["operation_id"]
                 or reference.get("record_type") != "agent_profile"
                 or reference.get("source_connection_id") != self.connection_ref["record_id"]):
+            raise ProfileIdentityError("ownership_required")
+        return await asyncio.to_thread(self._cleanup, reference, receipt)
+
+
+class ProfileCleanupProvider:
+    """Cleanup-only driver; retained identity is never source-role qualification."""
+
+    def __init__(self, client, selection: ProfileIdentitySelection, connection_ref: dict, owned: dict):
+        self.selection = selection
+        self.connection_ref = connection_ref
+        self.owned = owned
+        self.fingerprint = selection.scope_fingerprint()
+        self.adapter = ProfileAdapter(client, account_id=selection.account_id, region=selection.region)
+
+    def _cleanup(self, reference, receipt):
+        from botocore.exceptions import ClientError
+
+        arn = reference["record_id"]
+        try:
+            if self.adapter.absent(arn):
+                return True
+            name = self.adapter._created_name(self.fingerprint, receipt["operation_id"])
+            matches = [item for item in self.adapter._list_profiles() if item.get("name") == name]
+            if len(matches) != 1 or matches[0].get("arn") != arn:
+                raise ProfileIdentityError("native_owned_identity_unconfirmed")
+            observed = self.adapter._read(self.selection, arn, created=True,
+                                          fingerprint=self.fingerprint, operation_id=receipt["operation_id"])
+            if observed.state != "ready" or observed.snapshot_hash != reference["record_revision"]:
+                raise ProfileIdentityError("native_owned_identity_unconfirmed")
+            if observed.deletion_protection is not False:
+                raise ProfileIdentityError("native_deletion_protected")
+            self.adapter.client.delete_agent_profile(profileArn=arn)
+            return self.adapter.absent(arn)
+        except ClientError as error:
+            code = "native_cleanup_denied" if error.response.get("Error", {}).get("Code") == "AccessDeniedException" else "native_cleanup_readback_unavailable"
+            raise ProfileIdentityError(code) from None
+
+    async def cleanup(self, reference, verified, receipt):
+        import asyncio
+
+        identity = {"account_id": self.selection.account_id, "region": self.selection.region,
+                    "role_arn": self.selection.broker_role_arn, "execution_role_arn": self.selection.execution_role_arn}
+        if (verified.get("authorization", {}).get("control_action") != "cleanup"
+                or verified.get("owned_cleanup") != self.owned
+                or self.owned.get("native_resource_ref") != reference
+                or self.owned.get("creation_receipt") != receipt
+                or self.owned.get("provider_identity") != identity
+                or not isinstance(receipt, dict) or receipt.get("provider_identity") != identity
+                or receipt.get("native_resource_ref") != reference
+                or not isinstance(receipt.get("operation_id"), str) or not receipt["operation_id"]
+                or reference.get("record_type") != "agent_profile"
+                or reference.get("source_connection_id") != self.connection_ref["record_id"]
+                or verified.get("connection_ref") != self.connection_ref
+                or any(verified.get(field) != identity[field] for field in ("account_id", "region", "role_arn"))):
             raise ProfileIdentityError("ownership_required")
         return await asyncio.to_thread(self._cleanup, reference, receipt)

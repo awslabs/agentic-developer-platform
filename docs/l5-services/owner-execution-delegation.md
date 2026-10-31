@@ -93,6 +93,48 @@ API. Keep disabled installations and schedules disabled until their independent
 acceptance prerequisites are met. A new API grant never falls back to a legacy
 grant because its configuration changed or its audit record was removed.
 
+## Separate consent for owned cleanup
+
+Security and Well-Architected support a separate `owned_cleanup` purpose. This
+allows a current owner to clean an exact ADP-created resource after disabling
+execution or revoking its content sources. It grants no content access. Other
+services keep their existing setup limitations; this does not install missing
+cleanup drivers.
+
+Read `/delegation-scope` with the exact `binding_id`, `for_control=true` and
+`control_action=cleanup`. Review the disclosed native reference, provider identity,
+original durable create receipt and next binding generation. Revoke any previous
+live grant, then send `/delegations` with those same three fields, the returned
+scope digest, configuration ETag and explicit expiry. This records consent only.
+To request cleanup, use the binding operation API with `action=cleanup`, the
+current configuration revision and binding ETag, and `owned_cleanup_confirmed=true`.
+
+Cleanup consent has only `binding:cleanup` and `credential:session`, no execution
+capabilities, and only the selected credential reference. General Product reads,
+source reads/pins, run admission, child derivation, create, update and resume
+cannot use it. A new control generation or configuration change requires new
+consent. Changed owner membership, connection version, native reference, original
+receipt or provider identity denies the operation. Adopted resources cannot use
+this path. The actual current human owner and currently verified personal AWS
+connection remain mandatory; administrator visibility is insufficient.
+
+The setup broker checks the exact cleanup intent, proof hash, lease owner/fence
+and deadline before issuing bounded credentials and again after provider calls.
+Security receives only exact-space read/delete and bounded region list reads.
+Well-Architected receives only exact-Profile read/delete, context metadata and
+region list reads. Neither policy grants source content access, IAM role passing,
+creation, updates or new generation starts. Well-Architected retains the original
+Profile identity without treating it as current source-role qualification; its
+cleanup-only driver still requires the retained exclusive claim, no unresolved
+or active runs/shared references, matching native ownership/snapshot, disabled
+deletion protection and independent absence readback. Uncertain cleanup remains
+unresolved; an attempted deletion is not reported as proven cleanup.
+
+Deploy Gateway admission/broker enforcement and the corresponding service worker
+together before using cleanup consent. This uses the retained scope column from
+`173_l5_execution_scope` and requires no additional migration. No live grant,
+native deletion or fixture execution is performed by deployment.
+
 ## Transform credential policy
 
 Transform setup permits linking the exact selected definition and grants only

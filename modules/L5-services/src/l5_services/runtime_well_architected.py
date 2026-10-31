@@ -6,6 +6,8 @@ import os
 from l5_services import runtime_support as resources
 from l5_services.adapters.well_architected.binding import (
     ProfileBindingProvider,
+    ProfileCleanupProvider,
+    ProfileIdentitySelection,
     ProfileSelection,
 )
 from l5_services.adapters.well_architected.execution import build_execution
@@ -50,6 +52,18 @@ def factory():
             service_id="well_architected",
             client_name="wellarchitected",
         )
+        if intent.request.get("action") == "cleanup" and verified.get("authorization", {}).get("control_action") == "cleanup":
+            try:
+                owned = verified["owned_cleanup"]
+                original = owned["profile_selection"]
+                selection = ProfileIdentitySelection(
+                    intent.tenant_id, intent.product_id, intent.project_id, identity["account_id"], identity["region"],
+                    identity["role_arn"], original["execution_role_arn"], tuple(original["pillars"]),
+                )
+                provider = ProfileCleanupProvider(client, selection, verified["connection_ref"], owned)
+            except (KeyError, TypeError, ValueError) as error:
+                raise AuthorityRevoked("owned cleanup provenance unavailable") from error
+            return verified, provider
         async with sessions() as session:
             version = await session.get(
                 ConfigurationVersion,

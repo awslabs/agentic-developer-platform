@@ -1396,7 +1396,9 @@ async def test_gateway_binding_dispatch(gateway_configuration_scenario, app, mon
                     **({"owned_cleanup_confirmed": True} if action == "cleanup" else {}),
                 }, headers={"If-Match": before_revoke.headers["ETag"],
                             "Idempotency-Key": f"revoked_control_{index}_000001"})
-                assert attempt.status_code == 403, (action, attempt.text)
+                # Owned cleanup now needs a current JWT owner and separate
+                # cleanup consent; this legacy fixture has no such session.
+                assert attempt.status_code == (404 if action == "cleanup" else 403), (action, attempt.text)
 
             class ForbiddenProvider:
                 async def read(self, *_args):

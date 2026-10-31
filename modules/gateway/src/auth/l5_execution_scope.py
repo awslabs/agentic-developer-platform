@@ -16,7 +16,7 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
     scope = grant.execution_scope
     if scope is None:
         return True
-    if not isinstance(scope, dict) or not isinstance(scope.get("configuration_id"), str):
+    if not isinstance(scope, dict) or scope.get("purpose") is not None or not isinstance(scope.get("configuration_id"), str):
         return False
     service = service_for_worker(grant.service_id)
     config = await db.get(Configuration, (grant.tenant_id, scope["configuration_id"]), populate_existing=True)
