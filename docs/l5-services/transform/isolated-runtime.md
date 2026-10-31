@@ -133,6 +133,61 @@ Bootstrap is deliberately staged without placeholder images:
    Independently qualify the selected new node; do not reuse retired-node
    evidence. Only then install the worker using the resulting environment.
 
+If the selected cluster has no dedicated candidate capacity, this same bootstrap
+root can first prepare `isolated_node_pool` while keeping `executor = null`. Its
+inputs are `cluster_name`, the existing Auto Mode `node_role_name`, explicit
+private `subnet_ids` and reviewed `security_group_ids`. This separate
+`adp-${environment}-l5-transform` NodeClass/NodePool leaves the Codex validation
+pool unchanged. It requires the installed Auto Mode CRD to support
+`advancedCompute.kubelet.podPidsLimit` and the node role's existing Auto Mode access
+entry. The class enforces `DefaultDeny` network policy, logs policy events and
+limits each Pod to 128 PIDs. The pool admits only on-demand Linux/AMD64
+`m6a.xlarge` instances, caps total CPU at four, and uses the
+`adp.dev/transform=only:NoSchedule` taint. Nodes receive only
+`adp.dev/transform-candidate=v1`; they never inherit an isolation qualification.
+
+The pool starts with zero nodes. An operator probe Pod selecting the candidate
+label and tolerating its taint can provision capacity. The four-vCPU pool limit
+targets one node, but Auto Mode limits are eventually consistent: verify actual
+node count and cost exposure before continuing. The node expires after 24 hours
+and empty capacity consolidates after 60 seconds. Probe, pin and qualify the exact
+new node UID before using it in `executor`; replacements must be independently
+qualified. Candidate capacity creates no worker EKS access, artifact permissions,
+provider namespace or runtime environment. Keep the same non-null pool input in
+the later executor plan so Terraform retains that capacity owner.
+
+The optional `provider_endpoint` stage creates the AWS-owned
+`com.amazonaws.${region}.transform-custom` interface endpoint with private DNS initially disabled,
+plus a dedicated node identity security group and endpoint security group. Supply
+the selected `vpc_id` and private `subnet_ids`. Endpoint ingress permits TCP 443
+only from that dedicated node group, which the NodeClass attaches beside the
+existing cluster node group. No public CIDR ingress is added. Before planning,
+verify the regional service's owner, private DNS name, supported endpoint policy,
+availability zones and absence of a conflicting private DNS endpoint.
+
+Omit `authorizations` during bootstrap: the endpoint policy then denies every
+provider API call. Existing VPC DNS resolution remains unchanged. TLS/network
+canaries connect to the observed endpoint ENI addresses using the validated
+regional provider TLS server name; they establish no provider authorization or
+native acceptance. A later reviewed `authorizations` list names exact provider
+`role_arn` and `package_arns` values from current Product-owned bindings. Only
+`GetTransformationPackageUrl` and `ExecuteTransformation` on those packages and
+the documented resource-less `ConverseStream` action are admitted, with the
+selected region condition. Broker sessions still impose the live work lease and
+source authority; endpoint policy does not create that authority. Enabling
+`private_dns_enabled` is a separate reviewed activation affecting VPC-wide DNS
+resolution and requires nonempty authorizations. Do not enable it during
+deny-all infrastructure qualification.
+
+Read the endpoint's actual ENIs after apply, verify their VPC/subnet/private-IP
+ownership and endpoint-specific DNS resolution from the candidate node, then supply those
+IPv4 `/32` addresses as `executor.provider_cidrs`. Never substitute public DNS
+snapshots, VPC-wide networks or example addresses. Endpoint replacement requires
+fresh readback and allowlist review. Preserve both optional stage inputs when
+planning the later executor resources. Interface endpoint AZ-hours and data
+processing are billable even before a node is provisioned; report that exposure
+separately from on-demand EC2, EKS Auto Mode and node volume costs.
+
 The coordinator owns these builds and applies. Executor bootstrap requires the
 existing Gateway role name in the top-level `gateway_role_name` input, plus the
 following protected `executor` inputs:

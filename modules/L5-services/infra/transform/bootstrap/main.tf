@@ -24,6 +24,8 @@ variable "executor" {
 
 locals {
   executor_enabled = var.executor == null ? {} : { selected = var.executor }
+  cluster_name     = var.executor != null ? var.executor.cluster_name : try(var.isolated_node_pool.cluster_name, null)
+  cluster_enabled  = local.cluster_name == null ? {} : { selected = local.cluster_name }
   namespaces = var.executor == null ? {} : {
     provider = var.executor.provider_namespace
     checks   = var.executor.check_namespace
@@ -44,19 +46,19 @@ locals {
 }
 
 data "aws_eks_cluster" "executor" {
-  for_each = local.executor_enabled
-  name     = each.value.cluster_name
+  for_each = local.cluster_enabled
+  name     = each.value
 }
 
 data "aws_eks_cluster_auth" "executor" {
-  for_each = local.executor_enabled
-  name     = each.value.cluster_name
+  for_each = local.cluster_enabled
+  name     = each.value
 }
 
 provider "kubernetes" {
-  host                   = var.executor == null ? null : data.aws_eks_cluster.executor["selected"].endpoint
-  cluster_ca_certificate = var.executor == null ? null : base64decode(data.aws_eks_cluster.executor["selected"].certificate_authority[0].data)
-  token                  = var.executor == null ? null : data.aws_eks_cluster_auth.executor["selected"].token
+  host                   = local.cluster_name == null ? null : data.aws_eks_cluster.executor["selected"].endpoint
+  cluster_ca_certificate = local.cluster_name == null ? null : base64decode(data.aws_eks_cluster.executor["selected"].certificate_authority[0].data)
+  token                  = local.cluster_name == null ? null : data.aws_eks_cluster_auth.executor["selected"].token
 }
 
 resource "kubernetes_namespace_v1" "executor" {
