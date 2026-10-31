@@ -88,14 +88,30 @@ def verified_frontend_release(*, selection, base_url, sts, ssm, cloudfront, stor
 
 
 def selection_from_environment(environment):
+    required = (
+        "ADP_CHECKS_ROLE_ARN", "PRODUCT_EXPECTED_REVISION", "PRODUCT_RELEASE_WORKFLOW_REVISION",
+        "GITHUB_REPOSITORY", "GITHUB_REPOSITORY_ID", "PRODUCT_RELEASE_RUN_ID", "PRODUCT_RELEASE_ATTEMPT",
+        "AWS_REGION", "ENVIRONMENT",
+    )
+    missing = [name for name in required if not isinstance(environment.get(name), str) or not environment[name].strip()]
+    if missing:
+        raise ValueError("Product release selection requires non-empty inputs: " + ", ".join(missing))
+    numbers = {}
+    for name in ("GITHUB_REPOSITORY_ID", "PRODUCT_RELEASE_RUN_ID", "PRODUCT_RELEASE_ATTEMPT"):
+        try:
+            numbers[name] = int(environment[name])
+            if numbers[name] <= 0:
+                raise ValueError
+        except ValueError:
+            raise ValueError("Product release selection requires a positive integer: " + name) from None
     return {
         "checks_role": environment["ADP_CHECKS_ROLE_ARN"],
         "source_revision": environment["PRODUCT_EXPECTED_REVISION"],
         "workflow_revision": environment["PRODUCT_RELEASE_WORKFLOW_REVISION"],
         "repository": environment["GITHUB_REPOSITORY"],
-        "repository_id": int(environment["GITHUB_REPOSITORY_ID"]),
-        "run_id": int(environment["PRODUCT_RELEASE_RUN_ID"]),
-        "attempt": int(environment["PRODUCT_RELEASE_ATTEMPT"]),
+        "repository_id": numbers["GITHUB_REPOSITORY_ID"],
+        "run_id": numbers["PRODUCT_RELEASE_RUN_ID"],
+        "attempt": numbers["PRODUCT_RELEASE_ATTEMPT"],
         "region": environment["AWS_REGION"],
         "environment": environment["ENVIRONMENT"],
     }
