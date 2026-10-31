@@ -305,7 +305,7 @@ def _validate_target(run_input, verified):
 async def admit_run(
     session: AsyncSession, source_client, run_input: dict, verified: dict, idempotency_key: str,
     *, now: datetime | None = None, retry_of: str | None = None, reason: str | None = None,
-    budget_guard=None, verification_reader=None,
+    budget_guard=None, verification_reader=None, replay_only=False,
 ) -> Run:
     """Admit a request after the caller has verified scope, binding and delegation."""
     verification_clock = None if now is not None else lambda: datetime.now(UTC)
@@ -366,6 +366,8 @@ async def admit_run(
         return run
 
     previous = await replay()
+    if replay_only and previous is None:
+        raise HTTPException(409, detail={"code": "l5_effect_existing_replay_required"})
     preparation = await session.get(AdmissionPreparation, receipt_key)
     if preparation is not None and preparation.request_hash != request_hash:
         raise HTTPException(409, detail={"code": "idempotency_conflict"})
@@ -586,11 +588,14 @@ async def submit_and_dispatch(
     session: AsyncSession, sessions, source_client, publish, run_input: dict, verified: dict,
     idempotency_key: str, *, now: datetime | None = None,
     retry_of: str | None = None, reason: str | None = None, budget_guard=None, verification_reader=None,
+    replay_only=False,
 ) -> Run:
     """Attempt immediate publication only after a durable admission or replay."""
     run = await admit_run(session, source_client, run_input, verified, idempotency_key, now=now,
                           retry_of=retry_of, reason=reason, budget_guard=budget_guard,
-                          verification_reader=verification_reader)
+                          verification_reader=verification_reader, replay_only=replay_only)
+    if replay_only:
+        return run
     try:
         async with sessions() as independent:
             work_id = await independent.scalar(select(Work.work_id).where(

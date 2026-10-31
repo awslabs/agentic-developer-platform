@@ -9,6 +9,7 @@ from l5_services.models.base import Base
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src import l5_integration
+from tests.internal.test_l5_security_tools import compiled_dispatch_catalogue  # noqa: F401
 
 
 @pytest.mark.parametrize("publisher_source", ("export", "queue", "missing", "invalid"))
@@ -276,3 +277,40 @@ async def test_transform_host_gates_dispatch_and_scopes_result_reader(monkeypatc
             assert error.value.status_code == 404 and len(reader_calls) == 1
     finally:
         await engine.dispose()
+
+
+@pytest.mark.parametrize("authorized", [True, False])
+async def test_transform_mcp_supported_route_preserves_owner_authority(monkeypatch, authorized, compiled_dispatch_catalogue):  # noqa: F811
+    actor = SimpleNamespace(org_id="tenant-a", user_id="owner-a", account_type="human")
+    app = FastAPI()
+    request = Request({"type": "http", "app": app, "headers": []})
+    db = SimpleNamespace(bind=None)
+    monkeypatch.setattr(l5_integration, "l5_actor", AsyncMock(return_value=actor))
+    backend = l5_integration.GatewayConfigurationBackend(db, actor)
+    backend.current = AsyncMock(
+        side_effect=None if authorized else HTTPException(404, detail={"code": "not_found"}), return_value=(SimpleNamespace(), SimpleNamespace())
+    )
+
+    async def check(product_id, project_id, service_id):
+        await backend.current(product_id, project_id, service_id)
+        return {"ready": False, "gaps": ["executor_unqualified"], "provider_contacted": False}
+
+    backend.check = check
+    monkeypatch.setattr(l5_integration, "backend", lambda *args, **kwargs: backend)
+    result = await l5_integration.call_l5_mcp_tool(
+        l5_integration.L5ToolCall(
+            tool="l5___check_configuration",
+            arguments={
+                "product_id": "product-a",
+                "project_id": "project-a",
+                "service_id": "transform",
+            },
+        ),
+        request,
+        actor=actor,
+        db=db,
+    )
+    backend.current.assert_awaited_once_with("product-a", "project-a", "transform")
+    assert result["structuredContent"]["http_status"] == (200 if authorized else 404)
+    if not authorized:
+        assert result["isError"] is True and result["structuredContent"]["error"]["code"] == "not_found"
