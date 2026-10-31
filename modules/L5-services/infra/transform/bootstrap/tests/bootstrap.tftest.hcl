@@ -127,6 +127,8 @@ run "candidate_capacity_does_not_enable_executor" {
       kubernetes_manifest.isolated_node_class["selected"].manifest.spec.networkPolicy == "DefaultDeny" &&
       kubernetes_manifest.isolated_node_class["selected"].manifest.spec.advancedCompute.kubelet.podPidsLimit == 128 &&
       kubernetes_manifest.isolated_node_pool["selected"].manifest.spec.limits.cpu == "4" &&
+      kubernetes_manifest.isolated_node_pool["selected"].manifest.spec.disruption.consolidateAfter == "60s" &&
+      kubernetes_manifest.isolated_node_pool["selected"].manifest.spec.template.spec.expireAfter == "24h" &&
       kubernetes_manifest.isolated_node_pool["selected"].manifest.spec.template.metadata.labels == { "adp.dev/transform-candidate" = "v1" } &&
       kubernetes_manifest.isolated_node_pool["selected"].manifest.spec.template.spec.taints == [{ key = "adp.dev/transform", value = "only", effect = "NoSchedule" }]
     )
@@ -144,6 +146,59 @@ run "candidate_capacity_does_not_enable_executor" {
     ])
     error_message = "Preparing a candidate pool must not create execution authority, images, runtime settings or qualification."
   }
+}
+
+run "warm_capacity_retains_idle_nodes_without_qualifying_replacements" {
+  command = plan
+  variables {
+    executor          = null
+    gateway_role_name = null
+    isolated_node_pool = {
+      cluster_name       = "example-isolated"
+      node_role_name     = "existing-eks-node-role"
+      subnet_ids         = ["subnet-example-private"]
+      security_group_ids = ["sg-example-node"]
+      capacity_mode      = "warm"
+    }
+  }
+  assert {
+    condition = (
+      kubernetes_manifest.isolated_node_pool["selected"].manifest.spec.disruption == {
+        consolidationPolicy = "WhenEmpty", consolidateAfter = "Never"
+      } &&
+      kubernetes_manifest.isolated_node_pool["selected"].manifest.spec.template.spec.expireAfter == "24h" &&
+      kubernetes_manifest.isolated_node_pool["selected"].manifest.spec.limits.cpu == "4" &&
+      kubernetes_manifest.isolated_node_pool["selected"].manifest.spec.template.metadata == { labels = { "adp.dev/transform-candidate" = "v1" } } &&
+      kubernetes_manifest.isolated_node_pool["selected"].manifest.spec.template.spec.taints == [{ key = "adp.dev/transform", value = "only", effect = "NoSchedule" }] &&
+      kubernetes_manifest.isolated_node_class["selected"].manifest.spec.networkPolicy == "DefaultDeny" &&
+      kubernetes_manifest.isolated_node_class["selected"].manifest.spec.advancedCompute.kubelet.podPidsLimit == 128
+    )
+    error_message = "Warm mode may disable idle consolidation only; lifetime, capacity and isolation boundaries must remain unchanged."
+  }
+  assert {
+    condition = alltrue([
+      length(aws_eks_access_entry.worker) == 0,
+      length(aws_iam_role_policy.executor_artifacts) == 0,
+      length(aws_iam_role_policy.gateway_artifact_reads) == 0,
+      length(kubernetes_namespace_v1.executor) == 0,
+      length(output.worker_environment) == 0,
+    ])
+    error_message = "Warm capacity must not create execution authority or install a qualified node binding."
+  }
+}
+
+run "isolated_pool_rejects_unknown_capacity_mode" {
+  command = plan
+  variables {
+    isolated_node_pool = {
+      cluster_name       = "example-isolated"
+      node_role_name     = "existing-eks-node-role"
+      subnet_ids         = ["subnet-example-private"]
+      security_group_ids = ["sg-example-node"]
+      capacity_mode      = "unbounded"
+    }
+  }
+  expect_failures = [var.isolated_node_pool]
 }
 
 run "candidate_pool_rejects_different_cluster" {
