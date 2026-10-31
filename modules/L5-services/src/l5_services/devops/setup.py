@@ -26,11 +26,16 @@ async def record_setup(session, intent, binding, native):
             or observation.get("configuration_revision") != intent.request["configuration_revision"]
             or observation.get("native_space_id") != binding.native_resource_ref["record_id"]):
         raise ValueError("DevOps setup observation scope changed")
-    receipt = (await session.scalars(select(DevopsSpaceIntent).where(
-        DevopsSpaceIntent.tenant_id == intent.tenant_id,
-        DevopsSpaceIntent.selection["binding_id"].as_string() == binding.binding_id,
-        DevopsSpaceIntent.configuration_revision == intent.request["configuration_revision"],
-    ))).one_or_none()
+    if intent.request.get("action") == "check" and binding.creation_receipt:
+        receipt = await session.get(DevopsSpaceIntent, (intent.tenant_id, binding.creation_receipt["operation_id"]))
+        if receipt is None:
+            raise ValueError("DevOps original setup receipt unavailable")
+    else:
+        receipt = (await session.scalars(select(DevopsSpaceIntent).where(
+            DevopsSpaceIntent.tenant_id == intent.tenant_id,
+            DevopsSpaceIntent.selection["binding_id"].as_string() == binding.binding_id,
+            DevopsSpaceIntent.configuration_revision == intent.request["configuration_revision"],
+        ))).one_or_none()
     if receipt is None:
         receipt = DevopsSpaceIntent(tenant_id=intent.tenant_id, operation_id=intent.operation_id,
                                    selection=asdict(selection), configuration_revision=intent.request["configuration_revision"],
@@ -43,3 +48,4 @@ async def record_setup(session, intent, binding, native):
         raise ValueError("DevOps setup receipt changed")
     else:
         receipt.scope_fingerprint = selection.fingerprint()
+        receipt.prevention_observation = observation

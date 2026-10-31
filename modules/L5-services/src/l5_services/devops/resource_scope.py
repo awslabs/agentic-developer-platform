@@ -11,7 +11,7 @@ class ScopeError(ValueError):
 
 
 def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
-                        allowed_actions: dict[str, set[str]]) -> dict:
+                        allowed_actions: dict[str, set[str]], *, inline_only=False) -> dict:
     """Inspect every identity grant; an additional allow cannot hide behind a scoped grant."""
     role_name = role_arn.rsplit("/", 1)[-1]
     role = iam.get_role(RoleName=role_name).get("Role") or {}
@@ -34,22 +34,27 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
 
     def pages(method, field):
         marker = None
+        visited = set()
         while True:
             response = method(RoleName=role_name, **({"Marker": marker} if marker else {}))
             yield from response.get(field) or []
             if not response.get("IsTruncated"):
                 return
             marker = response.get("Marker")
-            if not marker:
+            if not marker or marker in visited or len(visited) >= 20:
                 raise ScopeError("role_policy_discovery_incomplete")
+            visited.add(marker)
 
     def policy_document(policy_arn):
         version = iam.get_policy(PolicyArn=policy_arn)["Policy"]["DefaultVersionId"]
         document = iam.get_policy_version(PolicyArn=policy_arn, VersionId=version)["PolicyVersion"]["Document"]
         return {"arn": policy_arn, "version_id": version, "document": document}
 
+    attached = list(pages(iam.list_attached_role_policies, "AttachedPolicies"))
+    if inline_only and (attached or role.get("PermissionsBoundary")):
+        raise ScopeError("resource_role_requires_inline_policy")
     managed = sorted((policy_document(policy["PolicyArn"])
-                      for policy in pages(iam.list_attached_role_policies, "AttachedPolicies")),
+                      for policy in attached),
                      key=lambda item: item["arn"])
     inline = [{"name": name, "document": iam.get_role_policy(
         RoleName=role_name, PolicyName=name)["PolicyDocument"]}
@@ -139,12 +144,12 @@ class ResourceSelection:
             raise ValueError("selected resource account is invalid")
         if not isinstance(self.region, str) or not self.region:
             raise ValueError("selected resource Region is required")
-        if not isinstance(self.role_arn, str) or not self.role_arn.startswith(
-            f"arn:aws:iam::{self.account_id}:role/"
+        if not isinstance(self.role_arn, str) or not re.fullmatch(
+            rf"arn:aws:iam::{self.account_id}:role/[A-Za-z0-9+=,.@_/-]+", self.role_arn
         ):
             raise ValueError("selected resource role belongs to another account")
         if (not isinstance(self.setup_role_arn, str)
-                or not self.setup_role_arn.startswith(f"arn:aws:iam::{self.account_id}:role/")
+                or not re.fullmatch(rf"arn:aws:iam::{self.account_id}:role/[A-Za-z0-9+=,.@_/-]+", self.setup_role_arn)
                 or self.setup_role_arn == self.role_arn):
             raise ValueError("setup and resource roles must be distinct in the selected account")
         if not isinstance(self.connection_ref, dict) or set(self.connection_ref) != {

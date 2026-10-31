@@ -125,3 +125,65 @@ def setup_policy(intent, verified, expires_at, binding=None):
             raise denied
         statements = [{"Effect": "Allow", "Action": ["aidevops:GetAgentSpace", "aidevops:ListGoals"], "Resource": resource, "Condition": condition}]
     return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
+
+
+def resource_policy(intent, verified, expires_at, binding):
+    """One association and read-only verification; resource roles use inline policies."""
+    from l5_services.devops.resource_scope import ResourceSelection
+
+    selection = ResourceSelection(**verified["resource_selection"])
+    selection.fingerprint()
+    if (
+        binding is None
+        or intent.request.get("action") != "check"
+        or intent.authorization.get("purpose") != "devops_resource_verification"
+        or intent.request.get("resource_selection") != verified["resource_selection"]
+        or selection.workload_kind != "lambda"
+        or selection.connection_ref != {**verified["connection_ref"], "record_type": "credential"}
+        or (selection.account_id, selection.region, selection.setup_role_arn) != (verified["account_id"], verified["region"], verified["role_arn"])
+    ):
+        raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+    # Reuse the established native identity validation and exact space ARN.
+    policy = json.loads(setup_policy(intent, verified, expires_at, binding))
+    condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
+    policy["Statement"].extend(
+        [
+            {
+                "Effect": "Allow",
+                "Action": ["aidevops:ListAssociations", "aidevops:GetAssociation"],
+                "Resource": space_arn(binding),
+                "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": "aidevops:AssociateService",
+                "Resource": space_arn(binding),
+                "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region, "aidevops:ServiceType": "aws"}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": "iam:PassRole",
+                "Resource": selection.role_arn,
+                "Condition": {**condition, "StringEquals": {"iam:PassedToService": "aidevops.amazonaws.com"}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["iam:GetRole", "iam:ListRolePolicies", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:SimulatePrincipalPolicy"],
+                "Resource": selection.role_arn,
+                "Condition": condition,
+            },
+            {
+                "Effect": "Allow",
+                "Action": "lambda:GetFunction",
+                "Resource": selection.resource_arn,
+                "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
+            },
+            {
+                "Effect": "Allow",
+                "Action": "logs:FilterLogEvents",
+                "Resource": selection.telemetry_arn,
+                "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
+            },
+        ]
+    )
+    return json.dumps(policy, separators=(",", ":"))

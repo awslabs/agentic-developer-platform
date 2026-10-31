@@ -204,7 +204,7 @@ async def access_scenario(tmp_path):
                                                       region=binding.region), clock=lambda: fixed_now)
     await lifecycle.prepare_create(binding, "operation-example", 1)
     await lifecycle.execute_create(binding.tenant_id, "operation-example")
-    space_arn = f"arn:aws:aidevops:{binding.region}:{binding.account_id}:agent-space/space-example"
+    space_arn = f"arn:aws:aidevops:{binding.region}:{binding.account_id}:agentspace/space-example"
     reference = {"tenant_id": binding.tenant_id, "project_id": binding.project_id,
                  "source_connection_id": "credential-example", "record_type": "credential",
                  "record_id": "credential-example", "record_revision": "version-example"}

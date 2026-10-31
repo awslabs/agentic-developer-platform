@@ -57,6 +57,20 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
         or settings.get("visibility", "only_me") != scope.get("visibility")
     ):
         return False
+    if service == "devops":
+        from src.l5_devops_resources import require_workload_refs
+
+        try:
+            await require_workload_refs(
+                db,
+                tenant_id=grant.tenant_id,
+                project_id=grant.project_id,
+                owner_id=grant.created_by,
+                settings=settings,
+                binding_id=binding_id if check_binding else scope.get("binding_id"),
+            )
+        except HTTPException:
+            return False
     if check_binding and (
         scope.get("binding_generation") != binding_generation or scope.get("binding_id") is not None and scope["binding_id"] != binding_id
     ):

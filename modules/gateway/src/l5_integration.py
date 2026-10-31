@@ -56,7 +56,7 @@ from src.auth.dependencies import get_current_user
 from src.auth.l5_cleanup_scope import SUPPORTED_SERVICES as CLEANUP_SERVICES
 from src.auth.l5_cleanup_scope import owned_cleanup_proof, require_cleanup_scope
 from src.auth.l5_delegation import issue_l5_incident_delegation, issue_l5_work_delegation
-from src.auth.l5_devops_setup_scope import is_devops_setup_scope, require_devops_setup_scope
+from src.auth.l5_devops_setup_scope import is_devops_resource_scope, is_devops_setup_scope, require_devops_resource_scope, require_devops_setup_scope
 from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_owner_delegation import create_owner_delegation_router
 from src.auth.native_launch_revocation import require_native_launch_session
@@ -591,13 +591,18 @@ class GatewayConfigurationBackend:
         if grant is None or "credential:session" not in grant.operations or session_ref not in grant.sources:
             raise HTTPException(403, detail={"code": "delegation_denied"})
         setup_only = is_devops_setup_scope(grant)
-        if setup_only:
+        resource_only = is_devops_resource_scope(grant)
+        if resource_only:
+            if setup_action != "check":
+                raise HTTPException(403, detail={"code": "resource_verification_consent_required"})
+            await require_devops_resource_scope(self.db, grant)
+        elif setup_only:
             await require_devops_setup_scope(self.db, grant, action=setup_action)
         else:
             await require_execution_scope(self.db, grant)
         if (
             service_id == "devops"
-            and not setup_only
+            and not (setup_only or resource_only)
             and not (
                 set(grant.capabilities or []) & set(version.settings.get("capabilities") or []) & {"investigation", "release_readiness", "prevention"}
                 and "product:read" in grant.operations
@@ -653,6 +658,9 @@ class GatewayConfigurationBackend:
             verified["finops"] = version.settings.get("finops") or {}
         if service_id == "devops":
             verified["authorization"]["binding_generation"] = grant.binding_generation
+            if resource_only:
+                verified["authorization"].update(purpose="devops_resource_verification", control_action="devops_resource_verification")
+                verified["resource_selection"] = grant.execution_scope["resource_selection"]
             if setup_only:
                 verified["authorization"].update(purpose="devops_setup", control_action="devops_setup")
         return store, verified
@@ -749,7 +757,16 @@ class GatewayConfigurationBackend:
             )
             if previous is not None:
                 generation = previous.binding_generation
-        if is_devops_setup_scope(grant):
+        if is_devops_resource_scope(grant):
+            if (
+                request.get("action") != "check"
+                or request.get("binding_id") != grant.execution_scope["binding_id"]
+                or request.get("resource_selection") != grant.execution_scope["resource_selection"]
+                or generation != grant.binding_generation
+            ):
+                raise HTTPException(403, detail={"code": "resource_verification_consent_required"})
+            await require_devops_resource_scope(self.db, grant)
+        elif is_devops_setup_scope(grant):
             if request.get("binding_id") is not None:
                 raise HTTPException(422, detail={"code": "setup_scope_invalid"})
             await require_devops_setup_scope(self.db, grant, action=request.get("action"), binding_generation=generation)
@@ -2288,9 +2305,22 @@ class GatewayConfigurationBackend:
 
                 await resolve_access_policy(self, project_id=project_id, reference=devops["access_policy_ref"], settings=settings)
                 selected = {key: value for key, value in devops.items() if key != "access_policy_ref"}
+            resource_refs = []
+            if devops is not None:
+                from src.l5_devops_resources import require_workload_refs
+
+                resource_refs = await require_workload_refs(
+                    self.db,
+                    tenant_id=self.store.tenant_id,
+                    project_id=project_id,
+                    owner_id=self.actor.user_id if self.actor.account_type == "human" else self.store.owner_id,
+                    settings=settings,
+                )
             for reference in _record_refs(selected):
                 if reference.get("tenant_id") != self.store.tenant_id or reference.get("project_id") != project_id:
                     raise HTTPException(404, detail={"code": "not_found"})
+                if reference in resource_refs:
+                    continue
                 if reference.get("record_type") == "connection":
                     permitted = (
                         reference in connection_refs
@@ -2302,6 +2332,22 @@ class GatewayConfigurationBackend:
                     permitted = (reference.get("source_connection_id"), reference.get("record_id")) in allowed
                 if not permitted:
                     raise HTTPException(404, detail={"code": "not_found"})
+
+    async def devops_resources(self, product_id, project_id, binding_id):
+        from src.l5_devops_resources import resource_options
+
+        config, version = await self.current(product_id, project_id, "devops")
+        if self.actor.account_type != "human" or config.owner_id != self.actor.user_id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        binding = await self.db.get(Binding, (self.store.tenant_id, binding_id))
+        if binding is None or binding.configuration_id != config.configuration_id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        options = await resource_options(
+            self.db, tenant_id=self.store.tenant_id, project_id=project_id, owner_id=config.owner_id, settings=version.settings, binding_id=binding_id
+        )
+        if len(options) != 1:
+            raise HTTPException(409, detail={"code": "resource_readback_unverified"})
+        return options[0]
 
     async def devops_access_policy(self, product_id, project_id, binding_id):
         from src.l5_devops_access_policy import resolve_access_policy

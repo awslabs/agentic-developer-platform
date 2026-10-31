@@ -10,10 +10,13 @@ from l5_services.devops.setup import setup_selection
 
 
 class DevopsBindingAdapter:
-    def __init__(self, client, identity, intent):
+    def __init__(self, client, identity, intent, *, sessions=None, resource_session=None, resource_expiry=None):
         self.client = client
         self.identity = {field: identity[field] for field in ("account_id", "region", "role_arn")}
         self.intent = intent
+        self.sessions = sessions
+        self.resource_session = resource_session
+        self.resource_expiry = resource_expiry
 
     def _selection(self, verified):
         if any(self.identity.get(field) != verified.get(field) or not verified.get(field)
@@ -108,4 +111,46 @@ class DevopsBindingAdapter:
             raise PermissionError("DevOps adopted space scope changed")
         native = await self._read(reference["record_id"], verified, created=False)
         native["native_resource_ref"] = reference
+        return native
+
+    async def verify_resource(self, binding, verified):
+        from datetime import datetime, timedelta
+
+        from l5_services.adapters.devops.aws_access import AWSAccessAdapter
+        from l5_services.devops.lifecycle import SpaceLifecycle
+        from l5_services.devops.resource_scope import ResourceSelection
+
+        raw = self.intent.request.get("resource_selection")
+        if (self.intent.authorization.get("purpose") != "devops_resource_verification"
+                or raw != verified.get("resource_selection") or self.resource_session is None
+                or self.sessions is None or not binding.creation_receipt):
+            raise PermissionError("resource_verification_consent_required")
+        resource = ResourceSelection(**raw)
+        native = await self.read(binding.native_resource_ref, verified)
+        if native["gaps"]:
+            return native
+        selected = self._selection(verified)
+        adapter = AWSAccessAdapter(None)
+        provider, expiry = self.resource_session, self.resource_expiry
+
+        class InstalledAccess:
+            async def verify(self, selection, **target):
+                if selection != resource:
+                    raise PermissionError("resource_selection_changed")
+                observation = await adapter.verify_session(
+                    selection, session=provider, expiry=expiry, inline_only=True,
+                    **{key: target[key] for key in ("host_account", "space_arn", "host_client", "space_id", "reconcile_only")})
+                # Freshness of retained readbacks never extends setup credentials.
+                observation["credential_expires_at"] = observation["expires_at"]
+                observation["expires_at"] = (datetime.fromisoformat(observation["checked_at"]) + timedelta(minutes=15)).isoformat()
+                return observation
+
+        lifecycle = SpaceLifecycle(self.sessions, self)
+        observation = await lifecycle.verify_resource_access(
+            selected, binding.creation_receipt["operation_id"], resource, InstalledAccess(),
+            delegation_id=self.intent.authorization["delegation_id"],
+            delegation_revision=self.intent.authorization["delegation_revision"], attempt_id=self.intent.operation_id)
+        native["readiness"].append({"kind": "resource_access", "observation": observation})
+        if observation.get("status") != "verifying" or observation.get("reason"):
+            native.update(state="blocked", gaps=[observation.get("reason") or "resource_access_unverified"])
         return native
