@@ -53,9 +53,31 @@ already admitted artifact capability. No native Codex tool admission is widened.
 
 Updates merge by ID, retain omitted tasks and original evidence, and permit
 explicit changes from blocked to another status. New tasks require a kind and
-title and are marked as additions from the current run. These updates are
-run-local progress snapshots; they do not write `.adp` files or change the saved
-branch board. The existing reporter persists the latest display snapshot.
+title and are marked as additions from the reporting run. Both operations stacks
+also save a private cumulative delta through the existing run-report endpoint,
+independently of public explanation/control availability or display size. They do
+not write `.adp` files or change the story branch. The next authorized `repair_tasks`
+read restores the latest acknowledged delta against the current branch board.
+Unchanged task rows retain their claimed statuses. Branch edits win, deleted rows
+are not resurrected, and additions incorporated into the branch become branch
+rows. Explicit conflicts and bounded history retain the prior claims. These are
+progress claims only: no native execution, approval or acceptance authority changes.
+
+The gateway derives tenant, flow, story node, issue, repository/installation,
+branch, run, attempt, claim generation and accepted-plan scope from the authenticated
+assignment. An earlier plan can bridge only through verified node-preserving
+lineage, including reviewed source maintenance. Writes use a revision compare and
+swap, reject terminal assignments, and retry the identical request after a lost
+acknowledgement. A legacy display update cannot erase a private checkpoint. Private
+deltas and scope are excluded from public activity and story-card responses.
+
+Private deltas are limited to 64 KiB, report envelopes to 128 KiB, and the effective
+restored board to the existing 48 KiB/1,000-task context bound. Sensitive content,
+oversized payloads and unavailable scope are rejected explicitly while preserving
+the previous acknowledged checkpoint. Worker files use private permissions. The
+combined `repair_tasks` transport preserves UTF-8 and refuses responses above
+256 KiB with an actionable error; it never silently truncates tasks or repair
+history. Unavailable restore can recover after a successful authorized read.
 
 Missing, malformed or unavailable imports do not discard the independent
 operations repair-cycle history. A later successful `repair_tasks` read can
@@ -68,7 +90,9 @@ shared feed's text bound is reported explicitly and is never partially counted.
 
 ## Rollout and limits
 
-Apply migration `172_story_task_board` and deploy Gateway before deploying the
+Apply migration `172_story_task_board` for installations without story snapshots;
+the private checkpoint delta uses its existing JSON column and needs no additional
+migration. Deploy Gateway before deploying the
 shared `adp-agent-runtime` image for Claude and Codex story agents, then the
 frontend. Deployments with separate worker images must rebuild each image. Follow the platform's canonical deployment guide
 for account selection and authorization. This change does not deploy itself.
@@ -79,7 +103,14 @@ explanations and run reporting to be enabled. A persona that has not emitted a
 board displays an explicit missing-snapshot message. Older runs are not
 backfilled; their retained transcripts remain the source for old checklists.
 
-An abrupt worker loss can leave up to one reporting interval of progress
-unrecorded. The card displays the observation time rather than asserting current
+Private progress is durable only after the reporter receives and verifies the
+gateway acknowledgement. The normal reporting interval is ten seconds, with a
+final flush before terminal reporting. An abrupt worker loss can lose changes
+since the last acknowledgement; outages may make this longer than one interval.
+A failed final flush emits `story_checkpoint_final_flush_failed` and directs the
+operator to retain activity and read `repair_tasks` before resuming. This is
+periodic checkpointing, not an immediate or zero-loss save. Older runs without a
+structured checkpoint remain dependent on their branch board and retained activity.
+The card displays the observation time rather than asserting current
 liveness. If a live preview was truncated or a checklist format is unfamiliar,
 the original text remains readable but no partial completion total is shown.

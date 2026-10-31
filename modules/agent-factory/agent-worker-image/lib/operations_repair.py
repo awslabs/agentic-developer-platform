@@ -99,7 +99,18 @@ def main():
         result = invoke(sys.argv[1], json.loads(body))
     except (WorkspaceError, github.MediatedError, FileNotFoundError, FileExistsError) as exc:
         result = {"error": str(exc)}
-    print(json.dumps(result))
+    # Both operations stacks share a 256 KiB startup transport. Preserve UTF-8
+    # instead of expanding Unicode into escapes; never truncate tasks/history.
+    encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    if sys.argv[1] == "repair_tasks" and len(encoded.encode("utf-8")) + 1 > 256 * 1024:
+        next_action = "The complete story board, private checkpoint and repair history exceed the combined restore bound. Preserve the existing branch and run activity; ask the platform operator to reconcile or page the retained history before resuming. No partial tasks or evidence were returned."
+        encoded = json.dumps({
+            "error": "story_restore_response_oversized",
+            "story_board": {"state": "unavailable", "reason": "story_restore_response_oversized", "next_action": next_action},
+            "story_checkpoint": {"state": "unavailable", "reason": "story_restore_response_oversized"},
+            "next_action": next_action,
+        }, separators=(",", ":"))
+    print(encoded)
 
 
 if __name__ == "__main__":

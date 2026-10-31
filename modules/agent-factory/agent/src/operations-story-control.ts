@@ -44,7 +44,11 @@ export async function* operationsQuery(params: Parameters<typeof query>[0], rest
       idleSuspended: () => runtime.gate.isPauseActive(),
     }) : query(params);
     for await (const message of messages) {
-      progress?.observe(message);
+      if (progress) progress.observe(message);
+      else if (message.type === 'assistant' && Array.isArray(message.message?.content)) {
+        // Private persistence is independent of public explanation/control startup.
+        for (const block of message.message.content) board.checklist(block);
+      }
       yield message;
     }
   } finally {

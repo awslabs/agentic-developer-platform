@@ -202,7 +202,9 @@ def project_insight(row, *, may_read_board):
     board = None
     if may_read_board and row.task_board_snapshot:
         try:
-            board = TaskBoardSnapshot.model_validate(row.task_board_snapshot)
+            board = TaskBoardSnapshot.model_validate(
+                {key: row.task_board_snapshot[key] for key in ("generation", "sequence", "observed_at", "text") if key in row.task_board_snapshot}
+            )
         except (ValidationError, TypeError):
             pass
     operations = row.operations_report_receipt
