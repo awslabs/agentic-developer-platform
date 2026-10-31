@@ -11,7 +11,8 @@ def _aware(value):
 
 
 class TransformWorkAuthority:
-    def __init__(self, *, scope, source_request, capture_limits, credentials, identity, expires_at, clock):
+    def __init__(self, *, scope, source_request, capture_limits, credentials, identity, expires_at, clock,
+                 provider_deadline_seconds=None):
         self.scope = scope
         self.source_request = source_request
         self.capture_limits = capture_limits
@@ -19,6 +20,7 @@ class TransformWorkAuthority:
         self._credentials = credentials
         self.expires_at = expires_at
         self._clock = clock
+        self.provider_deadline_seconds = provider_deadline_seconds
 
     def provider_credentials(self):
         self.assert_current()
@@ -116,4 +118,5 @@ class TransformWorkAuthorizer:
                 raise AuthorityRevoked("Transform broker session credentials unavailable")
         return TransformWorkAuthority(
             scope=scope, source_request=source_request, capture_limits=run.capture_limits,
-            credentials=credentials, identity=identity, expires_at=expires_at, clock=self.clock)
+            credentials=credentials, identity=identity, expires_at=expires_at, clock=self.clock,
+            provider_deadline_seconds=(admission.get("limits") or {}).get("deadline_seconds"))

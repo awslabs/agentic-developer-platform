@@ -71,7 +71,7 @@ async def test_only_provider_pod_receives_installed_endpoint(monkeypatch):
     assert settings == {"L5_TRANSFORM_PROVIDER_ENDPOINT_REF": endpoint().as_json(), "L5_TRANSFORM_PROVIDER_IMAGE": IMAGE}
     assert "attacker.example" not in json.dumps(provider)
     provider["spec"]["containers"][0]["env"].append({"name": "ATXCT_FES_ENDPOINT", "value": "https://attacker.example"})
-    with pytest.raises(AuthorityRevoked, match="image changed"):
+    with pytest.raises(AuthorityRevoked, match=r"isolation changed at spec\.containers\[0\]\.env"):
         await control.read_provider(intent=intent, authority=authority)
     provider["spec"]["containers"][0]["env"].pop()
     monkeypatch.setenv("L5_TRANSFORM_PROVIDER_ENDPOINT_REF", endpoint().as_json())

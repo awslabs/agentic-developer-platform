@@ -25,8 +25,10 @@ INSTALLED_FIELDS = {
 
 def options(fixture):
     value = fixture.get("release_acceptance", {})
-    if not isinstance(value, dict) or set(value) - {"installed"}:
+    if not isinstance(value, dict) or set(value) - {"installed", "executor_isolation"}:
         raise ValueError("Transform acceptance accepts installed selectors only; never fixture verdicts")
+    if "executor_isolation" in value and (value["executor_isolation"] is not True or "installed" not in value):
+        raise ValueError("Executor isolation requires installed selectors and an explicit original-run selection")
     if "installed" in value:
         selected = value["installed"]
         if (not isinstance(selected, dict) or set(selected) != {"selection", "release"}
@@ -122,6 +124,10 @@ async def run(source_sha, fixture_path, directory, *, phase, environment=None):
         journal.append("phase-started", {"phase": phase})
         try:
             installed.before(phase)
+            if options(fixture).get("executor_isolation"):
+                from qualification_transform_isolation import InstalledIsolation
+                isolation = InstalledIsolation(facts, options(fixture)["installed"], environment=environment)
+                await asyncio.to_thread(isolation.collect, phase=phase)
             await native.run(source_sha, fixture_path, directory, phase=phase,
                              on_verified_case=cases.verified,
                              on_selected=selected_case, on_retained_case=retained.collect,
