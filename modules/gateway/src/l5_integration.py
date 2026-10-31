@@ -814,6 +814,32 @@ class GatewayConfigurationBackend:
         return operation
 
     async def launch_browser(self, product_id, project_id, binding_id, configuration_revision, request):
+        from src.l5_observation_launch import start
+        from src.orchestration.l5_observation_scope import ObservationError
+
+        observation = await start(self, request, product_id, project_id, binding_id, configuration_revision)
+        try:
+            result = await self._launch_browser(product_id, project_id, binding_id, configuration_revision, request, observation)
+        except ObservationError as error:
+            receipt = await observation.finish(status=error.status, error_code=error.code) if observation is not None else None
+            raise HTTPException(
+                error.status, detail={"code": error.code}, headers={"X-ADP-Observation-Receipt": receipt} if receipt else None
+            ) from None
+        except HTTPException as error:
+            if observation is not None:
+                code = error.detail.get("code") if isinstance(error.detail, dict) else None
+                receipt = await observation.finish(status=error.status_code, error_code=code)
+                error.headers = {**(error.headers or {}), "X-ADP-Observation-Receipt": receipt}
+            raise
+        except Exception:
+            if observation is not None:
+                await observation.finish(status=503)
+            raise
+        if observation is not None:
+            result = {**result, "observation_receipt_id": await observation.finish(status=200)}
+        return result
+
+    async def _launch_browser(self, product_id, project_id, binding_id, configuration_revision, request, observation=None):
         if (
             self.actor.account_type != "human"
             or self.actor.auth_source != "jwt"
@@ -974,6 +1000,8 @@ class GatewayConfigurationBackend:
             or re.fullmatch(r"[A-Za-z0-9-]{3,128}", receipt.native_space_id) is None
         ):
             raise HTTPException(503, detail={"code": "launch_configuration_unavailable"})
+        if observation is not None:
+            await observation.before_provider()
         session = await self._devops_connection_session(credential, selection, receipt.operation_id, purpose="browser-launch")
         async with httpx.AsyncClient() as client:
             return await federation.mint_browser_launch(
