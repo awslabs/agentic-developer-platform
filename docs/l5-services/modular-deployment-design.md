@@ -75,6 +75,13 @@ and repair action without exposing configuration values. Secrets and populated c
 must remain private. References may come from platform outputs or SSM; pipelines
 do not need blanket access to other stacks' Terraform state.
 
+Transform lifecycle checks require all ten executor runtime references before
+rollout, including the verified isolated node, cluster, namespaces, artifact
+bucket and immutable images. Missing references identify the artifact/executor
+bootstrap as the next step. A foreign Transform bucket or FinOps executor also
+reports its field name without exposing the supplied value. Presence checks do
+not replace executor isolation, runtime probes or native qualification.
+
 Each root publishes
 `/adp/<environment>/l5-services/<service_id>/work-queue-url`. Gateway resolves this
 at publication time using `L5_DEPLOYMENT_ENV`, so a new service installation does

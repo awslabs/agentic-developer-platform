@@ -152,18 +152,35 @@ CONTRIBUTION_SUFFIXES = {
     "finops": "l5-cost-contributions",
 }
 
+SERVICE_RUNTIME_FIELDS = {
+    "transform": (
+        "L5_TRANSFORM_ARTIFACT_BUCKET", "L5_TRANSFORM_CLUSTER_ENDPOINT",
+        "L5_TRANSFORM_CLUSTER_NAME", "L5_TRANSFORM_CLUSTER_CA",
+        "L5_TRANSFORM_NODE_NAME", "L5_TRANSFORM_NODE_UID",
+        "L5_TRANSFORM_PROVIDER_NAMESPACE", "L5_TRANSFORM_PROVIDER_IMAGE",
+        "L5_TRANSFORM_CHECK_NAMESPACE", "L5_TRANSFORM_CHECK_IMAGE",
+    ),
+    "finops": ("L5_FINOPS_EXECUTOR_ARN",),
+}
+
 
 class WorkerConfigurationError(ValueError):
     """Public diagnosis contains known field names, never runtime values."""
 
     def __init__(self, fields):
         super().__init__("Installed worker configuration is missing or invalid")
+        action = "Correct the selected service's private infrastructure inputs and apply its reviewed root. "
+        if any(field.startswith("L5_TRANSFORM_") for field in fields):
+            action += "Complete the Transform artifact/executor bootstrap and use its verified cluster, isolated node, " \
+                      "namespaces and immutable image references for worker and repair configuration. "
+        if "L5_FINOPS_EXECUTOR_ARN" in fields:
+            action += "Install the selected FinOps executor and use its exact function reference. "
+        if "L5_RDS_CONNECT_ARN" in fields:
+            action += "L5_RDS_CONNECT_ARN must be injected from the same rds_connect_arn used by worker IAM. "
         self.diagnosis = {
             "category": "worker_configuration_invalid",
             "fields": sorted(fields),
-            "next_action": "Correct the selected service's private infrastructure inputs and apply its reviewed root. "
-                           "L5_RDS_CONNECT_ARN must be injected from the same rds_connect_arn used by worker IAM. "
-                           "Verify worker and repair configuration before retrying rollout; do not enable consumers.",
+            "next_action": action + "Verify worker and repair configuration before retrying rollout; do not enable consumers.",
         }
 
 
@@ -173,7 +190,7 @@ def additional_worker_policies(service, environment, account, region, configured
         name = f"adp-{environment}-l5-finops-executor"
         arn = f"arn:aws:lambda:{region}:{account}:function:{name}"
         if configured.get("L5_FINOPS_EXECUTOR_ARN") != arn:
-            raise ValueError("FinOps executor does not belong to the installed service")
+            raise WorkerConfigurationError(["L5_FINOPS_EXECUTOR_ARN"])
         return {name + "-private": {"Version": "2012-10-17", "Statement": [
             {"Effect": "Allow", "Action": ["lambda:InvokeFunction"], "Resource": arn},
             {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
@@ -182,7 +199,7 @@ def additional_worker_policies(service, environment, account, region, configured
     if service == "transform":
         bucket = f"adp-{environment}-l5-transform-{account}"
         if configured.get("L5_TRANSFORM_ARTIFACT_BUCKET") != bucket:
-            raise ValueError("Transform artifacts do not belong to the installed service")
+            raise WorkerConfigurationError(["L5_TRANSFORM_ARTIFACT_BUCKET"])
         arn = f"arn:aws:s3:::{bucket}"
         return {"transform-artifacts": {"Version": "2012-10-17", "Statement": [
             {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObjectVersion"],
@@ -223,6 +240,8 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
         "L5_SERVICE_ID": configured.get("L5_SERVICE_ID") in ({None, "security"} if service == "security" else {service}),
         **{name: bool(configured.get(name)) for name in (
             "L5_RDS_HOST", "L5_RDS_PORT", "L5_RDS_DATABASE", "L5_RDS_USER")},
+        **{name: isinstance(configured.get(name), str) and bool(configured[name].strip())
+           for name in SERVICE_RUNTIME_FIELDS.get(service, ())},
     }
     if not all(checks.values()):
         raise WorkerConfigurationError([name for name, valid in checks.items() if not valid])

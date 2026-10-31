@@ -39,7 +39,18 @@ class FakeAWS:
             ]}}
         elif service == "transform":
             bucket = f"adp-dev-l5-transform-{ACCOUNT}"
-            self.extra_environment = {"L5_TRANSFORM_ARTIFACT_BUCKET": bucket}
+            self.extra_environment = {
+                "L5_TRANSFORM_ARTIFACT_BUCKET": bucket,
+                "L5_TRANSFORM_CLUSTER_ENDPOINT": "https://cluster.example.invalid",
+                "L5_TRANSFORM_CLUSTER_NAME": "isolated-cluster",
+                "L5_TRANSFORM_CLUSTER_CA": "certificate-reference",
+                "L5_TRANSFORM_NODE_NAME": "isolated-node",
+                "L5_TRANSFORM_NODE_UID": "node-uid",
+                "L5_TRANSFORM_PROVIDER_NAMESPACE": "transform-provider",
+                "L5_TRANSFORM_PROVIDER_IMAGE": "provider@sha256:" + "a" * 64,
+                "L5_TRANSFORM_CHECK_NAMESPACE": "transform-checks",
+                "L5_TRANSFORM_CHECK_IMAGE": "checks@sha256:" + "b" * 64,
+            }
             self.extra_policies = {"transform-artifacts": {"Version": "2012-10-17", "Statement": [
                 {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObjectVersion"],
                  "Resource": f"arn:aws:s3:::{bucket}/l5/transform/artifacts/*"},
@@ -341,6 +352,31 @@ def test_invalid_configuration_values_never_enter_lifecycle_diagnostics(monkeypa
     result, receipt = invoke(invalid_configuration, monkeypatch, tmp_path, "rollout")
     assert result == 1 and receipt["diagnosis"]["fields"] == ["L5_GATEWAY_URL"]
     assert sensitive not in json.dumps(receipt) + capsys.readouterr().err
+
+
+@pytest.mark.parametrize("service", ["transform", "finops"])
+@pytest.mark.parametrize("fault", ["missing", "foreign_resource"])
+def test_executor_configuration_failure_names_fields_without_private_values(monkeypatch, tmp_path, capsys, service, fault):
+    fake = FakeAWS(service)
+    fields = sorted(fake.extra_environment)
+    sensitive = "private-foreign-executor-reference"
+    if fault == "missing":
+        fake.extra_environment.clear()
+    else:
+        field = "L5_TRANSFORM_ARTIFACT_BUCKET" if service == "transform" else "L5_FINOPS_EXECUTOR_ARN"
+        fake.extra_environment[field] = sensitive
+        fields = [field]
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "rollout", service=service)
+    message = capsys.readouterr().err
+    assert result == 1 and receipt["failure_stage"] == "installed_scope"
+    assert receipt["diagnosis"]["fields"] == fields
+    assert all(field in message for field in fields)
+    assert sensitive not in message + json.dumps(receipt)
+    assert "L5_RDS_CONNECT_ARN must be injected" not in message
+    assert ("Transform artifact/executor bootstrap" if service == "transform" else "selected FinOps executor") in message
+    assert not any(call[:2] in {("lambda", "update-function-code"), ("lambda", "invoke"),
+                               ("lambda", "update-event-source-mapping"), ("events", "enable-rule")}
+                   for call in fake.calls)
 
 
 def test_worker_resume_refuses_mismatched_finops_gate_without_dropping_artifacts(monkeypatch, tmp_path):
