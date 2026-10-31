@@ -174,10 +174,10 @@ native acceptance. A later reviewed `authorizations` list names exact provider
 `GetTransformationPackageUrl` and `ExecuteTransformation` on those packages and
 the documented resource-less `ConverseStream` action are admitted, with the
 selected region condition. Broker sessions still impose the live work lease and
-source authority; endpoint policy does not create that authority. Enabling
-`private_dns_enabled` is a separate reviewed activation affecting VPC-wide DNS
-resolution and requires nonempty authorizations. Do not enable it during
-deny-all infrastructure qualification.
+source authority; endpoint policy does not create that authority. Keep
+`private_dns_enabled=false` throughout deployment. The provider Pod uses the
+protected installation endpoint reference, leaving other VPC workloads' DNS
+resolution unchanged.
 
 Read the endpoint's actual ENIs after apply, verify their VPC/subnet/private-IP
 ownership and endpoint-specific DNS resolution from the candidate node, then supply those
@@ -228,6 +228,19 @@ needed. The service-specific environment keys are:
 - `L5_TRANSFORM_PROVIDER_NAMESPACE`, `L5_TRANSFORM_CHECK_NAMESPACE`
 - `L5_TRANSFORM_PROVIDER_IMAGE`, `L5_TRANSFORM_CHECK_IMAGE`
 - `L5_TRANSFORM_ARTIFACT_BUCKET`
+
+When the bootstrap owns a private provider endpoint, its environment output also
+includes `L5_TRANSFORM_PROVIDER_ENDPOINT_REF`. This JSON reference binds the
+actual endpoint ID, VPC, service name, regional endpoint DNS name and installation
+account. The runtime checks it against the immutable provider image's ECR account
+and region. Public hosts, another service/region/account, credentials, ports,
+paths, queries and fragments are rejected. Only the provider Pod receives it;
+repository check Pods receive neither that reference nor a vendor endpoint
+environment variable. The trusted provider entry point translates the reference
+to the pinned bundle's `ATXCT_FES_ENDPOINT`, while still discarding inherited
+vendor overrides and proxy variables. TLS verification and the existing regional
+SigV4 provider session remain in use. Product settings, source content, goals and
+request payloads cannot select this endpoint.
 
 The shared runtime also supplies `AWS_REGION`, authenticated Gateway transport,
 RDS sessions, scoped Product source readers, the source archive and queue

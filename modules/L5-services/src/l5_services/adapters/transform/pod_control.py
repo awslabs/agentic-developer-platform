@@ -9,11 +9,13 @@ from hashlib import sha256
 
 from l5_services.adapters.transform.cleanup import cleanup_resources, snapshot_resources, termination
 from l5_services.adapters.transform.provider_runner import MAX_PAYLOAD_BYTES
+from l5_services.adapters.transform.provider_endpoint import TransformProviderEndpoint
 from l5_services.workers.execution import AuthorityRevoked
 
 
 class TransformPodControl:
-    def __init__(self, api, *, namespace, node_name, node_uid, source=None, artifacts=None, provider_image=None):
+    def __init__(self, api, *, namespace, node_name, node_uid, source=None, artifacts=None, provider_image=None,
+                 provider_endpoint=None):
         if (not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", namespace)
                 or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", node_name)
                 or not isinstance(node_uid, str) or not re.fullmatch(r"[a-f0-9-]{36}", node_uid)):
@@ -25,6 +27,18 @@ class TransformPodControl:
         if provider_image is not None and not re.fullmatch(r"[a-zA-Z0-9./_-]+@sha256:[a-f0-9]{64}", provider_image):
             raise ValueError("Transform requires a protected immutable provider image")
         self.source, self.artifacts, self.provider_image = source, artifacts, provider_image
+        if provider_endpoint is not None:
+            if not isinstance(provider_endpoint, TransformProviderEndpoint):
+                raise ValueError("Transform provider routing must come from protected installation configuration")
+            provider_endpoint = TransformProviderEndpoint.from_installed(provider_endpoint.as_json(),
+                region=provider_endpoint.region, provider_image=provider_image)
+        self.provider_endpoint = provider_endpoint
+
+    def _provider_environment(self):
+        return [] if self.provider_endpoint is None else [
+            {"name": "L5_TRANSFORM_PROVIDER_ENDPOINT_REF", "value": self.provider_endpoint.as_json()},
+            {"name": "L5_TRANSFORM_PROVIDER_IMAGE", "value": self.provider_image},
+        ]
 
     def _owner(self, intent, authority):
         scope = getattr(authority, "scope", None)
@@ -148,7 +162,7 @@ class TransformPodControl:
         containers = pod.get("spec", {}).get("containers", [])
         if (len(containers) != 1 or containers[0].get("name") != "provider"
                 or containers[0].get("image") != self.provider_image
-                or containers[0].get("env") or pod["spec"].get("initContainers")
+                or containers[0].get("env", []) != self._provider_environment() or pod["spec"].get("initContainers")
                 or pod["spec"].get("serviceAccountName") != "l5-transform-sandbox"
                 or pod["spec"].get("automountServiceAccountToken") is not False
                 or self.provider_image.split("@", 1)[1] != intent["image_digest"]):
@@ -242,6 +256,8 @@ class TransformPodControl:
                   "AWS_SECRET_ACCESS_KEY": credentials["secret_access_key"],
                   "AWS_SESSION_TOKEN": credentials["session_token"],
                   "AWS_REGION": authority.provider_identity["region"]}
+        if self.provider_endpoint is not None and self.provider_endpoint.region != values["AWS_REGION"]:
+            raise AuthorityRevoked("Transform provider region differs from the installed endpoint")
         secret = {"apiVersion": "v1", "kind": "Secret", "immutable": True,
                   "metadata": {"name": name, "namespace": self.namespace, "labels": labels},
                   "data": {key: base64.b64encode(value.encode()).decode() for key, value in values.items()}}
@@ -270,6 +286,8 @@ class TransformPodControl:
                          "volumes": [{"name": "input", "projected": {"sources": sources}},
                                      {"name": "work", "emptyDir": {"sizeLimit": "1Gi"}}]}}
         authority.assert_current()
+        if self.provider_endpoint is not None:
+            body["spec"]["containers"][0]["env"] = self._provider_environment()
         await asyncio.to_thread(self._request, "POST", path.rsplit("/", 1)[0], body=body)
         authority.assert_current()
         return await self.read_provider(intent=intent, authority=authority)

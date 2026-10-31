@@ -269,3 +269,45 @@ run "deny_all_endpoint_cannot_take_over_vpc_dns" {
   }
   expect_failures = [var.provider_endpoint]
 }
+
+run "endpoint_readback_becomes_protected_runtime_reference" {
+  command = plan
+  variables {
+    isolated_node_pool = {
+      cluster_name       = "example-isolated"
+      node_role_name     = "existing-eks-node-role"
+      subnet_ids         = ["subnet-example-private"]
+      security_group_ids = ["sg-example-node"]
+    }
+    provider_endpoint = {
+      vpc_id     = "vpc-aaaaaaaaaaaaaaaaa"
+      subnet_ids = ["subnet-example-private"]
+    }
+  }
+  override_resource {
+    target = aws_vpc_endpoint.provider["selected"]
+    values = {
+      id = "vpce-bbbbbbbbbbbbbbbbb"
+      dns_entry = [{
+        dns_name       = "vpce-bbbbbbbbbbbbbbbbb-example1.transform-custom.us-east-1.vpce.amazonaws.com"
+        hosted_zone_id = "ZEXAMPLE"
+        }, {
+        dns_name       = "vpce-bbbbbbbbbbbbbbbbb-example1-us-east-1a.transform-custom.us-east-1.vpce.amazonaws.com"
+        hosted_zone_id = "ZEXAMPLE"
+      }]
+    }
+    override_during = plan
+  }
+  assert {
+    condition = jsondecode(output.worker_environment.L5_TRANSFORM_PROVIDER_ENDPOINT_REF) == {
+      schema_version = 1
+      account_id     = "000000000000"
+      region         = "us-east-1"
+      vpc_id         = "vpc-aaaaaaaaaaaaaaaaa"
+      endpoint_id    = "vpce-bbbbbbbbbbbbbbbbb"
+      service_name   = "com.amazonaws.us-east-1.transform-custom"
+      dns_name       = "vpce-bbbbbbbbbbbbbbbbb-example1.transform-custom.us-east-1.vpce.amazonaws.com"
+    }
+    error_message = "Provider routing must come from the selected AWS endpoint readback and leave VPC DNS unchanged."
+  }
+}
