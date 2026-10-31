@@ -66,6 +66,29 @@ def setup_policy(settings, account, expires_at):
     return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
 
 
+def cleanup_policy(reference, account, region, expires_at):
+    """Exact owned Profile deletion and identity/absence reads; no source role."""
+    arn = reference.get("record_id") if isinstance(reference, dict) else None
+    if not isinstance(arn, str) or not re.fullmatch(rf"arn:aws:wellarchitected:{re.escape(region)}:{account}:agent-profile/[A-Za-z0-9_-]+", arn):
+        raise HTTPException(409, detail={"code": "ownership_required"})
+    conditions = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}, "StringEquals": {"aws:RequestedRegion": region}}
+    return json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": ["wellarchitected:GetAgentProfile", "wellarchitected:ListAgentContexts", "wellarchitected:DeleteAgentProfile"],
+                    "Resource": arn,
+                    "Condition": conditions,
+                },
+                {"Effect": "Allow", "Action": ["wellarchitected:ListAgentProfiles"], "Resource": "*", "Condition": conditions},
+            ],
+        },
+        separators=(",", ":"),
+    )
+
+
 def qualify_source_role(provider, settings, identity):
     review = settings["well_architected"]
     role = review["execution_role_ref"]

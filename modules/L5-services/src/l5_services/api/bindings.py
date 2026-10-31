@@ -210,6 +210,8 @@ class BindingStore:
         ).limit(1)) is not None
 
     async def start(self, request, key, verified):
+        if verified.get("owned_cleanup") is not None or verified.get("authorization", {}).get("control_action") == "cleanup":
+            raise HTTPException(403, detail={"code": "cleanup_consent_required"})
         if self.service_id == "well_architected" and not isinstance(verified.get("source_role_qualification"), dict):
             raise HTTPException(409, detail={"code": "provider_unqualified"})
         action = request.get("action")
@@ -314,7 +316,11 @@ class BindingStore:
         return operation
 
     async def control(self, request, key, etag, verified):
-        if self.service_id == "well_architected" and not isinstance(verified.get("source_role_qualification"), dict):
+        cleanup_only = (request.get("action") == "cleanup" and verified.get("authorization", {}).get("control_action") == "cleanup"
+                        and isinstance(verified.get("owned_cleanup"), dict))
+        if verified.get("owned_cleanup") is not None and not cleanup_only:
+            raise HTTPException(403, detail={"code": "cleanup_consent_required"})
+        if self.service_id == "well_architected" and not cleanup_only and not isinstance(verified.get("source_role_qualification"), dict):
             raise HTTPException(409, detail={"code": "provider_unqualified"})
         action = request.get("action")
         if self.service_id == "finops" and action not in {"unlink", "cleanup"}:
@@ -370,14 +376,20 @@ class BindingStore:
                     or receipt.get("native_resource_ref") != binding.native_resource_ref
                     or receipt.get("provider_identity") != binding.provider_identity):
                 raise HTTPException(403, detail={"code": "ownership_required"})
+            if cleanup_only and any(verified["owned_cleanup"].get(field) != value for field, value in (
+                    ("native_resource_ref", binding.native_resource_ref), ("provider_identity", binding.provider_identity),
+                    ("creation_receipt", receipt))):
+                raise HTTPException(403, detail={"code": "ownership_required"})
             if self.service_id == "well_architected":
                 try:
                     await self._wa_cleanup_safe(binding)
                 except ValueError as error:
                     raise HTTPException(409, detail={"code": str(error)}) from None
         authorization = verified["authorization"]
-        if self.service_id == "well_architected":
+        if self.service_id == "well_architected" and not cleanup_only:
             authorization = {**authorization, "role_qualification_hash": _digest(verified["source_role_qualification"])}
+        if cleanup_only:
+            authorization = {**authorization, "owned_cleanup_hash": _digest(verified["owned_cleanup"])}
         operation_id = str(uuid4())
         generation = binding.generation + 1
         changed = await self.session.execute(update(Binding).where(
@@ -420,7 +432,9 @@ class BindingStore:
                 or intent.request["configuration_revision"] != verified["configuration_revision"]
                 or intent.authorization["delegation_id"] != verified["authorization"]["delegation_id"]
                 or intent.authorization["delegation_revision"] != verified["authorization"]["delegation_revision"]
-                or (self.service_id == "well_architected" and intent.authorization.get("role_qualification_hash")
+                or (intent.authorization.get("control_action") == "cleanup" and (
+                    intent.request.get("action") != "cleanup" or intent.authorization.get("owned_cleanup_hash") != _digest(verified.get("owned_cleanup"))))
+                or (self.service_id == "well_architected" and intent.authorization.get("control_action") != "cleanup" and intent.authorization.get("role_qualification_hash")
                     != _digest(verified.get("source_role_qualification")))
                 or (intent.request["action"] == "link" and (
                     intent.request["native_resource_ref"] !=
@@ -974,6 +988,15 @@ class BindingStore:
 def create_bindings_router(backend_dependency):
     router = APIRouter(tags=["l5-security"])
 
+    @router.get("/bindings/{binding_id}/cleanup-status", operation_id="getOwnedCleanupStatus")
+    async def cleanup_status(product_id: str, project_id: str, service_id: str, binding_id: str, response: Response,
+                             backend=Depends(backend_dependency)):
+        if service_id not in {"security", "well_architected"}:
+            raise HTTPException(404, detail={"code": "not_found"})
+        result = await backend.get_cleanup_status(product_id, project_id, service_id, binding_id)
+        response.headers.update({"Cache-Control": "no-store", "ETag": f'"{result["revision"]}"'})
+        return result
+
     @router.post("/binding-operations", operation_id="startBindingOperation", status_code=202)
     async def start_binding(product_id: str, project_id: str, service_id: str, body: dict, response: Response,
                             idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
@@ -997,11 +1020,13 @@ def create_bindings_router(backend_dependency):
         return view_operation(operation)
 
     @router.get("/binding-operations/{operation_id}", operation_id="getBindingOperation")
-    async def get_operation(product_id: str, project_id: str, service_id: str, operation_id: str,
+    async def get_operation(product_id: str, project_id: str, service_id: str, operation_id: str, response: Response,
                             backend=Depends(backend_dependency)):
         if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
             raise HTTPException(404, detail={"code": "not_found"})
-        return view_operation(await backend.get_binding_operation(product_id, project_id, service_id, operation_id))
+        operation = await backend.get_binding_operation(product_id, project_id, service_id, operation_id)
+        response.headers.update({"Cache-Control": "no-store", "ETag": f'"{operation.revision}"'})
+        return view_operation(operation)
 
     @router.post("/binding-operations/{operation_id}/reconcile", operation_id="reconcileBindingOperation", status_code=202)
     async def reconcile_binding(product_id: str, project_id: str, service_id: str, operation_id: str,

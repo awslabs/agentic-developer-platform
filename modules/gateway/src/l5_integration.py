@@ -53,6 +53,8 @@ from starlette.concurrency import run_in_threadpool
 
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
 from src.auth.dependencies import get_current_user
+from src.auth.l5_cleanup_scope import SUPPORTED_SERVICES as CLEANUP_SERVICES
+from src.auth.l5_cleanup_scope import owned_cleanup_proof, require_cleanup_scope
 from src.auth.l5_delegation import issue_l5_incident_delegation, issue_l5_work_delegation
 from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_owner_delegation import create_owner_delegation_router
@@ -420,7 +422,103 @@ class GatewayConfigurationBackend:
         return await (await self.binding_store(product_id, project_id, service_id)).binding(binding_id)
 
     async def get_binding_operation(self, product_id, project_id, service_id, operation_id):
+        intent = await self.db.get(SetupIntent, (self.store.tenant_id, operation_id), populate_existing=True)
+        if (
+            service_id in CLEANUP_SERVICES
+            and intent is not None
+            and intent.request.get("action") == "cleanup"
+            and intent.authorization.get("control_action") == "cleanup"
+        ):
+            from l5_services.api.bindings import _intent_hash
+
+            if (intent.product_id, intent.project_id, intent.service_id, intent.actor_id) != (
+                product_id,
+                project_id,
+                service_id,
+                self.actor.user_id,
+            ) or intent.intent_hash != _intent_hash(intent):
+                raise HTTPException(404, detail={"code": "not_found"})
+            store, binding, proof = await self.owned_cleanup_metadata(product_id, project_id, service_id, intent.request.get("binding_id"))
+            operation = await store.operation(operation_id)
+            if (
+                operation.action != "cleanup"
+                or operation.binding_id != binding.binding_id
+                or intent.configuration_id != binding.configuration_id
+                or intent.owned_resource_receipt != proof["creation_receipt"]
+            ):
+                raise HTTPException(404, detail={"code": "not_found"})
+            return operation
         return await (await self.binding_store(product_id, project_id, service_id)).operation(operation_id)
+
+    async def owned_cleanup_metadata(self, product_id, project_id, service_id, binding_id):
+        from src.auth.l5_owner_delegation import _owner
+
+        configuration, version = await _owner(self, product_id, project_id, service_id, active=False)
+        store = BindingStore(self.db, self.store.tenant_id, product_id, project_id, service_id)
+        binding = await store.binding(binding_id)
+        proof = await owned_cleanup_proof(self.db, binding, configuration, version, allow_cleaned=True)
+        return store, binding, proof
+
+    async def get_cleanup_status(self, product_id, project_id, service_id, binding_id):
+        _, binding, proof = await self.owned_cleanup_metadata(product_id, project_id, service_id, binding_id)
+        # This returns ownership/cleanup metadata only, never source readiness,
+        # native report content or a new authorization to use the connection.
+        return {
+            "binding_id": binding.binding_id,
+            "revision": binding.revision,
+            "generation": binding.generation,
+            "state": binding.state,
+            "ownership": binding.ownership,
+            "owned_resource": proof,
+        }
+
+    async def cleanup_binding_authority(self, product_id, project_id, service_id, binding_id, *, prior=None):
+        from src.auth.l5_owner_delegation import _owner
+
+        configuration, version = await _owner(self, product_id, project_id, service_id)
+        grant = await self.db.scalar(
+            select(CredentialServiceDelegation)
+            .where(
+                CredentialServiceDelegation.tenant_id == self.store.tenant_id,
+                CredentialServiceDelegation.product_id == product_id,
+                CredentialServiceDelegation.project_id == project_id,
+                CredentialServiceDelegation.service_id == worker_id(service_id),
+                CredentialServiceDelegation.created_by == self.actor.user_id,
+                CredentialServiceDelegation.parent_delegation_id.is_(None),
+                CredentialServiceDelegation.revoked_at.is_(None),
+                CredentialServiceDelegation.expires_at > datetime.now(UTC),
+            )
+            .execution_options(populate_existing=True)
+        )
+        if grant is None:
+            raise HTTPException(403, detail={"code": "cleanup_consent_required"})
+        if prior is not None and (
+            prior.request.get("action") != "cleanup"
+            or prior.authorization.get("delegation_id") != grant.id
+            or prior.authorization.get("delegation_revision") != grant.revision
+        ):
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        await require_cleanup_scope(
+            self.db, grant, binding_id=binding_id, admitted=prior is not None, binding_generation=prior.binding_generation if prior else None
+        )
+        scope = grant.execution_scope
+        return BindingStore(self.db, self.store.tenant_id, product_id, project_id, service_id), {
+            "configuration_id": configuration.configuration_id,
+            "configuration_revision": version.revision,
+            "scope": view(configuration, version)["scope"],
+            "connection_ref": version.settings["connection_ref"],
+            "account_id": scope["provider_account_id"],
+            "region": scope["region"],
+            "role_arn": scope["provider_role_arn"],
+            "owned_cleanup": scope["owned_resource"],
+            "authorization": {
+                "actor_id": self.actor.user_id,
+                "delegation_id": grant.id,
+                "delegation_revision": grant.revision,
+                "authorized_at": datetime.now(UTC).isoformat(),
+                "control_action": "cleanup",
+            },
+        }
 
     async def binding_authority(self, product_id, project_id, service_id):
         from src.l5_service_identity import worker_id
@@ -561,6 +659,23 @@ class GatewayConfigurationBackend:
             await dispatch_work(self.sessions, self.store.tenant_id, work.work_id, self.publish, work_model=SetupWork)
 
     async def start_binding(self, product_id, project_id, service_id, request, key, if_match=None):
+        if request.get("action") == "cleanup" and service_id in CLEANUP_SERVICES:
+            previous = await self.db.scalar(
+                select(SetupIntent)
+                .where(
+                    SetupIntent.tenant_id == self.store.tenant_id,
+                    SetupIntent.product_id == product_id,
+                    SetupIntent.project_id == project_id,
+                    SetupIntent.service_id == service_id,
+                    SetupIntent.actor_id == self.actor.user_id,
+                    SetupIntent.idempotency_key == key,
+                )
+                .execution_options(populate_existing=True)
+            )
+            store, verified = await self.cleanup_binding_authority(product_id, project_id, service_id, request.get("binding_id"), prior=previous)
+            operation = await store.control(request, key, if_match, verified)
+            await self.dispatch_binding(operation)
+            return operation
         store, verified = await self.binding_authority(product_id, project_id, service_id)
         grant = await self.db.get(CredentialServiceDelegation, verified["authorization"]["delegation_id"], populate_existing=True)
         generation = 1
@@ -590,6 +705,14 @@ class GatewayConfigurationBackend:
         return operation
 
     async def reconcile_binding(self, product_id, project_id, service_id, operation_id, reason, key):
+        intent = await self.db.get(SetupIntent, (self.store.tenant_id, operation_id), populate_existing=True)
+        if intent is not None and intent.request.get("action") == "cleanup" and service_id in CLEANUP_SERVICES:
+            if (intent.product_id, intent.project_id, intent.service_id, intent.actor_id) != (product_id, project_id, service_id, self.actor.user_id):
+                raise HTTPException(404, detail={"code": "not_found"})
+            store, verified = await self.cleanup_binding_authority(product_id, project_id, service_id, intent.request.get("binding_id"), prior=intent)
+            operation = await store.request_reconcile(operation_id, reason, key, verified)
+            await self.dispatch_binding(operation)
+            return operation
         store, verified = await self.binding_authority(product_id, project_id, service_id)
         grant = await self.db.get(CredentialServiceDelegation, verified["authorization"]["delegation_id"], populate_existing=True)
         intent = await self.db.get(SetupIntent, (self.store.tenant_id, operation_id), populate_existing=True)
