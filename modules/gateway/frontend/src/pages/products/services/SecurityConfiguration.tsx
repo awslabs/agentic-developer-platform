@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import SecurityEvidencePanel from './SecurityEvidencePanel';
-import { getSecurityConfiguration, getSecurityOptions, listSecurityBindings, saveSecurityConfiguration, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration as Configuration, type SecurityOptions, type Versioned } from '@/services/l5Services';
+import { getSecurityConfiguration, getSecurityOptions, listSecurityBindings, saveSecurityConfiguration, securityReadinessSummary, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration as Configuration, type SecurityOptions, type Versioned } from '@/services/l5Services';
 
 interface Props { productId: string; projectId: string; tenantId?: string; onRead?: (configuration: Versioned<Configuration> | null, options: SecurityOptions | null) => void; onAccessDenied?: () => void }
 
@@ -355,7 +355,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
                         sources: event.target.checked ? [...row.sources, String(index)] : row.sources.filter(source => source !== String(index)) } }))} /> {item.record_id} (revision {item.record_revision})
                   </label>)}
               </fieldset>
-              <p>Binding readiness: {bound ? (bound.readiness.map(item => `${item.capability}: ${item.state}${item.reason_codes.length ? ` (${item.reason_codes.join(', ')})` : ''}`).join('; ') || 'not yet verified') : 'select a ready binding'}</p>
+              <p>Binding readiness: {bound ? (securityReadinessSummary(bound.readiness) || 'not yet verified') : 'select a ready binding'}</p>
               <p>Saving a schedule neither starts an assessment nor confirms consent. Disabling keeps this trigger identity and its retained receipts.</p>
             </div>;
           })}

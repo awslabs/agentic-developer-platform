@@ -47,6 +47,26 @@ def _aware(value):
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
+def _eligible_consent(parent, configuration, binding, capability, connection, sources):
+    """Retained owner consent whose exact scope covers this tick's selection.
+
+    An owner legitimately keeps a separate consent per scheduled binding, so a
+    sibling binding's grant must neither authorize nor block this tick. This is
+    selection only; the authorization checks below still run on the chosen
+    grant, including ``require_execution_scope``.
+    """
+    scope = parent.execution_scope if isinstance(parent.execution_scope, dict) else None
+    return bool(
+        scope
+        and scope.get("configuration_id") == configuration.configuration_id
+        and scope.get("binding_id") in {None, binding.binding_id}
+        and parent.binding_generation == binding.generation
+        and capability in (parent.capabilities or [])
+        and {"credential:session", "product:read", "source:pin"} <= set(parent.operations or [])
+        and not any(source not in (parent.sources or []) for source in [{**connection, "record_type": "credential"}, *sources])
+    )
+
+
 def _bound_model(binding):
     """The threat model already selected by the owner for this binding."""
     for item in binding.readiness or []:
@@ -129,8 +149,28 @@ async def current_selection(backend, receipt):
     ):
         raise denied
     verified_connection_evidence(credential)
+    # One configuration legitimately holds a separate ready binding per
+    # capability, so saved readiness is assessed against every binding scoped
+    # to it. The selected binding and its generation stay pinned above and in
+    # the frozen target, so a sibling binding cannot widen this tick.
+    scoped_bindings = (
+        await db.scalars(
+            select(Binding).where(
+                Binding.tenant_id == receipt.tenant_id,
+                Binding.configuration_id == configuration.configuration_id,
+                Binding.product_id == receipt.product_id,
+                Binding.project_id == receipt.project_id,
+                Binding.service_id == receipt.service_id,
+            )
+        )
+    ).all()
+    if not any(item.binding_id == binding.binding_id for item in scoped_bindings):
+        raise denied
     try:
-        readiness, gaps, _ = assess_readiness(settings, configuration.configuration_id, [view_binding(binding)], delegation_active=True)
+        readiness, gaps, _ = assess_readiness(
+            settings, configuration.configuration_id,
+            [view_binding(item) for item in scoped_bindings], delegation_active=True,
+        )
     except ValueError:
         raise HTTPException(409, detail={"code": "configuration_disabled"}) from None
     if readiness != "ready" or gaps:
@@ -149,14 +189,23 @@ async def current_selection(backend, receipt):
                 CredentialServiceDelegation.revoked_at.is_(None),
                 CredentialServiceDelegation.expires_at > datetime.now(UTC),
             )
-            .limit(2)
+            .order_by(CredentialServiceDelegation.id)
         )
     ).all()
-    if len(parents) != 1:
+    # Retained, unrevoked and unexpired owner grants are narrowed to this tick's
+    # exact scope before any ambiguity is judged, so a valid consent for another
+    # scheduled binding cannot mask this binding's consent.
+    eligible = [item for item in parents if _eligible_consent(item, configuration, binding, capability, connection, sources)]
+    if len(eligible) > 1:
+        # Two indistinguishable exact-scope grants are refused, never guessed.
+        raise HTTPException(403, detail={"code": "delegation_denied"})
+    if not eligible and len(parents) != 1:
         # Expired or revoked consent is actionable: nightly operation requires a
         # legitimate renewal by the owner and is never silently extended here.
         raise HTTPException(403, detail={"code": "schedule_consent_required"})
-    parent = parents[0]
+    # A single retained grant still reaches the checks below, so a real scope
+    # mismatch surfaces as a delegation denial instead of a consent prompt.
+    parent = eligible[0] if eligible else parents[0]
     if (
         not isinstance(parent.execution_scope, dict)
         or parent.execution_scope.get("configuration_id") != configuration.configuration_id
@@ -272,8 +321,15 @@ async def _refresh_native_rights(backend, binding, credential, parent, verified,
         raise HTTPException(409, detail={"code": "security_model_selection_required"})
     session = await _provider_session(backend, credential, identity, parent, audit_id)
     adapter = SecurityBindingAdapter(session.client("securityagent", region_name=identity["region"]), identity)
+    # A code-scan tick refreshes the observed space identity and source
+    # registration only. Passing no binding keeps the adapter away from every
+    # threat-model call, so admission can never create a provider threat model
+    # as a side effect; the owner's stored selection is retained untouched
+    # below. A threat-model tick passes the selection, which the adapter must
+    # match against an existing model instead of creating one.
+    scoped = {"binding": binding, "selected_model": selected_model} if capability == "threat_model" else {}
     try:
-        observed = await adapter.read(reference, {**identity, "connection_ref": verified["connection_ref"]}, binding=binding)
+        observed = await adapter.read(reference, {**identity, "connection_ref": verified["connection_ref"]}, **scoped)
     except (ConnectionError, TimeoutError) as error:
         raise HTTPException(
             503,
@@ -291,7 +347,15 @@ async def _refresh_native_rights(backend, binding, credential, parent, verified,
         or any((observed.get("provider_identity") or {}).get(field) != identity[field] for field in ("account_id", "role_arn", "region"))
     ):
         raise HTTPException(409, detail={"code": "native_unqualified"})
-    binding.state, binding.gaps, binding.readiness = observed["state"], [], deepcopy(observed["readiness"])
+    # The code-scan refresh observes no threat model, so the owner's selected
+    # model entry is retained rather than dropped from the stored readiness.
+    retained = [] if capability == "threat_model" else [
+        item for item in binding.readiness or []
+        if isinstance(item, dict) and item.get("kind") in {
+            "threat_model", "threat_model_outcome_unknown", "threat_model_selection_required"}
+    ][:1]
+    binding.state, binding.gaps = observed["state"], []
+    binding.readiness = [*deepcopy(observed["readiness"]), *deepcopy(retained)]
     await backend.db.flush()
     registration = current_registration(binding)
     model = current_model(binding) if capability == "threat_model" else None

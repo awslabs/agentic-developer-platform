@@ -13,8 +13,8 @@ from src.auth.l5_schedule_scope import schedule_worker_id
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_product_routes import service_actor
 from src.l5_integration import backend
-from src.l5_service_identity import worker_id
 from src.l5_security_schedule import schedule_authority as security_schedule_authority
+from src.l5_service_identity import worker_id
 from src.l5_transform_schedule import freeze_branch_occurrence
 from src.l5_transform_schedule import schedule_authority as transform_schedule_authority
 from src.l5_wa_schedule import schedule_authority
