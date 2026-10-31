@@ -95,6 +95,8 @@ run "narrow_runtime_policy" {
     condition = (
       jsondecode(aws_iam_role_policy.worker.policy).Statement[2].Resource == var.rds_connect_arn &&
       jsondecode(aws_iam_role_policy.repair.policy).Statement[2].Resource == var.rds_connect_arn &&
+      aws_lambda_function.worker.environment[0].variables.L5_RDS_CONNECT_ARN == var.rds_connect_arn &&
+      aws_lambda_function.repair.environment[0].variables.L5_RDS_CONNECT_ARN == var.rds_connect_arn &&
       jsondecode(aws_iam_role_policy.worker.policy).Statement[3].Resource == var.gateway_api_arn &&
       jsondecode(aws_iam_role_policy.worker.policy).Statement[4].Resource == "arn:aws:s3:::example-l5-artifacts/l5/security/work/*" &&
       aws_vpc_security_group_egress_rule.gateway_api.from_port == 443 &&

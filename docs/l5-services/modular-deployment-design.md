@@ -54,7 +54,7 @@ The private version-1 JSON configuration contains:
 | `platform.rds_connect_arn` | One database IAM user's connect ARN |
 | `platform.agent_registry_table_name` | Existing identity-owned worker registry |
 | `services.<service_id>.worker_factory` | Service-owned installed runtime assembly listed below; each service must qualify its branch |
-| `services.<service_id>.worker_environment` | Private runtime references: `L5_GATEWAY_URL`, `L5_RDS_CONNECT_ARN`, `L5_RDS_HOST`, `L5_RDS_PORT`, `L5_RDS_DATABASE`, `L5_RDS_USER`, `L5_ARCHIVE_BUCKET` and approved service-specific settings |
+| `services.<service_id>.worker_environment` | Private runtime references: `L5_GATEWAY_URL`, `L5_RDS_HOST`, `L5_RDS_PORT`, `L5_RDS_DATABASE`, `L5_RDS_USER`, `L5_ARCHIVE_BUCKET` and approved service-specific settings |
 | `services.devops.native_event_pattern` | JSON string with the approved provider source and detail types |
 | `services.finops.executor_image_uri` | Selected private executor image pinned by digest to the target account, region and environment |
 | `services.finops.executor_surface` | Private JSON string with reviewed console selectors and nonempty `surface_revision`; required before grouped planning and forwarded unchanged to the FinOps executor |
@@ -67,7 +67,11 @@ Transform artifact archive. Unrelated extra policies remain a scope error.
 
 Service IDs in JSON use `well_architected`; CLI accepts either spelling. Terraform
 owns `L5_SERVICE_ID`, `L5_WORKER_FACTORY` and `L5_WORK_QUEUE_URL`; callers cannot
-override those in the runtime environment. Secrets and populated configuration
+override those in the runtime environment. Worker, repair and DevOps event
+functions also derive `L5_RDS_CONNECT_ARN` from the same `platform.rds_connect_arn`
+used by their IAM policies; a legacy environment value cannot override it.
+Missing or invalid runtime references produce a named-field lifecycle diagnosis
+and repair action without exposing configuration values. Secrets and populated configuration
 must remain private. References may come from platform outputs or SSM; pipelines
 do not need blanket access to other stacks' Terraform state.
 
