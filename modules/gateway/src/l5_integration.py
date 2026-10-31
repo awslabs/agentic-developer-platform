@@ -801,7 +801,10 @@ class GatewayConfigurationBackend:
             from src.auth.l5_owner_delegation import _owner
 
             if (intent.product_id, intent.project_id, intent.service_id, intent.actor_id) != (
-                product_id, project_id, service_id, self.actor.user_id
+                product_id,
+                project_id,
+                service_id,
+                self.actor.user_id,
             ) or service_id != "devops":
                 raise HTTPException(404, detail={"code": "not_found"})
             await _owner(self, product_id, project_id, service_id)
