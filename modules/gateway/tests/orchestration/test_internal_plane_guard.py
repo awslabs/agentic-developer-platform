@@ -696,6 +696,9 @@ class TestOrchestrationRouterIsOperatorPlane:
             # states that no acceptance endpoint may ever be added to the PLAN_DRAFT
             # router, because an agent-reachable accept — even one limited to drafts that
             # agent authored — is the self-approval the EPIC exists to prevent.
+            # Read-only frozen fixture metadata additionally requires the
+            # original flow-policy owner or authenticated platform operator.
+            ("/orchestration/flows/{flow_id}/security-evidence-rosters", "GET"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/amendments/requests", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/amendments/proposals", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/amendments/drafts", "GET"): "Permission.PLAN_APPROVE",
