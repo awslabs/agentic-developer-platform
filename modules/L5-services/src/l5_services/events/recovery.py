@@ -106,7 +106,7 @@ async def repair_pending_events(service, *, now=None, limit=50):
                     receipt.state = "rejected"
                 else:
                     receipt.reason = (code if receipt.service_id in {"well_architected", "transform"} and code in {
-                        "native_readback_unavailable", "schedule_gateway_unavailable", "work_queue_unavailable",
+                        "native_readback_unavailable", "schedule_gateway_unavailable", "work_queue_unavailable", "branch_resolution_unavailable",
                         "selected_connection_unavailable", "schedule_admission_unavailable", "schedule_admission_unverified",
                         "transform_qualification_unavailable", "transform_configuration_unavailable",
                     } else "retryable_dependency")

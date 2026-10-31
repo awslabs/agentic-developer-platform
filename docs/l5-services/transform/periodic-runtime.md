@@ -21,31 +21,44 @@ rechecks current authority and does not capture sources or dispatch another run.
 Schedule admission creates no Context/Insights contribution, PR, merge or deploy;
 result publication remains separate durable work with its own authority.
 
-## Required remaining branch work
+## Branch consent and one retained commit
 
 The original [architecture](architecture.md#events-publication-and-reuse) and
 [TF06](stories/TF06.md) require resolving a configured branch to an immutable source
-once per occurrence and retaining that source on retries. This requirement remains
-incomplete in the installed runtime. The existing lower-level receiver can freeze
-a source supplied by an authorized resolver and preserves it on replay, but the
-installed owner-consent and Product capture contracts authorize exact configured
-commits. They do not grant access to future commits on a branch.
+once per occurrence and retaining that source on retries. The installed producer
+now retains an unresolved branch occurrence and submits its durable key to the
+same Gateway admission endpoint. Gateway verifies explicit branch consent, reads
+the selected GitHub ref, and conditionally retains the first commit before common
+admission. Concurrent reads may observe different heads; only the first committed
+freeze is retained. An admission failure or lost response never replaces it.
 
-A configured branch schedule therefore records `source_resolution_unavailable`
-without starting work. A branch receipt sent directly to schedule admission is
-denied with `branch_schedule_authority_unavailable`. To use the supported path,
-select a pinned commit, review the changed configuration and authorize its exact
-source scope. Retrying an unsupported branch schedule cannot complete it.
+The owner's existing `delegation-scope` preview and digest include each enabled
+branch schedule's exact repository, branch, trigger, binding, goal and cron
+selection, in addition to the configuration revision and source scope. Existing
+exact-commit grants acquire no branch rights. `branch_schedule_consent_required`
+means the owner must review the current preview and grant that selection. Changing
+the selection or configuration requires new consent; revoked consent cannot be
+recovered by retrying. GitHub installation ownership, personal-installation owner
+and linked Product repository rights are checked before and after resolution.
 
-Completing branch execution requires an explicit owner-consent contract for the
-selected repository and branch, a Product-owned resolver that freezes and retains
-one commit per UTC occurrence, and a work grant restricted to that occurrence's
-commit. Resolution must recheck current consent and source rights before and after
-readback; concurrent delivery and recovery must retain the first committed freeze.
-It must not expand existing exact-commit grants or repin an admitted occurrence.
-TF06 owns this contract and TF07 owns installed end-to-end evidence.
+The resolver uses a token restricted to one repository ID and contents/metadata
+read. It validates immutable repository/owner IDs and the exact returned branch
+ref. The derived work grant contains only the frozen commit and credential ref,
+with an occurrence proof bound to the real receipt, parent consent and Product
+source binding generation. Source capture and broker checks retain current owner,
+configuration, installation, source-link and parent-revocation checks. Other source
+providers remain unsupported for branch resolution. A temporary
+`branch_resolution_unavailable` is retryable; provider denial and invalid consent
+are terminal for that occurrence.
 
-Offline factory-to-Gateway tests verify the pinned path, revocation and drift
-denials, source capture and duplicate suppression. They are not native periodic
-acceptance evidence. The TF06/TF07 periodic acceptance rows remain incomplete until
-required branch behavior and installed live evidence are verified.
+Offline factory-to-Gateway tests cover pinned and branch schedules, revocation and
+drift denials, frozen source capture, failed admission retry and duplicate
+suppression. Actual concurrent PostgreSQL and SQLite writers verify that the first
+freeze wins. These are not native periodic acceptance evidence. TF06 owns the
+implemented runtime contract; TF07 still requires installed end-to-end evidence.
+
+The Transform live `periodic-admission` collector remains a separate requirement.
+The existing client/event scenario is an offline oracle and does not collect
+installed evidence. Durable EventReceipt reasons and frozen sources are available;
+the shared append-only EventObservation history currently belongs to Well
+Architected and must not be reused for Transform without service-scoped identity.

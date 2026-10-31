@@ -219,7 +219,7 @@ async def test_schedule_denies_drift_before_capture_or_dispatch(periodic_transfo
     assert await db_session.scalar(select(func.count()).select_from(Run)) == 0
     assert not state.captures and not state.publish.await_count
     if change == "branch":
-        assert response.json()["detail"]["code"] == "branch_schedule_authority_unavailable"
+        assert response.json()["detail"]["code"] == "branch_schedule_consent_required"
 
 
 @pytest.mark.parametrize("change", ["revoked", "source", "binding", "provider"])
@@ -241,11 +241,14 @@ async def test_body_cannot_supply_owner_source_or_delegation(periodic_transform,
 
 
 async def test_installed_factory_repair_produces_occurrence_through_gateway(periodic_transform, db_session, app, monkeypatch):
+    await exercise_installed_factory(periodic_transform, db_session, app, monkeypatch)
+
+
+async def exercise_installed_factory(state, db_session, app, monkeypatch):
     from l5_services import runtime_support, runtime_transform
     from l5_services.workers.relay import repair_once
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    state = periodic_transform
     await db_session.execute(delete(EventObservation))
     await db_session.execute(delete(EventReceipt))
     await db_session.commit()

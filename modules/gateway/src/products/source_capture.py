@@ -18,6 +18,7 @@ from fastapi import HTTPException
 
 from src.admin.connections.github_client import GitHubAppClient, github_account_id
 from src.products.github_documents import document_location, read_document_bytes
+from src.products.l5_branch_sources import repository_owned_by_mapping
 from src.products.source_snapshots import ArtifactRef, CapturedSource, SourceSnapshotRequest
 from src.shared.models.base import new_uuid
 
@@ -275,9 +276,7 @@ async def github_capture(binding, mapping, request: SourceSnapshotRequest) -> tu
             repository = await client.get_installation_repository(installation_id, int(binding.native_id))
             name = repository.get("full_name")
             if (
-                mapping.provider_scope_id not in (str((repository.get("owner") or {}).get("id")), (repository.get("owner") or {}).get("login"))
-                or github_account_id(repository.get("id")) != github_account_id(binding.native_id)
-                or github_account_id((repository.get("owner") or {}).get("id")) != github_account_id(binding.namespace)
+                not repository_owned_by_mapping(repository, binding, mapping)
                 or not isinstance(name, str)
                 or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", name)
             ):

@@ -87,7 +87,8 @@ async def produce_due_schedules(service, *, now, limit=50):
                     await receive_schedule_tick(session, tenant_id=state.tenant_id,
                         product_id=configuration.product_id, project_id=configuration.project_id,
                         service_id=service.service_id, trigger_id=trigger_id, scheduled_at=scheduled_at, now=now,
-                        configuration_revision=state.configuration_revision)
+                        configuration_revision=state.configuration_revision,
+                        defer_transform_branch=service.service_id == "transform")
                 except HTTPException as error:
                     if error.status_code != 409 or error.detail != {"code": "stale_revision"}:
                         raise
