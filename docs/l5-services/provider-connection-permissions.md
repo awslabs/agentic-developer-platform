@@ -43,6 +43,11 @@ does not grant role passing to unrelated services or tagging during later
 readback, cleanup, or assessment operations. Until AWS returns the new space ID,
 tag-on-create uses the selected account/region's `agent-space/*` ARN with the
 exact setup tag; later operations use the recorded space ARN.
+AWS's tagging permission can also apply that exact tag to an existing space in
+the selected account and region. A tag alone is not ownership evidence: setup
+reconciliation and cleanup also require the original name, intent-hash
+description, and retained resource receipt. The setup tagging grant cannot
+update those native identities or delete a space.
 
 The current [FinOps IAM reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_finops-agent.html)
 also documents no resource-level permissions for `GetAgentSpace` or

@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8698,
-  "updated_at": "2026-10-31T11:40:31.030709+00:00",
+  "updated_at": "2026-10-31T12:05:10.166633Z",
   "node_address": "l5-security-8682/epic-8682/w04-release-qualification/security-working-release",
   "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
   "plan": [
@@ -880,7 +880,7 @@
         "SEC-c1"
       ],
       "files": [],
-      "note": "Attempt7 ran on the retained agent/issue-8698 branch under accepted plan13 and stopped at error_max_turns on31Oct11:33UTC. Functional scheduling fixes are saved atdf908581e; minimal formatting/manual-selector correction b59e1024 passed12Gateway and27frontend tests. Board remains47tasks/31done. Do not duplicate restart: verify reviewed deployment and remaining prerequisites, then use pause/maintenance/retry/guidance/resume/unpause in the supported order. Preserve attempts, costs, accepted requirements and existing limits.",
+      "note": "Attempt7 ended at its turn limit; no automatic restart has been requested. Retained board has47original IDs and31done statuses. Reviewed source corrections and exact permission dependencies are on this original branch. Finish current-head CI/deployment and genuine target preparation, then use supported paused maintenance/retry/guidance/ready/unpause ordering on the original flow/node while preserving accepted requirements, history, attempts and budgets.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -889,7 +889,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Attempt7 ran on the retained agent/issue-8698 branch under accepted plan13 and stopped at error_max_turns on31Oct11:33UTC. Functional scheduling fixes are saved atdf908581e; minimal formatting/manual-selector correction b59e1024 passed12Gateway and27frontend tests. Board remains47tasks/31done. Do not duplicate restart: verify reviewed deployment and remaining prerequisites, then use pause/maintenance/retry/guidance/resume/unpause in the supported order. Preserve attempts, costs, accepted requirements and existing limits."
+      "checkpoint_note": "Attempt7 ended at its turn limit; no automatic restart has been requested. Retained board has47original IDs and31done statuses. Reviewed source corrections and exact permission dependencies are on this original branch. Finish current-head CI/deployment and genuine target preparation, then use supported paused maintenance/retry/guidance/ready/unpause ordering on the original flow/node while preserving accepted requirements, history, attempts and budgets."
     },
     {
       "id": "SEC-t2",
@@ -924,7 +924,7 @@
         "SEC-c1"
       ],
       "files": [],
-      "note": "Prepare two legitimate human-owned Product cases in distinct tenants with pinned repository/document sources, current provider bindings and explicit current owner consent. Audit of accepted plans1\u201313 and original story finds no fixed synthetic Product IDs. Exact original-node DB query found zero frozen Security evidence rosters; temporary synthetic Products were created14hours after all earlier dispatches, which did not complete native qualification. Preserve those preparation records, but no synthetic credential transfer is required for this task. Discover existing eligible real-user cases and confirm exact source selections before native work. Keep private identities/credentials outside this board.",
+      "note": "Accepted Security plans and original story do not pin synthetic Product or credential IDs; no original-node evidence roster exists. Use two selected genuine human-owned cases in distinct tenants and preserve temporary preparation history without owner migration. Exact repository/document choice remains pending. Existing candidate AWS connection has no Security/S3/PassRole grants; prepare narrowly scoped connection ceiling plus dedicated bucket/execution role and actual owner consent. A new space is intentionally unregistered: after explicit setup scope, use exact-space AWS UpdateAgentSpace preserving its name/settings to install only the selected dedicated bucket/role; independently read back, then check the original ADP binding with current ETag/configuration revision and retained idempotency key. That binding check may create/reconcile the persistent threat model and must be covered by real setup consent. No UI automation or pentest.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -933,7 +933,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Prepare two legitimate human-owned Product cases in distinct tenants with pinned repository/document sources, current provider bindings and explicit current owner consent. Audit of accepted plans1\u201313 and original story finds no fixed synthetic Product IDs. Exact original-node DB query found zero frozen Security evidence rosters; temporary synthetic Products were created14hours after all earlier dispatches, which did not complete native qualification. Preserve those preparation records, but no synthetic credential transfer is required for this task. Discover existing eligible real-user cases and confirm exact source selections before native work. Keep private identities/credentials outside this board."
+      "checkpoint_note": "Accepted Security plans and original story do not pin synthetic Product or credential IDs; no original-node evidence roster exists. Use two selected genuine human-owned cases in distinct tenants and preserve temporary preparation history without owner migration. Exact repository/document choice remains pending. Existing candidate AWS connection has no Security/S3/PassRole grants; prepare narrowly scoped connection ceiling plus dedicated bucket/execution role and actual owner consent. A new space is intentionally unregistered: after explicit setup scope, use exact-space AWS UpdateAgentSpace preserving its name/settings to install only the selected dedicated bucket/role; independently read back, then check the original ADP binding with current ETag/configuration revision and retained idempotency key. That binding check may create/reconcile the persistent threat model and must be covered by real setup consent. No UI automation or pentest."
     },
     {
       "id": "SEC-t3",
@@ -999,7 +999,7 @@
         "modules/L5-services/scripts/worker-lifecycle.py",
         "modules/gateway/frontend/src/pages/products/services/SecurityConfiguration.tsx"
       ],
-      "note": "Scheduling implementation is published in PR9394 on the original story branch. Independent review verified read-only code-review refresh, distinct binding readiness, exact-scope consent filtering and actual backend readiness rendering atdf908581e (20Gateway/141L5 plus3independent frontend regressions). Final formatting is AST-equivalent; b59e1024 passes12Gateway and27published frontend tests. Required current-head CI, final review and merge remain pending. No native scheduling acceptance is claimed; SEC-t5 remains required.",
+      "note": "Scheduling corrections are implemented and reviewed: code-scan refresh is read-only, distinct capability bindings are accepted, exact consent is selected before ambiguity checks, and frontend renders actual readiness. Internal route inventory correction passes284 guard/schedule tests. The final source also fixes documented Security broker PassRole and tagged-space TagResource dependencies at5b1b53bca; focused27Gateway, independent2adoption and7Terraform tests pass. Required current-head CI, normal deployment and actual scheduled native acceptance remain pending. Do not mark this task done from source tests alone.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -1008,7 +1008,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Scheduling implementation is published in PR9394 on the original story branch. Independent review verified read-only code-review refresh, distinct binding readiness, exact-scope consent filtering and actual backend readiness rendering atdf908581e (20Gateway/141L5 plus3independent frontend regressions). Final formatting is AST-equivalent; b59e1024 passes12Gateway and27published frontend tests. Required current-head CI, final review and merge remain pending. No native scheduling acceptance is claimed; SEC-t5 remains required."
+      "checkpoint_note": "Scheduling corrections are implemented and reviewed: code-scan refresh is read-only, distinct capability bindings are accepted, exact consent is selected before ambiguity checks, and frontend renders actual readiness. Internal route inventory correction passes284 guard/schedule tests. The final source also fixes documented Security broker PassRole and tagged-space TagResource dependencies at5b1b53bca; focused27Gateway, independent2adoption and7Terraform tests pass. Required current-head CI, normal deployment and actual scheduled native acceptance remain pending. Do not mark this task done from source tests alone."
     },
     {
       "id": "SEC-t5",
