@@ -2221,8 +2221,7 @@ class GatewayConfigurationBackend:
             from src.l5_wa_provider_selection import stored_provider_references, verify_provider_references
 
             provider_refs = (
-                await verify_provider_references(self, project_id, settings)
-                if provider_readback else stored_provider_references(settings)
+                await verify_provider_references(self, project_id, settings) if provider_readback else stored_provider_references(settings)
             )
         allowed = await self.source_rights(project_id)
         for reference in settings.get("source_refs") or []:
