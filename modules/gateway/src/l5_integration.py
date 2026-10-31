@@ -700,8 +700,7 @@ class GatewayConfigurationBackend:
             )
         ).all()
         authorities = [await setup_authorization(self.db, item) for item in existing]
-        if any(item.idempotency_key != key or authority.get("delegation_id") != grant.id
-               for item, authority in zip(existing, authorities)):
+        if any(item.idempotency_key != key or authority.get("delegation_id") != grant.id for item, authority in zip(existing, authorities)):
             raise HTTPException(
                 409,
                 detail={
