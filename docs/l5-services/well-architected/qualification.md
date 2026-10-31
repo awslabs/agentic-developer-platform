@@ -394,6 +394,20 @@ not repeat the usage write.
 An independently selected denied token proves only the returned content denial.
 It cannot establish source revocation or zero provider effects. Those facts
 require their own observed revocation and independent native call-count traces.
+Before source unlink, the collector also reads the selected result query and
+every admitted source snapshot's receipt, manifest and content as the owner.
+It verifies immutable versions, sizes and hashes, then tests the same paths
+with a different authenticated reader. The staged unlink collector repeats
+those exact denial reads as the original owner. Generic artifact routes, which
+are unsupported for this service, never count as successful artifact evidence.
+With both consumer receipts, a distinct completed later task, the frozen source
+transition and unchanged installed artifacts, this composition can complete
+`WA05/AC-03` and `WA05/SCN-03`. Missing older snapshot evidence remains listed in
+`reuse_progress`; it cannot be inferred from a generic not-found response.
+This does not complete `context-reuse`, publication fault recovery or the full
+client journeys: independent provider effects and their other evidence remain
+due. Collection observes existing source authority and does not unlink a source.
+
 The acceptance report lists the remaining evidence under each unresolved
 original check and keeps all original story, scenario and epic criteria. Manual
 UI, installed fault recovery, retention, schedule and two-project provenance

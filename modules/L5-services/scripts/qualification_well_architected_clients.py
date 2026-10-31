@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from l5_services.adapters.well_architected.qualification import ProductReader
 from qualification_well_architected_reuse import collect_usage, human
+from qualification_well_architected_denials import collect_baseline, denied_reads, verify_baseline
 
 
 def canonical(value):
@@ -90,6 +91,9 @@ def collect(selection, connection, *, run=subprocess.run, read_only=False):
     path = "results/" + quote(selection["result_id"], safe="")
     with connection(selection) as client:
         product = ProductReader(client, selection["scope"])
+        owner = human(client) if "denied_token_env" in selected else None
+        if owner is not None and owner["org_id"] != selection["scope"]["tenant_id"]:
+            raise ValueError("selected owner belongs to another tenant")
         result = product.get(path)
         if (result.get("result_id") != selection["result_id"] or result.get("revision") != selection["result_revision"]
                 or result.get("run_id") != selection["run_id"]
@@ -107,6 +111,10 @@ def collect(selection, connection, *, run=subprocess.run, read_only=False):
                 raise ValueError("later design task must be distinct and explicit")
             observed["usage"] = collect_usage(client, product, path, selection, result,
                                                 observed["publication"], read_only=read_only)
+        if owner is not None and selection.get("sources") and not selected.get("retained_reuse"):
+            observed["denial_baseline"] = collect_baseline(product, selection, result, owner)
+        if owner is not None and human(client) != owner:
+            raise ValueError("owner identity changed during selected readback")
     if "cli" in selected:
         observed["clients"]["cli"] = canonical(cli_result(selection, selected["cli"], run=run))
     if "mcp_token_env" in selected:
@@ -126,11 +134,15 @@ def collect(selection, connection, *, run=subprocess.run, read_only=False):
             raise ValueError("denied reader must be independently selected")
         with connection({**selection, "token_env": selected["denied_token_env"]}) as client:
             reader = human(client)
-            response = client.get(ProductReader(client, selection["scope"]).path + "/" + path)
-            # Exact generic denial; a 200, redirect, authentication failure or
-            # detailed forbidden response does not prove source confidentiality.
-            if response.status_code != 404 or response.json() != {"detail": {"code": "not_found"}}:
-                raise ValueError("selected denied reader received content or an unverified denial")
+            if reader == owner:
+                raise ValueError("denied reader resolves to the selected owner")
+            baseline = observed.get("denial_baseline")
+            paths = verify_baseline(baseline, selection, result) if baseline else [path]
+            denied_reads(client, ProductReader(client, selection["scope"]), paths)
+            if human(client) != reader:
+                raise ValueError("denied reader identity changed during readback")
             observed["denial"] = {"status": 404, "derived_content_bytes": 0, "reader": reader,
-                                  "kind": "selected_reader", "source_revocation_observed": False}
+                                  "kind": "selected_reader", "source_revocation_observed": False,
+                                  "source": "authenticated-product-api", "denied_paths": paths,
+                                  "baseline_digest": canonical(baseline) if baseline else None}
     return observed
