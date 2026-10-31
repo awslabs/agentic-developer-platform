@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from src.auth.aws_connection_authority import owned_aws_connection, verified_connection_evidence
 from src.auth.l5_cleanup_scope import CLEANUP_OPERATIONS, SUPPORTED_SERVICES, owned_cleanup_proof
 from src.auth.l5_delegation import required_l5_work_operations
-from src.auth.l5_devops_setup_scope import SETUP_OPERATIONS, setup_selection_valid
+from src.auth.l5_devops_setup_scope import RESOURCE_OPERATIONS, SETUP_OPERATIONS, setup_selection_valid
 from src.l5_service_identity import WORKER_IDS, worker_id
 from src.products.models import Product, Project
 from src.shared.identity.product_scope import owner_scope, product_member
@@ -48,7 +48,17 @@ class GrantRequest(BaseModel):
     expires_at: AwareDatetime
     binding_id: str | None = Field(default=None, min_length=1, max_length=36)
     for_control: bool = False
-    control_action: Literal["cleanup", "devops_setup"] | None = None
+    control_action: Literal["cleanup", "devops_setup", "devops_resource_verification"] | None = None
+
+    resource_selection: dict | None = None
+
+
+class ScopeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    binding_id: str
+    for_control: Literal[True] = True
+    control_action: Literal["devops_resource_verification"]
+    resource_selection: dict
 
 
 async def _owner(backend, product_id, project_id, service_id, *, active=True):
@@ -87,13 +97,24 @@ async def _owner(backend, product_id, project_id, service_id, *, active=True):
     return configuration, version
 
 
-async def delegation_scope(backend, product_id, project_id, service_id, binding_id=None, for_control=False, control_action=None):
+async def delegation_scope(
+    backend, product_id, project_id, service_id, binding_id=None, for_control=False, control_action=None, resource_selection=None
+):
     configuration, version = await _owner(backend, product_id, project_id, service_id)
     cleanup = control_action == "cleanup"
     setup = control_action == "devops_setup"
+    resource = control_action == "devops_resource_verification"
+    if resource and (service_id != "devops" or not for_control or not binding_id or not setup_selection_valid(version.settings)):
+        raise _error(422, "resource_scope_invalid", "Select a disabled DevOps draft and its existing space.")
+    if resource_selection is not None and not resource:
+        raise _error(422, "resource_scope_invalid", "Resource selection requires resource verification consent.")
     if setup and (service_id != "devops" or not for_control or binding_id is not None or not setup_selection_valid(version.settings)):
         raise _error(422, "setup_scope_invalid", "Select a disabled DevOps investigation draft and authorize creation of one new space.")
-    if control_action is not None and not setup and (not cleanup or not for_control or not binding_id or service_id not in SUPPORTED_SERVICES):
+    if (
+        control_action is not None
+        and not (setup or resource)
+        and (not cleanup or not for_control or not binding_id or service_id not in SUPPORTED_SERVICES)
+    ):
         raise _error(422, "cleanup_scope_invalid", "Select an ADP-created binding with an installed cleanup driver and its next control generation.")
     # Reuse the same source and connection authorization as configuration/setup.
     if not cleanup:
@@ -117,8 +138,8 @@ async def delegation_scope(backend, product_id, project_id, service_id, binding_
         raise _error(409, "connection_changed", "Refresh the selected connection and review the delegation scope again.")
     if not isinstance(selected.get("region"), str) or not selected["region"]:
         raise _error(409, "region_not_selected", "Select the provider region in this service configuration before authorizing.")
-    capabilities = [] if cleanup or setup else sorted(set(settings.get("capabilities") or []))
-    if not capabilities and not (cleanup or setup):
+    capabilities = [] if cleanup or setup or resource else sorted(set(settings.get("capabilities") or []))
+    if not capabilities and not (cleanup or setup or resource):
         raise _error(409, "capability_not_selected", "Select at least one service capability before granting execution authority.")
     generation = 1
     if binding_id is not None:
@@ -148,9 +169,22 @@ async def delegation_scope(backend, product_id, project_id, service_id, binding_
                 raise _error(403, "cleanup_scope_invalid", "The binding belongs to a different provider identity.")
     elif for_control and not setup:
         raise _error(422, "binding_required", "Select the existing binding before authorizing its next control generation.")
-    sources = [] if cleanup or setup else settings.get("source_refs") or []
+    if resource:
+        from src.auth.l5_devops_resource_scope import current_resource_environment, resource_selection_valid
+
+        if not await current_resource_environment(backend.db, tenant_id=backend.actor.org_id, project_id=project_id, settings=version.settings):
+            raise _error(422, "resource_environment_unavailable", "Select the current verified Product environment for this connection.")
+        try:
+            resource_selection = resource_selection_valid(resource_selection, binding, configuration, version, credential, generation=generation)
+        except (ValueError, TypeError, KeyError):
+            raise _error(
+                422, "resource_scope_invalid", "Select the exact Lambda and log ARNs with a distinct resource role on this connection."
+            ) from None
+    sources = [] if cleanup or setup or resource else settings.get("source_refs") or []
     operations = (
-        SETUP_OPERATIONS
+        RESOURCE_OPERATIONS
+        if resource
+        else SETUP_OPERATIONS
         if setup
         else CLEANUP_OPERATIONS
         if cleanup
@@ -175,6 +209,11 @@ async def delegation_scope(backend, product_id, project_id, service_id, binding_
         "sources": [{**connection, "record_type": "credential"}, *sources],
         "capabilities": capabilities,
         "visibility": settings.get("visibility", "only_me"),
+        **(
+            {"purpose": "devops_resource_verification", "control_action": "devops_resource_verification", "resource_selection": resource_selection}
+            if resource
+            else {}
+        ),
         **({"purpose": "devops_setup", "control_action": "devops_setup"} if setup else {}),
         **({"purpose": "owned_cleanup", "control_action": "cleanup", "owned_resource": proof} if cleanup else {}),
     }
@@ -218,7 +257,9 @@ def _view(grant):
 
 
 async def authorize(backend, product_id, project_id, service_id, body, key, etag):
-    preview = await delegation_scope(backend, product_id, project_id, service_id, body.binding_id, body.for_control, body.control_action)
+    preview = await delegation_scope(
+        backend, product_id, project_id, service_id, body.binding_id, body.for_control, body.control_action, body.resource_selection
+    )
     scope, now = preview["scope"], datetime.now(UTC)
     if etag != f'"{scope["configuration_hash"]}"' or body.scope_digest != preview["scope_digest"]:
         raise _error(412, "delegation_scope_changed", "Read delegation-scope again and review the current configuration before authorizing.")
@@ -238,7 +279,7 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
     if configuration is None or configuration.current_revision != scope["configuration_revision"]:
         raise _error(412, "delegation_scope_changed", "The configuration changed. Read delegation-scope again.")
     _, version = await _owner(backend, product_id, project_id, service_id)
-    if version.settings.get("enabled") is not True and body.control_action not in {"cleanup", "devops_setup"}:
+    if version.settings.get("enabled") is not True and body.control_action not in {"cleanup", "devops_setup", "devops_resource_verification"}:
         raise _error(
             409,
             "configuration_disabled",
@@ -248,8 +289,10 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
     verified_connection_evidence(credential)
     if credential.aws_verified_version_id != scope["sources"][0]["record_revision"]:
         raise _error(412, "delegation_scope_changed", "The connection changed. Read delegation-scope again.")
-    if body.control_action in {"cleanup", "devops_setup"}:
-        current = await delegation_scope(backend, product_id, project_id, service_id, body.binding_id, body.for_control, body.control_action)
+    if body.control_action in {"cleanup", "devops_setup", "devops_resource_verification"}:
+        current = await delegation_scope(
+            backend, product_id, project_id, service_id, body.binding_id, body.for_control, body.control_action, body.resource_selection
+        )
         if current["scope"] != scope:
             raise _error(412, "delegation_scope_changed", "The selected control scope changed. Review its consent again.")
     identity = _digest([scope["tenant_id"], product_id, project_id, service_id, backend.actor.user_id, key])
@@ -342,10 +385,20 @@ def create_owner_delegation_router(backend_dependency):
         response: Response,
         binding_id: str | None = None,
         for_control: bool = False,
-        control_action: Literal["cleanup", "devops_setup"] | None = None,
+        control_action: Literal["cleanup", "devops_setup", "devops_resource_verification"] | None = None,
         backend=Depends(backend_dependency),
     ):
         result = await delegation_scope(backend, product_id, project_id, service_id, binding_id, for_control, control_action)
+        response.headers.update({"Cache-Control": "no-store", "ETag": f'"{result["scope"]["configuration_hash"]}"'})
+        return result
+
+    @router.post("/delegation-scope")
+    async def resource_preview(
+        product_id: str, project_id: str, service_id: str, body: ScopeRequest, response: Response, backend=Depends(backend_dependency)
+    ):
+        result = await delegation_scope(
+            backend, product_id, project_id, service_id, body.binding_id, body.for_control, body.control_action, body.resource_selection
+        )
         response.headers.update({"Cache-Control": "no-store", "ETag": f'"{result["scope"]["configuration_hash"]}"'})
         return result
 

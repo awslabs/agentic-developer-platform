@@ -54,6 +54,12 @@ def factory():
             service_id="devops", allowed_clients={"devops-agent"})
 
     async def binding_authorize(intent, claim):
+        if intent.authorization.get("purpose") == "devops_resource_verification":
+            verified, identity, provider, deadline = await runtime_support.setup_provider_session(
+                intent, claim, transport, sessions, runtime_support.provider_session,
+                service_id="devops", client_name="devops-agent", allowed_clients={"devops-agent", "iam", "lambda", "logs"})
+            return verified, DevopsBindingAdapter(provider.client("devops-agent"), identity, intent,
+                                                  sessions=sessions, resource_session=provider, resource_expiry=deadline)
         verified, identity, client = await runtime_support.setup_provider_session(
             intent, claim, transport, sessions, runtime_support.provider_session,
             service_id="devops", client_name="devops-agent")

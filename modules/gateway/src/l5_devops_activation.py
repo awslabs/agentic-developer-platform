@@ -119,7 +119,7 @@ async def authorize_activation(backend, configuration_id, settings):
             "region": identity["region"],
         }
         or observed.get("scope_fingerprint") != selection.fingerprint()
-        or observed.get("configuration_revision") != setup.configuration_revision
+        or observed.get("configuration_revision") not in {setup.configuration_revision, previous.revision}
         or observed.get("native_space_id") != setup.native_space_id
         or schedule.get("enabled") is not False
         or not isinstance(goals, list)

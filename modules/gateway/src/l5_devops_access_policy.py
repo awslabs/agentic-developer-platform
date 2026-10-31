@@ -23,6 +23,14 @@ def without_policy(settings):
     result = deepcopy(settings)
     if isinstance(result.get("devops"), dict):
         result["devops"].pop("access_policy_ref", None)
+        # Repair admission may clear expired workload selections without relying
+        # on those expired observations to authorize the current revision.
+        for account in result["devops"].get("accounts", []):
+            for environment in account.get("environments", []):
+                environment.pop("resource_refs", None)
+        for trigger in result["devops"].get("trigger_policies", []):
+            trigger.pop("resource_refs", None)
+            trigger.pop("telemetry_refs", None)
     return result
 
 
@@ -109,9 +117,24 @@ async def resolve_access_policy(backend, *, project_id, product_id=None, binding
             original = await db.get(ConfigurationVersion, (actor.org_id, configuration.configuration_id, receipt.configuration_revision))
             selected = (settings if settings is not None else version.settings).get("devops") or {}
             initial = (original.settings if original else {}).get("devops") or {}
+            selected_context = without_policy({"devops": selected})["devops"]
+            initial_context = without_policy({"devops": initial})["devops"]
             for field in ("hosting_connection_ref", "region", "accounts"):
-                if selected.get(field) != initial.get(field) or (current.get("devops") or {}).get(field) != initial.get(field):
+                if selected_context.get(field) != initial_context.get(field) or (current.get("devops") or {}).get(field) != initial_context.get(
+                    field
+                ):
                     raise HTTPException(409, detail={"code": "access_policy_selection_changed"})
+            from src.l5_devops_resources import require_workload_refs
+
+            for candidate in (version.settings, settings if settings is not None else version.settings):
+                await require_workload_refs(
+                    db,
+                    tenant_id=actor.org_id,
+                    project_id=project_id,
+                    owner_id=configuration.owner_id,
+                    settings=candidate,
+                    binding_id=binding.binding_id,
+                )
             if selected.get("hosting_connection_ref") != binding.connection_ref:
                 raise HTTPException(409, detail={"code": "access_policy_selection_changed"})
             try:

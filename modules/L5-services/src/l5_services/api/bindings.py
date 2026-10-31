@@ -328,6 +328,13 @@ class BindingStore:
         expected = {"action", "configuration_revision", "binding_id"}
         if action == "cleanup":
             expected.add("owned_cleanup_confirmed")
+        if self.service_id == "devops" and "resource_selection" in request:
+            expected.add("resource_selection")
+            if (action != "check" or verified.get("authorization", {}).get("purpose") != "devops_resource_verification"
+                    or request["resource_selection"] != verified.get("resource_selection")):
+                raise HTTPException(403, detail={"code": "resource_verification_consent_required"})
+        if self.service_id == "devops" and verified.get("authorization", {}).get("purpose") == "devops_resource_verification" and "resource_selection" not in request:
+            raise HTTPException(403, detail={"code": "resource_verification_consent_required"})
         if self.service_id == "security" and action == "check" and "native_model_ref" in request:
             expected.add("native_model_ref")
             selected = request["native_model_ref"]
@@ -888,7 +895,9 @@ class BindingStore:
                     and await active_generation(self.session, self.tenant_id, binding_id=binding.binding_id)):
                 raise ValueError("native_generation_active")
             if action in {"check", "update", "resume"}:
-                if self.service_id == "security":
+                if self.service_id == "devops" and intent.request.get("resource_selection") is not None:
+                    native = await provider.verify_resource(binding, verified)
+                elif self.service_id == "security":
                     native = await provider.read(binding.native_resource_ref, verified, binding=binding,
                                                  selected_model=intent.request.get("native_model_ref"))
                 else:
@@ -969,6 +978,8 @@ class BindingStore:
             execution_options={"synchronize_session": False})
         operation.state = "succeeded" if changed.rowcount == 1 else "blocked"
         operation.gaps = [] if changed.rowcount == 1 else ["stale_binding_generation"]
+        if changed.rowcount == 1 and self.service_id == "devops" and intent.request.get("resource_selection") and gaps:
+            operation.state, operation.gaps = "blocked", gaps
         operation.revision += 1
         work = await self.session.scalar(select(SetupWork).where(
             SetupWork.tenant_id == self.tenant_id, SetupWork.operation_id == operation_id))

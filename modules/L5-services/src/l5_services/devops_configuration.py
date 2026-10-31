@@ -168,7 +168,7 @@ def validate_devops_selection(devops, tenant_id, project_id, selected_sources, c
         if (reference["tenant_id"], reference["project_id"]) != (tenant_id, project_id):
             raise ValueError("DevOps reference must belong to selected project")
         if reference["record_type"] == "connection" and reference not in connections:
-                raise ValueError("DevOps connection must be explicitly authorized")
+            raise ValueError("DevOps connection must be explicitly authorized")
 
 
 def manual_investigation_selection(settings):
@@ -206,7 +206,7 @@ def manual_investigation_selection(settings):
         or trigger.get("enabled") is not True or not isinstance(trigger.get("binding_id"), str)
         or not trigger["binding_id"] or trigger.get("environment_ref") != environment
         or not isinstance(trigger.get("resource_refs"), list) or not 1 <= len(trigger["resource_refs"]) <= 100
-        or trigger.get("telemetry_refs")
+        or not isinstance(trigger.get("telemetry_refs"), list) or len(trigger["telemetry_refs"]) > 100
         or len(environments) != 1 or environments[0].get("environment_ref") != environment
         or environments[0].get("resource_refs") != trigger["resource_refs"]
         or environment.get("source_connection_id") != (selected.get("hosting_connection_ref") or {}).get("record_id")

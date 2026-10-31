@@ -296,7 +296,7 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
     return ScopedSession()
 
 
-async def setup_provider_session(intent, claim, transport, sessions, provider_factory, *, service_id, client_name):
+async def setup_provider_session(intent, claim, transport, sessions, provider_factory, *, service_id, client_name, allowed_clients=None):
     from fastapi import HTTPException
 
     require_service(service_id, intent)
@@ -369,4 +369,12 @@ async def setup_provider_session(intent, claim, transport, sessions, provider_fa
 
             return guarded
 
+    class ScopedSession:
+        def client(self, name, **kwargs):
+            if name not in allowed_clients or kwargs:
+                raise AuthorityRevoked("setup provider client outside selection")
+            return ScopedClient(provider.client(name, region_name=identity["region"]))
+
+    if allowed_clients is not None:
+        return verified, identity, ScopedSession(), deadline
     return verified, identity, ScopedClient(provider.client(client_name, region_name=identity["region"]))
