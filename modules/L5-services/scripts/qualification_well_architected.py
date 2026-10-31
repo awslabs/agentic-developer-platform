@@ -271,12 +271,13 @@ def observe_selection(selected, fixture):
 def observe_release(selected, fixture, *, read_only=False, preflight=False):
     """Collect real native/runtime readbacks and explicitly selected clients."""
     import qualification_well_architected_clients as clients
+    import qualification_well_architected_portability as portability
 
     native = {}
 
     def session(case):
         current = ProductNativeSession(case)
-        native[case["run_id"]] = current.observation
+        native[case["run_id"]] = current
         return current
 
     cases = qualify_cases(selected["cases"], fixture, product_factory=product_connection, session_factory=session)
@@ -284,12 +285,14 @@ def observe_release(selected, fixture, *, read_only=False, preflight=False):
     for case, observed in zip(selected["cases"], cases, strict=True):
         evidence = {"run_id": case["run_id"], "scope": observed["result"]["scope"],
                     "result_revision": case["result_revision"],
-                    "runtime": native[case["run_id"]].get("runtime", {})}
+                    "runtime": native[case["run_id"]].observation.get("runtime", {})}
+        if "qualification_portability" in case:
+            evidence["portability"] = portability.collect(case, observed, native[case["run_id"]], product_connection)
         if "qualification_clients" in case:
             client_case = case
             if preflight:
                 client_case = {**case, "qualification_clients": {key: value for key, value in case["qualification_clients"].items()
-                                                                if key != "design_task_id"}}
+                                                                if key not in {"design_task_id", "retained_reuse"}}}
             evidence["clients"] = clients.collect(client_case, product_connection, read_only=read_only)
         observations.append(evidence)
     return cases, observations

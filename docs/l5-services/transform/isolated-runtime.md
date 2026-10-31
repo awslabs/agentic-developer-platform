@@ -33,7 +33,8 @@ private build inputs.
 and `check-policy.json`. The policy contains the selected `bundle_sha256`,
 `lock_sha256`, `oracle_version`, and exact `commands` records. Its dependencies
 must already be installed in the pinned base: check Pods have no network access.
-This runner recognizes pytest's passing-test summary. Other test-output formats
+This runner recognizes pytest's passing-test summary and Node's complete TAP
+summary when the command explicitly selects `--test-reporter=tap`. Other test-output formats
 remain inconclusive rather than inventing a test count. Kubernetes establishes
 the exit code, timestamps and Pod UID. Its combined stdout/stderr log is retained
 once and explicitly identified as combined in the receipt.
@@ -80,6 +81,26 @@ The private artifact handoff retains the compatibility filename
 actual ECR digest references. This establishes publication only. Bootstrap,
 node isolation, Product policy registration and native acceptance remain separate
 requirements. The publisher neither creates repositories nor enables consumers.
+
+For a remote Docker daemon, select `L5_TRANSFORM_IMAGE_TRANSPORT=archive`.
+The publisher refuses the ordinary Docker transport when `DOCKER_HOST` selects
+SSH or TCP. Archive mode uses local Skopeo for registry authentication, reads
+each pinned single-platform base into a private local archive, verifies its
+config and layers, then streams only image bytes to Docker. The build receives
+a verified local base alias; the retained build inputs still name the original
+immutable registry reference. Docker and SSH inherit an allowlisted environment
+without AWS, GitHub, registry, proxy or arbitrary operator secrets. Their
+temporary Docker configuration contains no credential helpers or registry auth.
+
+Completed images are exported by inspected immutable ID. Before upload the
+publisher verifies both classic Docker config IDs and Docker 29/containerd
+manifest IDs, including compressed layer hashes and uncompressed diff IDs.
+Only local Skopeo receives the ECR token and uploads the archive; independent
+ECR readback must match the verified config digest. Repeated runs import and
+verify the existing immutable image instead of replacing its tag. The Skopeo
+auth file and archives remain in the private temporary directory until cleanup.
+`L5_TRANSFORM_DOCKER_CLI_PLUGINS_DIR` may select an explicit installed Buildx
+plugin directory without copying the operator's Docker configuration.
 
 The provider uses `atx json` with tool approval required. The mediator rejects
 shell/network tools, paths outside the projection, links, executable writes and

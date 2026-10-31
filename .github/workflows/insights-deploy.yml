@@ -121,6 +121,8 @@ jobs:
       - name: Run owning module stage
         run: |
           set -euo pipefail
+          # deploy.sh reads both protected Insights receiver parameters whenever
+          # an emitter image is installed or preserved; missing reads block plan.
           args=("--${ADP_STAGE}" --env "$ADP_ENVIRONMENT" --region "$AWS_REGION")
           if [[ "$ADP_MODE" == plan ]]; then args+=(--plan); fi
           if [[ -n "$ADP_IMAGE" ]]; then args+=(--image "$ADP_IMAGE"); fi

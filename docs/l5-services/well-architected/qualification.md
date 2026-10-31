@@ -362,3 +362,35 @@ The acceptance report lists the remaining evidence under each unresolved
 original check and keeps all original story, scenario and epic criteria. Manual
 UI, installed fault recovery, retention, schedule and two-project provenance
 remain due until their actual observations are collected at the selected release.
+
+For each native case, `qualification_portability` may select
+`architecture_path` and `goal_path` within its pinned architecture repository and
+goal document. The collector reads the current Product GitHub binding twice,
+checks its immutable commit and freshness, reads the actual retained source
+archive, and verifies every selected byte against the manifest. It parses
+CloudFormation JSON or Terraform JSON as data and compares canonical resource
+structures and normalized goal content. Each selected file is bounded to 32 KiB
+for private evidence; other formats or larger selected files remain unqualified
+by this collector. It never executes IaC or derives a format from a pass flag.
+
+With all three unchanged installed artifact checkpoints, these observations can
+complete `two-non-adp-projects`: two distinct Product projects and GitHub
+repositories, neither equal to the workflow's actual platform repository ID,
+different architecture resources, and different goals. Tampered bytes,
+incomplete pagination, revoked or stale sources, missing checkpoints and
+changed structures fail verification. This check does not waive the original
+WA07 criterion's provider-ingestion evidence or complete other acceptance rows.
+
+Several remaining checks need runtime evidence interfaces, not another retry
+of the release driver. The current native runtime observation exposes present
+attempt/work/collection state but explicitly lacks an installed fault journal
+and an independent count of actual provider Start calls. It cannot establish
+lost responses, worker crashes, or a local timeout while AWS was still running.
+The schedule receiver is internal to the worker; the selected-run observation
+cannot expose rejected/disabled events that have no run. Source snapshot reads
+currently expire independently of remote source holds, so a 410 response cannot
+prove that an object was deleted or retained. A scoped experiment controller,
+durable journal, real provider-attempt observations, and hold/release and event
+readbacks are required before those checks can complete. Current schema hashes
+likewise cannot establish an earlier migration/rollback experiment. Manual UI
+acceptance remains separate while UI automation is prohibited.
