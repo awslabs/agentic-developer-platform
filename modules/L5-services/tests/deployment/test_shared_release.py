@@ -87,8 +87,9 @@ def test_standalone_requires_immutable_reviewed_source_without_engine_claim(envi
         context.release_identity(environment)
 
 
-def test_installation_cannot_acquire_engine_delivery_identity(environment):
-    environment["L5_RELEASE_OPERATION"] = "install"
+@pytest.mark.parametrize("operation", ["install", "publish"])
+def test_installation_cannot_acquire_engine_delivery_identity(environment, operation):
+    environment["L5_RELEASE_OPERATION"] = operation
     with pytest.raises(ValueError, match="cannot use engine delivery"):
         context.release_identity(environment)
     for key in context.TRANSPORT:

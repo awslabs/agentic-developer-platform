@@ -95,14 +95,14 @@ def test_console_policy_precedes_publication_credentials_and_browser_setup():
 def test_standalone_install_cannot_reach_native_resume_or_delivery_emission():
     release = workflow("l5-services-release")
     operation = release["on"]["workflow_dispatch"]["inputs"]["operation"]
-    assert operation["default"] == "release" and operation["options"] == ["release", "install"]
+    assert operation["default"] == "release" and operation["options"] == ["release", "install", "publish"]
     native_jobs = set()
     for name, job in release["jobs"].items():
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         if any(call in commands for call in ("worker-lifecycle.py resume", "publish-release-reports.py",
                                              "emit-security-qualification.py")):
             native_jobs.add(name)
-            assert "inputs.operation != 'install'" in job["if"]
+            assert "(inputs.operation == 'release' || inputs.operation == '')" in job["if"]
     assert native_jobs == {"qualify-security", "qualify-selected"}
     install_commands = "\n".join(step.get("run", "") for step in release["jobs"]["install"]["steps"])
     assert "deploy-infra.py apply" in install_commands and "worker-lifecycle.py rollout" in install_commands
@@ -110,6 +110,17 @@ def test_standalone_install_cannot_reach_native_resume_or_delivery_emission():
                      if "check-release-prerequisites.py" in step.get("run", ""))
     assert '--operation "$L5_RELEASE_OPERATION"' in preflight
     assert 'if [[ "$L5_RELEASE_OPERATION" == release ]]' in preflight
+
+
+def test_publication_cannot_install_or_qualify_a_service():
+    release = workflow("l5-services-release")
+    assert "inputs.operation != 'publish'" in release["jobs"]["install"]["if"]
+    for name, job in release["jobs"].items():
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        if "deploy-infra.py apply" in commands or "worker-lifecycle.py rollout" in commands:
+            assert name == "install"
+        if any(command in commands for command in ("worker-lifecycle.py resume", "publish-release-reports.py")):
+            assert "(inputs.operation == 'release' || inputs.operation == '')" in job["if"]
 
 
 def test_dev_box_migration_checks_install_l5_alongside_gateway():

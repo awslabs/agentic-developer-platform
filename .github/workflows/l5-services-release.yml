@@ -1,15 +1,15 @@
 name: L5 Services Release
-run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || inputs.operation == 'install' && 'L5 installation (consumers disabled)' || 'L5 release and qualification' }}
+run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || inputs.operation == 'publish' && 'L5 artifact publication' || inputs.operation == 'install' && 'L5 installation (consumers disabled)' || 'L5 release and qualification' }}
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Full release qualification, or standalone installation with consumers disabled
+        description: Full release, standalone installation, or artifact and image publication only
         required: true
         type: choice
         default: release
-        options: [release, install]
+        options: [release, install, publish]
       reviewed_source_sha:
         description: Reviewed main source for standalone publication; engine runs use adp_source_revision
         required: false
@@ -100,10 +100,10 @@ jobs:
       - name: Verify reviewed source and private target
         env:
           SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
-          PRIVATE_FIXTURE_JSON: ${{ inputs.service == 'devops' && secrets.ADP_L5_DEVOPS_LIVE_CONFIG_JSON || inputs.service == 'finops' && secrets.ADP_L5_FINOPS_LIVE_CONFIG_JSON || inputs.service == 'transform' && secrets.ADP_L5_TRANSFORM_LIVE_CONFIG_JSON || (inputs.service == 'well_architected' || inputs.service == 'well-architected') && secrets.ADP_L5_WELL_ARCHITECTED_LIVE_CONFIG_JSON || (inputs.service == 'security' || inputs.service == '') && secrets.ADP_L5_SECURITY_LIVE_CONFIG_JSON || '' }}
-          ADP_L5_INFRA_CONFIG_JSON: ${{ secrets.ADP_L5_INFRA_CONFIG_JSON }}
-          ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON: ${{ secrets.ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON }}
-          ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON: ${{ secrets.ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON }}
+          PRIVATE_FIXTURE_JSON: ${{ (inputs.operation == 'release' || inputs.operation == '') && (inputs.service == 'devops' && secrets.ADP_L5_DEVOPS_LIVE_CONFIG_JSON || inputs.service == 'finops' && secrets.ADP_L5_FINOPS_LIVE_CONFIG_JSON || inputs.service == 'transform' && secrets.ADP_L5_TRANSFORM_LIVE_CONFIG_JSON || (inputs.service == 'well_architected' || inputs.service == 'well-architected') && secrets.ADP_L5_WELL_ARCHITECTED_LIVE_CONFIG_JSON || (inputs.service == 'security' || inputs.service == '') && secrets.ADP_L5_SECURITY_LIVE_CONFIG_JSON) || '' }}
+          ADP_L5_INFRA_CONFIG_JSON: ${{ inputs.operation != 'publish' && secrets.ADP_L5_INFRA_CONFIG_JSON || '' }}
+          ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON: ${{ (inputs.operation == 'release' || inputs.operation == '') && (inputs.service == 'security' || inputs.service == '') && secrets.ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON || '' }}
+          ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON: ${{ inputs.service == 'transform' && secrets.ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON || '' }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -115,7 +115,7 @@ jobs:
           # Validate selected protected inputs before publication or installation.
           python3 modules/L5-services/scripts/check-release-prerequisites.py "$L5_SERVICE" "$SOURCE_SHA" --operation "$L5_RELEASE_OPERATION"
           # UI and management-console access are separate protected policies.
-          # A standalone install has no browser, native work or acceptance stage.
+          # Standalone installation/publication has no browser or acceptance stage.
           if [[ "$L5_RELEASE_OPERATION" == release ]]; then
             python3 modules/L5-services/scripts/qualification-dispatch.py check-browser-policy "$L5_SERVICE"
             python3 modules/L5-services/scripts/qualification-dispatch.py check-console-policy "$L5_SERVICE"
@@ -243,7 +243,7 @@ jobs:
 
   install:
     name: Install independent L5 infrastructure
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.operation != 'publish'
     needs: publish
     runs-on: arc-runner-org
     timeout-minutes: 40
@@ -343,7 +343,7 @@ jobs:
 
   qualify-security:
     name: L5 release and live qualification
-    if: github.ref == 'refs/heads/main' && inputs.service == 'security' && inputs.operation != 'install'
+    if: github.ref == 'refs/heads/main' && inputs.service == 'security' && (inputs.operation == 'release' || inputs.operation == '')
     needs: [publish, install]
     runs-on: arc-runner-org
     timeout-minutes: 120
@@ -482,7 +482,7 @@ jobs:
 
   qualify-selected:
     name: L5 release and live qualification
-    if: github.ref == 'refs/heads/main' && inputs.service != 'security' && inputs.operation != 'install'
+    if: github.ref == 'refs/heads/main' && inputs.service != 'security' && (inputs.operation == 'release' || inputs.operation == '')
     needs: [publish, install]
     runs-on: arc-runner-org
     timeout-minutes: 120
