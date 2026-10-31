@@ -1,6 +1,7 @@
 """Independent PostgreSQL reviewers cannot complete an operation twice."""
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import event, func, inspect, select
@@ -113,6 +114,7 @@ async def test_independent_completion_serializes_and_retains_one_review(
                 review,
                 key,
                 f'"{fixture.row.operation.revision}"',
+                revalidate_human=AsyncMock(),
             )
 
     monkeypatch.setattr(evidence, "scope", hold)

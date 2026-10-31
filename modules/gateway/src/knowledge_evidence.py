@@ -55,7 +55,7 @@ def match_native(receipt, context):
     )
 
 
-async def prepare(backend, human, product, project, service, operation, body, key, etag):
+async def prepare(backend, human, product, project, service, operation, body, key, etag, *, revalidate_human):
     # Preserve shared flow -> configuration -> binding -> work lock order.
     native = await native_observation(backend, human, body.flow_id, body.challenge_id)
     now = clock()
@@ -67,6 +67,7 @@ async def prepare(backend, human, product, project, service, operation, body, ke
     previous = await store.read(backend.db, human.tenant_id, operation, evidence_id, "prepared", required=False)
     if previous:
         require(previous.document["request_hash"] == request_hash, "idempotency_conflict")
+        await revalidate_human()
         return store.view(previous)
     require(etag == f'"{context.operation.revision}"', "stale_revision", 412)
     require(context.operation.state == "waiting", "knowledge_evidence_already_completed")
@@ -92,6 +93,11 @@ async def prepare(backend, human, product, project, service, operation, body, ke
     )
     require(expires > now, "knowledge_evidence_expired")
     artifact = await store.put_artifact(body.model_dump(mode="json"))
+    context = await scope(backend, product, project, service, operation, clock(), lock=True)
+    require(pin(context, body.source_key) == selection, "knowledge_evidence_publication_changed")
+    await revalidate_human()
+    now = clock()
+    require(expires > now, "knowledge_evidence_expired")
     row = await store.append(
         backend.db,
         human.tenant_id,
@@ -170,7 +176,7 @@ def verify_behavior(prepared, body, scenario, now):
     # correctness still requires the explicit human review at completion.
 
 
-async def observe(backend, human, product, project, service, operation, evidence_id, body):
+async def observe(backend, human, product, project, service, operation, evidence_id, body, *, revalidate_human):
     prepared = await store.read(backend.db, human.tenant_id, operation, evidence_id, "prepared")
     require(prepared.actor_id == human.user_id and prepared.event_hash == body.preparation_hash, "knowledge_evidence_selected_human_required", 403)
     await scope(backend, product, project, service, operation, clock())
@@ -185,6 +191,7 @@ async def observe(backend, human, product, project, service, operation, evidence
     previous = await store.read(backend.db, human.tenant_id, operation, evidence_id, "observed", required=False)
     if previous:
         require(previous.document["request_hash"] == digest(request) and previous.actor_id == human.user_id, "knowledge_evidence_already_recorded")
+        await revalidate_human()
         return store.view(previous)
     require(context.operation.state == "waiting", "knowledge_evidence_already_completed")
     verify_behavior(prepared, body, scenario, now)
@@ -218,6 +225,11 @@ async def observe(backend, human, product, project, service, operation, evidence
         "knowledge_evidence_session_reused",
     )
     artifact = await store.put_artifact(request)
+    context = await scope(backend, product, project, service, operation, clock(), lock=True)
+    require(pin(context, source) == prepared.document["selection"], "knowledge_evidence_publication_changed")
+    await revalidate_human()
+    now = clock()
+    verify_behavior(prepared, body, scenario, now)
     row = await store.append(
         backend.db,
         human.tenant_id,
@@ -287,7 +299,7 @@ async def read_artifact(backend, product, project, service, operation, evidence_
     return {"evidence_id": evidence_id, "kind": kind, "event_hash": row.event_hash, "artifact": await store.artifact(reference), **store.FLAGS}
 
 
-async def complete(backend, human, product, project, service, operation, body, key, etag):
+async def complete(backend, human, product, project, service, operation, body, key, etag, *, revalidate_human):
     now = clock()
     context = await scope(backend, product, project, service, operation, now, lock=True)
     evidence_id = store.identity(operation, human.user_id, "complete:" + key)
@@ -295,6 +307,7 @@ async def complete(backend, human, product, project, service, operation, body, k
     prior = await store.read(backend.db, human.tenant_id, operation, evidence_id, "completed", required=False)
     if prior:
         require(prior.document["request_hash"] == request_hash, "idempotency_conflict")
+        await revalidate_human()
         return prior.document["response"]
     require(etag == f'"{context.operation.revision}"', "stale_revision", 412)
     require(context.operation.state == "waiting", "knowledge_evidence_already_completed")
@@ -338,6 +351,8 @@ async def complete(backend, human, product, project, service, operation, body, k
     # the operation, retaining the same transaction and lock order.
     now = clock()
     context = await scope(backend, product, project, service, operation, now, lock=True)
+    await revalidate_human()
+    now = clock()
     require(aware(human.expires_at) > now, "knowledge_evidence_expired")
     qualification = {
         "method": "authenticated-human-observation-and-owner-review",

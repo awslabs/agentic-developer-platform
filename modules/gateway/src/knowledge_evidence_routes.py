@@ -43,10 +43,21 @@ def add_routes(router, backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         try:
             actor = await human_session(request, backend.actor, backend.db)
-            result = await operation(backend, *([actor] if human else []), *args)
+
+            async def revalidate_human():
+                # Server-owned callback; no request field can bypass the shared
+                # logout, membership and automation-credential checks after I/O.
+                current = await human_session(request, backend.actor, backend.db)
+                if current != actor:
+                    raise HTTPException(403, detail={"code": "l5_observation_human_required"})
+
+            result = await operation(backend, *([actor] if human else []), *args, **({"revalidate_human": revalidate_human} if human else {}))
             if "revision" in result:
                 response.headers["ETag"] = f'"{result["revision"]}"'
             return result
+        except HTTPException:
+            await backend.db.rollback()
+            raise
         except ObservationError as error:
             await backend.db.rollback()
             raise HTTPException(
