@@ -1,5 +1,7 @@
 """Transform worker assembly using the shared installed-resource interface."""
 
+import os
+
 import boto3
 
 from l5_services.adapters.transform.artifacts import TransformArtifacts
@@ -9,6 +11,7 @@ from l5_services.adapters.transform.execution import TransformAdapter
 from l5_services.adapters.transform.executor import TransformExecutor
 from l5_services.adapters.transform.kubernetes import TransformKubernetesAPI
 from l5_services.adapters.transform.pod_control import TransformPodControl
+from l5_services.adapters.transform.provider_endpoint import TransformProviderEndpoint
 from l5_services.adapters.transform.source import ProductSealedSource
 from l5_services.workers.execution import ExecutionService
 from l5_services.publication.installed import installed_publication_client
@@ -30,8 +33,12 @@ def factory():
                                    resources.required("L5_TRANSFORM_ARTIFACT_BUCKET"))
     identity = {"node_name": resources.required("L5_TRANSFORM_NODE_NAME"),
                 "node_uid": resources.required("L5_TRANSFORM_NODE_UID")}
+    provider_image = resources.required("L5_TRANSFORM_PROVIDER_IMAGE")
+    endpoint_ref = os.environ.get("L5_TRANSFORM_PROVIDER_ENDPOINT_REF")
+    endpoint = (TransformProviderEndpoint.from_installed(endpoint_ref,
+        region=resources.required("AWS_REGION"), provider_image=provider_image) if endpoint_ref is not None else None)
     pods = TransformPodControl(api, namespace=resources.required("L5_TRANSFORM_PROVIDER_NAMESPACE"),
-        provider_image=resources.required("L5_TRANSFORM_PROVIDER_IMAGE"), source=source, artifacts=artifacts, **identity)
+        provider_image=provider_image, provider_endpoint=endpoint, source=source, artifacts=artifacts, **identity)
     checks = TransformCheckControl(api, artifacts, namespace=resources.required("L5_TRANSFORM_CHECK_NAMESPACE"),
                                    image=resources.required("L5_TRANSFORM_CHECK_IMAGE"), **identity)
     executor = TransformExecutor(sessions, transport, pods, checks, source, artifacts)

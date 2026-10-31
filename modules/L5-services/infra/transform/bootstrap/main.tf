@@ -31,7 +31,7 @@ locals {
     checks   = var.executor.check_namespace
   }
   executor_group = "adp-${var.environment}-l5-transform-control"
-  executor_environment = var.executor == null ? {} : {
+  executor_environment = var.executor == null ? {} : merge({
     L5_TRANSFORM_CLUSTER_NAME       = var.executor.cluster_name
     L5_TRANSFORM_CLUSTER_ENDPOINT   = data.aws_eks_cluster.executor["selected"].endpoint
     L5_TRANSFORM_CLUSTER_CA         = data.aws_eks_cluster.executor["selected"].certificate_authority[0].data
@@ -42,7 +42,7 @@ locals {
     L5_TRANSFORM_PROVIDER_IMAGE     = var.executor.provider_image
     L5_TRANSFORM_CHECK_IMAGE        = var.executor.check_image
     L5_TRANSFORM_ARTIFACT_BUCKET    = aws_s3_bucket.executor["selected"].id
-  }
+  }, var.provider_endpoint == null ? {} : { L5_TRANSFORM_PROVIDER_ENDPOINT_REF = jsonencode(local.provider_endpoint_ref) })
 }
 
 data "aws_eks_cluster" "executor" {

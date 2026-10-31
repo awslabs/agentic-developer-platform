@@ -14,19 +14,29 @@ variable "provider_endpoint" {
   validation {
     condition = var.provider_endpoint == null ? true : (
       var.isolated_node_pool != null && length(var.provider_endpoint.subnet_ids) > 0 &&
-      (!var.provider_endpoint.private_dns_enabled || length(var.provider_endpoint.authorizations) > 0) &&
+      !var.provider_endpoint.private_dns_enabled &&
       alltrue([for authorization in var.provider_endpoint.authorizations : (
         can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", authorization.role_arn)) &&
         length(authorization.package_arns) > 0 &&
         alltrue([for arn in authorization.package_arns : can(regex("^arn:aws:transform-custom:${var.aws_region}:[0-9]{12}:package/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$", arn))])
       )])
     )
-    error_message = "Select a dedicated pool, subnets and exact regional provider role/package authorizations; private DNS activation requires nonempty authorizations."
+    error_message = "Select a dedicated pool, subnets and exact regional provider role/package authorizations; VPC-wide private DNS must remain disabled."
   }
 }
 
 locals {
   provider_endpoint_enabled = var.provider_endpoint == null ? {} : { selected = var.provider_endpoint }
+  provider_endpoint_ref = var.provider_endpoint == null ? null : {
+    schema_version = 1
+    account_id     = var.aws_account_id
+    region         = var.aws_region
+    service_name   = aws_vpc_endpoint.provider["selected"].service_name
+    vpc_id         = aws_vpc_endpoint.provider["selected"].vpc_id
+    endpoint_id    = aws_vpc_endpoint.provider["selected"].id
+    dns_name = one([for entry in aws_vpc_endpoint.provider["selected"].dns_entry : entry.dns_name
+    if can(regex("^vpce-[a-f0-9]{17}-[a-z0-9]+\\.transform-custom\\.${var.aws_region}\\.vpce\\.amazonaws\\.com$", entry.dns_name))])
+  }
   provider_endpoint_policy = var.provider_endpoint == null ? null : length(var.provider_endpoint.authorizations) == 0 ? jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -104,4 +114,9 @@ output "provider_endpoint_network_interface_ids" {
 
 output "provider_endpoint_dns_entries" {
   value = try(aws_vpc_endpoint.provider["selected"].dns_entry, [])
+}
+
+output "provider_endpoint_ref" {
+  description = "Protected installation reference from the actual AWS endpoint readback; never a Product/source-controlled option."
+  value       = local.provider_endpoint_ref
 }
