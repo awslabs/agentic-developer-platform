@@ -406,6 +406,10 @@ def node_progress(
             "flow_not_active": "The flow is paused or no longer active.",
             "repair_requires_approval": "The accepted policy does not allow autonomous repair.",
             "failure_requires_operator": "The recorded failure requires operator intervention.",
+            "operations_input_required": (
+                "The operations agent identified missing protected input or human evidence. Automatic retries cannot supply it."
+            ),
+            "deterministic_failure_unchanged": "The operations agent repeated the same completed diagnosis without a verified repair.",
         }
         if outcome in descriptions:
             return DeliveryProgress(
@@ -418,7 +422,12 @@ def node_progress(
                 ),
                 blocker=outcome,
                 blockers=[outcome],
-                next_action="Inspect the failure and resolve the recorded recovery blocker.",
+                next_action=(
+                    "Inspect the latest completed diagnosis in the operations task board, "
+                    "supply the required input or evidence, then resume this story."
+                    if outcome == "operations_input_required"
+                    else "Inspect the failure and resolve the recorded recovery blocker."
+                ),
                 automation="paused",
             )
     if node.state in {"failed", "halted", "rejected_at_gate", "awaiting_gate", "superseded"}:
