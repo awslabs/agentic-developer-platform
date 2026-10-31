@@ -349,10 +349,16 @@ class GatewayConfigurationBackend:
         except Exception:
             raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from None
 
-    async def _prevention_client(self, credential, selection, action_id):
+    async def _prevention_client(self, credential, selection, action_id, *, update=False):
         if self.prevention_provider is not None:
-            return await self.prevention_provider(credential, selection, action_id)
-        return (await self._devops_connection_session(credential, selection, action_id)).client("devops-agent")
+            return await self.prevention_provider(credential, selection, action_id, update=update)
+        raise HTTPException(
+            503,
+            detail={
+                "code": "prevention_provider_unavailable",
+                "message": "Install the scoped DevOps prevention provider before reading or changing the native schedule.",
+            },
+        )
 
     async def prevention_status(self, product_id, project_id, binding_id):
         version, receipt, selection, credential = await self._prevention_target(product_id, project_id, binding_id)
@@ -389,7 +395,7 @@ class GatewayConfigurationBackend:
                 require_native_budget(version.settings, budget, receipt.selection)
             except ValueError:
                 raise HTTPException(409, detail={"code": "native_budget_unsupported"}) from None
-        client = await self._prevention_client(credential, selection, key)
+        client = await self._prevention_client(credential, selection, key, update=True)
         lifecycle = SpaceLifecycle(self.sessions, SpaceAdapter(client, account_id=selection.account_id, region=selection.region))
         try:
             await lifecycle.configure_prevention(selection, receipt.operation_id, policy, action_id=key, settings=version.settings, budget=budget)
@@ -1121,6 +1127,26 @@ class GatewayConfigurationBackend:
             or not 1 <= qualified["max_files"] <= 1000
         ):
             raise HTTPException(409, detail={"code": "release_prerequisite_unavailable"})
+        # The owned callback derives an exact child grant. Preserve the source
+        # capture context verbatim so durable preparation and pinning agree.
+        admitted = qualified.get("verified")
+        if admitted is not None:
+            unchanged = {
+                key: value
+                for key, value in verified.items()
+                if key not in {"delegation_id", "delegation_version", "trigger", "adapter_revision", "max_bytes", "max_files"}
+            }
+            if (
+                not isinstance(admitted, dict)
+                or any(admitted.get(key) != value for key, value in unchanged.items())
+                or admitted.get("release_eligibility") != eligibility
+                or admitted.get("trigger")
+                != {**verified["trigger"], "source_refs": [{**repository, "record_revision": options["base_revision"]}, repository]}
+                or admitted.get("max_bytes") != qualified["max_bytes"]
+                or admitted.get("max_files") != qualified["max_files"]
+            ):
+                raise HTTPException(409, detail={"code": "release_prerequisite_unavailable"})
+            return admitted, source_client
         return {
             **verified,
             "release_eligibility": eligibility,
@@ -2197,7 +2223,7 @@ class GatewayConfigurationBackend:
             return await self.transform_configuration_readiness(configuration, version, product_id, project_id)
         if service_id == "devops":
             observations = []
-            if self.devops_integration_observer is not None:
+            if self.devops_integration_observer is not None and (version.settings.get("devops") or {}).get("integrations"):
                 observations = await self.devops_integration_observer(
                     self.store.tenant_id, product_id, project_id, version.settings, version.revision
                 )

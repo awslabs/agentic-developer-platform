@@ -756,7 +756,9 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         if not any(snapshot.get("source_ref") == selected for snapshot in snapshots):
             raise denied
         visible = await service_visible_bindings(db, grant)
-        if not any(allowed_source_ref(grant, source_binding) == selected for source_binding in visible):
+        from src.products.source_routes import source_ref_authorized
+
+        if not any(source_ref_authorized(grant, source_binding, selected) for source_binding in visible):
             raise denied
     snapshots = run.admission.get("source_snapshots") or []
     admitted_ids = frozenset(snapshot["snapshot_id"] for snapshot in snapshots if snapshot.get("source_ref") == selected)

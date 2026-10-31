@@ -467,6 +467,35 @@ def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourc
     return None
 
 
+def source_ref_authorized(grant, binding, reference):
+    """Permit a consented release base SHA only while its selected head remains current.
+
+    This exception is confined to explicit DevOps release consent. It does not
+    grant arbitrary repository history or change other services' revision rules.
+    """
+    current = allowed_source_ref(grant, binding)
+    if current == reference:
+        return current is not None
+    from src.l5_service_identity import worker_id
+
+    scope = grant.execution_scope
+    return bool(
+        current is not None
+        and grant.service_id == worker_id("devops")
+        and "release_readiness" in grant.capabilities
+        and isinstance(scope, dict)
+        and reference in grant.sources
+        and reference in scope.get("sources", [])
+        and binding.kind == "repository"
+        and binding.provider == "github"
+        and isinstance(reference, dict)
+        and set(reference) == set(current)
+        and reference.get("record_type") == "repository_commit"
+        and re.fullmatch(r"[a-f0-9]{40}", reference.get("record_revision", ""))
+        and all(reference.get(key) == current.get(key) for key in current if key != "record_revision")
+    )
+
+
 async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDelegation) -> list[ProductSourceBinding]:
     if "source:read" not in grant.operations or not grant.sources:
         return []

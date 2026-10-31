@@ -85,6 +85,12 @@ def integration_readiness(settings: dict, observations: list[dict] | None = None
                             "reason": "integration_readback_missing",
                             "events": {"status": "verifying", "reason": "event_support_unverified"}})
         else:
+            if isinstance(matches[0].get("unavailable"), dict):
+                failure = matches[0]["unavailable"]
+                results.append({"version": 1, "kind": kind, "status": "blocked",
+                                "reason": failure.get("code", "integration_readback_missing"),
+                                "message": failure.get("message", "Recheck the selected integration's current provider access.")})
+                continue
             try:
                 results.append(qualify_source_readiness(selection, matches[0]["evidence"], matches[0]["native"]))
             except (ValueError, KeyError, TypeError, AttributeError):

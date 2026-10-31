@@ -13,7 +13,7 @@ from src.l5_service_identity import service_for_worker
 from src.products.models import ProductSourceBinding, ProductSourceSnapshot
 from src.products.routes import scoped_product
 from src.products.source_capture import capture_source, get_snapshot_objects
-from src.products.source_routes import allowed_source_ref, connection_access
+from src.products.source_routes import connection_access, source_ref_authorized
 from src.products.source_snapshots import ArtifactRef, SourceSnapshotRequest, store_snapshot, stored_receipt
 from src.shared.identity.product_scope import current_l5_parent
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation
@@ -105,7 +105,7 @@ class GatewayAdmissionSourceClient:
         matching = [
             binding
             for binding in bindings
-            if allowed_source_ref(grant, binding) == source and await connection_access(self.db, self.actor, binding) is not None
+            if source_ref_authorized(grant, binding, source) and await connection_access(self.db, self.actor, binding) is not None
         ]
         if len(matching) != 1:
             raise denied
@@ -141,7 +141,7 @@ class GatewayAdmissionSourceClient:
             or preparation.verified != self.verified
             or _aware(preparation.deadline_at) <= datetime.now(UTC)
             or (binding.revision, binding.generation, binding.status, binding.desired, binding.observed) != selected_state
-            or allowed_source_ref(grant, binding) != source
+            or not source_ref_authorized(grant, binding, source)
             or await connection_access(self.db, self.actor, binding) is None
         ):
             raise denied
