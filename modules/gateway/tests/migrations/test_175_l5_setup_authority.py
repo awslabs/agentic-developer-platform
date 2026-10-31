@@ -6,7 +6,7 @@ import pytest
 from l5_services.migrations.versions import l5_setup_authority_continuations
 from l5_services.models.configuration import Configuration
 from l5_services.models.setup import BindingOperation, SetupAuthorityContinuation, SetupIntent, SetupWork
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import MetaData, Table, create_engine, inspect, select, text
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
@@ -74,9 +74,14 @@ def test_continuation_upgrade_preserves_original_setup_and_retains_history():
                     attempts=1,
                 )
             )
-            before = {
-                model: connection.execute(select(model)).mappings().all() for model in (Configuration, SetupIntent, BindingOperation, SetupWork)
-            }
+            # Compare the actual pre-175 schema. Current ORM models can include
+            # columns added by later migrations that this upgrade does not run.
+            historical = MetaData()
+            tables = [
+                Table(model.__tablename__, historical, autoload_with=connection)
+                for model in (Configuration, SetupIntent, BindingOperation, SetupWork)
+            ]
+            before = {table: connection.execute(select(table)).mappings().all() for table in tables}
             with Operations.context(MigrationContext.configure(connection)):
                 bridge.module.upgrade()
             assert connection.execute(select(SetupAuthorityContinuation)).all() == []
@@ -99,8 +104,8 @@ def test_continuation_upgrade_preserves_original_setup_and_retains_history():
                 pytest.raises(RuntimeError, match="downgrade would discard retained data"),
             ):
                 l5_setup_authority_continuations.downgrade()
-            for model, rows in before.items():
-                assert connection.execute(select(model)).mappings().all() == rows
+            for table, rows in before.items():
+                assert connection.execute(select(table)).mappings().all() == rows
             assert connection.execute(select(SetupAuthorityContinuation)).mappings().all() == retained
     finally:
         engine.dispose()
