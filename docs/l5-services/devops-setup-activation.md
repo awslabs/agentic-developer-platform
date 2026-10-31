@@ -57,3 +57,12 @@ supported resource-registration/readback path and its retained native evidence.
 configuration flag or supplying client-authored evidence cannot satisfy it.
 Consumers remain disabled until their separate deployment and acceptance gates
 are completed.
+
+Setup persistence retains the intent before its operation and work rows, all in
+one transaction. A child constraint failure rolls back the entire request,
+including a control operation's binding revision/generation change. A true
+duplicate-key race returns `idempotency_conflict`; other database integrity
+failures return `setup_persistence_failed` and a safe diagnostic event for
+platform support. Keep the original request key, repair the storage/runtime
+problem, and retry that request. Changing the key does not repair a persistence
+failure and can lose the connection to an already retained operation.
