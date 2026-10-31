@@ -20,7 +20,15 @@ def source_path(value):
 
 
 def resume_checkpoint(native_id, checkpoint_id):
-    return checkpoint_id if "#" in checkpoint_id else f"{native_id}#{checkpoint_id}"
+    if (not isinstance(checkpoint_id, str) or not checkpoint_id or len(checkpoint_id) > 1024
+            or any(character in checkpoint_id for character in "\r\n\x00")):
+        raise TransformProtocolError("Transform checkpoint identity is invalid")
+    if "#" in checkpoint_id:
+        owner, checkpoint = checkpoint_id.split("#", 1)
+        if owner != native_id or not checkpoint or "#" in checkpoint:
+            raise TransformProtocolError("Transform checkpoint belongs to another session")
+        return checkpoint_id
+    return f"{native_id}#{checkpoint_id}"
 
 
 class TransformConversation:
@@ -147,8 +155,10 @@ class TransformConversation:
             if kind in {"session_started", "resume_status"}:
                 native_id = event.get("conversationId")
                 if (not isinstance(native_id, str) or not native_id or len(native_id) > 512
-                        or self.native_id is not None and native_id != self.native_id):
+                        or self.native_id is not None and (native_id != self.native_id or kind == "session_started")):
                     raise TransformProtocolError("Transform conversation identity changed")
+                if self.checkpoint_id is not None:
+                    resume_checkpoint(native_id, self.checkpoint_id)
                 self.native_id = native_id
                 self.state = "running"
                 if kind == "resume_status":
@@ -163,6 +173,8 @@ class TransformConversation:
                 if (not isinstance(checkpoint, str) or not checkpoint
                         or len(checkpoint) > 1024 or any(character in checkpoint for character in "\r\n\x00")):
                     raise TransformProtocolError("Transform checkpoint identity is invalid")
+                if self.native_id is not None:
+                    resume_checkpoint(self.native_id, checkpoint)
                 self.checkpoint_id = checkpoint
                 self._record({"type": kind, "checkpoint_id": checkpoint})
             elif kind == "agent_minutes_update":

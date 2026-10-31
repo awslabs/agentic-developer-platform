@@ -41,6 +41,7 @@ def verify_provider_trace(value, *, native_id, agent_minutes):
         if kind == "checkpoint":
             require(set(frame) == {"type", "checkpoint_id"} and pending is None
                     and isinstance(frame["checkpoint_id"], str) and 0 < len(frame["checkpoint_id"]) <= 1024)
+            resume_checkpoint(native_id, frame["checkpoint_id"])
             checkpoint = frame["checkpoint_id"]
             continue
         require(started)

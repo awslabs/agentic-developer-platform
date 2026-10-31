@@ -81,6 +81,37 @@ def test_vendor_short_checkpoint_before_initial_session_is_retained_and_normaliz
     assert observed["resume_observed"]
 
 
+@pytest.mark.parametrize("checkpoint", ["foreign#checkpoint-a", "original-native#", "original-native#a#b"])
+@pytest.mark.parametrize("before_start", [False, True])
+def test_checkpoint_must_belong_to_original_native_session(selection, checkpoint, before_start):
+    _, _, _, original, args = selection
+    conversation = TransformConversation(original.intent, workspace=args["workspace"], agent_minutes=1)
+    if before_start:
+        conversation.feed(frame(type="checkpoint", checkpointId=checkpoint))
+        denied = frame(type="session_started", conversationId="original-native")
+    else:
+        conversation.feed(frame(type="session_started", conversationId="original-native"))
+        denied = frame(type="checkpoint", checkpointId=checkpoint)
+    with pytest.raises(TransformProtocolError):
+        conversation.feed(denied)
+    assert not conversation.continuations
+
+
+def test_retained_foreign_checkpoint_cannot_request_continuation(selection):
+    original, metadata, path, conversation, args = selection
+    conversation.checkpoint_id = metadata["latestCheckpointId"] = "foreign#checkpoint-a"
+    path.write_text(json.dumps(metadata))
+    with pytest.raises(TransformProtocolError):
+        continuation_request(original, conversation, **args)
+    assert not conversation.continuations
+
+
+def test_repeated_start_frame_cannot_replace_continuation(selection):
+    _, _, _, conversation, _ = selection
+    with pytest.raises(TransformProtocolError):
+        conversation.feed(frame(type="session_started", conversationId="original-native"))
+
+
 @pytest.mark.parametrize("field,value", [
     ("conversationId", "different"), ("latestCheckpointId", "different"), ("initialCommitId", "d" * 40),
     ("codeRepositoryPath", "/different"), ("workingDirectory", "/different"), ("region", "us-west-2"),
@@ -166,7 +197,7 @@ def test_tool_control_classification_distinguishes_scope_from_other_denials(sele
     assert conversation.capability_trace()["frames"][-1]["control"] == control
 
 
-@pytest.mark.parametrize("fault", ["different_native", "reset_usage", "no_resume_ack", "different_checkpoint", "second_start", "changed_limit", "extra_frame", "copied_continuation"])
+@pytest.mark.parametrize("fault", ["different_native", "reset_usage", "no_resume_ack", "different_checkpoint", "foreign_checkpoint", "second_start", "changed_limit", "extra_frame", "copied_continuation"])
 def test_retained_trace_refuses_fabricated_or_incomplete_session_history(selection, fault):
     original, metadata, _, conversation, args = selection
     continuation_request(original, conversation, **args)
@@ -178,6 +209,10 @@ def test_retained_trace_refuses_fabricated_or_incomplete_session_history(selecti
     elif fault == "reset_usage": value["frames"][-2]["used"] = 0.1
     elif fault == "no_resume_ack": value["frames"].pop(-3)
     elif fault == "different_checkpoint": value["frames"][-3]["checkpoint_id"] = "different"
+    elif fault == "foreign_checkpoint":
+        for record in [*value["frames"], *value["continuations"]]:
+            if "checkpoint_id" in record:
+                record["checkpoint_id"] = "foreign#checkpoint-a"
     elif fault == "second_start": value["frames"].insert(1, deepcopy(value["frames"][0]))
     elif fault == "changed_limit": value["agent_minutes_limit"] = 2
     elif fault == "extra_frame": value["frames"].append({"type": "agent_minutes_update", "used": 0.5})

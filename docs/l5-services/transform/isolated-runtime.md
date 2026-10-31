@@ -288,6 +288,8 @@ reaps the first process group before continuing; a second exit, missing or
 changed metadata, partial frame, explicit provider failure, clarification or
 expired deadline cannot start another child. It requires an exact
 `resume_status` acknowledgement and fresh monotonic usage before completion.
+Qualified checkpoint IDs must carry the original session prefix; a foreign
+prefix or repeated start frame is rejected before continuation.
 Stored vendor configuration cannot import another tool or identity setting.
 
 Completed provider checkpoints retain a bounded `transform-provider-trace/v1`
