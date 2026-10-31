@@ -31,6 +31,7 @@ from src.shared.identity.product_scope import service_product_scope
 from src.shared.models.organization import TeamMembership
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation
 from tests.products import test_l5_owner_delegation as fixtures
+from tests.products.test_l5_owner_delegation_work import _wa_resources
 
 consent_fixture = fixtures.consent_fixture
 l5_owner = fixtures.l5_owner
@@ -72,6 +73,7 @@ async def cleanup_fixture(consent_fixture, db_session, l5_owner, monkeypatch):
         "record_revision": "a" * 40,
     }
     fixture["bindings"] = {}
+    wa_resources = await _wa_resources(db_session, l5_owner, fixture, monkeypatch)
     for service in ("security", "well_architected"):
         config, version = fixture["configurations"][service]
         if service == "well_architected":
@@ -79,7 +81,8 @@ async def cleanup_fixture(consent_fixture, db_session, l5_owner, monkeypatch):
                 **version.settings,
                 "well_architected": {
                     "pillars": ["SECURITY"],
-                    "execution_role_ref": {"record_id": "arn:aws:iam::123456789012:role/SourceReader"},
+                    "execution_role_ref": wa_resources["execution_role_ref"],
+                    "source_store_ref": wa_resources["source_store_ref"],
                 },
             }
         identity = {"account_id": "123456789012", "region": "us-east-1", "role_arn": credential.scopes["role_arn"]}
