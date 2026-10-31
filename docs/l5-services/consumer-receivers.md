@@ -116,6 +116,113 @@ records completed qualification; the string itself is not evidence. WA retains
 its existing `L5_WA_PEER_CONTRACTS` configuration. Human task use also requires
 existing human Task enrollment and policy; receiver installation never grants it.
 
+## Bounded installed qualification
+
+`modules/L5-services/scripts/qualify-consumers.py` exercises retained results
+through the installed repair Lambda's actual IAM identity. It does not submit
+provider work, create runs, reset attempts, edit SQL, change infrastructure or
+issue credentials. The repair role has a separate registry identity and only its
+service's contribution HTTP paths. It cannot use the producer's credential or
+native execution routes.
+
+Select an existing completed result and its durable outbox rows. Keep normal
+`L5_CONSUMER_CONTRACTS` and `L5_WA_PEER_CONTRACTS` absent during this check. Through
+the owning service's `worker_environment`, install
+`L5_CONSUMER_QUALIFICATION_CASES` as a JSON list of the exact selected cases. Each
+case contains exactly:
+
+| Field | Value copied from the durable result/outbox |
+| --- | --- |
+| `service_kind` | `security`, `devops`, `finops`, `transform`, or `well_architected` |
+| `kind` | Exact result type, such as `finops_cost_result` |
+| `destination` | `product-context` or `engineering-insights` |
+| `schema_version` | `1.0` |
+| `contribution_id`, `contribution_hash`, `run_id` | Existing immutable IDs and digest |
+| `scope` | Complete tenant, Product, project, owner, visibility and relationship revision |
+| `result_ref` | Complete existing connection/type/ID/revision/tenant/project reference |
+
+The installed wrapper rejects different scopes, revisions, hashes or service
+ownership. Use one result's Context/Insights pair per service invocation; Security
+has only Context. WA requires an existing comparison result with revision greater
+than one. The check may activate its existing schema-unadmitted publication debt
+using the normal bounded WA repair transition; it never creates a new result.
+
+Create a private mode-0600 fixture outside the checkout containing exactly these
+top-level fields:
+
+| Field | Required selection |
+| --- | --- |
+| `protocol` | `l5-consumer-fixture-v1` |
+| `expected_account`, `region` | Verified deployment target |
+| `repair_function` | Exact unqualified installed repair Lambda ARN |
+| `expected_code_sha256`, `expected_role_arn` | Observed installed archive digest and repair IAM role |
+| `service_id`, `cases` | Installed service and the exact case list above |
+| `gateway_url` | HTTPS Gateway origin |
+| `owner_token_file`, `foreign_token_file` | Absolute mode-0600 files containing current access tokens, or JSON with `access_token` |
+| `reads` | One object per contribution with exactly `contribution_id`, `task_id`, `foreign_task_id`, `foreign_product_id`, `foreign_project_id` |
+
+The later task must already exist, belong to the authenticated owner and selected
+Product/project, have current Task enrollment and standing policy, and be created
+after the original run admission. Use the same task for a result's Context and
+Insights cases. The foreign actor, Product and task must be real independent
+fixture selections; the checker does not create them or enroll anyone.
+
+Run from the repository root in the installed Gateway/L5 Python environment:
+
+```bash
+PYTHONPATH=modules/L5-services/src python modules/L5-services/scripts/qualify-consumers.py \
+  --profile "$AWS_PROFILE" --fixture "$PRIVATE_DIR/consumer.json" \
+  --phase admit --output "$PRIVATE_DIR/consumer-admit.json"
+```
+
+Before any fixture event, the checker verifies STS account, exact Lambda ARN,
+code digest, role, handler, active state, case configuration and version. It first
+invokes the safe `{"l5_runtime_probe":1}` request and requires the installed
+`consumer_fixture_protocol` marker. Older recovery handlers treat unknown events
+as scheduled repair, so calling a fixture event without this probe is unsafe.
+
+Admission records original durable receipts, exact complete projection digests,
+replay equality, native job/readback fingerprints, current owner/foreign
+actor/Product/task reads, and real later-task use/readback. Insights use must link
+to the actual Context retrieval receipt. This first report remains incomplete.
+
+After an actual authorized Product source/grant revocation has produced the
+durable owed invalidation rows, run:
+
+```bash
+PYTHONPATH=modules/L5-services/src python modules/L5-services/scripts/qualify-consumers.py \
+  --profile "$AWS_PROFILE" --fixture "$PRIVATE_DIR/consumer.json" \
+  --phase invalidate --baseline "$PRIVATE_DIR/consumer-admit.json" \
+  --output "$PRIVATE_DIR/consumer-invalidate.json"
+```
+
+The second phase refuses to invent a tombstone. It checks stale-watermark
+rejection, actual invalidation, rejection of late original-byte replay, and loss
+of owner/foreign projection and task-receipt access. Both reports must refer to
+the same pinned installation and immutable cases. Evidence files use mode 0600;
+tokens and response bodies are never printed. Failed reports identify the failed
+step and a concrete operator action.
+
+`bounded_consumer_checks_complete` records only these observed consumer checks.
+It does not assert native service acceptance or complete every original story
+criterion. After the applicable service qualification is complete, preserve the
+private reports, remove `L5_CONSUMER_QUALIFICATION_CASES`, and install normal
+contracts referencing that evidence. Retain all outbox history and tombstones.
+
+Gateway targets persist through the protected SSM parameter
+`/adp/<environment>/gateway/l5-consumer-targets`. Its default is `{}`. Both
+deployment renderers and runtime accept only private Kubernetes service origins,
+such as `http://context-mcp.example-context.svc.cluster.local:5100` and
+`http://insights-emitter.adp-insights.svc.cluster.local:8080`; paths, credentials,
+public hosts and metadata endpoints are rejected.
+
+The public Ed25519 keyring is already distributed in ConfigMap
+`adp-control-verification-keys`, namespace `adp-agents`, key `keys.json`. Context's
+`scripts/ensure-door-identity.py` copies that public map into its namespace. Never
+copy the Gateway signing private key. Insights consumes the public map through
+`l5_consumer_verification_keys` and the private callback origin through
+`l5_authority_gateway_url` in its owning Terraform module.
+
 ## Verification
 
 The shared-library durable tests use real local PostgreSQL, separate connection
