@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from l5_services.events.readback import read_event_lineage
 from l5_services.events.schedules import receive_schedule_tick
 from l5_services.models.base import Base
+from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.event import EventReceipt
 from l5_services.models.receipt import RunReceipt
@@ -43,6 +44,17 @@ async def test_schedule_recovery_lineage_after_restart_transport_failure(tmp_pat
                 ConfigurationVersion(tenant_id="tenant-a", configuration_id="config-a", revision=1,
                                      settings={"enabled": True, "source_refs": [pinned], "triggers": [trigger]},
                                      inherited_fields=[], gaps=[], state="ready", hash="a" * 64),
+                # Scheduled Security admission freezes the binding generation, so the
+                # scoped ready binding the trigger names has to exist for recovery to
+                # replay the same target after a restart.
+                Binding(tenant_id="tenant-a", binding_id="binding-a", configuration_id="config-a",
+                        product_id="product-a", project_id="project-a", service_id="security",
+                        scope={"tenant_id": "tenant-a", "product_id": "product-a",
+                               "project_id": "project-a"},
+                        revision=1, generation=1, state="ready", ownership="adp_created",
+                        connection_ref={**pinned, "record_type": "connection",
+                                        "record_id": "connection-a", "record_revision": "1"},
+                        connection_key="binding-a", readiness=[], gaps=[]),
             ])
             await session.commit()
             receipt = await receive_schedule_tick(
@@ -83,7 +95,12 @@ async def test_schedule_recovery_lineage_after_restart_transport_failure(tmp_pat
                                                project_id="project-a", trigger_id="scheduled-a",
                                                event_id=pending.event_id)
             assert waiting["event_id"] == "schedule:2026-01-01T11:00:00Z"
-            assert waiting["target"] == trigger and waiting["run_input"]["sources"] == [pinned]
+            # The admitted target is the trigger frozen with the observed binding
+            # generation, configuration revision and scheduled instant.
+            assert waiting["target"] == {**trigger, "binding_generation": 1,
+                                         "configuration_revision": 1,
+                                         "scheduled_at": "2026-01-01T11:00:00Z"}
+            assert waiting["run_input"]["sources"] == [pinned]
             assert waiting["received_at"].replace(tzinfo=UTC) == now
             assert waiting["retry_at"].replace(tzinfo=UTC) == now + timedelta(hours=1)
             assert (waiting["receipt_state"], waiting["recovery_attempts"], waiting["run"], waiting["work"]) == (

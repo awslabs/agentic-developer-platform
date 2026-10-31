@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { productReceipt } from '@/services/products';
-import { getSecurityBinding, getSecurityBindingOperation, listSecurityBindings, reconcileSecurityBindingOperation, startSecurityBindingOperation, matchesSecurityScope, type BindingAction, type BindingRequest, type SecurityBinding, type SecurityBindingOperation, type SecurityConfiguration, type Versioned } from '@/services/l5Services';
+import { getSecurityBinding, getSecurityBindingOperation, listSecurityBindings, reconcileSecurityBindingOperation, startSecurityBindingOperation, securityReadinessSummary, matchesSecurityScope, type BindingAction, type BindingRequest, type SecurityBinding, type SecurityBindingOperation, type SecurityConfiguration, type Versioned } from '@/services/l5Services';
 
 interface Props { productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void }
 
@@ -123,7 +123,7 @@ export default function SecurityBindings({ productId, projectId, configuration, 
       {!bindings.length && <p>No provider bindings are visible. This does not mean an assessment passed.</p>}
       {detail && detail.value.binding_id === selected && <div aria-label="Binding detail" className="space-y-2">
         <p>Binding state: {detail.value.state} · {detail.value.ownership} · revision {detail.value.revision}</p>
-        <p>Readiness: {detail.value.readiness.map(item => `${item.capability}: ${item.state}${item.reason_codes.length ? ` (${item.reason_codes.join(', ')})` : ''}`).join('; ') || 'Not yet verified'}</p>
+        <p>Readiness: {securityReadinessSummary(detail.value.readiness) || 'Not yet verified'}</p>
         <p>Gaps: {detail.value.gaps.join(', ') || 'None reported'}</p>
         <div className="flex flex-wrap gap-2">{controls.filter(action => action !== 'cleanup' || detail.value.ownership === 'adp_created').map(action =>
           <button type="button" key={action} disabled={busy || stale || !readyForSetup} onClick={() => void control(action)}>{action === 'cleanup' ? 'Delete owned resource (confirm)' : action}</button>)}</div>

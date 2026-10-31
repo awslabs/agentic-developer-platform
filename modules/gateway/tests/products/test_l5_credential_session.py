@@ -562,7 +562,7 @@ async def setup_broker(test_client, db_session, app, source_member, monkeypatch)
                 provider_identity={"account_id": "123456789012", "region": "us-east-1"},
                 native_resource_ref={"record_type": "security_space", "record_id": "space-one"},
             ),
-            {"bucket": "example-source-staging"},
+            {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"},
             datetime.now(UTC) + timedelta(seconds=45),
         ),
         lease_owner="offline-worker",
@@ -616,7 +616,9 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
     binding = SimpleNamespace(provider_identity=identity, native_resource_ref=space)
     exact = "arn:aws:securityagent:us-east-1:123456789012:agent-space/space-one"
     for policy in (
-        _security_session_policy(binding, {"bucket": "example-source-staging"}, expires_at),
+        _security_session_policy(
+            binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
+        ),
         _threat_model_session_policy(binding, expires_at),
     ):
         assert json.loads(policy)["Statement"][0]["Resource"] == exact
@@ -624,7 +626,9 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
     for invalid in ("space*", "../other", "space/other"):
         binding.native_resource_ref = {**space, "record_id": invalid}
         with pytest.raises(HTTPException) as denied:
-            _security_session_policy(binding, {"bucket": "example-source-staging"}, expires_at)
+            _security_session_policy(
+                binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
+            )
         assert denied.value.status_code == 409
         with pytest.raises(HTTPException):
             _threat_model_session_policy(binding, expires_at)
