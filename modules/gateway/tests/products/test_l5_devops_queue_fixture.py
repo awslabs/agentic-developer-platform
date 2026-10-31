@@ -19,7 +19,7 @@ from l5_services.models.run import Run
 from sqlalchemy import delete
 
 from src.auth.aws_connection_authority import connection_binding
-from src.l5_devops_queue_fixture import EXPECTED, SCENARIO, QueueFixture
+from src.l5_devops_queue_fixture import EXPECTED, SCENARIO, QueueFixture, build_queue_fixture
 from src.l5_devops_queue_observer import observe_queue, worker_policy, worker_zip
 from src.l5_devops_verification import VerificationReader
 from src.l5_integration import GatewayConfigurationBackend
@@ -219,7 +219,7 @@ async def selected(devops_backend, test_client, db_session, monkeypatch):
         return await original(self, installation, method, path)
 
     monkeypatch.setattr("src.l5_devops_reads.GitHubAppClient.installation_request", github)
-    producer = QueueFixture(fixture.backend, fixture.product_id, fixture.project_id)
+    producer = build_queue_fixture(fixture.backend, fixture.product_id, fixture.project_id, session=aws)
     observation = await producer.read_deployment(selection["deployment_ref"], selection["target_ref"])
     _, _, scope, _ = await producer.current()
     run = Run(
@@ -251,7 +251,7 @@ async def selected(devops_backend, test_client, db_session, monkeypatch):
     db_session.add(run)
     await db_session.commit()
     fixture.queue, fixture.aws, fixture.selection, fixture.run, fixture.producer = (
-        QueueFixture(fixture.backend, fixture.product_id, fixture.project_id, run_id=run.run_id),
+        QueueFixture(fixture.backend, fixture.product_id, fixture.project_id, session=aws, run_id=run.run_id),
         aws,
         selection,
         run,
@@ -262,8 +262,7 @@ async def selected(devops_backend, test_client, db_session, monkeypatch):
 
 async def test_published_real_observations_consumed_by_existing_signed_reader(selected, monkeypatch):
     reference = await selected.producer.publish_admission()
-    monkeypatch.setenv("L5_DEVOPS_VERIFICATION_EVIDENCE_REF", json.dumps(reference))
-    reader = VerificationReader(selected.backend)
+    reader = VerificationReader(selected.backend, session=selected.aws, reference=reference)
     observed = await reader.read_deployment(selected.selection["deployment_ref"], selected.selection["target_ref"])
     assert observed["deployed_sha"] == selected.head["record_revision"]
     assert await reader.read_scenarios(selected.producer.options["scenarios"]) == selected.producer.specs()

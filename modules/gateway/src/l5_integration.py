@@ -1690,6 +1690,7 @@ class GatewayConfigurationBackend:
         self.admission_operation = "submit"
         self.previous_delegation_id = None
         verified, source_client = await self.admission_authority(product_id, project_id, service_id, run_input)
+        reader = self.admission_reader(verified, run_input)
         return await submit_and_dispatch(
             self.db,
             self.sessions,
@@ -1699,8 +1700,14 @@ class GatewayConfigurationBackend:
             verified,
             idempotency_key,
             budget_guard=self._require_devops_budget,
-            verification_reader=self.verification_reader,
+            verification_reader=reader,
         )
+
+    def admission_reader(self, verified, run_input):
+        reader = self.verification_reader
+        if getattr_static(reader, "bind_admission", None) is not None:
+            return reader.bind_admission(verified, run_input)
+        return reader
 
     async def run_store(self, product_id, project_id, service_id):
         if service_id == "transform":
@@ -2034,7 +2041,16 @@ class GatewayConfigurationBackend:
         self.previous_delegation_id = original.admission.get("delegation_id") if service_id in {"security", "devops", "finops"} else None
         verified, source_client = await self.admission_authority(product_id, project_id, service_id, original.input)
         return await retry_and_dispatch(
-            self.db, self.sessions, source_client, self.publish, verified, run_id, reason, idempotency_key, budget_guard=self._require_devops_budget
+            self.db,
+            self.sessions,
+            source_client,
+            self.publish,
+            verified,
+            run_id,
+            reason,
+            idempotency_key,
+            budget_guard=self._require_devops_budget,
+            verification_reader=self.admission_reader(verified, original.input),
         )
 
     async def profile(self, product_id: str, project_id: str) -> dict:

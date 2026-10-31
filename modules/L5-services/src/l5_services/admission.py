@@ -308,6 +308,7 @@ async def admit_run(
     budget_guard=None, verification_reader=None,
 ) -> Run:
     """Admit a request after the caller has verified scope, binding and delegation."""
+    verification_clock = None if now is not None else lambda: datetime.now(UTC)
     now = now or datetime.now(UTC)
     validate_run_input(run_input)
     if run_input.get("service_id") == "finops":
@@ -389,6 +390,7 @@ async def admit_run(
         verification = await verify_target(
             run_input["devops_input"], scope, verification_reader, now=now,
             deadline=now + timedelta(seconds=verified["limits"]["deadline_seconds"]),
+            clock=verification_clock,
         )
         try:
             verification_description(scope, verification, run_input["devops_input"]["scenarios"],
@@ -535,7 +537,7 @@ async def admit_run(
 
 async def retry_and_dispatch(
     session, sessions, source_client, publish, verified, run_id, reason, idempotency_key, *, now=None,
-    budget_guard=None,
+    budget_guard=None, verification_reader=None,
 ):
     scope = verified["scope"]
     store = RunStore(session, scope["tenant_id"], scope["product_id"], scope["project_id"],
@@ -543,7 +545,7 @@ async def retry_and_dispatch(
     original = await store.owned(run_id)
     await submit_and_dispatch(session, sessions, source_client, publish, original.input, verified,
                               idempotency_key, now=now, retry_of=run_id, reason=reason,
-                              budget_guard=budget_guard)
+                              budget_guard=budget_guard, verification_reader=verification_reader)
     receipt = await session.get(RunReceipt, store.receipt_key("retry", idempotency_key))
     return receipt.response
 

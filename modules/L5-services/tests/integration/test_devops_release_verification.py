@@ -12,7 +12,7 @@ from botocore.exceptions import ReadTimeoutError
 from fastapi import FastAPI
 from jsonschema import Draft202012Validator
 from l5_services.adapters.devops.release_verification import ReleaseVerificationAdapter
-from l5_services.admission import submit_and_dispatch
+from l5_services.admission import retry_and_dispatch, submit_and_dispatch
 from l5_services.api.router import create_router
 from l5_services.findings import ResultStore
 from l5_services.models.attempt import WorkerAttempt
@@ -164,6 +164,54 @@ class NativeProvider:
     def list_backlog_tasks(self, *, agentSpaceId, limit):
         assert agentSpaceId == "space-one" and limit == 100
         return {"tasks": [self.task] if self.task else []}
+
+
+@pytest.mark.asyncio
+async def test_retry_reads_fresh_verification_evidence_and_replay_does_not_reread(tmp_path):
+    scope, request, observation, verified = fixture_data()
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'retry-verification.db'}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    reader = EvidenceReader(observation)
+
+    async def publish(*args):
+        pass
+
+    async def budget_guard(session, limits, scope, now, replay):
+        return await replay()
+
+    async with sessions() as session:
+        session.add(Configuration(tenant_id=scope["tenant_id"], configuration_id="configuration-one",
+                                  product_id=scope["product_id"], project_id=scope["project_id"],
+                                  service_id="devops", relationship_revision="1", owner_id="owner-one",
+                                  current_revision=1, handoff_state="linked"))
+        session.add(ConfigurationVersion(tenant_id=scope["tenant_id"], configuration_id="configuration-one",
+                                         revision=1, settings={}, inherited_fields=[], gaps=[], state="ready", hash="f" * 64))
+        await session.commit()
+        original = await submit_and_dispatch(session, sessions, None, publish, request, verified,
+                                             "verification-original-00001", now=NOW, budget_guard=budget_guard,
+                                             verification_reader=reader)
+        original.state, original.provider_state = "failed", "not_started"
+        original.no_effect_proof = {"classification": "definitive_no_effect", "evidence_ref": {
+            **request["devops_input"]["target_ref"], "record_type": "provider_observation", "record_id": "no-effect"}}
+        work = (await session.scalars(select(Work).where(Work.run_id == original.run_id))).one()
+        work.completed_at = NOW
+        await session.commit()
+        original_id = original.run_id
+    assert reader.calls == 1
+    retry_reader = EvidenceReader({**observation, "checked_at": (NOW + timedelta(seconds=1)).isoformat()})
+    async with sessions() as session:
+        response = await retry_and_dispatch(session, sessions, None, publish, verified, original_id,
+                                            "verification retry", "verification-retry-00001", now=NOW + timedelta(seconds=1),
+                                            budget_guard=budget_guard, verification_reader=retry_reader)
+        replay = await retry_and_dispatch(session, sessions, None, publish, verified, original_id,
+                                          "verification retry", "verification-retry-00001", now=NOW + timedelta(seconds=1),
+                                          budget_guard=budget_guard, verification_reader=retry_reader)
+        assert replay == response and retry_reader.calls == 1
+        retry = await session.get(Run, (scope["tenant_id"], response["run_id"]))
+        assert retry.retry_of == original_id and retry.admission["verification"] == retry_reader.observation
+    await engine.dispose()
 
 
 async def _release_verification_scenario(tmp_path, fault):

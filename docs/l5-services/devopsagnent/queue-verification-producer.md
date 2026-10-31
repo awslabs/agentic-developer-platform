@@ -87,14 +87,16 @@ existing reader instances.
 Within the existing authenticated Gateway request/session:
 
 ```python
-producer = build_queue_fixture(backend, product_id, project_id)
+producer = build_queue_fixture(backend, product_id, project_id, session=scoped_session)
 # backend.admission_operation and admission_key are the exact submit/retry intent.
 # producer.options carries the fixed scenario artifact and installed refs.
 evidence_ref = await producer.publish_admission()
 ```
 
-The return value is the exact version/hash/key reference accepted by
-`L5_DEVOPS_VERIFICATION_EVIDENCE_REF`. The envelope binds owner scope, current
+The return value is the exact version/hash/key reference accepted by a
+request-bound `VerificationReader(session=scoped_session, reference=evidence_ref)`.
+There is no process-global reference or ambient credential fallback.
+The envelope binds owner scope, current
 configuration, admission key and observation freshness. Preserve this private
 reference; do not publish it in a task or document. The regular admission
 validator still checks the actual run deadline against its two-hour expiry.
@@ -102,7 +104,7 @@ validator still checks the actual run deadline against its two-hour expiry.
 After a real native submission has persisted its execution ID:
 
 ```python
-reader = build_queue_fixture(backend, product_id, project_id, run_id=actual_run_id)
+reader = build_queue_fixture(backend, product_id, project_id, session=scoped_oracle_session, run_id=actual_run_id)
 independent_results = await reader.run_oracle()
 ```
 
@@ -123,6 +125,15 @@ evidence. A lost delete acknowledgement recovers without a second delete.
 Replay reuses results. If invocation was started but no response was durably
 recorded, `queue_oracle_outcome_unknown` prevents reinvocation of that run.
 
+The separate unmounted `QueueVerificationReader` admission factory resolves
+the selected owner's current child work grant and parent consent before issuing
+observation and evidence sessions through the existing broker assume-role
+contract. It checks exact configuration/binding/source/credential scope before
+and after issuance and at evidence boundaries. These sessions grant neither
+invocation nor deletion; they cannot be reused for the oracle or cleanup.
+Submit and retry bind a new reader to the authoritative admission, and receipt
+replay returns without regenerating evidence.
+
 ## Native results remain an explicit remaining qualification
 
 The installed `devops-agent` API model (2026-01-01) supports this read path:
@@ -134,6 +145,9 @@ The installed `devops-agent` API model (2026-01-01) supports this read path:
    It has no modeled task/execution filter. A safe task-to-asset association
    therefore still needs qualification from the actual native journal/content;
    the producer does not guess metadata semantics or pick the latest asset.
+   `ListJournalRecords(agentSpaceId, executionId)` is execution-scoped, but
+   its `content` and asset `metadata` are unmodeled documents. Neither supplies
+   a modeled task-to-asset relationship or scenario result contract.
 3. Read only a qualified asset ID/version via `GetAsset`, `GetAssetFile(path)`
    or `GetAssetContent`. File content and metadata are modeled, but no individual
    release-scenario result schema is specified by the API model.

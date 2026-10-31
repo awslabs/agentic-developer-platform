@@ -56,8 +56,9 @@ or deployed SHA from the request. A deployment owner must install an independent
 evidence producer. No producer is installed by this change; missing evidence
 returns `deployment_evidence_producer_required`.
 
-The trusted server environment variable `L5_DEVOPS_VERIFICATION_EVIDENCE_REF` is
-a JSON object with these nonempty string fields:
+The server binds an explicit owner-scoped session and an immutable evidence
+reference to each admission. The reader does not use ambient Gateway credentials
+or a process-global evidence reference. The reference has these nonempty fields:
 
 | Field | Meaning |
 | --- | --- |
@@ -85,9 +86,22 @@ The payload has exactly these fields:
   isolation, non-admin privilege, selected network, fresh observations,
   run deadline coverage, and scenario/cleanup limits.
 
-The producer needs signing authority; the gateway needs only `kms:Verify` on
+The producer needs signing authority; evidence validation uses `kms:Verify` on
 that trusted key and versioned read access to the pinned object. Caller-supplied
 evidence references cannot choose a different key, producer, bucket, or object.
+
+The unmounted queue admission factory derives two short-lived sessions from
+the current owner's selected AWS role. One reads the exact fixture; the other
+signs, writes and reads only its admission and observation evidence prefixes.
+Neither can invoke a function, delete data, change IAM or submit native work.
+Current JWT owner/team access, configuration, source, binding, child grant and
+parent consent are checked before and after session issuance and at evidence
+boundaries. Each request owns its evidence reference. Retries preserve the
+reader through admission, while a receipt replay does not regenerate evidence.
+
+The two exact policies must each fit STS's 2,048-character inline-policy limit;
+oversized policies fail instead of widening resource scope. The factory remains
+unmounted pending separate native execution/result qualification.
 
 ## Remaining prerequisites
 

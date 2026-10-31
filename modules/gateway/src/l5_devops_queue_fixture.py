@@ -11,7 +11,6 @@ import os
 from datetime import UTC, datetime, timedelta
 from hashlib import sha1, sha256
 
-import boto3
 from botocore.config import Config
 from fastapi import HTTPException
 from l5_services.api.configuration import view
@@ -59,19 +58,24 @@ SCENARIO_ARTIFACT = {
 
 
 class QueueFixture:
-    def __init__(self, backend, product_id, project_id, *, run_id=None):
+    def __init__(self, backend, product_id, project_id, *, session, run_id=None, validate_authority=None):
         self.backend, self.product_id, self.project_id, self.run_id = backend, product_id, project_id, run_id
         raw = os.environ.get("L5_DEVOPS_QUEUE_FIXTURE")
         if not raw:
             raise ValueError("install an exact queue fixture selection before producing evidence")
         self.selection = json.loads(raw)
         check_selection(self.selection)
-        self.session = boto3.Session(region_name=self.selection["region"])
+        if session is None:
+            raise ValueError("a scoped owner-provider session is required for fixture evidence")
+        self.session = session
+        self.validate_authority = validate_authority
         self.evidence = QueueEvidence(self.session, self.selection)
         self.options = {key: self.selection[key] for key in ("source_ref", "deployment_ref", "target_ref", "credential_ref")}
         self.options.update(kind="release_verification", scenarios=[SCENARIO_ARTIFACT])
 
     async def current(self, *, execution=False):
+        if self.validate_authority is not None:
+            await self.validate_authority()
         if json.loads(os.environ.get("L5_DEVOPS_QUEUE_FIXTURE", "null")) != self.selection:
             raise ValueError("installed fixture selection changed; rebuild the owner-bound reader")
         configuration, version = await DevopsService(self.backend).current(self.product_id, self.project_id)
@@ -223,7 +227,9 @@ class QueueFixture:
         # admission envelope so they remain reviewable without expanding its schema.
         await run_in_threadpool(self.evidence.create, "observations/" + sha256(canonical(payload)).hexdigest(), self.observed)
         await self.current()
-        return await run_in_threadpool(self.evidence.publish, payload)
+        reference = await run_in_threadpool(self.evidence.publish, payload)
+        await self.current()
+        return reference
 
     async def identity(self, reference=None):
         _, _, _, run = await self.current(execution=True)
@@ -373,5 +379,5 @@ class QueueFixture:
         await self.read_deployment(self.options["deployment_ref"], self.options["target_ref"])
 
 
-def build_queue_fixture(backend, product_id, project_id, *, run_id=None):
-    return QueueFixture(backend, product_id, project_id, run_id=run_id)
+def build_queue_fixture(backend, product_id, project_id, *, session, run_id=None, validate_authority=None):
+    return QueueFixture(backend, product_id, project_id, session=session, run_id=run_id, validate_authority=validate_authority)

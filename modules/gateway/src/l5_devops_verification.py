@@ -2,12 +2,11 @@
 
 import base64
 import json
-import os
 import re
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
-import boto3
 from botocore.config import Config
 from starlette.concurrency import run_in_threadpool
 
@@ -19,10 +18,13 @@ def canonical(value):
 
 
 class VerificationReader:
-    def __init__(self, backend=None):
+    def __init__(self, backend=None, *, session=None, reference=None, validate_authority=None):
         self.backend, self.selected = backend, None
+        self.session, self.reference = session, deepcopy(reference)
+        self.validate_authority = validate_authority
 
     def bind_backend(self, backend):
+        # Application-level factories must never carry a previous owner's session.
         return type(self)(backend)
 
     async def read_deployment(self, deployment_ref, target_ref):
@@ -40,16 +42,17 @@ class VerificationReader:
             or deployment_ref.get("project_id") != target_ref.get("project_id")
         ):
             raise unavailable("verification_target_out_of_scope", "The evidence must match this owner's selected deployment and target.")
-        raw = os.environ.get("L5_DEVOPS_VERIFICATION_EVIDENCE_REF")
-        if not raw:
+        if self.reference is None or self.session is None:
             raise unavailable(
                 "deployment_evidence_producer_required",
-                "Install the independent deployment/fixture evidence producer and configure its version, SHA-256 and signing key. "
-                "No fixture safety evidence has been supplied.",
+                "Install the independent deployment evidence producer with an owner-scoped session and an immutable evidence reference "
+                "for this admission. No fixture safety evidence has been supplied.",
                 503,
             )
         try:
-            reference = json.loads(raw)
+            if self.validate_authority is not None:
+                await self.validate_authority()
+            reference = self.reference
             if (
                 set(reference) != {"bucket", "key", "version", "sha256", "owner_account_id", "signing_key_arn", "producer"}
                 or any(not isinstance(v, str) or not v for v in reference.values())
@@ -60,7 +63,7 @@ class VerificationReader:
             ):
                 raise ValueError("invalid evidence reference")
             config = Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 0})
-            s3 = boto3.client("s3", config=config)
+            s3 = self.session.client("s3", config=config)
             response = await run_in_threadpool(
                 s3.get_object,
                 Bucket=reference["bucket"],
@@ -88,7 +91,7 @@ class VerificationReader:
                 or payload["producer"] != reference["producer"]
             ):
                 raise ValueError("invalid producer schema")
-            kms = boto3.client("kms", region_name=reference["signing_key_arn"].split(":")[3], config=config)
+            kms = self.session.client("kms", region_name=reference["signing_key_arn"].split(":")[3], config=config)
             signature = await run_in_threadpool(
                 kms.verify,
                 KeyId=reference["signing_key_arn"],
@@ -129,6 +132,8 @@ class VerificationReader:
                 raise ValueError("evidence target mismatch")
             # The common admission validator checks source/deployed SHA, isolation,
             # privilege, network, scenario limits, cleanup identity and deadline.
+            if self.validate_authority is not None:
+                await self.validate_authority()
             self.selected = payload
             return {key: value for key, value in observation.items() if key != "scenario_specs"}
         except Exception as error:
@@ -144,6 +149,8 @@ class VerificationReader:
 
         if self.selected is None:
             raise unavailable("verification_target_unverified", "Read the signed deployment evidence before selecting scenarios.")
+        if self.validate_authority is not None:
+            await self.validate_authority()
         scope = self.selected["scope"]
         configuration, version = await DevopsService(self.backend).current(scope["product_id"], scope["project_id"])
         specs = self.selected["observation"]["scenario_specs"]

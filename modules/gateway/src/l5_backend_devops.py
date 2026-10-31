@@ -136,7 +136,9 @@ class DevopsService:
         space_arn(rows[0])
         return rows[0]
 
-    async def selected_provider(self, binding, *, integration=False, permission=False, update=False, action_id=None, expires_at=None):
+    async def selected_provider(
+        self, binding, *, integration=False, permission=False, update=False, action_id=None, expires_at=None, session_policy=None
+    ):
         backend = self.backend
         configuration, selected_version = await self.current(binding.product_id, binding.project_id)
         expected_config = (configuration.configuration_id, selected_version.revision, selected_version.hash)
@@ -176,7 +178,9 @@ class DevopsService:
                 agent_id="l5-devops-readiness",
                 task_id=action_id or backend.admission_key or "provider-readback",
                 label=credential.label,
-                session_policy=read_policy(
+                session_policy=session_policy
+                if session_policy is not None
+                else read_policy(
                     binding,
                     min(datetime.now(UTC) + timedelta(minutes=15), expires_at) if expires_at else datetime.now(UTC) + timedelta(minutes=15),
                     integration=integration,
