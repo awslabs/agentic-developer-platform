@@ -231,7 +231,35 @@ async def record(db, *, flow_id, challenge_id, human, body, now=None):
         prior = json.loads(existing.reason)
         require(prior.get("observed") == body.model_dump(mode="json"), "l5_observation_already_recorded")
         return await read(db, flow_id=flow_id, challenge_id=challenge_id, human=human, now=now)
-    selected = data["snapshot"]["selection"]
+    validate_observed_fields(request, data["snapshot"]["selection"], body)
+    if request.subject.startswith("native_"):
+        await verify_launch(db, parent=row, data=data, body=body, now=now)
+    else:
+        require(body.launch_receipt_id is None, "l5_observation_fields_mismatch")
+    append(
+        db,
+        identity=row,
+        kind=OBSERVED,
+        actor_id=human.user_id,
+        actor_kind="human",
+        row_id=observation_id,
+        data={
+            "contract": CONTRACT,
+            "challenge_id": row.id,
+            "snapshot_sha256": data["snapshot_sha256"],
+            "observed_at": now.isoformat(),
+            "observed": body.model_dump(mode="json"),
+            "provenance": "authenticated-human-observation",
+            "native_qualified": False,
+            "release_check_completed": False,
+        },
+    )
+    await db.flush()
+    return await read(db, flow_id=flow_id, challenge_id=challenge_id, human=human, now=now)
+
+
+def validate_observed_fields(request, selected, body):
+    """Live collection and historical export apply the same bounded field rules."""
     observed = body.model_dump(mode="json")
     expected = {
         "configuration": {"displayed_configuration_revision": selected["configuration_revision"]},
@@ -249,27 +277,3 @@ async def record(db, *, flow_id, challenge_id, human, body, now=None):
             values == expected and body.observation == ("denied" if request.subject == "native_denial" else "displayed"),
             "l5_observation_fields_mismatch",
         )
-    if request.subject.startswith("native_"):
-        await verify_launch(db, parent=row, data=data, body=body, now=now)
-    else:
-        require(body.launch_receipt_id is None, "l5_observation_fields_mismatch")
-    append(
-        db,
-        identity=row,
-        kind=OBSERVED,
-        actor_id=human.user_id,
-        actor_kind="human",
-        row_id=observation_id,
-        data={
-            "contract": CONTRACT,
-            "challenge_id": row.id,
-            "snapshot_sha256": data["snapshot_sha256"],
-            "observed_at": now.isoformat(),
-            "observed": observed,
-            "provenance": "authenticated-human-observation",
-            "native_qualified": False,
-            "release_check_completed": False,
-        },
-    )
-    await db.flush()
-    return await read(db, flow_id=flow_id, challenge_id=challenge_id, human=human, now=now)

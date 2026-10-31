@@ -25,22 +25,26 @@ __all__ = ["api_setup", "l5_owner"]
 @pytest.fixture
 async def test_engine(pg_url):  # noqa: F811
     gateway = Path(__file__).resolve().parents[2]
-    # The migration subprocess intentionally scrubs all production environment.
+    # Keep setup-python's relocated interpreter linked to its own libpython, as
+    # the shared migration helper does. Scrub production DB/AWS configuration.
     # Explicit local package paths also test an uninstalled source checkout.
+    runtime_env = {name: os.environ[name] for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "PYTHONHOME", "PYTHONUSERBASE") if name in os.environ}
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=gateway,
         capture_output=True,
         text=True,
         check=False,
+        timeout=120,
         env={
+            **runtime_env,
             "PATH": os.defpath,
             "BG_DATABASE_URL": to_async_url(pg_url),
             "BG_RDS_IAM_AUTH": "false",
             "PYTHONPATH": os.pathsep.join(map(str, [gateway, gateway.parent / "L5-services/src", gateway.parents[1] / "libs/python/adp-common/src"])),
         },
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 0, f"alembic upgrade failed ({result.returncode}):\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
     engine = create_async_engine(to_async_url(pg_url))
     try:
         yield engine

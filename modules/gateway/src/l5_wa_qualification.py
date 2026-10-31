@@ -41,12 +41,15 @@ class ObservationSelection(BaseModel):
     binding_id: str = Field(min_length=1, max_length=36)
     run_id: str | None = Field(default=None, min_length=1, max_length=36)
     events: list[EventSelection] = Field(default_factory=list, max_length=10)
+    source_revocation_binding_id: str | None = Field(default=None, min_length=1, max_length=36)
 
     @model_validator(mode="after")
     def bounded_selection(self):
         identities = [(item.trigger_id, item.event_id) for item in self.events]
         if not self.run_id and not identities or len(identities) != len(set(identities)):
             raise ValueError("select an existing run or unique exact event identities")
+        if self.source_revocation_binding_id is not None and self.run_id is None:
+            raise ValueError("a source revocation observation requires an existing run")
         return self
 
 
@@ -117,13 +120,12 @@ async def selected_run(backend, scope, selected):
     return run
 
 
-async def preview(backend, product_id, project_id, service_id, selected):
-    await owner(backend, product_id, project_id, service_id)
-    scope = (await delegation_scope(backend, product_id, project_id, service_id, selected.binding_id))["scope"]
-    scope = deepcopy(scope)
-    binding = await backend.db.get(Binding, (backend.actor.org_id, selected.binding_id), populate_existing=True)
+async def verified_native_binding(backend, scope):
+    binding = await backend.db.get(Binding, (backend.actor.org_id, scope["binding_id"]), populate_existing=True)
     if (
         binding is None
+        or (binding.product_id, binding.project_id, binding.service_id, binding.configuration_id, binding.generation)
+        != (scope["product_id"], scope["project_id"], SERVICE, scope["configuration_id"], scope["binding_generation"])
         or binding.state != "ready"
         or binding.gaps
         or binding.ownership != "adp_created"
@@ -148,7 +150,7 @@ async def preview(backend, product_id, project_id, service_id, selected):
         creation is None
         or creation.request.get("action") != "create"
         or (creation.product_id, creation.project_id, creation.service_id, creation.configuration_id)
-        != (product_id, project_id, SERVICE, scope["configuration_id"])
+        != (scope["product_id"], scope["project_id"], SERVICE, scope["configuration_id"])
         or creation.scope != binding.scope
         or creation.intent_hash != _intent_hash(creation)
         or receipt.get("intent_hash") != creation.intent_hash
@@ -156,6 +158,14 @@ async def preview(backend, product_id, project_id, service_id, selected):
         or receipt.get("provider_identity") != binding.provider_identity
     ):
         raise _error(409, "qualification_binding_unverified", "The selected Profile's durable creation receipt could not be verified.")
+    return binding
+
+
+async def preview(backend, product_id, project_id, service_id, selected):
+    _, version = await owner(backend, product_id, project_id, service_id)
+    scope = (await delegation_scope(backend, product_id, project_id, service_id, selected.binding_id))["scope"]
+    scope = deepcopy(scope)
+    binding = await verified_native_binding(backend, scope)
     scope.update(
         native_resource_ref=deepcopy(binding.native_resource_ref),
         provider_identity=deepcopy(binding.provider_identity),
@@ -166,10 +176,14 @@ async def preview(backend, product_id, project_id, service_id, selected):
     result = {
         "mode": "observations",
         "scope": scope,
-        "targets": selected.model_dump(),
+        "targets": selected.model_dump(exclude={"source_revocation_binding_id"} if selected.source_revocation_binding_id is None else set()),
         "run_input_digest": _digest(run.input) if run is not None else None,
         "run_admission_digest": _digest(run.admission) if run is not None else None,
     }
+    if selected.source_revocation_binding_id is not None:
+        from src.l5_wa_source_revocation import freeze_source
+
+        result["source_revocation"] = await freeze_source(backend, scope, run, selected.source_revocation_binding_id, version.settings)
     return {"selection": result, "selection_digest": _digest(result), "execution_authorized": False}
 
 
@@ -396,6 +410,21 @@ def create_router(backend_dependency):
     ):
         response.headers["Cache-Control"] = "no-store"
         return await observations(backend, product_id, project_id, service_id, experiment_id)
+
+    @router.get("/{experiment_id}/source-revocation-observations/{operation_id}")
+    async def source_revocation_route(
+        product_id: str,
+        project_id: str,
+        service_id: str,
+        experiment_id: str,
+        operation_id: str,
+        response: Response,
+        backend=Depends(backend_dependency),
+    ):
+        from src.l5_wa_source_revocation import observe_source_revocation
+
+        response.headers["Cache-Control"] = "no-store"
+        return await observe_source_revocation(backend, product_id, project_id, service_id, experiment_id, operation_id)
 
     @router.delete("/{experiment_id}")
     async def revoke_route(

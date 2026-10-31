@@ -271,6 +271,7 @@ def observe_selection(selected, fixture):
 def observe_release(selected, fixture, *, read_only=False, preflight=False):
     """Collect real native/runtime readbacks and explicitly selected clients."""
     import qualification_well_architected_clients as clients
+    import qualification_well_architected_observations as experiments
     import qualification_well_architected_portability as portability
 
     native = {}
@@ -288,6 +289,8 @@ def observe_release(selected, fixture, *, read_only=False, preflight=False):
                     "runtime": native[case["run_id"]].observation.get("runtime", {})}
         if "qualification_portability" in case:
             evidence["portability"] = portability.collect(case, observed, native[case["run_id"]], product_connection)
+        if "qualification_experiments" in case:
+            evidence["qualification_observations"] = experiments.collect(case, product_connection)
         if "qualification_clients" in case:
             client_case = case
             if preflight:
