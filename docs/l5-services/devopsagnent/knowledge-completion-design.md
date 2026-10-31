@@ -54,11 +54,21 @@ All paths extend the original owner route:
 
 | Action | Path | Meaning |
 | --- | --- | --- |
+| GET | service `/knowledge-operations` | Discover current-owner original operations with optional binding filter and bounded pagination. |
 | POST | `/prepare` | Select a source, existing native UI challenge and predeclared scenario. |
 | POST | `/{evidence}/observe` | The same selected human records actual native artifacts. |
 | GET | the base path | Inspect bounded immutable evidence metadata. |
 | GET | `/{evidence}/artifacts/{prepared-or-observed-or-completed}` | Read private bytes with current source access and retention. |
 | POST | `/complete` | Current Product/configuration owner reviews each selected source's evidence. |
+
+Inspection returns the current operation revision/ETag, original Product,
+configuration and binding selection, canonical source keys and bounded display
+metadata before any evidence exists. Source bytes, prompts and transcripts remain
+private artifacts. Asset ID/version is included only when current publication and
+source scope validates. `eligibility` reports preparation/review availability and
+a blocking code; actual mutation endpoints still revalidate every requirement.
+Operation discovery uses `binding_id`, `offset` and `limit` (maximum 100), returning
+`items` and `next_offset`. It never substitutes a new operation for the original.
 
 Every route uses the shared interactive human-session boundary: current JWT and
 workspace membership, logout revocation, and fixture/automation-credential refusal.

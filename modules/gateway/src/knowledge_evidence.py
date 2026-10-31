@@ -11,6 +11,7 @@ from sqlalchemy import select
 from src import knowledge_evidence_store as store
 from src.auth.l5_owner_delegation import _owner
 from src.knowledge_evidence_contract import Observe, Prepare
+from src.knowledge_evidence_inspection import metadata
 from src.knowledge_evidence_scope import pin, retained_source_access, scope
 from src.orchestration.l5_observation_scope import aware, digest, require
 from src.orchestration.l5_observations import read as read_human_observation
@@ -287,7 +288,13 @@ async def inspect(backend, product, project, service, operation):
     require(len(rows) <= 386, "knowledge_evidence_limit_reached")
     for row in rows:
         await store.read(backend.db, row.tenant_id, operation, row.evidence_id, row.kind)
-    return {"operation_id": operation, "state": current.state, "items": [store.view(row) for row in rows], **store.FLAGS}
+    return {
+        "operation_id": operation,
+        "state": current.state,
+        "items": [store.view(row) for row in rows],
+        **await metadata(backend, intent, current, rows, clock()),
+        **store.FLAGS,
+    }
 
 
 async def read_artifact(backend, product, project, service, operation, evidence_id, kind):

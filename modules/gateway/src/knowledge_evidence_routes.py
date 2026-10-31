@@ -1,9 +1,10 @@
 """Human-only knowledge observations; no UI automation or provider actions."""
 
-from fastapi import Depends, Header, HTTPException, Request, Response
+from fastapi import Depends, Header, HTTPException, Query, Request, Response
 
 from src import knowledge_evidence as evidence
 from src.knowledge_evidence_contract import Complete, Observe, Prepare
+from src.knowledge_evidence_inspection import operations
 from src.orchestration.l5_observation_routes import human_session
 from src.orchestration.l5_observation_scope import ObservationError
 
@@ -71,6 +72,20 @@ def add_routes(router, backend_dependency):
                     ),
                 },
             ) from None
+
+    @router.get("/knowledge-operations")
+    async def list_operations(
+        product_id: str,
+        project_id: str,
+        service_id: str,
+        request: Request,
+        response: Response,
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=50, ge=1, le=100),
+        binding_id: str | None = Query(default=None, min_length=1, max_length=36),
+        backend=Depends(backend_dependency),
+    ):
+        return await invoke(operations, backend, request, response, product_id, project_id, service_id, offset, limit, binding_id)
 
     @router.post(path + "/prepare")
     async def prepare(
