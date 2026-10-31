@@ -1,5 +1,6 @@
 """Offline wiring checks for the single automatic repair consumer."""
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -19,8 +20,8 @@ def test_one_minute_repair_uses_pinned_worker_archive_and_private_access():
     for attribute in ("s3_bucket", "s3_key", "s3_object_version", "source_code_hash"):
         assert f"{attribute} " in repair
         assert f"{attribute} " in worker
-    assert "L5_WORKER_FACTORY = var.worker_factory" in repair
-    assert "L5_WORK_QUEUE_URL = aws_sqs_queue.work.url" in repair
+    assert re.search(r"(?m)^\s*L5_WORKER_FACTORY\s*=\s*var\.worker_factory\s*$", repair)
+    assert re.search(r"(?m)^\s*L5_WORK_QUEUE_URL\s*=\s*aws_sqs_queue\.work\.url\s*$", repair)
     assert "security_group_ids = [aws_security_group.worker.id]" in repair
     assert 'resource "aws_vpc_security_group_egress_rule" "gateway_api"' in worker
     assert 'cidr_ipv4         = "0.0.0.0/0"' in worker

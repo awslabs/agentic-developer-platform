@@ -519,8 +519,8 @@ async def test_transform_gateway_owned_setup_cleanup(transform_binding_scenario,
 
     original_authority = l5_integration.GatewayConfigurationBackend.binding_authority
 
-    async def qualified_authority(backend, product_id, project_id, service_id):
-        store, verified = await original_authority(backend, product_id, project_id, service_id)
+    async def qualified_authority(backend, product_id, project_id, service_id, *, setup_action=None):
+        store, verified = await original_authority(backend, product_id, project_id, service_id, setup_action=setup_action)
         verified["transform_definition_create_qualified"] = True
         return store, verified
 
