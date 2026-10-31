@@ -164,6 +164,23 @@ async def test_unlink_and_revoke_take_effect_without_provider_calls(session, set
         await admin.current_system(session, setup[2]["id"], "org-acme", "product-a")
 
 
+async def test_kanban_backlog_is_read_from_provider_but_sprints_are_unavailable(session, setup, monkeypatch):
+    query = await bind(session, monkeypatch, setup)
+    binding = await session.scalar(select(ProductSourceBinding))
+    binding.desired = {**binding.desired, "board_id": 5, "board_type": "kanban"}
+    await session.commit()
+    result = {"data": {"issues": [{"key": "APP-1"}], "isLast": True}, "retrieved_at_ms": 1}
+    monkeypatch.setattr(context, "adapter_read", AsyncMock(return_value=result))
+    page = await context.read_context(session, caller(), query.model_copy(update={"view": "backlog"}))
+    assert page["data"]["issues"] == [{"key": "APP-1"}]
+    assert context.adapter_read.call_args.args[2]["dataset"] == "backlog"
+    context.adapter_read.reset_mock()
+    with pytest.raises(HTTPException) as error:
+        await context.read_context(session, caller(), query.model_copy(update={"view": "sprints"}))
+    assert error.value.status_code == 422
+    context.adapter_read.assert_not_awaited()
+
+
 async def test_non_admin_and_invalid_inputs_never_echo_token(session, setup):
     app = FastAPI()
     app.include_router(admin.router)

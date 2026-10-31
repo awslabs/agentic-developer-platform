@@ -82,6 +82,13 @@ describe('Shared Jira', () => {
     expect(screen.queryByText(/Old Project secret/)).not.toBeInTheDocument();
   });
 
+  it('offers a Kanban backlog without claiming the board supports sprints', async () => {
+    vi.mocked(jira.jiraSources).mockResolvedValue({ sources: [{ ...source, board_type: 'kanban' }] });
+    render(<MemoryRouter><JiraContextSources productId="product" projectId="project" onSaved={vi.fn()} /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: 'Read backlog' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Read sprints' })).not.toBeInTheDocument();
+  });
+
   it('clears the service key from the form on a failed verification', async () => {
     vi.mocked(jira.saveJiraSystemConnection).mockRejectedValue(new Error('provider unavailable'));
     render(<JiraSystemConnection />);

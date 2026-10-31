@@ -193,7 +193,7 @@ async def read_context(db, actor, query: JiraContextQuery, *, deadline_at_ms=Non
     board = binding.desired.get("board_id")
     if query.view in {"backlog", "board", "sprints"} and board is None:
         raise HTTPException(422, detail={"error": "select_a_board_source"})
-    if query.view in {"backlog", "sprints"} and binding.desired.get("board_type") == "kanban":
+    if query.view == "sprints" and binding.desired.get("board_type") == "kanban":
         raise HTTPException(422, detail={"error": "scrum_board_required"})
     args = {}
     if query.view in {"issues", "backlog"}:

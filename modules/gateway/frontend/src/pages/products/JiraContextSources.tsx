@@ -104,7 +104,7 @@ export default function JiraContextSources({ productId, projectId, onSaved }: Pr
       <p>{source.label} ({source.jira_project_key}){source.board_id ? ` · Board ${source.board_id}` : ' · All issues'}</p>
       {source.available === false && <p>Shared connection unavailable. Ask an admin to check it, or remove this source.</p>}
       <div className="flex flex-wrap gap-3">
-        {(['issues', ...(source.board_id ? (source.board_type === 'kanban' ? ['board'] : ['backlog', 'board', 'sprints']) : [])] as JiraView[]).map(view => <button type="button" className="underline" key={view} disabled={busy || source.available === false} onClick={() => void action(() => previewSource(source, view))}>Read {view === 'board' ? 'board configuration' : view}</button>)}
+        {(['issues', ...(source.board_id ? ['backlog', 'board', ...(source.board_type === 'kanban' ? [] : ['sprints'])] : [])] as JiraView[]).map(view => <button type="button" className="underline" key={view} disabled={busy || source.available === false} onClick={() => void action(() => previewSource(source, view))}>Read {view === 'board' ? 'board configuration' : view}</button>)}
         <button type="button" className="underline" disabled={busy} onClick={() => void action(() => remove(source))}>Remove source</button>
       </div>
     </div>)}
