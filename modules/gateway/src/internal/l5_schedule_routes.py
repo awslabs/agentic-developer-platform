@@ -14,6 +14,7 @@ from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_product_routes import service_actor
 from src.l5_integration import backend
 from src.l5_service_identity import worker_id
+from src.l5_security_schedule import schedule_authority as security_schedule_authority
 from src.l5_transform_schedule import freeze_branch_occurrence
 from src.l5_transform_schedule import schedule_authority as transform_schedule_authority
 from src.l5_wa_schedule import schedule_authority
@@ -39,6 +40,11 @@ async def admit_schedule(body: ScheduleReceiptKey, request: Request, response: R
 @router.post("/transform/schedule-admissions", operation_id="admitScheduledTransform")
 async def admit_transform_schedule(body: ScheduleReceiptKey, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     return await _admit_schedule("transform", transform_schedule_authority, body, request, response, db)
+
+
+@router.post("/security/schedule-admissions", operation_id="admitScheduledSecurityAssessment")
+async def admit_security_schedule(body: ScheduleReceiptKey, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    return await _admit_schedule("security", security_schedule_authority, body, request, response, db)
 
 
 async def _admit_schedule(service_id, authority, body, request, response, db):

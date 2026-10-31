@@ -2,6 +2,8 @@
 
 import os
 
+import httpx
+from fastapi import HTTPException
 from l5_services.adapters.security.binding import SecurityBindingAdapter
 from l5_services.adapters.security.code_review import CodeReviewAdapter
 from l5_services.adapters.security.threat_model import ThreatModelAdapter
@@ -38,6 +40,35 @@ def factory():
             or not callable(publish) or not callable(_provider_session) or not callable(_ScopedSources)):
         raise RuntimeError("installed Security worker dependencies unavailable")
 
+    async def admit_event(receipt):
+        """Scheduled work is admitted only through the protected Gateway route.
+
+        The installed worker never verifies its own schedule target: current
+        configuration, binding, native registration, selected threat model,
+        source rights and active owner consent are resolved by the Gateway.
+        """
+        if receipt.service_id != "security" or receipt.event_kind != "schedule":
+            raise ValueError("Security scheduler received unrelated work")
+        try:
+            response = await transport.post("/internal/v1/l5/security/schedule-admissions", json={
+                field: getattr(receipt, field)
+                for field in ("tenant_id", "product_id", "project_id", "trigger_id", "event_id")
+            })
+        except httpx.HTTPError as error:
+            raise HTTPException(503, detail={"code": "schedule_gateway_unavailable"}) from error
+        if response.status_code != 200:
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = None
+            raise HTTPException(response.status_code,
+                                detail=detail if isinstance(detail, dict) else {"code": "schedule_admission_unavailable"})
+        result = response.json()
+        if (result.get("event_id") != receipt.event_id or result.get("state") != "admitted"
+                or not result.get("run_id")):
+            raise HTTPException(503, detail={"code": "schedule_admission_unverified"})
+        return result
+
     async def authorize_setup(intent, claim):
         verified, identity, client = await setup_provider_session(
             intent, claim, transport, sessions, _provider_session, service_id="security", client_name="securityagent")
@@ -73,5 +104,6 @@ def factory():
     return ExecutionService(sessions, sources, CodeReviewAdapter(archive),
                             publish, authorize, archive_store=archive, binding_authorize=authorize_setup,
                             security_threat_adapter=ThreatModelAdapter(sources), service_id="security",
+                            admit_event=admit_event,
                             context_client=installed_publication_client(
                                 service_kind="security", destination="product-context", transport=transport, sessions=sessions))

@@ -32,6 +32,15 @@ def wa_configured(version):
     })
 
 
+def security_configured(version):
+    """Normal Security saves persist needs_input even after owner consent, so a
+    stored ready state is never required to freeze a structural receipt. Current
+    configuration, binding, native and consent rights are separate admission
+    checks resolved by the Security schedule authority.
+    """
+    return version.state in {"ready", "needs_input"}
+
+
 def previous_closed_month_query(template, tick):
     report_end = tick.date().replace(day=1)
     report_start = (report_end - timedelta(days=1)).replace(day=1)
@@ -107,12 +116,14 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
     run_input = None
     if service_id == "finops" and not finops_admissions_enabled():
         reason = "finops_admissions_disabled"
-    elif ((not wa_configured(version) if service_id == "well_architected" else version.state != "ready") or version.settings.get("enabled") is not True
+    elif ((not wa_configured(version) if service_id == "well_architected"
+           else not security_configured(version) if service_id == "security"
+           else version.state != "ready") or version.settings.get("enabled") is not True
             or trigger is None or trigger.get("enabled") is not True):
         reason = "trigger_disabled"
     elif trigger.get("kind") != "schedule":
         reason = "trigger_mismatch"
-    elif service_id == "transform" and (window_reason := schedule_window_reason(trigger, tick, now)):
+    elif service_id in {"transform", "security"} and (window_reason := schedule_window_reason(trigger, tick, now)):
         reason = window_reason
     elif service_id == "finops":
         template = trigger.get("query_template")
@@ -258,17 +269,34 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
                                   "configuration_revision": version.revision, "scheduled_at": instant,
                                   "pinned_source": deepcopy(pinned)}
     else:
+        # Security keeps the plain trigger plus scheduled UTC instant identity;
+        # it never copies the revision-suffixed WA/Transform event identity.
         sources = trigger.get("source_refs") or []
-        if (trigger.get("binding_id") is None or trigger.get("capability") is None
-                or ("source_refs" in version.settings and any(
-                    source not in version.settings["source_refs"] for source in sources
-                ))):
+        if (trigger.get("capability") not in SCHEDULE_CAPABILITIES[service_id]
+                or not isinstance(trigger.get("schedule"), str) or not trigger["schedule"]
+                or not isinstance(trigger.get("binding_id"), str) or not trigger["binding_id"]
+                or not isinstance(sources, list) or not sources
+                or any(source not in version.settings.get("source_refs", []) for source in sources)):
             reason = "source_scope_conflict"
         else:
-            run_input = {"configuration_revision": version.revision, "binding_id": trigger["binding_id"],
-                         "capability": trigger["capability"], "sources": deepcopy(sources)}
-            validate_run_input(run_input)
-            target = deepcopy(trigger)
+            binding = await session.get(Binding, (tenant_id, trigger["binding_id"]))
+            if (binding is None or binding.service_id != service_id or binding.state != "ready"
+                    or binding.configuration_id != configuration.configuration_id
+                    or (binding.product_id, binding.project_id) != (product_id, project_id)
+                    or ("binding_generation" in trigger
+                        and trigger["binding_generation"] != binding.generation)):
+                reason = "binding_unavailable"
+            else:
+                run_input = {"configuration_revision": version.revision, "binding_id": binding.binding_id,
+                             "capability": trigger["capability"], "sources": deepcopy(sources)}
+                try:
+                    validate_run_input(run_input)
+                except HTTPException:
+                    run_input = None
+                    reason = "source_scope_conflict"
+                else:
+                    target = {**deepcopy(trigger), "binding_generation": binding.generation,
+                              "configuration_revision": version.revision, "scheduled_at": instant}
 
     receipt = EventReceipt(
         tenant_id=tenant_id, product_id=product_id, project_id=project_id, service_id=service_id,
