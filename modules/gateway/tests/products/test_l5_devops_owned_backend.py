@@ -412,12 +412,11 @@ async def test_signed_verification_evidence_is_admission_bound(devops_backend, m
     }
     if fault == "hash":
         reference["sha256"] = "0" * 64
-    monkeypatch.setenv("L5_DEVOPS_VERIFICATION_EVIDENCE_REF", json.dumps(reference))
     s3, kms = Mock(), Mock()
     s3.get_object.return_value = {"VersionId": "v1", "Body": io.BytesIO(content)}
     kms.verify.return_value = {"SignatureValid": fault != "signature", "KeyId": reference["signing_key_arn"]}
-    monkeypatch.setattr("src.l5_devops_verification.boto3.client", lambda name, **kwargs: {"s3": s3, "kms": kms}[name])
-    reader = VerificationReader(selected.backend)
+    session = SimpleNamespace(client=lambda name, **kwargs: {"s3": s3, "kms": kms}[name])
+    reader = VerificationReader(selected.backend, session=session, reference=reference)
     if fault:
         with pytest.raises(HTTPException) as denied:
             await reader.read_deployment(deployment, target)
