@@ -72,3 +72,54 @@ Per-case read failures preserve successful native verification and continue
 collecting the other original case. Safe actions identify the failing collection
 stage. Raw provider responses and credentials are not copied into public report
 diagnostics. No failed read authorizes replacement native work.
+
+## Credential-free executor component observations
+
+An original private fixture may opt in with
+`release_acceptance.executor_isolation: true` alongside its existing installed
+selection. The driver reads the protected infrastructure configuration and the
+actual installed worker and EKS cluster before creating any probe. Worker
+revision, source artifact, region, role, node UID, namespaces and immutable image
+references must agree. The caller must supply `L5_INFRA_CONFIG_JSON` from the
+protected infrastructure configuration and use the existing scoped identity.
+The accepted release workflow currently exposes that secret to its infrastructure
+step, but not to native run/emission steps. Its definition remains unchanged;
+this component therefore remains an opt-in driver capability pending an
+authorized protected configuration path. The fixture cannot supply or override
+the infrastructure configuration. Missing configuration or Kubernetes authority
+is an incomplete collection; the collector
+does not add access entries, RBAC, policies or permissions.
+
+For a separately authorized protected execution context, the component-only
+entry point is `qualification_transform_isolation.py run SOURCE_SHA FIXTURE
+EVIDENCE_DIRECTORY`; `emit` only revalidates retained observations. It enforces
+the same original release identity, engine authorization and private journal.
+It does not call the native run driver, change the conventional qualification
+report, or enable consumers. A successful command means component observations
+were collected, while the original criterion remains incomplete.
+
+The source-owned program runs in the two installed image digests, each in a
+credential-free Pod in the installed deny-all **check namespace**. It observes
+credential absence, read-only root, capabilities, seccomp, metadata and private
+endpoint denial, and the installed provider library's filesystem/write/shell
+boundary. The collector independently reaches the private EKS TLS endpoint
+before and after the Pod probes. A refused connection is inconclusive rather
+than an isolation pass. Pod UID, actual image digest, immutable command/source
+hash, original output and termination evidence remain in the private journal.
+
+Cleanup removes only the original Pod UID after termination was observed. A
+lost create response resumes observation of the same named Pod; an absent
+possibly-executed Pod never authorizes replacement. Emission verifies retained
+original output, current installed pins and original Pod absence without
+launching another probe. Failed or unknown probes retain their evidence.
+
+These are **partial TF01 AC-02 / SCN-02 observations**. They do not mark that
+story criterion, its scenario, EC-02, or a live check passed. Both images running
+credential-free in the check namespace does not qualify a credential-bearing
+provider operation. Completion still requires the actual repository source
+projection and admitted check command, actual provider tool mediation,
+independent cross-Pod controls, installed Task-identity rejection and the
+unqualified bridge's admission denial. The broader EC-02 additionally requires
+the owner/foreign Product, source and real broker controls. The broker's positive
+credential-session path needs current L5 work authority; a canary cannot replace
+that dependency.
