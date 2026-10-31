@@ -96,7 +96,7 @@ def snapshot(run, publication):
 
 async def current(db, actor, *, tenant_id, contribution_id, destination, action, delegation_id=None, task_id=None):
     from src.l5_integration import GatewayConfigurationBackend
-    from src.l5_service_identity import worker_id
+    from src.l5_service_identity import contribution_worker_id, worker_id
 
     publication = await db.get(Publication, (tenant_id, contribution_id), populate_existing=True)
     if publication is None or publication.destination != destination:
@@ -136,7 +136,7 @@ async def current(db, actor, *, tenant_id, contribution_id, destination, action,
         if (
             actor.account_type != "service"
             or actor.auth_source != "iam"
-            or actor.agent_registry_id != grant.service_id
+            or contribution_worker_id(actor) != grant.service_id
             or delegation_id != grant.id
             or publication.state != "invalidation_pending"
             or publication.invalidation is None
@@ -172,11 +172,15 @@ async def current(db, actor, *, tenant_id, contribution_id, destination, action,
     ):
         raise denied()
     if actor.account_type == "service":
+        producer_id = contribution_worker_id(actor)
+        # The actor in assertions remains the actual IAM principal. This local
+        # copy only checks the original producer grant, within this read boundary.
+        scope_actor = actor.model_copy(update={"agent_registry_id": producer_id})
         if (
             delegation_id != grant.id
-            or actor.agent_registry_id != worker_id(run.service_id)
+            or producer_id != worker_id(run.service_id)
             or action not in {"admit", "read"}
-            or await service_product_scope(db, actor, grant.id, run.product_id, run.project_id, "product:read") is None
+            or await service_product_scope(db, scope_actor, grant.id, run.product_id, run.project_id, "product:read") is None
         ):
             raise denied()
         # Current human visibility constrains the already-authorized delegation;

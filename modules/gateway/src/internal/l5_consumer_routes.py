@@ -19,6 +19,7 @@ from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_product_routes import service_actor
 from src.l5_consumer_authority import authorize_assertion, claims_for, current, denied
 from src.l5_consumer_config import consumer_targets
+from src.l5_service_identity import contribution_worker_id
 from src.shared.database import get_session_factory
 from src.shared.models.vault import CredentialServiceDelegation
 
@@ -133,7 +134,7 @@ async def producer_request(request: Request, actor=Depends(service_actor)):
     sessions = get_session_factory()
     async with sessions() as db:
         grant = await db.get(CredentialServiceDelegation, delegation_id)
-        if grant is None or grant.service_id != actor.agent_registry_id:
+        if grant is None or grant.service_id != contribution_worker_id(actor):
             raise denied()
         run, publication = await current(
             db, actor, tenant_id=grant.tenant_id, contribution_id=contribution_id, destination=destination, action=action, delegation_id=delegation_id

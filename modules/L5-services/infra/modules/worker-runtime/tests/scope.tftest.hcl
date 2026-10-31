@@ -72,7 +72,7 @@ run "narrow_runtime_policy" {
   assert {
     condition = (
       length(jsondecode(aws_iam_role_policy.worker.policy).Statement) == 7 &&
-      length(jsondecode(aws_iam_role_policy.repair.policy).Statement) == 5 &&
+      length(jsondecode(aws_iam_role_policy.repair.policy).Statement) == 6 &&
       sort(jsondecode(aws_iam_role_policy.worker.policy).Statement[1].Action) == sort(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility", "sqs:SendMessage"]) &&
       jsondecode(aws_iam_role_policy.worker.policy).Statement[1].Resource == aws_sqs_queue.work.arn &&
       jsondecode(aws_iam_role_policy.repair.policy).Statement[1].Action == ["sqs:SendMessage"] &&
@@ -128,4 +128,23 @@ run "reject_missing_boundary" {
   command = plan
   variables { permissions_boundary_arn = "" }
   expect_failures = [var.permissions_boundary_arn]
+}
+
+run "repair_has_only_its_own_consumer_paths" {
+  command = apply
+  variables { service_id = "finops" }
+  assert {
+    condition = (
+      jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Action == ["execute-api:Invoke"] &&
+      toset(jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Resource) == toset([
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/context/l5-cost-contributions",
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/context/l5-cost-contributions/*/invalidate",
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/GET/internal/v1/context/l5-cost-contributions/*",
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/insights/l5-cost-contributions",
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/insights/l5-cost-contributions/*/invalidate",
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/GET/internal/v1/insights/l5-cost-contributions/*"
+      ])
+    )
+    error_message = "Repair cannot call provider credentials, submissions, another service, or arbitrary internal routes."
+  }
 }
