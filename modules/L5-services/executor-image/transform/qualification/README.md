@@ -51,3 +51,12 @@ role remain required. A failed hosted assignment produces an ARC diagnostic for
 organization runner policy, Actions usage limits and billing; repair the reported
 cause and rerun the original publication job. No automatic remote-daemon fallback
 is configured.
+
+The hosted job retains its publication context, artifact coordinates and image
+receipts using the existing protected release role and versioned
+`l5/security/<source>/<wheel>/publication/<repository>/<run>/<attempt>/` prefix.
+Each conditional write is read back by its exact version before reporting the
+receipt coordinates in job outputs. Image-build failures retain the completed
+artifact receipts with an explicit unsuccessful outcome. Installation and
+qualification continue selecting the original immutable artifact manifest.
+Ordinary CI receipt upload remains restricted to ARC's IRSA identity.
