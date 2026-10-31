@@ -109,6 +109,15 @@ scope digest, configuration ETag and explicit expiry. This records consent only.
 To request cleanup, use the binding operation API with `action=cleanup`, the
 current configuration revision and binding ETag, and `owned_cleanup_confirmed=true`.
 
+`GET /bindings/{binding_id}/cleanup-status` returns only owned-resource metadata,
+current state and the binding ETag needed for cleanup. The exact cleanup operation
+can be polled through `GET /binding-operations/{operation_id}`. These reads require
+the actual current owner and team membership, but remain available after content
+revocation, connection expiry or cleanup-consent expiry/revocation, including
+failed and completed cleanup. They do not restore source access or authorize
+provider actions; ordinary binding lists and content-bearing binding reads retain
+their usual source checks.
+
 Cleanup consent has only `binding:cleanup` and `credential:session`, no execution
 capabilities, and only the selected credential reference. General Product reads,
 source reads/pins, run admission, child derivation, create, update and resume

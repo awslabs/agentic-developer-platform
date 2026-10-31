@@ -38,7 +38,7 @@ def denied():
     )
 
 
-async def owned_cleanup_proof(db, binding, configuration, version):
+async def owned_cleanup_proof(db, binding, configuration, version, *, allow_cleaned=False):
     """Re-read durable create provenance; never infer ownership from a label."""
     receipt = binding.creation_receipt if binding is not None else None
     if (
@@ -51,7 +51,7 @@ async def owned_cleanup_proof(db, binding, configuration, version):
         or (binding.tenant_id, binding.product_id, binding.project_id, binding.service_id, binding.configuration_id)
         != (configuration.tenant_id, configuration.product_id, configuration.project_id, configuration.service_id, configuration.configuration_id)
         or binding.scope != view(configuration, version)["scope"]
-        or binding.state == "cleaned"
+        or (binding.state == "cleaned" and not allow_cleaned)
         or receipt.get("native_resource_ref") != binding.native_resource_ref
         or receipt.get("provider_identity") != binding.provider_identity
     ):

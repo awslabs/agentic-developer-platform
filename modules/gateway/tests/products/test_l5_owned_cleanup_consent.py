@@ -17,6 +17,7 @@ from l5_services.models.setup import SetupIntent, SetupWork
 from sqlalchemy import delete, select
 
 from src.auth.aws_connection_authority import connection_binding
+from src.auth.dependencies import get_current_user
 from src.auth.l5_cleanup_scope import current_cleanup_scope
 from src.auth.l5_execution_scope import current_execution_scope
 from src.internal.assume_role_routes import get_secrets_manager
@@ -373,3 +374,90 @@ async def test_wa_cleanup_broker_rechecks_retained_claim(test_client, db_session
     await db_session.commit()
     with pytest.raises(HTTPException):
         await get_l5_work_authorizer(db_session)(selected.grant, selected.body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service", ["security", "well_architected"])
+@pytest.mark.parametrize("state", ["accepted", "failed", "succeeded"])
+async def test_owned_cleanup_metadata_survives_disabled_sources_and_expired_revoked_consent(
+    test_client, db_session, cleanup_fixture, l5_owner, service, state
+):
+    path = cleanup_fixture["path"] + "/" + service
+    binding = cleanup_fixture["bindings"][service]
+    status_path = path + "/bindings/" + binding.binding_id + "/cleanup-status"
+    before = await test_client.get(status_path)
+    assert before.status_code == 200 and before.headers["etag"] == '"1"'
+    selected = await admitted_cleanup(test_client, db_session, cleanup_fixture, l5_owner, service)
+    selected.operation.state = state
+    selected.binding.state = {"accepted": "cleanup_pending", "failed": "cleanup_failed", "succeeded": "cleaned"}[state]
+    if state == "succeeded":
+        selected.operation.cleanup_receipt = {"absent": True, "native_resource_ref": binding.native_resource_ref}
+    selected.grant.revoked_at = datetime.now(UTC)
+    selected.grant.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    cleanup_fixture["credential"].aws_verified_version_id = None
+    await db_session.commit()
+    poll = await test_client.get(path + "/binding-operations/" + selected.operation.operation_id)
+    assert poll.status_code == 200 and poll.json()["state"] == state, poll.text
+    metadata = await test_client.get(status_path)
+    assert metadata.status_code == 200 and metadata.headers["Cache-Control"] == "no-store", metadata.text
+    assert metadata.json()["state"] == selected.binding.state
+    assert set(metadata.json()) == {"binding_id", "revision", "generation", "state", "ownership", "owned_resource"}
+    assert (await test_client.get(path + "/bindings")).status_code == 404
+    assert (await test_client.get(path + "/bindings/" + binding.binding_id)).status_code == 404
+    with pytest.raises(HTTPException):
+        await get_l5_work_authorizer(db_session)(selected.grant, selected.body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service", ["security", "well_architected"])
+@pytest.mark.parametrize("change", ["owner", "foreign-user", "membership-admin"])
+async def test_cleanup_metadata_requires_current_real_owner(test_client, db_session, cleanup_fixture, l5_owner, app, service, change):
+    selected = await admitted_cleanup(test_client, db_session, cleanup_fixture, l5_owner, service)
+    if change == "owner":
+        cleanup_fixture["configurations"][service][0].owner_id = "other-owner"
+    elif change == "foreign-user":
+        app.dependency_overrides[get_current_user] = lambda: l5_owner.model_copy(update={"user_id": "another-user"})
+    else:
+        await db_session.execute(delete(TeamMembership).where(TeamMembership.user_id == l5_owner.user_id))
+        app.dependency_overrides[get_current_user] = lambda: l5_owner.model_copy(update={"is_platform_admin": True})
+    await db_session.commit()
+    for suffix in ("/binding-operations/" + selected.operation.operation_id, "/bindings/" + selected.binding.binding_id + "/cleanup-status"):
+        response = await test_client.get(selected.path + suffix)
+        assert response.status_code == 404, response.text
+        assert "owned_resource" not in response.json() and "cleanup_receipt" not in response.json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service", ["security", "well_architected"])
+async def test_legacy_cleanup_poll_retains_current_source_authorization(test_client, db_session, cleanup_fixture, l5_owner, monkeypatch, service):
+    selected = await admitted_cleanup(test_client, db_session, cleanup_fixture, l5_owner, service)
+    intent = await db_session.get(SetupIntent, (l5_owner.org_id, selected.operation.operation_id))
+    intent.authorization = {key: value for key, value in intent.authorization.items() if key not in {"control_action", "owned_cleanup_hash"}}
+    intent.intent_hash = _intent_hash(intent)
+    await db_session.commit()
+    path = selected.path + "/binding-operations/" + selected.operation.operation_id
+    assert (await test_client.get(path)).status_code == 404
+    # Legacy receipts use the ordinary reader and retain its real source checks.
+    for module in ("src.products.source_routes", "src.product_onboarding.source_discovery"):
+        monkeypatch.setattr(module + ".assert_installation_owned_by", AsyncMock())
+    source = await db_session.scalar(select(ProductSourceBinding).where(ProductSourceBinding.kind == "repository"))
+    source.status = "healthy"
+    db_session.add(
+        ProductSourceBinding(
+            tenant_id=l5_owner.org_id,
+            project_id=cleanup_fixture["project_id"],
+            kind="environment",
+            provider="aws",
+            credential_id=cleanup_fixture["credential"].id,
+            namespace="fixture-environment",
+            native_id="123456789012",
+            desired={},
+            status="healthy",
+        )
+    )
+    await db_session.commit()
+    response = await test_client.get(path)
+    assert response.status_code == 200, response.text
+    source.status = "revoked"
+    await db_session.commit()
+    assert (await test_client.get(path)).status_code == 404

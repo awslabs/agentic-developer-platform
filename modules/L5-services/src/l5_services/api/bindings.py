@@ -988,6 +988,15 @@ class BindingStore:
 def create_bindings_router(backend_dependency):
     router = APIRouter(tags=["l5-security"])
 
+    @router.get("/bindings/{binding_id}/cleanup-status", operation_id="getOwnedCleanupStatus")
+    async def cleanup_status(product_id: str, project_id: str, service_id: str, binding_id: str, response: Response,
+                             backend=Depends(backend_dependency)):
+        if service_id not in {"security", "well_architected"}:
+            raise HTTPException(404, detail={"code": "not_found"})
+        result = await backend.get_cleanup_status(product_id, project_id, service_id, binding_id)
+        response.headers.update({"Cache-Control": "no-store", "ETag": f'"{result["revision"]}"'})
+        return result
+
     @router.post("/binding-operations", operation_id="startBindingOperation", status_code=202)
     async def start_binding(product_id: str, project_id: str, service_id: str, body: dict, response: Response,
                             idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
@@ -1011,11 +1020,13 @@ def create_bindings_router(backend_dependency):
         return view_operation(operation)
 
     @router.get("/binding-operations/{operation_id}", operation_id="getBindingOperation")
-    async def get_operation(product_id: str, project_id: str, service_id: str, operation_id: str,
+    async def get_operation(product_id: str, project_id: str, service_id: str, operation_id: str, response: Response,
                             backend=Depends(backend_dependency)):
         if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
             raise HTTPException(404, detail={"code": "not_found"})
-        return view_operation(await backend.get_binding_operation(product_id, project_id, service_id, operation_id))
+        operation = await backend.get_binding_operation(product_id, project_id, service_id, operation_id)
+        response.headers.update({"Cache-Control": "no-store", "ETag": f'"{operation.revision}"'})
+        return view_operation(operation)
 
     @router.post("/binding-operations/{operation_id}/reconcile", operation_id="reconcileBindingOperation", status_code=202)
     async def reconcile_binding(product_id: str, project_id: str, service_id: str, operation_id: str,
