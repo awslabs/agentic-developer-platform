@@ -359,7 +359,7 @@ def test_current_repository_binding_proves_only_a_pinned_commit():
         record_id="repository",
         record_revision=commit,
     )
-    grant = SimpleNamespace(tenant_id="tenant", project_id="project", sources=[reference])
+    grant = SimpleNamespace(tenant_id="tenant", project_id="project", sources=[reference], execution_scope=None)
     assert allowed_source_ref(grant, binding) == reference
     binding.observed = {"source_revision": "updated-at-is-not-a-commit"}
     assert allowed_source_ref(grant, binding) is None
