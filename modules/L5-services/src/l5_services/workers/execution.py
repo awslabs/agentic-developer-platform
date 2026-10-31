@@ -1264,4 +1264,9 @@ def lambda_handler(event, context, *, service=None):
     selected = service or load_service()
     if event == {"l5_runtime_probe": 1}:
         return {"service_id": selected.service_id}
+    if event == {"l5_runtime_probe": 1, "connectivity": "transform"}:
+        probe = getattr(selected, "runtime_connectivity_probe", None)
+        if selected.service_id != "transform" or not callable(probe):
+            raise ValueError("Transform connectivity probe is unavailable in the selected worker")
+        return {"service_id": selected.service_id, "connectivity": probe()}
     return asyncio.run(process_batch(event, selected))
