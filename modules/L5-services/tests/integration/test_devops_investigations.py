@@ -493,6 +493,7 @@ async def test_immediate_incident_admission(tmp_path):
                  "actor_type": "service", "configuration_id": "config-incident",
                  "configuration_revision": 1, "configuration_hash": "a" * 64,
                  "configuration_enabled": True, "event_id": event["event_id"],
+                 "event_source_ref": receipt.source_ref, "event_kind": receipt.event_kind,
                  "binding_id": "binding-incident", "binding_generation": 3,
                  "binding_state": "ready", "connection_ref": connection_ref,
                  "binding_connection_ref": connection_ref,
@@ -526,6 +527,8 @@ async def test_immediate_incident_admission(tmp_path):
         owed = (await independent.scalars(select(Work))).one()
         assert (stored.run_id, persisted.run_id, owed.run_id) == (run.run_id,) * 3
         assert persisted.admission["event_id"] == event["event_id"]
+        assert persisted.admission["event_source_ref"] == stored.source_ref == source
+        assert persisted.admission["event_kind"] == stored.event_kind == "native_event"
         assert persisted.input["devops_input"]["resource_refs"] == [reference]
         assert persisted.admission["scope"] == scope and persisted.binding_generation == 3
         assert messages == [({"schema_version": "1.0", "work_id": owed.work_id, "generation": 1}, 0)]
