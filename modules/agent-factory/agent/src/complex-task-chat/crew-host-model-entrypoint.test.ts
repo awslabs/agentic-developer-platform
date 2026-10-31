@@ -50,7 +50,9 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
   const removeShell = jest.fn(async () => undefined);
   const warmTools = jest.fn(async () => { expect(renderTools).toHaveBeenCalledTimes(1); expect(publishShell).not.toHaveBeenCalled(); return 200; });
   const clearQuarantine = jest.fn(async (home: string) => { expect(home).toBe('/mnt/crew'); expect(command).toEqual([]); });
-  const supervisor = await startCrewHostModel({ probeBackend, warmTools, clearQuarantine, report: line => reported.push(line), config: () => {
+  const supervisor = await startCrewHostModel({ refreshAws: async (env) => {
+    expect(env).toMatchObject({ AWS_CONFIG_FILE: "/run/adp-crew-aws/config", AWS_EC2_METADATA_DISABLED: "true", AWS_SHARED_CREDENTIALS_FILE: "/dev/null" });
+  }, probeBackend, warmTools, clearQuarantine, report: line => reported.push(line), config: () => {
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, publishShell, removeShell, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
@@ -197,7 +199,9 @@ test('stopping the host cancels an in-flight owner shell call without an auth pr
     });
   });
   const child = Object.assign(new EventEmitter(), { kill: jest.fn(() => true) }) as unknown as ChildProcess;
-  const supervisor = await startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
+  const supervisor = await startCrewHostModel({ refreshAws: async (env) => {
+    expect(env).toMatchObject({ AWS_CONFIG_FILE: "/run/adp-crew-aws/config", AWS_EC2_METADATA_DISABLED: "true", AWS_SHARED_CREDENTIALS_FILE: "/dev/null" });
+  }, config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
     credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
     send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId,
     renderTools: async () => undefined, ensureGhWrapper: async () => undefined, publishShell: async () => undefined, removeShell: async () => undefined,

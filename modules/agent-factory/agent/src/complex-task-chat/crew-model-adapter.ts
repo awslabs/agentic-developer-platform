@@ -385,6 +385,25 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       response.end();
       return;
     }
+    if (request.method === 'POST' && request.url === '/aws/credentials') {
+      const current = scope;
+      try {
+        current.signal?.throwIfAborted();
+        const input = await readBody(request, 4096);
+        const mint = (current.client as unknown as { requestAwsCredentials?: (input: unknown) => Promise<unknown> }).requestAwsCredentials;
+        if (!mint) { respond(response, 503, 'AWS access is unavailable on this host', 'api_error'); return; }
+        const result = await mint.call(current.client, input);
+        current.signal?.throwIfAborted();
+        if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+        response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        response.end(JSON.stringify(result));
+      } catch (error) {
+        // Never log the provider body, even on schema/transport failures.
+        const status = error instanceof ChatDataError ? error.status ?? 503 : 503;
+        respond(response, status, 'AWS access refused; check the selected ADP connection and its agent access setting', 'api_error');
+      }
+      return;
+    }
     if (request.method === 'GET' && request.url === '/github/token') {
       // #8555: the box's `gh` wrapper and git credential helper ask here; the owner's token is
       // minted through the signed host route, kept in memory only and reused inside its horizon.
