@@ -28,6 +28,7 @@ class FakeAWS:
     def __init__(self, service="security"):
         self.service = service
         self.probe_service = service
+        self.database_probe_responses = {}
         self.factory = "l5_services.runtime:factory" if service == "security" else f"l5_services.runtime_{service}:factory"
         self.extra_policies = {}
         if service == "finops":
@@ -157,7 +158,15 @@ class FakeAWS:
             ).decode()
             return {}
         if service == "lambda" and action == "invoke":
-            Path(args[-1]).write_text(json.dumps({"service_id": self.probe_service}))
+            from l5_services.workers.database_probe import REQUEST, response
+            payload = json.loads(args[args.index("--payload") + 1])
+            if payload == REQUEST:
+                name = args[args.index("--function-name") + 1]
+                result = self.database_probe_responses.get(name,
+                    response(self.service, "worker_database_ready", tables_checked=42))
+                Path(args[-1]).write_text(result if isinstance(result, str) else json.dumps(result))
+            else:
+                Path(args[-1]).write_text(json.dumps({"service_id": self.probe_service}))
             return {"StatusCode": 200}
         if service == "lambda" and action == "wait":
             return {}
@@ -749,3 +758,83 @@ def test_devops_resume_refuses_unrolled_event_worker(monkeypatch, tmp_path):
     assert result == 1
     assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
     assert set(fake.event_rules.values()) == {"DISABLED"}
+
+
+@pytest.mark.parametrize("suffix", ["worker", "repair", "native", "readback"])
+def test_database_grant_gap_on_any_devops_entrypoint_keeps_all_consumers_paused(monkeypatch, tmp_path, suffix):
+    from l5_services.workers.database_probe import response
+    fake = FakeAWS("devops")
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service="devops")[0] == 0
+    function = fake.prefix + "-" + suffix
+    fake.database_probe_responses[function] = response("devops", "worker_database_grants_missing", tables_checked=42,
+        missing=[{"table": "l5_service_setup_authority_continuations", "privileges": ["SELECT"]}])
+    fake.calls.clear()
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume", service="devops")
+    assert result == 1 and receipt["failure_stage"] == "worker_database_readiness"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert set(fake.event_rules.values()) == {"DISABLED"}
+    assert not any(call[:2] == ("events", "enable-rule") for call in fake.calls)
+    diagnosis = receipt["diagnosis"]
+    assert diagnosis["category"] == "worker_database_grants_missing" and diagnosis["function"] == function
+    assert diagnosis["missing_grants"][0]["table"] == "l5_service_setup_authority_continuations"
+    assert "database owner" in diagnosis["next_action"] and "bootstrap-worker-db.sql" in diagnosis["next_action"]
+
+
+@pytest.mark.parametrize("code", ["worker_database_protected_access", "worker_database_role_invalid",
+                                 "worker_database_probe_unavailable", "worker_database_schema_missing", "worker_database_schema_access_missing"])
+def test_database_safety_failures_keep_consumers_paused_with_action(monkeypatch, tmp_path, code):
+    from l5_services.workers.database_probe import response
+    fake = FakeAWS()
+    assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0
+    fake.database_probe_responses[fake.prefix + "-worker"] = response("security", code)
+    fake.calls.clear()
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
+    assert result == 1 and receipt["diagnosis"]["category"] == code
+    assert "Consumers remain paused" in receipt["diagnosis"]["next_action"]
+    assert not any(call[:2] == ("events", "enable-rule") for call in fake.calls)
+
+
+@pytest.mark.parametrize("bad_response", [{"service_id": "security"}, {}, "not-json-private-marker", "x" * 16385,
+    {"protocol": "old", "passed": True}, {"protocol": "l5-worker-database-privileges/v1", "passed": True}])
+def test_missing_or_malformed_database_probe_cannot_resume(monkeypatch, tmp_path, capsys, bad_response):
+    fake = FakeAWS()
+    assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0
+    fake.database_probe_responses[fake.prefix + "-worker"] = bad_response
+    fake.calls.clear()
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
+    assert result == 1 and receipt["diagnosis"]["category"] == "worker_database_probe_invalid"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert "private-marker" not in json.dumps(receipt) + capsys.readouterr().err
+    assert not any(call[:2] == ("events", "enable-rule") for call in fake.calls)
+
+
+def test_all_database_probes_pass_before_any_consumer_is_enabled(monkeypatch, tmp_path):
+    from l5_services.workers.database_probe import REQUEST
+    fake = FakeAWS("devops")
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service="devops")[0] == 0
+    fake.calls.clear()
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume", service="devops")
+    assert result == 0 and set(receipt["database_readiness"]) == set(fake.code)
+    probes = [index for index, call in enumerate(fake.calls)
+              if call[:2] == ("lambda", "invoke") and json.loads(call[call.index("--payload") + 1]) == REQUEST]
+    enabled = [index for index, call in enumerate(fake.calls) if call[:2] == ("events", "enable-rule")
+               or (call[:2] == ("lambda", "update-event-source-mapping") and "--enabled" in call)]
+    assert len(probes) == 4 and max(probes) < min(enabled)
+
+
+def test_absent_second_probe_body_cannot_reuse_first_functions_success(monkeypatch, tmp_path):
+    from l5_services.workers.database_probe import REQUEST
+    fake = FakeAWS("devops")
+    missing_function = fake.prefix + "-repair"
+
+    def aws(*args):
+        if (args[:2] == ("lambda", "invoke") and args[args.index("--function-name") + 1] == missing_function
+                and json.loads(args[args.index("--payload") + 1]) == REQUEST):
+            return {"StatusCode": 200}
+        return fake(*args)
+
+    monkeypatch.setattr(lifecycle, "aws", aws)
+    with pytest.raises(lifecycle.WorkerDatabaseReadinessError) as failure:
+        lifecycle.verify_database_runtime(fake.prefix + "-worker", missing_function, "devops", fake.auxiliary)
+    assert failure.value.diagnosis["category"] == "worker_database_probe_invalid"
+    assert failure.value.diagnosis["function"] == missing_function

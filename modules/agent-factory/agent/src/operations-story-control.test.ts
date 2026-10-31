@@ -26,6 +26,8 @@ import { invokeOperationsStoryTool } from './operations-story-tools';
 import { savedBoard } from './__tests__/operations-board-fixture';
 import { ExplanationEvents } from './explanation-events';
 import { ClaudeProgress } from './claude-progress';
+import * as controlFactory from './control-runtime-factory';
+import { operationsQuery } from './operations-story-control';
 
 const TOKEN = 'operations-control-test-token';
 
@@ -92,6 +94,28 @@ function signedEnvelope(body: string, action: string, commandId: string, private
 }
 
 afterEach(() => { (query as jest.Mock).mockReset(); jest.restoreAllMocks(); });
+
+it('persists Claude task progress exactly once when control startup fails', async () => {
+  const test = await fixture();
+  process.env.ADP_STORY_CHECKPOINT_FILE = join(test.directory, 'private.json');
+  jest.spyOn(controlFactory, 'startControlRuntime').mockRejectedValue(new Error('offline fixture'));
+  (invokeOperationsStoryTool as jest.Mock).mockResolvedValueOnce(JSON.stringify({ story_board: savedBoard(), story_checkpoint: {
+    state: 'absent', scope: { tenant_id: 'org', flow_id: 'flow', node_id: 'node', run_id: 'operations-fixture',
+      issue: 12, repository_id: 7, installation_id: 1, repository: 'example/service', branch: 'agent/issue-12',
+      accepted_plan_version: 1, attempt: 1, claim_generation: 1 },
+  } }));
+  (query as jest.Mock).mockImplementation(() => (async function* () {
+    yield { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'TodoWrite', input: {
+      todos: [{ content: 'AC-t1 [done] Verified result', status: 'completed' }],
+    } }] } };
+  })());
+  try {
+    for await (const _message of operationsQuery({ prompt: 'Continue story' })) { /* drain */ }
+    const saved = JSON.parse(readFileSync(process.env.ADP_STORY_CHECKPOINT_FILE!, 'utf8'));
+    expect(saved.story_checkpoint.delta.updates['AC-t1'].status).toBe('done');
+    expect(saved.story_checkpoint.delta.history).toHaveLength(1);
+  } finally { test.restore(); }
+});
 
 it.each(['true', 'false'])('streams the shared checklist and public SDK activity with controls enabled=%s', async enabled => {
   const test = await fixture();

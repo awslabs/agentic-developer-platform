@@ -5,13 +5,15 @@ Task text has the same owner/admin boundary as retained activity transcripts.
 """
 
 import re
+from types import SimpleNamespace
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 
 from .developer_personas import OPERATIONS_PERSONAS
-from .models import OrchestrationNode
+from .models import OrchestrationAction, OrchestrationExecution, OrchestrationNode
+from .operations_retry_diagnosis import _completed_code
 from .run_reports import FAILURE_CATEGORIES, OrchestrationRunReport
 
 
@@ -128,6 +130,90 @@ _OPERATIONS = {
     "control_cancelled": _FAILURES["cancelled"],
 }
 
+# Fixed names only: an arbitrary diagnosis suffix could itself contain a secret.
+_LIVE_INPUTS = {
+    f"missing_protected_input.ADP_L5_{service}_LIVE_CONFIG_JSON": f"ADP_L5_{service}_LIVE_CONFIG_JSON"
+    for service in ("DEVOPS", "SECURITY", "FINOPS", "TRANSFORM", "WELL_ARCHITECTED")
+}
+_LIVE_INPUTS["missing_protected_input.devops_live_config"] = "ADP_L5_DEVOPS_LIVE_CONFIG_JSON"
+MAX_CURRENT_DIAGNOSES = 64
+_DIAGNOSIS_OVERFLOW = (
+    "The current attempt has more completed diagnosis records than the story card can inspect.",
+    "Open this run's retained repair history and reconcile its latest completed diagnosis before resuming; no partial diagnosis was selected.",
+)
+
+
+def _known_diagnosis(code):
+    if code in _LIVE_INPUTS:
+        name = _LIVE_INPUTS[code]
+        return (
+            f"The agent's completed diagnosis reports missing protected input {name}.",
+            f"Ask the release configuration owner to supply genuine qualification inputs in the workflow's protected {name} secret. "
+            "Validate the configuration against the accepted release and qualification contract, then use the existing recovery process. "
+            "Do not paste secret values into task boards or reports; recording an input does not establish acceptance.",
+        )
+    if code == "devops_human_evidence_required":
+        return (
+            "The agent's completed diagnosis reports missing attributed DevOps qualification evidence.",
+            "Ask the DevOps qualification owner to complete the documented native UI checks through ADP SSO and submit the actual observations "
+            "through the supported human-evidence path. Keep browser and AWS Console automation disabled; retain the original acceptance checks.",
+        )
+    return None
+
+
+async def _current_completed_diagnoses(session, *, ranked, org_id, flow_id):
+    """One bounded bulk query; no task titles, prose, credentials or old attempts."""
+    execution, action, report = OrchestrationExecution, OrchestrationAction, OrchestrationRunReport
+    candidates = (
+        select(
+            execution.node_id,
+            action.operation_key,
+            action.detail["state"].as_string().label("state"),
+            action.detail["diagnosis_code"].label("code"),
+            func.row_number()
+            .over(
+                partition_by=execution.node_id,
+                order_by=(func.coalesce(action.updated_at, action.created_at).desc(), action.id.desc()),
+            )
+            .label("diagnosis_position"),
+        )
+        .join(action, action.execution_id == execution.id)
+        .join(report, (report.node_id == execution.node_id) & (report.attempt == execution.cycle))
+        .join(ranked, ranked.c.run_id == report.run_id)
+        .where(
+            ranked.c.position == 1,
+            report.org_id == org_id,
+            report.flow_id == flow_id,
+            report.persona.in_(OPERATIONS_PERSONAS),
+            execution.org_id == org_id,
+            execution.flow_id == flow_id,
+            action.org_id == org_id,
+            action.kind == "operations_task",
+            action.status == "succeeded",
+            action.operation_key.like("operations-task:%:diagnose"),
+            action.detail["state"].as_string() == "done",
+            func.length(action.detail["diagnosis_code"].as_string()).between(1, 64),
+        )
+        .subquery()
+    )
+    rows = (
+        await session.execute(
+            select(candidates)
+            .where(candidates.c.diagnosis_position <= MAX_CURRENT_DIAGNOSES + 1)
+            .order_by(candidates.c.node_id, candidates.c.diagnosis_position)
+        )
+    ).all()
+    result = {}
+    for row in rows:
+        if row.diagnosis_position > MAX_CURRENT_DIAGNOSES:
+            result[row.node_id] = _DIAGNOSIS_OVERFLOW
+        elif row.node_id not in result:
+            code = _completed_code(SimpleNamespace(operation_key=row.operation_key, detail={"state": row.state, "diagnosis_code": row.code}))
+            if code is not None:
+                # An unknown but completed diagnosis supersedes older known ones.
+                result[row.node_id] = _known_diagnosis(code)
+    return result
+
 
 def failure_diagnosis(terminal, operations, *, runtime_unverified=False):
     failure = terminal.get("failure") or {}
@@ -189,7 +275,7 @@ def failure_diagnosis(terminal, operations, *, runtime_unverified=False):
     return diagnosis
 
 
-def project_insight(row, *, may_read_board):
+def project_insight(row, *, may_read_board, completed_diagnosis=None):
     terminal = row.terminal_receipt
     valid_terminal = (
         isinstance(terminal, dict)
@@ -202,7 +288,9 @@ def project_insight(row, *, may_read_board):
     board = None
     if may_read_board and row.task_board_snapshot:
         try:
-            board = TaskBoardSnapshot.model_validate(row.task_board_snapshot)
+            board = TaskBoardSnapshot.model_validate(
+                {key: row.task_board_snapshot[key] for key in ("generation", "sequence", "observed_at", "text") if key in row.task_board_snapshot}
+            )
         except (ValidationError, TypeError):
             pass
     operations = row.operations_report_receipt
@@ -226,6 +314,10 @@ def project_insight(row, *, may_read_board):
         from .ci_failure_evidence import redact_details
 
         failure.report_text = redact_details(operations["report"], limit=12000)
+    if failure and row.persona in OPERATIONS_PERSONAS and completed_diagnosis:
+        # This adds an attributed investigation lead without rewriting the
+        # terminal/runtime cause or implying permission to retry or accept.
+        failure.reported_blocker, failure.suggested_fix = completed_diagnosis
     return StoryRunInsight(
         run_id=row.run_id,
         attempt=row.attempt,
@@ -291,4 +383,8 @@ async def current_story_run_insights(session, *, current_user, flow_id, node_ids
     except AccessDeniedError:
         pass
     owner_id = await resolve_canonical_user_id(session, current_user.user_id, org_id=org_id)
-    return {row.node_id: project_insight(row, may_read_board=may_read_all or row.owner_id == owner_id) for row in rows}
+    diagnoses = await _current_completed_diagnoses(session, ranked=ranked, org_id=org_id, flow_id=flow_id)
+    return {
+        row.node_id: project_insight(row, may_read_board=may_read_all or row.owner_id == owner_id, completed_diagnosis=diagnoses.get(row.node_id))
+        for row in rows
+    }

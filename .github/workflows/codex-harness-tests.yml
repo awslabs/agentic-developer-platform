@@ -5,9 +5,9 @@ on:
   pull_request:
     paths:
       - 'modules/agent-factory/codex-harness/**'
-      - 'modules/agent-factory/agent/src/operations-story-board.ts'
-      - 'modules/agent-factory/agent/src/claude-progress.ts'
-      - 'modules/agent-factory/agent/src/utils/trust-boundary.ts'
+      # The SDK fixture compiles the shared board's transitive runtime imports.
+      - 'modules/agent-factory/agent/src/**'
+      - 'modules/agent-factory/agent/package*.json'
       - 'modules/agent-factory/rules/**'
       - 'docs/task-api/contracts/v1/**'
       - 'modules/gateway/src/agentauth/task*.py'
@@ -31,9 +31,8 @@ on:
     branches: [main]
     paths:
       - 'modules/agent-factory/codex-harness/**'
-      - 'modules/agent-factory/agent/src/operations-story-board.ts'
-      - 'modules/agent-factory/agent/src/claude-progress.ts'
-      - 'modules/agent-factory/agent/src/utils/trust-boundary.ts'
+      - 'modules/agent-factory/agent/src/**'
+      - 'modules/agent-factory/agent/package*.json'
       - 'modules/agent-factory/rules/**'
       - 'docs/task-api/contracts/v1/**'
       - 'modules/gateway/src/agentauth/task*.py'
@@ -97,6 +96,8 @@ jobs:
         run: python3 test/run-isolated.py -- python3 -m venv "$RUNNER_TEMP/codex-task-fixtures"
       - name: Install fixture worker dependencies
         run: python3 test/run-isolated.py -- "$RUNNER_TEMP/codex-task-fixtures/bin/python" -m pip install pytest==9.0.3 requests==2.32.5 rfc8785==0.1.4 boto3==1.36.0 cryptography==50.0.1
+      - name: Install shared board runtime dependencies from the agent lockfile
+        run: python3 test/run-isolated.py -- npm --prefix ../agent ci --omit=dev --ignore-scripts
       - name: Workspace and run-bound worker client tests
         run: python3 test/run-isolated.py -- "$RUNNER_TEMP/codex-task-fixtures/bin/python" -m pytest ../agent-worker-image/tests/test_codex_workspace.py ../agent-worker-image/tests/test_codex_workspace_tools.py ../agent-worker-image/tests/test_codex_validation_source.py ../agent-worker-image/tests/test_codex_service_validation.py ../agent-worker-image/tests/test_task_run_client.py ../agent-worker-image/tests/test_codex_validation_tool.py ../agent-worker-image/tests/test_codex_kubernetes_validation.py ../agent-worker-image/tests/test_workspace_validation_binding.py -q
       - name: Gateway-mode worker proof and receipt contract against fake façade

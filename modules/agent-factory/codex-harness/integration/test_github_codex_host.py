@@ -54,15 +54,26 @@ def test_packaged_github_sdk(tmp_path, persona, mode):
         board_module = shared / 'board'
         board_module.mkdir()
         (board_module / 'package.json').write_text('{"type":"commonjs"}')
+        # Keep the shared runtime's dependency versions independent of the Codex
+        # package, as in the production image. No checkpoint/secret checks are mocked.
+        agent_dependencies = PACKAGE.parent / 'agent/node_modules'
+        assert agent_dependencies.is_dir(), 'Install the agent production dependencies before the SDK fixture'
+        (board_module / 'node_modules').symlink_to(agent_dependencies, target_is_directory=True)
         # The contracts job does not build agent/dist. Always compile the exact
         # current sources with this package's pinned TypeScript, so a developer's
-        # pre-existing agent build cannot mask missing or stale fixture code.
+        # pre-existing agent build cannot mask missing or stale fixture code. Walk
+        # emitted runtime imports, including the checkpoint's real secret detector.
         subprocess.run([node, '--input-type=module', '-e', '''
 import ts from 'typescript';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 const [source, destination] = process.argv.slice(1);
-for (const name of ['operations-story-board', 'claude-progress', 'utils/trust-boundary']) {
+const compiled = new Set();
+function compile(name) {
+  // This provider transport is the fixture boundary already supplied below.
+  if (name === 'operations-story-tools' || compiled.has(name)) return;
+  if (name.startsWith('../')) throw new Error('Shared fixture import escapes its source tree');
+  compiled.add(name);
   const filename = join(source, name + '.ts');
   const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
     fileName: filename, reportDiagnostics: true,
@@ -74,7 +85,18 @@ for (const name of ['operations-story-board', 'claude-progress', 'utils/trust-bo
   const output = join(destination, name + '.js');
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, result.outputText);
+  const emitted = ts.createSourceFile(output, result.outputText, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+  function visit(node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require'
+        && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])) {
+      const dependency = node.arguments[0].text;
+      if (dependency.startsWith('.')) compile(normalize(join(dirname(name), dependency)).replace(/\\.js$/, ''));
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(emitted);
 }
+compile('operations-story-board');
 ''', str(PACKAGE.parent / 'agent/src'), str(board_module)], cwd=PACKAGE, check=True)
         (board_module / 'operations-story-tools.js').write_text("exports.invokeOperationsStoryTool = async () => JSON.stringify({story_board: process.env.FIXTURE_MODE === 'operations-recovered' ? {state:'unavailable'} : JSON.parse(process.env.FIXTURE_STORY_BOARD)});")
         (shared / 'operations-story-board.js').write_text("import board from './board/operations-story-board.js'; export const restoreOperationsStoryBoard = board.restoreOperationsStoryBoard;")

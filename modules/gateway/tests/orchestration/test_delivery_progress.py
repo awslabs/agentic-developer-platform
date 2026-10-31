@@ -506,7 +506,10 @@ async def test_graph_does_not_require_issue_for_ready_default_human_evaluation(s
     assert response.json()["nodes"][0]["configuration_problem"] == ("Link an evaluation issue in the plan before this evaluation can run.")
 
 
-@pytest.mark.parametrize("outcome", ["retry_backoff", "scheduled", "attempts_exhausted", "flow_deadline_exhausted"])
+@pytest.mark.parametrize(
+    "outcome",
+    ["retry_backoff", "scheduled", "attempts_exhausted", "flow_deadline_exhausted", "operations_input_required", "deterministic_failure_unchanged"],
+)
 def test_developer_retry_status_explains_automation_and_blockers(outcome):
     progress = node_progress(node=node(state="failed"), binding=None, dispatch={}, result={}, developer_retry={"attempt": 1, "result": outcome})
     if outcome in {"retry_backoff", "scheduled"}:
@@ -515,6 +518,19 @@ def test_developer_retry_status_explains_automation_and_blockers(outcome):
     else:
         assert progress.actor == "operator" and progress.blocker == outcome
         assert progress.scheduled_action is None
+
+
+def test_input_hold_directs_operator_to_diagnosis_and_resume():
+    progress = node_progress(
+        node=node(state="failed"),
+        binding=None,
+        dispatch={},
+        result={},
+        developer_retry={"attempt": 1, "result": "operations_input_required"},
+    )
+    assert progress.automation == "paused"
+    assert "task board" in progress.next_action and "resume" in progress.next_action
+    assert "Automatic retries cannot supply it" in progress.detail
 
 
 def test_prior_attempt_retry_diagnostic_cannot_claim_current_automation():

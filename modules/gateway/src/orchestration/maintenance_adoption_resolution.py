@@ -37,6 +37,11 @@ async def verified_adoption(session, node, contract, *, appending=False):
     return chain[0][1] if chain else None
 
 
+async def verified_adoption_checkpoints(session, node, contract):
+    """Read all verified source checkpoints without changing prior receipts."""
+    return [data for _, data in await _verified_chain(session, node, contract)]
+
+
 async def _verified_chain(session, node, contract):
     """Verify every immutable checkpoint, including ones without a later run."""
     try:
