@@ -497,6 +497,79 @@ def verify_runtime(worker, repair, service, auxiliary=()):
                 raise ValueError("Installed factory does not own the selected service")
 
 
+DATABASE_ACTIONS = {
+    "worker_database_grants_missing": (
+        "After migrations, the database owner must rerun "
+        "modules/L5-services/scripts/bootstrap-worker-db.sql, verify protected-table denial, "
+        "then retry resume. See docs/l5-services/deployment-authority.md."
+    ),
+    "worker_database_role_invalid": (
+        "Use the dedicated adp_l5_worker database identity and have the database owner verify "
+        "its non-elevated role attributes and sole rds_iam membership before retrying resume."
+    ),
+    "worker_database_protected_access": (
+        "Have the database owner remove unexpected access to non-L5 tables or database/schema "
+        "creation and verify worker isolation before retrying resume."
+    ),
+    "worker_database_schema_access_missing": (
+        "Have the database owner rerun modules/L5-services/scripts/bootstrap-worker-db.sql "
+        "to restore public schema usage, verify protected-table denial, then retry resume."
+    ),
+    "worker_database_schema_missing": (
+        "Verify the selected worker database and apply the reviewed L5 migrations, then have the "
+        "database owner run modules/L5-services/scripts/bootstrap-worker-db.sql before retrying resume."
+    ),
+    "worker_database_probe_unavailable": (
+        "Check the worker's database connection, IAM authentication and database availability, "
+        "then rerun the read-only readiness probe before retrying resume."
+    ),
+    "worker_database_probe_invalid": (
+        "Deploy the reviewed worker archive supporting l5-worker-database-privileges/v1 to every "
+        "selected entrypoint, then rerun the readiness probe before retrying resume."
+    ),
+}
+
+
+class WorkerDatabaseReadinessError(ValueError):
+    def __init__(self, code, function, *, missing=(), missing_total=0):
+        super().__init__("Installed worker database readiness failed")
+        self.diagnosis = {
+            "category": code, "function": function,
+            "missing_grants": list(missing), "missing_grants_total": missing_total,
+            "next_action": DATABASE_ACTIONS[code] + " Consumers remain paused.",
+        }
+
+
+def verify_database_runtime(worker, repair, service, auxiliary=()):
+    """Require each installed DB principal's read-only readiness before enabling consumers."""
+    from l5_services.workers.database_probe import REQUEST, validate_response
+
+    observations = {}
+    with tempfile.TemporaryDirectory() as temporary:
+        for function in (worker, repair, *auxiliary):
+            response = Path(temporary) / "database-probe.json"
+            response.unlink(missing_ok=True)
+            try:
+                invoked = aws("lambda", "invoke", "--function-name", function,
+                              "--cli-binary-format", "raw-in-base64-out",
+                              "--payload", json.dumps(REQUEST), str(response))
+            except (subprocess.CalledProcessError, OSError):
+                raise WorkerDatabaseReadinessError("worker_database_probe_unavailable", function) from None
+            if invoked.get("StatusCode") != 200 or invoked.get("FunctionError"):
+                raise WorkerDatabaseReadinessError("worker_database_probe_unavailable", function)
+            try:
+                if response.stat().st_size > 16384:
+                    raise ValueError("Oversized database readiness response")
+                result = validate_response(json.loads(response.read_text()), service)
+            except (ValueError, TypeError, KeyError, OSError):
+                raise WorkerDatabaseReadinessError("worker_database_probe_invalid", function) from None
+            if not result["passed"]:
+                raise WorkerDatabaseReadinessError(result["code"], function,
+                    missing=result["missing_grants"], missing_total=result["missing_grants_total"])
+            observations[function] = result
+    return observations
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -567,7 +640,11 @@ def main(argv=None):
                    or item["function"].get("State") != "Active" for item in others.values()):
                 raise ValueError("Event functions must use the same healthy reviewed worker archive")
             pause(repair, uuid, auxiliary)
+            stage = "runtime_factory"
             verify_runtime(worker, repair, args.service, auxiliary)
+            stage = "worker_database_readiness"
+            receipt["database_readiness"] = verify_database_runtime(worker, repair, args.service, auxiliary)
+            stage = "resume"
             resume(repair, uuid, auxiliary)
         elif args.action == "teardown":
             pause(repair, uuid, auxiliary)
@@ -593,7 +670,7 @@ def main(argv=None):
     ) as error:
         receipt["failure"] = type(error).__name__
         receipt["failure_stage"] = stage
-        if isinstance(error, WorkerConfigurationError):
+        if isinstance(error, (WorkerConfigurationError, WorkerDatabaseReadinessError)):
             receipt["diagnosis"] = error.diagnosis
         if "uuid" in locals():
             try:
@@ -613,6 +690,8 @@ def main(argv=None):
         if isinstance(error, WorkerConfigurationError):
             message += "; missing or invalid fields: " + ", ".join(error.diagnosis["fields"])
             message += ". " + error.diagnosis["next_action"]
+        elif isinstance(error, WorkerDatabaseReadinessError):
+            message += "; " + error.diagnosis["category"] + ". " + error.diagnosis["next_action"]
         print(message, file=sys.stderr)
         return_code = 1
     else:

@@ -1304,6 +1304,10 @@ def lambda_handler(event, context, *, service=None):
     """Packaged SQS Lambda entry point; deployment supplies its runtime factory."""
     import asyncio
 
+    from l5_services.workers.database_probe import REQUEST_KEY, run_probe
+
+    if isinstance(event, dict) and REQUEST_KEY in event:
+        return asyncio.run(run_probe(event))
     selected = service or load_service()
     if event == {"l5_runtime_probe": 1}:
         return {"service_id": selected.service_id}
