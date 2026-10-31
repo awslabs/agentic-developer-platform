@@ -307,6 +307,42 @@ def test_status_records_owned_roles_boundary_queue_depth_and_retention(monkeypat
     assert receipt["observed"]["finops_admissions"] == {"worker": False, "repair": False}
 
 
+@pytest.mark.parametrize("service", list(lifecycle.FACTORIES))
+def test_missing_database_reference_is_actionable_before_any_mutation(monkeypatch, tmp_path, capsys, service):
+    fake = FakeAWS(service)
+
+    def missing_reference(*args):
+        result = fake(*args)
+        if args[:2] == ("lambda", "get-function-configuration"):
+            result["Environment"]["Variables"].pop("L5_RDS_CONNECT_ARN")
+        return result
+
+    result, receipt = invoke(missing_reference, monkeypatch, tmp_path, "rollout", service=service)
+    assert result == 1 and receipt["failure_stage"] == "installed_scope"
+    assert receipt["diagnosis"]["category"] == "worker_configuration_invalid"
+    assert receipt["diagnosis"]["fields"] == ["L5_RDS_CONNECT_ARN"]
+    assert "apply its reviewed root" in receipt["diagnosis"]["next_action"]
+    assert "L5_RDS_CONNECT_ARN" in capsys.readouterr().err
+    assert not any(call[:2] in {("lambda", "update-function-code"), ("lambda", "invoke"),
+                               ("lambda", "update-event-source-mapping"), ("events", "enable-rule")}
+                   for call in fake.calls)
+
+
+def test_invalid_configuration_values_never_enter_lifecycle_diagnostics(monkeypatch, tmp_path, capsys):
+    fake = FakeAWS()
+    sensitive = "private-value-sentinel/credential"
+
+    def invalid_configuration(*args):
+        result = fake(*args)
+        if args[:2] == ("lambda", "get-function-configuration"):
+            result["Environment"]["Variables"]["L5_GATEWAY_URL"] = sensitive
+        return result
+
+    result, receipt = invoke(invalid_configuration, monkeypatch, tmp_path, "rollout")
+    assert result == 1 and receipt["diagnosis"]["fields"] == ["L5_GATEWAY_URL"]
+    assert sensitive not in json.dumps(receipt) + capsys.readouterr().err
+
+
 def test_worker_resume_refuses_mismatched_finops_gate_without_dropping_artifacts(monkeypatch, tmp_path):
     fake = FakeAWS()
     assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0

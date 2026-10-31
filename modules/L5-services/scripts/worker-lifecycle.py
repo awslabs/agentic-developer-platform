@@ -153,6 +153,20 @@ CONTRIBUTION_SUFFIXES = {
 }
 
 
+class WorkerConfigurationError(ValueError):
+    """Public diagnosis contains known field names, never runtime values."""
+
+    def __init__(self, fields):
+        super().__init__("Installed worker configuration is missing or invalid")
+        self.diagnosis = {
+            "category": "worker_configuration_invalid",
+            "fields": sorted(fields),
+            "next_action": "Correct the selected service's private infrastructure inputs and apply its reviewed root. "
+                           "L5_RDS_CONNECT_ARN must be injected from the same rds_connect_arn used by worker IAM. "
+                           "Verify worker and repair configuration before retrying rollout; do not enable consumers.",
+        }
+
+
 def additional_worker_policies(service, environment, account, region, configured):
     """Only reviewed service roots may extend the shared worker's IAM policy."""
     if service == "finops":
@@ -200,14 +214,18 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
     )
     database = configured.get("L5_RDS_CONNECT_ARN", "")
     bucket = configured.get("L5_ARCHIVE_BUCKET", "")
-    if (gateway is None or not re.fullmatch(
-            rf"arn:aws:rds-db:{region}:{account}:dbuser:[A-Za-z0-9-]+/[A-Za-z0-9_]+", database)
-            or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{2,62}", bucket)
-            or configured.get("L5_WORKER_FACTORY") != FACTORIES.get(service)
-            or configured.get("L5_SERVICE_ID") not in ({None, "security"} if service == "security" else {service})
-            or any(not configured.get(name) for name in (
-                "L5_RDS_HOST", "L5_RDS_PORT", "L5_RDS_DATABASE", "L5_RDS_USER"))):
-        raise ValueError("Installed worker scope or dependency configuration changed")
+    checks = {
+        "L5_GATEWAY_URL": gateway is not None,
+        "L5_RDS_CONNECT_ARN": bool(re.fullmatch(
+            rf"arn:aws:rds-db:{region}:{account}:dbuser:[A-Za-z0-9-]+/[A-Za-z0-9_]+", database)),
+        "L5_ARCHIVE_BUCKET": bool(re.fullmatch(r"[a-z0-9][a-z0-9.-]{2,62}", bucket)),
+        "L5_WORKER_FACTORY": configured.get("L5_WORKER_FACTORY") == FACTORIES.get(service),
+        "L5_SERVICE_ID": configured.get("L5_SERVICE_ID") in ({None, "security"} if service == "security" else {service}),
+        **{name: bool(configured.get(name)) for name in (
+            "L5_RDS_HOST", "L5_RDS_PORT", "L5_RDS_DATABASE", "L5_RDS_USER")},
+    }
+    if not all(checks.values()):
+        raise WorkerConfigurationError([name for name, valid in checks.items() if not valid])
     gateway_arn = f"arn:aws:execute-api:{region}:{account}:{gateway.group(1)}/*/*/internal/*"
     gateway_api = f"arn:aws:execute-api:{region}:{account}:{gateway.group(1)}"
     repair_contributions = [
@@ -479,21 +497,26 @@ def main(argv=None):
         "result": "failed",
         "retained": "SQL history, queues and provider assets require reviewed drain and Terraform teardown",
     }
+    stage = "target_identity"
     try:
         identity(args.account, args.role_arn)
         worker, repair = functions(args.environment, args.service)
         auxiliary = auxiliary_names(args.environment, args.service)
+        stage = "installed_mapping"
         uuid = mapping(worker, args.environment, args.account, args.service)
+        stage = "installed_scope"
         initial = state(args.environment, worker, repair, uuid)
         scope_readback(args.environment, args.account, worker, repair, initial, args.service)
         auxiliary_state(auxiliary, initial, args.account)
         if args.action in {"rollout", "rollback", "resume"}:
+            stage = "immutable_artifact"
             key, version, digest = manifest_for(
                 args.bucket,
                 args.source_sha,
                 args.gateway_wheel_sha256,
                 args.manifest_version,
             )
+        stage = args.action
         if args.action in {"rollout", "rollback"}:
             rollout(worker, repair, uuid, args.bucket, key, version, digest, auxiliary)
         elif args.action == "resume":
@@ -527,6 +550,7 @@ def main(argv=None):
             resume(repair, uuid, auxiliary)
         elif args.action == "teardown":
             pause(repair, uuid, auxiliary)
+        stage = "final_readback"
         observed = state(args.environment, worker, repair, uuid)
         receipt["observed"] = receipt_state(observed)
         extras = auxiliary_state(auxiliary, observed, args.account)
@@ -547,6 +571,9 @@ def main(argv=None):
         json.JSONDecodeError,
     ) as error:
         receipt["failure"] = type(error).__name__
+        receipt["failure_stage"] = stage
+        if isinstance(error, WorkerConfigurationError):
+            receipt["diagnosis"] = error.diagnosis
         if "uuid" in locals():
             try:
                 observed = state(args.environment, worker, repair, uuid)
@@ -561,9 +588,11 @@ def main(argv=None):
                 OSError,
             ):
                 receipt["readback"] = "failed"
-        print(
-            f"L5 {args.service} worker lifecycle failed: {type(error).__name__}", file=sys.stderr
-        )
+        message = f"L5 {args.service} worker lifecycle failed at {stage}: {type(error).__name__}"
+        if isinstance(error, WorkerConfigurationError):
+            message += "; missing or invalid fields: " + ", ".join(error.diagnosis["fields"])
+            message += ". " + error.diagnosis["next_action"]
+        print(message, file=sys.stderr)
         return_code = 1
     else:
         return_code = 0
