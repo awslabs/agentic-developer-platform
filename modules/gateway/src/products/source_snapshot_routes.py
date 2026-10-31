@@ -22,7 +22,7 @@ from src.internal.l5_snapshot_routes import authorized_snapshot
 from src.products.models import ProductSourceSnapshot
 from src.products.routes import scoped_product
 from src.products.source_capture import SnapshotObjects, capture_source, get_snapshot_objects, refused
-from src.products.source_routes import allowed_source_ref, service_visible_bindings
+from src.products.source_routes import service_visible_bindings, source_ref_authorized
 from src.products.source_snapshots import SourceReadRequest, SourceSnapshot, SourceSnapshotRequest, _aware, store_snapshot, stored_receipt
 from src.shared.database import get_db
 from src.shared.identity.product_scope import service_product_scope
@@ -60,7 +60,7 @@ async def pin_source_snapshot(
         if body.source_ref.model_dump() not in (grant.sources or []):
             raise refused("not_found", 404)
         bindings = [
-            binding for binding in await service_visible_bindings(db, grant) if allowed_source_ref(grant, binding) == body.source_ref.model_dump()
+            binding for binding in await service_visible_bindings(db, grant) if source_ref_authorized(grant, binding, body.source_ref.model_dump())
         ]
         if len(bindings) != 1:
             raise refused("not_found", 404)

@@ -3,7 +3,7 @@
 from l5_services.devops_configuration import readiness_gaps
 
 
-SOURCE_TYPE = {"threat_model": "document", "code_review": "repository_commit"}
+SOURCE_TYPE = {"threat_model": {"document"}, "code_review": {"repository", "repository_commit"}}
 MONITORING_DEFAULTS = {"poll_interval_seconds": 600, "poll_grace_seconds": 300}
 
 
@@ -63,9 +63,16 @@ def assess_readiness(
             raise ValueError("FinOps enabled must be a boolean")
         gaps = [field for field in ("connection_ref", "region", "limits") if not settings.get(field)]
         finops = settings.get("finops") or {}
+        qualified = [binding for binding in bindings if binding.get("configuration_id") == configuration_id
+                     and binding.get("state") == "ready" and not binding.get("gaps")
+                     and binding.get("connection_ref") == settings.get("connection_ref")
+                     and (binding.get("native_resource_ref") or {}).get("record_id") == finops.get("native_agent_ref")
+                     and binding.get("native_agent_display_name")
+                     and all((binding.get("billing_scope") or {}).get(field) == (finops.get("billing_scope") or {}).get(field)
+                             for field in ("account_ids", "view_ref"))]
         if not finops.get("billing_scope"):
             gaps.append("billing_scope")
-        else:
+        elif len(qualified) != 1:
             gaps.append("billing_scope_unverified")
         if not finops.get("data_role_ref"):
             gaps.append("data_role_ref")
@@ -73,11 +80,18 @@ def assess_readiness(
             gaps.append("agent_mode")
         if not delegation_active:
             gaps.append("execution_delegation")
-        gaps.append("native_unqualified")
-        return ("disabled" if not settings["enabled"] else "needs_input"), gaps, policy
+        if len(qualified) != 1:
+            gaps.append("native_unqualified")
+        return ("disabled" if not settings["enabled"] else "needs_input" if gaps else "ready"), gaps, policy
     if service_id == "devops":
-        return "disabled", readiness_gaps(settings), policy
+        return ("needs_input" if settings.get("enabled") else "disabled"), readiness_gaps(settings), policy
     if service_id == "well_architected":
+        from datetime import UTC, datetime
+        from l5_services.events.cron import next_tick
+
+        for trigger in settings.get("triggers") or []:
+            if trigger.get("kind") == "schedule":
+                next_tick(trigger.get("schedule"), datetime.now(UTC))
         gaps = ["catalog_mapping_unresolved", "provider_unqualified"]
         if settings.get("enabled"):
             for field in ("source_refs", "connection_ref", "region"):
@@ -114,7 +128,7 @@ def assess_readiness(
     if not sources:
         gaps.append("source_refs")
     for capability in capabilities:
-        if not any(source["record_type"] == SOURCE_TYPE[capability] for source in sources):
+        if not any(source["record_type"] in SOURCE_TYPE[capability] for source in sources):
             gaps.append(f"source_refs.{capability}")
     if not delegation_active:
         gaps.append("execution_delegation")
@@ -123,8 +137,14 @@ def assess_readiness(
         capability, binding_id = trigger.get("capability"), trigger.get("binding_id")
         if bool(capability) != bool(binding_id):
             raise ValueError("trigger capability and binding_id must be set together")
-        if trigger.get("kind") == "schedule" and not trigger.get("schedule"):
-            raise ValueError("scheduled trigger needs a schedule expression")
+        if trigger.get("kind") == "schedule":
+            from datetime import UTC, datetime
+            from l5_services.events.cron import next_tick
+
+            if not trigger.get("schedule"):
+                raise ValueError("scheduled trigger needs a schedule expression")
+            # An expression no UTC tick can match would silently never assess.
+            next_tick(trigger["schedule"], datetime.now(UTC))
         if not trigger.get("enabled"):
             continue
         if not capability or capability not in capabilities:
@@ -136,11 +156,11 @@ def assess_readiness(
             raise ValueError("trigger binding must belong to this configuration")
         if binding.get("connection_ref") != settings.get("connection_ref"):
             raise ValueError("trigger binding must use the selected connection")
-        if binding.get("state") != "ready" or not delegation_active:
-            raise ValueError("enabled trigger needs a ready binding and current delegation")
+        if binding.get("state") != "ready":
+            gaps.append("binding_not_ready")
         selected = trigger.get("source_refs") or []
         if not selected or any(
-            source not in sources or source.get("record_type") != SOURCE_TYPE[capability]
+            source not in sources or source.get("record_type") not in SOURCE_TYPE[capability]
             for source in selected
         ):
             raise ValueError("trigger sources must be selected and compatible with its capability")

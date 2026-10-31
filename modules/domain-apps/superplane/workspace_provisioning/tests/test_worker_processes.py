@@ -131,6 +131,49 @@ def test_authority_loss_kills_children_even_after_parent_has_exited(
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("reason", ["authority withdrawn", "runtime deadline expired"])
+def test_bootstrap_get_retry_reenters_current_worker_authority(
+    tmp_path, monkeypatch, reason
+):
+    from superplane_bootstrap.adapters import IamNodeRoleFacts, KubectlClusterAccess
+
+    checks, launches = [], []
+
+    def verify():
+        checks.append(True)
+        # The first command checked before and after its timeout. Authority is
+        # gone when the next attempt asks to start another process.
+        if len(checks) == 3:
+            raise LifecycleRefused(reason)
+
+    def launch(command, **kwargs):
+        launches.append(command)
+        kwargs["stderr"].write(
+            b"Unable to connect to the server: context deadline exceeded "
+            b"(Client.Timeout exceeded while awaiting headers)\n"
+        )
+        return SimpleNamespace(pid=123, returncode=1, poll=lambda: 1)
+
+    monkeypatch.setattr("workspace_provisioning.process.subprocess.Popen", launch)
+    process = worker(tmp_path, verify)
+    access = KubectlClusterAccess(
+        runner=process,
+        kubeconfig=tmp_path / "kubeconfig",
+        controller_namespace="workspace",
+        controller_service_account="superplane-controller",
+        controller_image="registry.example/superplane-controller:v1",
+        node_role=IamNodeRoleFacts(
+            runner=process, node_role_arn="arn:aws:iam::000000000000:role/test"
+        ),
+        imds_probe_image="registry.example/python@sha256:" + "0" * 64,
+    )
+    with pytest.raises(LifecycleRefused, match=reason):
+        access._kube("get", "rolebinding", "controller", "-n", "workspace")
+    assert len(checks) == 3
+    assert len(launches) == 1
+    assert len(list(tmp_path.glob("command-failure-*"))) == 1
+
+
 def test_executable_outside_exact_reviewed_paths_never_launches(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(

@@ -1,5 +1,10 @@
 # Product DevOps Agent architecture
 
+Deployment ownership follows the [shared modular deployment contract](../modular-deployment-design.md):
+independent L5 service roots and state, shared CI/CD, and service-specific qualification.
+This supersedes earlier references to deploying L5 through gateway Terraform.
+
+
 Status: authoritative implementation design, requirements R3 (secure native UI
 ingress), 2026-10-26. R3 incorporates the requested SSO security correction into
 DA08, DA18 and DA19; the R2 project-portability requirements remain in force.
@@ -367,8 +372,43 @@ When a policy requires strict pre-admission, do not enable native actions that
 bypass it. Never describe cost observation or an application UI checkbox as an
 AWS hard spend cap. Recovery preserves prior spend and attempt history.
 
+The native task API currently does not expose per-task cost. Qualification must
+retain `cost_coverage=unavailable` with the task API and limitation as provenance;
+it must not substitute zero or attribute monthly account usage to an individual
+task. An estimate uses a separate amount and an explicit estimate reference.
+Measured amounts remain checked against the authorized cost bound. Request and
+duration bounds apply to every task regardless of billing coverage. Aggregated
+evidence retains unknown totals when any task cost is unavailable or estimated;
+ADP's own subsequent agent calls still require their measured platform usage.
+
 DA11 release-readiness results must identify the exact change and independently
-check claims against its diff. DA12 verification must identify the actual deployed
+check claims against its diff.
+
+**Working-setup clarification (2026-10-29, delivery coordinator):** Native source
+eligibility must use evidence the provider actually exposes. The inspected
+DevOps Agent model (`2026-01-01`, botocore `1.43.119`) returns an association's
+identity, configuration, `status` and capabilities; it exposes no per-commit
+indexing receipt. Admission must verify the selected Product repository and
+immutable base/head through the source authority, the exact native space and
+repository association through provider readback, and the scoped task authority.
+Invalid, revoked, mismatched or explicitly unsupported selections still block.
+An absent provider indexing field is not proof of an unindexed repository and
+must not become a permanently unsatisfiable admission requirement.
+
+Do not populate `source_indexed=true` or `indexed_revisions` from GitHub reads,
+association status or an echoed task description. Record native indexing as
+unavailable unless an authoritative provider observation supplies it. Preserve
+the exact repository, base/head, association and deployment context in the
+durable task request, and verify its native task identity and reference on
+readback. Provider rejection remains a real failure; do not substitute another
+task type or source. After completion, independently compare findings and
+citations with the admitted diff. Missing or mismatched source grounding remains
+unverified/partial and cannot satisfy the release's exact-change acceptance.
+DA11 AC-02's unindexed-source case means an observed unsupported source, not a
+requirement to invent an AWS per-commit indexing API. This clarification preserves
+DA11's native-result and recovery criteria and introduces no human checkpoint.
+
+DA12 verification must identify the actual deployed
 revision, isolated non-admin test fixture and individual scenario outcomes.
 Source/deployment evidence is normalized from configured supported integrations.
 Never assume ADP paths, branch names, GitHub Actions run names, commit files or

@@ -136,7 +136,7 @@ async def test_review_tools_share_authenticated_scope_receipts_and_results(monke
             calls.append(("result_store", product_id, project_id, service_id))
             return Results()
 
-    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert service_id == "well_architected" and x_l5_delegation_id == "grant-example"
         assert actor.account_type == "service" and actor.org_id == "tenant-example"
         return Backend()

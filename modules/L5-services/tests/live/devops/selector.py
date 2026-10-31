@@ -1,21 +1,23 @@
 """Owner-authorized, bounded live readback entry point; never creates a target."""
 
+import fnmatch
 import json
 import os
 import re
-import stat
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from qualification import MATRIX, ROOT, load_manifest, timestamp, verify_release
+from qualification import MATRIX, ROOT, load_manifest, timestamp, verify_release, verify_release_artifacts
 from ingress_policy import read_ingress_policy, validate_policy_scope
 from journey_driver import drive_journeys, validate_driver, verify_driven_journeys
+from installed_journeys import InstalledJourneyReader, validate_installed_journeys, validate_runs
+from selector_evidence import ReadbackRecorder, save_selector_evidence
 
 
-CHANNELS = ("release", "ingress", "capabilities", "journeys")
+CHANNELS = ("release", "capabilities", "journeys")
 
 
 def authorize(manifest, source_sha, evidence_dir, *, scenario="journeys", now=None):
@@ -48,8 +50,9 @@ def authorize(manifest, source_sha, evidence_dir, *, scenario="journeys", now=No
                 or not 30 <= limit["deadline_seconds"] <= 900):
             raise ValueError("every capability needs bounded spend, requests and time")
     channels = manifest.get("readback_channels", {})
-    if not isinstance(channels, dict) or set(channels) != set(CHANNELS):
-        raise ValueError("four independent target readback channels are required")
+    required = set(CHANNELS) - ({"journeys"} if "installed_journeys" in manifest else set())
+    if not isinstance(channels, dict) or set(channels) not in (required, required | {"ingress"}):
+        raise ValueError("scoped release, capability and journey readbacks are required")
     selected_tokens = []
     for name, channel in channels.items():
         if not isinstance(channel, dict) or channel.get("source") != name:
@@ -61,8 +64,10 @@ def authorize(manifest, source_sha, evidence_dir, *, scenario="journeys", now=No
                 or not os.environ.get(token_env)):
             raise ValueError("readbacks require private HTTPS endpoints and independent credentials")
         selected_tokens.append(os.environ[token_env])
-    if len(set(selected_tokens)) != len(CHANNELS):
+    if len(set(selected_tokens)) != len(channels):
         raise ValueError("independent readback channels must not share credentials")
+    if "installed_journeys" in manifest:
+        validate_installed_journeys(manifest)
     return directory
 
 
@@ -70,10 +75,15 @@ class HTTPReader:
     def __init__(self, manifest, *, deadline, max_requests):
         import httpx
         self.client = httpx.Client(timeout=15, follow_redirects=False)
+        self.manifest = manifest
         self.channels = manifest["readback_channels"]
         self.deadline = deadline
         self.max_requests = max_requests
         self.calls = 0
+        self.journey_runs = manifest.get("installed_journeys", {}).get("runs")
+
+    def bind_journeys(self, driven):
+        self.journey_runs = validate_runs({entry: result["run_id"] for entry, result in driven.items()})
 
     def close(self):
         self.client.close()
@@ -109,14 +119,78 @@ class HTTPReader:
         return self._fetch("capabilities", target)
 
     def read_journeys(self, target):
+        if "installed_journeys" in self.manifest:
+            if target != self.manifest["target_ref"]:
+                raise ValueError("installed journey readback returned a foreign target")
+            reader = InstalledJourneyReader(self.manifest, deadline=self.deadline,
+                                            max_requests=self.max_requests - self.calls)
+            try:
+                return reader.read(self.journey_runs)
+            finally:
+                self.calls += reader.calls
+                reader.close()
         return self._fetch("journeys", target)
+
+
+class PolicyIngressReader:
+    def __init__(self, reader, policy, target):
+        self.reader = reader
+        self.policy = policy
+        self.target = target
+        self.release = None
+
+    def read_release(self, target):
+        self.release = self.reader.read_release(target)
+        return self.release
+
+    def read_ingress(self, target):
+        if target != self.target or not isinstance(self.release, dict):
+            raise ValueError("independent release must precede selected ingress readback")
+        return {"browser_launch_route": "gateway", "function_urls": self.policy["function_urls"],
+                "public_launchers": self.policy["public_launchers"],
+                "source_sha": self.release.get("source_sha"),
+                "deployment_id": self.release.get("deployment_id")}
+
+    def read_capabilities(self, target):
+        return self.reader.read_capabilities(target)
+
+    def read_journeys(self, target):
+        return self.reader.read_journeys(target)
+
+    def close(self):
+        self.reader.close()
+
+
+def selected_ingress_policy(manifest, *, deadline, max_requests, policy_reader=read_ingress_policy):
+    scope = validate_policy_scope(manifest)
+    policy = policy_reader(manifest, deadline=deadline, max_requests=max_requests)
+    distribution = policy.get("distribution") if isinstance(policy, dict) else None
+    frontend = urlsplit(manifest.get("journey_driver", {}).get("gateway_url", ""))
+    if (frontend.scheme != "https" or frontend.hostname != scope["frontend_hostname"]
+            or frontend.username or frontend.password or frontend.port not in (None, 443)
+            or frontend.path not in ("", "/") or frontend.query or frontend.fragment
+            or not isinstance(policy, dict) or policy.get("function_urls") != []
+            or policy.get("public_launchers") != []
+            or policy.get("aws_account") != scope["account_id"]
+            or policy.get("verified_functions") != sorted(scope["allowed_invoke_statements"])
+            or not set(scope["functions"]) <= set(policy["verified_functions"])
+            or not isinstance(distribution, dict)
+            or distribution.get("distribution_id") != scope["distribution_id"]
+            or distribution.get("gateway_origin_id") != scope["gateway_origin_id"]
+            or distribution.get("frontend_hostname") != scope["frontend_hostname"]
+            or distribution.get("status") != "Deployed"
+            or "launch_behavior" not in distribution
+            or (distribution.get("launch_behavior") is not None
+                and (not isinstance(distribution["launch_behavior"], str)
+                     or not fnmatch.fnmatchcase(scope["launch_path"], distribution["launch_behavior"])))):
+        raise ValueError("independent deployed ingress policy was not verified")
+    return policy
 
 
 def qualify_journeys(source_sha, manifest_path, evidence_dir, *, reader_factory=HTTPReader,
                      policy_reader=read_ingress_policy, journey_runner=drive_journeys, now=None):
     manifest = load_manifest(manifest_path)
     directory = authorize(manifest, source_sha, evidence_dir, now=now)
-    validate_policy_scope(manifest)
     validate_driver(manifest)
     run_id = manifest["authorization"]["run_id"]
     if ((directory / f"devops-{run_id}-journey-actions.jsonl").exists()
@@ -125,32 +199,27 @@ def qualify_journeys(source_sha, manifest_path, evidence_dir, *, reader_factory=
     budget = max(limit["deadline_seconds"] for limit in manifest["limits"].values())
     requests = sum(limit["max_requests"] for limit in manifest["limits"].values())
     deadline = time.monotonic() + budget
-    policy = policy_reader(manifest, deadline=deadline, max_requests=requests)
-    if (not isinstance(policy, dict) or policy.get("function_urls") != []
-            or policy.get("public_launchers") != [] or not policy.get("verified_functions")
-            or policy.get("aws_account") != manifest["ingress_policy"]["account_id"]):
-        raise ValueError("independent deployed ingress policy was not verified")
+    policy = selected_ingress_policy(manifest, deadline=deadline, max_requests=requests,
+                                     policy_reader=policy_reader)
     reader = reader_factory(manifest, deadline=deadline, max_requests=requests)
+    recorded = ReadbackRecorder(PolicyIngressReader(reader, policy, manifest["target_ref"]))
     try:
+        verify_release_artifacts(manifest, recorded, now=now)
         driven = journey_runner(manifest, directory, deadline=deadline)
-        result = verify_release(manifest, reader, now=now, qualification_run_id=run_id)
-        verify_driven_journeys(manifest, result["journeys"], driven)
+        if "installed_journeys" in manifest:
+            reader.bind_journeys(driven)
+        result = verify_release(manifest, recorded,
+                                now=now, qualification_run_id=run_id)
+        result["native_usage"] = verify_driven_journeys(manifest, result["journeys"], driven)
         result["driven_journeys"] = driven
         result["ingress_policy"] = policy
         result["live_checks"]["sso-gateway-only-ingress"] = {**result["ingress"], "aws_policy": policy}
         result["authorization_run_id"] = manifest["authorization"]["run_id"]
-        save_evidence(directory, result["authorization_run_id"], "journeys", result)
+        save_evidence(directory, result["authorization_run_id"], "journeys", result, recorded.records)
         return result["authorization_run_id"]
     finally:
         reader.close()
 
 
-def save_evidence(directory, run_id, scenario, result):
-    descriptor = os.open(directory / f"devops-{run_id}-{scenario}.json",
-                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "w") as evidence:
-        if not stat.S_ISREG(os.fstat(evidence.fileno()).st_mode):
-            raise ValueError("attempt evidence must be a private regular file")
-        json.dump(result, evidence, sort_keys=True)
-        evidence.flush()
-        os.fsync(evidence.fileno())
+def save_evidence(directory, run_id, scenario, result, records):
+    save_selector_evidence(directory, run_id, scenario, result, records)

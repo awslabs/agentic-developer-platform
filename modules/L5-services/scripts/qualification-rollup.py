@@ -40,6 +40,8 @@ SECTIONS = {
 RECORD_FIELDS = (
     "requirement_revision",
     "source_revision",
+    "definition_revision",
+    "workflow_path",
     "runtime_revision",
     "run_id",
     "run_attempt",
@@ -105,6 +107,10 @@ def check_record(record, identifier, section, context, now, max_age_seconds):
         reasons.append("wrong-requirement")
     if record.get("source_revision") != context["source_revision"]:
         reasons.append("wrong-source")
+    if record.get("definition_revision") != context["definition_revision"]:
+        reasons.append("wrong-definition")
+    if record.get("workflow_path") != WORKFLOW_PATH:
+        reasons.append("wrong-workflow")
     if record.get("runtime_revision") != context["source_revision"]:
         reasons.append("wrong-runtime")
     live_required = section == "live_checks" or identifier.startswith(("SA15/", "SA16/"))
@@ -144,7 +150,7 @@ def emit_record(record, identifier, section, reasons):
     return published
 
 
-def roll_up(bundle, context, expected, now, max_age_seconds):
+def roll_up(bundle, context, expected, now, max_age_seconds, *, component=COMPONENT):
     unresolved = []
     report = {
         "schema_version": 1,
@@ -157,7 +163,7 @@ def roll_up(bundle, context, expected, now, max_age_seconds):
         "contract_digest": context["contract_digest"],
         "workflow_path": WORKFLOW_PATH,
         "job": REQUIRED_JOB,
-        "component": COMPONENT,
+        "component": component,
     }
     if not isinstance(bundle, dict):
         unresolved.append("observations:unreadable")
@@ -168,6 +174,10 @@ def roll_up(bundle, context, expected, now, max_age_seconds):
         unresolved.append("observations:wrong-run")
     if bundle.get("source_revision") != context["source_revision"]:
         unresolved.append("observations:wrong-source")
+    if bundle.get("definition_revision") != context["definition_revision"]:
+        unresolved.append("observations:wrong-definition")
+    if bundle.get("workflow_path") != WORKFLOW_PATH:
+        unresolved.append("observations:wrong-workflow")
     gateway = bundle.get("gateway_revision")
     if not isinstance(gateway, str) or not SHA.match(gateway or ""):
         unresolved.append("gateway_revision:missing")
@@ -243,10 +253,10 @@ def roll_up(bundle, context, expected, now, max_age_seconds):
     return report
 
 
-def delivery_evidence(report):
+def delivery_evidence(report, *, qualification_artifact="l5-security-qualification/qualification.json"):
     evidence = {
         "schema_version": 2,
-        "component": COMPONENT,
+        "component": report["component"],
         "workflow_path": WORKFLOW_PATH,
         "job": REQUIRED_JOB,
         "run_id": report["run_id"],
@@ -256,7 +266,7 @@ def delivery_evidence(report):
         "source_revision": report["source_revision"],
         "definition_revision": report["definition_revision"],
         "gateway_revision": report["gateway_revision"],
-        "qualification_artifact": "l5-security-qualification/qualification.json",
+        "qualification_artifact": qualification_artifact,
         "required_checks": [
             {"name": record["id"], "outcome": record["outcome"],
              "observation": record.get("observation"),
@@ -364,9 +374,9 @@ def main(argv=None):
     """Select a service without changing either service's evidence contract."""
     arguments = list(sys.argv[1:] if argv is None else argv)
     selector = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    selector.add_argument("--service", choices=("security", "devops"))
+    selector.add_argument("--service", choices=("security", "devops", "well_architected"))
     selection, remaining = selector.parse_known_args(arguments)
-    service = selection.service or os.environ.get("L5_SERVICE")
+    service = selection.service or os.environ.get("L5_SERVICE", "").replace("-", "_")
     if not service:
         # DevOps callers already require --release; Security has no such flag.
         service = "devops" if any(arg == "--release" or arg.startswith("--release=")
@@ -379,7 +389,13 @@ def main(argv=None):
         module = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(module)
         return module.main(remaining)
-    selector.error("L5_SERVICE must be security or devops")
+    if service == "well_architected":
+        specification = importlib.util.spec_from_file_location(
+            "l5_wa_qualification", Path(__file__).with_name("qualification_well_architected.py"))
+        module = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(module)
+        return module.main(remaining)
+    selector.error("L5_SERVICE must be security, devops or well_architected")
 
 
 if __name__ == "__main__":

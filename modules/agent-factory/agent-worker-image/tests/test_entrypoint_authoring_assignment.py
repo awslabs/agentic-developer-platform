@@ -202,6 +202,7 @@ def run_worker(monkeypatch, tmp_path):
         monkeypatch.setattr(entrypoint, "_start_sigv4_proxy", MagicMock())
         monkeypatch.setattr(entrypoint, "_stop_sigv4_proxy", MagicMock())
         monkeypatch.setattr(entrypoint, "BootstrapLogger", MagicMock())
+        monkeypatch.setattr("lib.branch_reconciliation.reconcile_git_branch", MagicMock(return_value={"status": "up_to_date"}))
         monkeypatch.setattr(entrypoint, "record_delivery_completed", MagicMock())
         # THE patch that makes the absence assertions mean anything: `aidlc` is in
         # PERSONAS_EXTENDING_BRANCH, so without this the run returns

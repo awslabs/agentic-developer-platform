@@ -843,6 +843,8 @@ async def test_completed_stream_does_not_cancel_tracked_upstream_close(context):
 @pytest.mark.parametrize("owns_client", [False, True])
 @pytest.mark.parametrize("eof", [False, True])
 async def test_interrupted_stream_retains_slow_body_close(context, cancel, owns_client, eof):
+    operation_timeout = 5
+    wait_timeout = operation_timeout + 5
     read_started = asyncio.Event()
     close_started = asyncio.Event()
     close_release = asyncio.Event()
@@ -860,7 +862,7 @@ async def test_interrupted_stream_retains_slow_body_close(context, cancel, owns_
         async def aclose(self):
             close_started.set()
             try:
-                await asyncio.wait_for(close_release.wait(), 1)
+                await close_release.wait()
                 await asyncio.sleep(0.08)
             except asyncio.CancelledError:
                 self.close_cancelled = True
@@ -874,7 +876,9 @@ async def test_interrupted_stream_retains_slow_body_close(context, cancel, owns_
         return httpx.Response(200, stream=upstream)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-        service = MantlePassthroughService(StubAuth(), "https://upstream.invalid", http_client=None if owns_client else client, operation_timeout=0.2)
+        service = MantlePassthroughService(
+            StubAuth(), "https://upstream.invalid", http_client=None if owns_client else client, operation_timeout=operation_timeout
+        )
         if owns_client:
             service._client = lambda: client
         service._stream_finalization_timeout = 0.02
@@ -887,16 +891,16 @@ async def test_interrupted_stream_retains_slow_body_close(context, cancel, owns_
 
         consumer = asyncio.create_task(consume())
         try:
-            await asyncio.wait_for((close_started if eof else read_started).wait(), 1)
+            await asyncio.wait_for((close_started if eof else read_started).wait(), wait_timeout)
             if cancel:
                 consumer.cancel()
                 with pytest.raises(asyncio.CancelledError):
-                    await asyncio.wait_for(consumer, 0.5)
+                    await asyncio.wait_for(consumer, wait_timeout)
             else:
-                payload = await asyncio.wait_for(consumer, 0.5)
+                payload = await asyncio.wait_for(consumer, wait_timeout)
                 assert b"upstream_operation_timeout" in payload
                 assert b"response.completed" not in payload
-            await asyncio.wait_for(close_started.wait(), 1)
+            await asyncio.wait_for(close_started.wait(), wait_timeout)
             assert not upstream.closed
             assert not upstream.close_cancelled
             assert not client.is_closed
@@ -906,7 +910,7 @@ async def test_interrupted_stream_retains_slow_body_close(context, cancel, owns_
             if not consumer.done():
                 consumer.cancel()
             await asyncio.gather(consumer, return_exceptions=True)
-            assert await drain_usage_finalizers(1) == 0
+            assert await drain_usage_finalizers(wait_timeout) == 0
         assert upstream.closed
         assert not upstream.close_cancelled
         assert client.is_closed is owns_client

@@ -11,13 +11,14 @@ from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.run import Run
 from l5_services.models.work import Work
 
+from src.auth.aws_connection_authority import connection_binding
 from src.internal.l5_credential_routes import ConnectionRef, CredentialSessionRequest, get_l5_work_authorizer
 from src.products.models import ProductSourceBinding
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
 
-@pytest.mark.asyncio
-async def test_default_authorizer_requires_current_fenced_run(test_engine, db_session):
+@pytest.fixture
+async def fenced_run(test_engine, db_session):
     async with test_engine.begin() as connection:
         await connection.run_sync(L5Base.metadata.create_all)
     now = datetime.now(UTC)
@@ -31,6 +32,30 @@ async def test_default_authorizer_requires_current_fenced_run(test_engine, db_se
         record_revision="v1",
     )
     credential_ref = {**connection_ref, "record_type": "credential"}
+    native_space_ref = {**connection_ref, "record_type": "security_space", "record_id": "space-one"}
+    native_model_ref = {**connection_ref, "record_type": "threat_model", "record_id": "model-one"}
+    provider_identity = {
+        "account_id": "123456789012",
+        "role_arn": "arn:aws:iam::123456789012:role/ExampleSecurityRole",
+        "region": "us-east-1",
+    }
+    credential = UserCredential(
+        id="credential",
+        org_id="tenant",
+        user_id="owner",
+        service="aws",
+        credential_type="aws_role",
+        label="selected",
+        secret_arn="offline-test",
+        aws_external_id="test-external-id",
+        aws_verified_at=now,
+        aws_verification_attempt="verification",
+        aws_verified_version_id="v1",
+        scopes={**provider_identity, "status": "verified"},
+    )
+    db_session.add(credential)
+    await db_session.flush()
+    credential.aws_verified_binding = connection_binding(credential)
     configuration = Configuration(
         tenant_id="tenant",
         configuration_id="config",
@@ -66,8 +91,17 @@ async def test_default_authorizer_requires_current_fenced_run(test_engine, db_se
         ownership="managed",
         connection_ref=connection_ref,
         connection_key="a" * 64,
+        native_resource_ref=native_space_ref,
+        provider_identity=provider_identity,
         native_key=None,
-        readiness=[],
+        readiness=[
+            {
+                "kind": "code_review_source_registration",
+                "observed_at": now.isoformat(),
+                "registration": {"service_role": provider_identity["role_arn"], "bucket": "example-security-source"},
+            },
+            {"kind": "threat_model", "observed_at": now.isoformat(), "native_model_ref": native_model_ref},
+        ],
         gaps=[],
     )
     grant = CredentialServiceDelegation(
@@ -109,6 +143,9 @@ async def test_default_authorizer_requires_current_fenced_run(test_engine, db_se
             "binding_generation": 2,
             "actor_id": "owner",
             "source_snapshots": [],
+            "native_space_ref": native_space_ref,
+            "native_model_ref": native_model_ref,
+            "provider_identity": provider_identity,
         },
         deadline_at=now + timedelta(hours=1),
         state="queued",
@@ -148,6 +185,16 @@ async def test_default_authorizer_requires_current_fenced_run(test_engine, db_se
         lease_owner="worker",
         lease_fence=1,
     )
+    return grant, request, now
+
+
+@pytest.mark.asyncio
+async def test_default_authorizer_requires_current_fenced_run(db_session, fenced_run):
+    grant, request, now = fenced_run
+    credential_ref = request.connection_ref.model_dump()
+    run = await db_session.get(Run, ("tenant", "run"))
+    work = await db_session.get(Work, ("tenant", "work"))
+    configuration = await db_session.get(Configuration, ("tenant", "config"))
     authorize = get_l5_work_authorizer(db_session)
     permit = await authorize(grant, request)
     assert permit.lease_fence == 1 and permit.binding_generation == 2
@@ -197,9 +244,6 @@ async def test_default_authorizer_requires_current_fenced_run(test_engine, db_se
     with pytest.raises(HTTPException) as missing_binding:
         await authorize(grant, source_request)
     assert missing_binding.value.status_code == 409
-    credential = UserCredential(
-        id="credential", org_id="tenant", user_id="owner", service="aws", credential_type="aws_role", label="selected", secret_arn="offline-test"
-    )
     product_binding = ProductSourceBinding(
         tenant_id="tenant",
         project_id="project",
@@ -212,7 +256,7 @@ async def test_default_authorizer_requires_current_fenced_run(test_engine, db_se
         observed={"source_revision": "v1"},
         status="healthy",
     )
-    db_session.add_all([credential, product_binding])
+    db_session.add(product_binding)
     await db_session.commit()
     selected_source = await authorize(grant, source_request)
     assert selected_source.admitted_source_snapshot_ids == frozenset({"snapshot"})
@@ -246,6 +290,51 @@ async def test_default_authorizer_requires_current_fenced_run(test_engine, db_se
     assert revoked.value.status_code == 409
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("record_kind", ["code_review_source_registration", "threat_model"])
+@pytest.mark.parametrize("invalid_observation", ["missing", "stale"])
+async def test_default_authorizer_rejects_unverified_native_readiness(db_session, fenced_run, record_kind, invalid_observation):
+    grant, request, now = fenced_run
+    authorize = get_l5_work_authorizer(db_session)
+    await authorize(grant, request)
+    binding = await db_session.get(Binding, ("tenant", "binding"))
+    if invalid_observation == "missing":
+        binding.readiness = [record for record in binding.readiness if record["kind"] != record_kind]
+    else:
+        binding.readiness = [
+            {**record, "observed_at": (now - timedelta(minutes=16)).isoformat()} if record["kind"] == record_kind else record
+            for record in binding.readiness
+        ]
+    await db_session.commit()
+    with pytest.raises(HTTPException) as denied:
+        await authorize(grant, request)
+    assert denied.value.status_code == 409
+    assert denied.value.detail == {"code": "stale_delegation_or_attempt"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("snapshot", "field", "replacement"),
+    [
+        ("native_space_ref", "record_id", "other-space"),
+        ("native_model_ref", "record_id", "other-model"),
+        ("native_model_ref", "record_revision", "v2"),
+        ("provider_identity", "role_arn", "arn:aws:iam::123456789012:role/OtherRole"),
+    ],
+)
+async def test_default_authorizer_rejects_changed_native_admission(db_session, fenced_run, snapshot, field, replacement):
+    grant, request, _ = fenced_run
+    authorize = get_l5_work_authorizer(db_session)
+    await authorize(grant, request)
+    run = await db_session.get(Run, ("tenant", "run"))
+    run.admission = {**run.admission, snapshot: {**run.admission[snapshot], field: replacement}}
+    await db_session.commit()
+    with pytest.raises(HTTPException) as denied:
+        await authorize(grant, request)
+    assert denied.value.status_code == 409
+    assert denied.value.detail == {"code": "stale_delegation_or_attempt"}
+
+
 def test_current_repository_binding_proves_only_a_pinned_commit():
     from types import SimpleNamespace
 
@@ -270,7 +359,7 @@ def test_current_repository_binding_proves_only_a_pinned_commit():
         record_id="repository",
         record_revision=commit,
     )
-    grant = SimpleNamespace(tenant_id="tenant", project_id="project", sources=[reference])
+    grant = SimpleNamespace(tenant_id="tenant", project_id="project", sources=[reference], execution_scope=None)
     assert allowed_source_ref(grant, binding) == reference
     binding.observed = {"source_revision": "updated-at-is-not-a-commit"}
     assert allowed_source_ref(grant, binding) is None

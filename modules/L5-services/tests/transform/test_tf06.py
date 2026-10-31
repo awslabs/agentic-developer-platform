@@ -288,7 +288,11 @@ async def test_entitled_later_reuse(work_db):
                                   current["relationship_revision"]).list()
             if not current["sources_allowed"]:
                 runs = []
-            return ResultStore(self.session, runs, actor_id=current["actor_id"], clock=lambda: NOW)
+            async def contribution_authority(run, publication):
+                return current["sources_allowed"]
+
+            return ResultStore(self.session, runs, actor_id=current["actor_id"], clock=lambda: NOW,
+                               contribution_authority=contribution_authority)
 
     async def backend():
         async with work_db() as session:

@@ -59,7 +59,8 @@ class KnowledgeSynchronizer:
             key = (selection.tenant_id, space_id, source_key(asset.source_ref))
             intent = {"source_ref": asset.source_ref, "source_hash": asset.source_hash,
                       "mapping_version": asset.mapping_version, "kind": asset.kind,
-                      "scope": asset.scope, "active": asset.active, "visibility": asset.visibility}
+                      "scope": asset.scope, "active": asset.active, "visibility": asset.visibility,
+                      "native_metadata": asset.native_metadata}
             async with self.sessions() as session:
                 row = await session.get(DevopsKnowledgePublication, key, with_for_update=True)
                 reconcile_only = row is not None and row.state == "effect_started" and row.asset_id is None

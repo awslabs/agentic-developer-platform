@@ -51,7 +51,7 @@ async def binding_verified_identity(test_client, test_engine, db_session, source
     )
     assert verification.status_code == 202, verification.text
     assert verification.json()["status"] == "succeeded" and verification.json()["coverage"] == "complete"
-    assert provider.calls == [("installation", 17), ("repository", 17, 35)]
+    assert provider.calls == [("installation", 17), ("repository", 17, 35), ("commit", 17, "GET", "/repos/example/app/commits/main")]
     operation_id = verification.json()["operation_id"]
     status_response = await test_client.get(path.removesuffix("/bindings") + "/operations/" + operation_id)
     assert status_response.status_code == 200 and status_response.json()["state"] == "succeeded"
@@ -68,7 +68,7 @@ async def binding_verified_identity(test_client, test_engine, db_session, source
             "status": "healthy",
             "observed_at": clock.isoformat(),
             "stale_after": (clock + timedelta(minutes=15)).isoformat(),
-            "source_revision": "2026-01-01T12:00:00Z",
+            "source_revision": "a" * 40,
         }
     ]
     profile = await test_client.get(path.removesuffix("/bindings"))
@@ -94,7 +94,7 @@ async def binding_verified_identity(test_client, test_engine, db_session, source
         assert stored.observed == {
             "observed_at": clock.isoformat(),
             "stale_after": (clock + timedelta(minutes=15)).isoformat(),
-            "source_revision": "2026-01-01T12:00:00Z",
+            "source_revision": "a" * 40,
             "namespace": "27",
             "native_id": "0035",
         }
@@ -148,7 +148,7 @@ async def binding_freshness_redaction(test_client, test_engine, db_session, sour
     )
     assert verification.status_code == 202, verification.text
     assert verification.json()["coverage"] == "complete"
-    assert provider.calls == [("installation", 17), ("repository", 17, 35)]
+    assert provider.calls == [("installation", 17), ("repository", 17, 35), ("commit", 17, "GET", "/repos/example/app/commits/main")]
     session_root = root + "/onboarding-sessions"
     started = await test_client.post(session_root, json={}, headers=mutation(2, "scn02_start_session_123"))
     assert started.status_code == 201, started.text
@@ -206,7 +206,7 @@ async def binding_freshness_redaction(test_client, test_engine, db_session, sour
     async with async_sessionmaker(test_engine, expire_on_commit=False)() as independent:
         stored = await independent.get(ProductSourceBinding, (source_member.org_id, binding_id))
         assert stored.status == "healthy" and stored.observed["observed_at"] == observed_at.isoformat()
-        assert stored.observed["source_revision"] == "2026-01-01T12:00:00Z"
+        assert stored.observed["source_revision"] == "a" * 40
         assert (await independent.get(ChannelTenantMap, binding.installation_id)).ownership_disputed
 
     record_property("scenario_id", "SCN-02")
@@ -294,7 +294,7 @@ async def binding_retry_unlink(test_client, test_engine, db_session, source_memb
         }
         assert (await restarted.post(f"{path}/{binding_id}/verify", headers=verify_headers)).json() == resumed.json()
         assert calls == ["interrupted", "observed"]
-        assert provider.calls == [("installation", 17), ("repository", 17, 35)]
+        assert provider.calls == [("installation", 17), ("repository", 17, 35), ("commit", 17, "GET", "/repos/example/app/commits/main")]
         assert (await restarted.get(status_root + operation_id)).json()["state"] == "succeeded"
         listed = (await restarted.get(path)).json()["items"]
         assert len(listed) == 1 and listed[0]["selection"] == selection
@@ -328,7 +328,7 @@ async def binding_retry_unlink(test_client, test_engine, db_session, source_memb
         stored = await independent.get(ProductSourceBinding, (source_member.org_id, binding_id))
         assert stored.status == "unlinked" and stored.generation == 2
         assert stored.observed["observed_at"] == clock.isoformat()
-        assert stored.observed["source_revision"] == "2026-01-01T12:00:00Z"
+        assert stored.observed["source_revision"] == "a" * 40
         attempts = (
             await independent.scalars(
                 select(ProductOperation).where(

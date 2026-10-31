@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { getSecurityConfiguration, getSecurityOptions, listSecurityBindings, saveSecurityConfiguration, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration as Configuration, type SecurityOptions, type Versioned } from '@/services/l5Services';
+import SecurityEvidencePanel from './SecurityEvidencePanel';
+import { getSecurityConfiguration, getSecurityOptions, listSecurityBindings, saveSecurityConfiguration, securityReadinessSummary, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration as Configuration, type SecurityOptions, type Versioned } from '@/services/l5Services';
 
 interface Props { productId: string; projectId: string; tenantId?: string; onRead?: (configuration: Versioned<Configuration> | null, options: SecurityOptions | null) => void; onAccessDenied?: () => void }
 
@@ -11,6 +12,22 @@ const failure = (error: unknown) => {
     if (error.status === 403 || error.status === 404) return 'Security information is unavailable for this workspace.';
   }
   return 'Security could not be loaded or saved. Try again.';
+};
+
+type ScheduleRow = { triggerId: string; enabled: boolean; time: string; binding: string; sources: string[] };
+
+const scheduleCapabilities: Capability[] = ['threat_model', 'code_review'];
+const emptySchedule = (): ScheduleRow => ({ triggerId: '', enabled: false, time: '', binding: '', sources: [] });
+// Schedules are plain daily UTC cron expressions; the saved trigger identity never changes.
+const utcTimeOf = (expression?: string) => {
+  const parts = (expression ?? '').trim().split(/\s+/);
+  return parts.length === 5 && /^[0-9]{1,2}$/.test(parts[0]) && /^[0-9]{1,2}$/.test(parts[1])
+    && parts.slice(2).join(' ') === '* * *' && Number(parts[0]) < 60 && Number(parts[1]) < 24
+    ? `${parts[1].padStart(2, '0')}:${parts[0].padStart(2, '0')}` : '';
+};
+const cronOf = (time: string) => {
+  const match = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(time.trim());
+  return match ? `${Number(match[2])} ${Number(match[1])} * * *` : '';
 };
 
 export default function SecurityConfiguration({ productId, projectId, tenantId, onRead, onAccessDenied }: Props) {
@@ -29,6 +46,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   const [manualBinding, setManualBinding] = useState('');
   const [manualSources, setManualSources] = useState<string[]>([]);
   const [manualTriggerId, setManualTriggerId] = useState('');
+  const [schedules, setSchedules] = useState<Record<string, ScheduleRow>>({});
   const [pollInterval, setPollInterval] = useState(600);
   const [pollGrace, setPollGrace] = useState(300);
   const [stallAfter, setStallAfter] = useState('');
@@ -40,6 +58,9 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   const [conflicted, setConflicted] = useState(false);
   const [needFreshEdit, setNeedFreshEdit] = useState(false);
   const [editedSinceRefresh, setEditedSinceRefresh] = useState(false);
+  const [evidenceChallenge, setEvidenceChallenge] = useState<string | undefined>();
+  const [evidenceReceipt, setEvidenceReceipt] = useState<string | undefined>();
+  const [evidenceUncertain, setEvidenceUncertain] = useState(false);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -71,6 +92,15 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setManualBinding(manual?.binding_id ?? '');
       setManualTriggerId(manual?.trigger_id ?? '');
       setManualSources(choices.sources.flatMap((source, index) => manual?.source_refs.some(item => JSON.stringify(item) === JSON.stringify(source)) ? [String(index)] : []));
+      const scheduled = current?.value.settings.triggers.filter(item => item.kind === 'schedule') ?? [];
+      setSchedules(Object.fromEntries(scheduleCapabilities.map(capability => {
+        const trigger = scheduled.find(item => item.capability === capability);
+        return [capability, trigger ? {
+          triggerId: trigger.trigger_id, enabled: trigger.enabled, time: utcTimeOf(trigger.schedule),
+          binding: trigger.binding_id ?? '',
+          sources: choices.sources.flatMap((source, index) => trigger.source_refs.some(item => JSON.stringify(item) === JSON.stringify(source)) ? [String(index)] : []),
+        } : emptySchedule()];
+      })));
       setPollInterval(current?.value.settings.monitoring?.poll_interval_seconds ?? 600);
       setPollGrace(current?.value.settings.monitoring?.poll_grace_seconds ?? 300);
       setStallAfter(String(current?.value.settings.monitoring?.stall_after_seconds ?? ''));
@@ -99,11 +129,16 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
     }
   }, [productId, projectId, tenantId, onRead, onAccessDenied]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    setEvidenceChallenge(undefined);
+    setEvidenceReceipt(undefined);
+    setEvidenceUncertain(false);
+    void load();
+  }, [load]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!options || busy || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)) return;
+    if (!options || busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)) return;
     const previous = configuration?.value.settings;
     const chosenConnection = connection !== '' ? options.connections[Number(connection)] : undefined;
     const chosenSources = sources.map(index => options.sources[Number(index)]).filter(item => item !== undefined);
@@ -122,6 +157,17 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setError('An enabled manual trigger needs an enabled configuration, ready binding, capability and matching pinned sources.');
       return;
     }
+    const scheduleRows = scheduleCapabilities.map(capability => ({ capability, row: schedules[capability] ?? emptySchedule() }));
+    if (scheduleRows.filter(({ row }) => row.enabled).some(({ capability, row }) => !enabled || !capabilities.includes(capability)
+      || !cronOf(row.time) || !row.sources.length
+      || !bindings.some(binding => binding.binding_id === row.binding && binding.state === 'ready'
+        && binding.configuration_id === configuration?.value.configuration_id)
+      || !row.sources.map(index => options.sources[Number(index)]).every(item => item !== undefined
+        && configuredSources.some(source => JSON.stringify(source) === JSON.stringify(item))
+        && item.record_type === (capability === 'threat_model' ? 'document' : 'repository_commit')))) {
+      setError('An enabled nightly schedule needs an enabled configuration, its selected capability, a ready binding, a UTC time and matching pinned sources.');
+      return;
+    }
     if (Object.keys(changedFields).length && !overrideReason.trim()) {
       setError('Explain why Security uses these connection, region or source choices instead of inherited Product values.');
       return;
@@ -138,6 +184,23 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       if (manualEnabled) triggers.push({ trigger_id: triggerId, kind: 'manual', enabled: true, capability: manualCapability,
         binding_id: manualBinding, source_refs: selectedSources, debounce_seconds: 0 });
       else if (existingManual) triggers.push({ ...existingManual, enabled: false });
+      const scheduleIds: Record<string, string> = {};
+      for (const { capability, row } of scheduleRows) {
+        const existing = (previous?.triggers ?? []).find(item => item.kind === 'schedule' && item.capability === capability);
+        if (!row.enabled && !existing) continue;
+        // Disabling keeps the original trigger identity, schedule and pinned
+        // scope so retained receipts stay readable and re-enabling is explicit.
+        const identifier = existing?.trigger_id || row.triggerId || crypto.randomUUID();
+        const replaced = triggers.findIndex(item => item.trigger_id === identifier);
+        if (replaced >= 0) triggers.splice(replaced, 1);
+        triggers.push(row.enabled
+          ? { trigger_id: identifier, kind: 'schedule', enabled: true, capability, binding_id: row.binding,
+            source_refs: row.sources.map(index => options.sources[Number(index)]).filter(item => item !== undefined),
+            debounce_seconds: 0, schedule: cronOf(row.time) }
+          : { ...(existing ?? {}), trigger_id: identifier, kind: 'schedule', enabled: false, capability,
+            source_refs: existing?.source_refs ?? [], debounce_seconds: existing?.debounce_seconds ?? 0 });
+        scheduleIds[capability] = identifier;
+      }
       const saved = await saveSecurityConfiguration(productId, projectId, {
         capabilities, enabled, visibility,
         exclusions: previous?.exclusions ?? [],
@@ -149,12 +212,18 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         ...(chosenConnection ? { connection_ref: chosenConnection } : {}),
         ...(region.trim() ? { region: region.trim() } : {}),
 
-      }, configuration?.etag);
+      }, configuration?.etag, evidenceReceipt, evidenceChallenge);
       if (!matchesSecurityScope(saved.value.scope, configuration?.value.scope ?? saved.value.scope, productId, projectId)
         || (tenantId && saved.value.scope.tenant_id !== tenantId)) throw { status: 403 };
       hadConfiguration.current = true;
       setConfiguration(saved);
+      setEvidenceChallenge(undefined);
+      setEvidenceReceipt(undefined);
       setManualTriggerId(manualEnabled ? triggerId : '');
+      setSchedules(current => Object.fromEntries(scheduleCapabilities.map(capability => [capability, {
+        ...(current[capability] ?? emptySchedule()),
+        triggerId: scheduleIds[capability] ?? current[capability]?.triggerId ?? '',
+      }])));
       onRead?.(saved, options);
       setOverrideReason('');
       setSourceSelectionTouched(false);
@@ -168,7 +237,10 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         setEditedSinceRefresh(false);
         onRead?.(null, null);
       }
-      setError(failure(saveError));
+      if (evidenceChallenge) {
+        setEvidenceUncertain(true);
+        setError('The acceptance save may have completed. Read request status and use Reconcile original save before continuing. Do not save again.');
+      } else setError(failure(saveError));
       if (typeof saveError === 'object' && saveError !== null && 'status' in saveError && (saveError.status === 403 || saveError.status === 404)) onAccessDenied?.();
     } finally {
       setBusy(false);
@@ -176,6 +248,12 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   }
 
   return <section aria-label="Security configuration" className="blueprint-card product-card space-y-4">
+    <SecurityEvidencePanel productId={productId} projectId={projectId} tenantId={tenantId}
+      onReconciled={() => { setEvidenceUncertain(false); void load(); }} onChallenge={challenge => {
+      setEvidenceChallenge(challenge?.id); setEvidenceReceipt(challenge?.receipt);
+      if (challenge?.id && challenge.id !== evidenceChallenge) setEvidenceUncertain(false);
+      if (challenge) { setRegion(challenge.region); setOverrideReason(challenge.reason); setEditedSinceRefresh(true); }
+    }} />
     <h3>Security configuration</h3>
     <p>Profile details and authorized sources are reused. Saving configuration does not set up a provider or start a scan.</p>
     {error && <p role="alert">{error}</p>}
@@ -248,7 +326,41 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
               </label>)}
           </fieldset>
         </fieldset>
-        <button className="product-primary" type="submit" disabled={busy || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save Security configuration</button>
+        <fieldset className="space-y-2"><legend>Scheduled assessments (daily UTC)</legend>
+          <p>Each capability keeps one retained schedule trigger with a stable identity. A scheduled assessment starts without any manual start, and the manual trigger above stays available independently.</p>
+          <p>Nightly operation requires current explicit owner consent, which expires within 24 hours. Only the owner can legitimately renew it; consent is never silently extended here, and an expired or revoked consent refuses that tick (schedule_consent_required) instead of assessing.</p>
+          {scheduleCapabilities.map(capability => {
+            const row = schedules[capability] ?? emptySchedule();
+            const bound = bindings.find(item => item.binding_id === row.binding);
+            return <div key={capability} aria-label={`Scheduled ${capability}`} className="space-y-1 border-t pt-2">
+              <p>{capability.replace(/_/g, ' ')} · trigger {row.triggerId || 'assigned on first save'}</p>
+              {!capabilities.includes(capability) && <p>Select this capability above before enabling its schedule.</p>}
+              <label className="block"><input type="checkbox" aria-label={`Enable scheduled ${capability}`} checked={row.enabled}
+                onChange={event => setSchedules(current => ({ ...current, [capability]: { ...row, enabled: event.target.checked } }))} /> Assess on a daily UTC schedule</label>
+              <label className="block">Daily UTC time <input type="time" aria-label={`Daily UTC time for ${capability}`} value={row.time}
+                onChange={event => setSchedules(current => ({ ...current, [capability]: { ...row, time: event.target.value } }))} /></label>
+              <label className="block">Schedule binding <select aria-label={`Schedule binding for ${capability}`} value={row.binding}
+                onChange={event => setSchedules(current => ({ ...current, [capability]: { ...row, binding: event.target.value } }))}>
+                <option value="">Select a ready binding</option>
+                {bindings.filter(item => item.state === 'ready' && item.configuration_id === configuration?.value.configuration_id).map(item =>
+                  <option key={item.binding_id} value={item.binding_id}>{item.binding_id}</option>)}
+              </select></label>
+              <fieldset><legend>Pinned schedule sources</legend>
+                {options.sources.map((item, index) => ({ item, index })).filter(({ item }) =>
+                  item.record_type === (capability === 'threat_model' ? 'document' : 'repository_commit')
+                  && (configuration?.value.settings.source_refs ?? []).some(source => JSON.stringify(source) === JSON.stringify(item)))
+                  .map(({ item, index }) => <label className="block" key={`${item.record_id}:${item.record_revision}`}>
+                    <input type="checkbox" checked={row.sources.includes(String(index))}
+                      onChange={event => setSchedules(current => ({ ...current, [capability]: { ...row,
+                        sources: event.target.checked ? [...row.sources, String(index)] : row.sources.filter(source => source !== String(index)) } }))} /> {item.record_id} (revision {item.record_revision})
+                  </label>)}
+              </fieldset>
+              <p>Binding readiness: {bound ? (securityReadinessSummary(bound.readiness) || 'not yet verified') : 'select a ready binding'}</p>
+              <p>Saving a schedule neither starts an assessment nor confirms consent. Disabling keeps this trigger identity and its retained receipts.</p>
+            </div>;
+          })}
+        </fieldset>
+        <button className="product-primary" type="submit" disabled={busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save Security configuration</button>
       </form>
     </>}
   </section>;

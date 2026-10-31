@@ -56,6 +56,7 @@ async def work(session, monkeypatch):  # noqa: F811
         node=SimpleNamespace(
             executor=SimpleNamespace(role="operate", persona="operations"),
             repository_identity="aws-e/adp",
+            operational_release_binding=None,
             evidence_expectations=["runtime_verified:tools-facade"],
             required_inputs=[
                 SimpleNamespace(source=prefix + value)

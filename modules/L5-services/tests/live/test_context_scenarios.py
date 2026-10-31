@@ -375,3 +375,26 @@ def test_context_later_agent_count_must_come_from_independent_context_read(reuse
     with pytest.raises(AssertionError, match="count"):
         driver.later_agent_read(selection)
     assert [row["status"] for row in driver.journal.read()] == ["prepared", "acknowledged"]
+
+
+def test_context_publication_uses_installed_product_route_without_custom_credentials(reuse_case):
+    case, _, evidence = reuse_case
+    driver = object.__new__(LiveContextDriver)
+    driver.case = case
+    driver.remaining = lambda: 20
+    selection = case["context_reuse"]
+    observed = []
+
+    def request(request):
+        observed.append(request)
+        assert request.method == "GET"
+        assert request.url.path == (
+            f"/v1/products/{case['scope']['product_id']}/projects/{case['scope']['project_id']}"
+            f"/services/security/runs/{selection['run_id']}/publications/{selection['publication_id']}")
+        assert request.headers["Authorization"] == "Bearer fictional-product-session"
+        return httpx.Response(200, json={"run_id": selection["run_id"], "publication": evidence[2]})
+
+    with httpx.Client(base_url="https://example.invalid", transport=httpx.MockTransport(request),
+                      headers={"Authorization": "Bearer fictional-product-session"}) as driver.api:
+        assert driver.read_publication(selection) == evidence[2]
+    assert len(observed) == 1

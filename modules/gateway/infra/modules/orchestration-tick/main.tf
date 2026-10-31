@@ -224,6 +224,7 @@ resource "aws_lambda_function" "tick" {
       # Governed dispatch requires a work claim. Keep both controls tied to the
       # same rollout input, as on the gateway and webhook producer.
       ADP_WORK_CLAIMS_ENABLED                = tostring(var.agent_authority_enabled)
+      ADP_PRODUCT_STORY_DISPATCH_ENABLED     = tostring(var.product_story_dispatch_enabled)
       ADP_ENGINE_OPERATIONS_EXECUTOR         = tostring(var.engine_operations_executor_enabled)
       ADP_SHARED_RUN_REPORTING_ENABLED       = tostring(var.shared_run_reporting_enabled)
       ADP_SHARED_WORKER_CONTINUATION_ENABLED = tostring(var.shared_worker_continuation_enabled)

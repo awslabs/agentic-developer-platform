@@ -194,6 +194,19 @@ def test_archive_conflicts_and_combined_size_bound(tmp_path, monkeypatch):
         uploader.collect_paths('one/\ntwo/', tmp_path, tmp_path)
 
 
+def test_service_receipt_glob_keeps_service_paths_and_excludes_private_inputs(tmp_path):
+    for service in ['foundation', 'security']:
+        directory = tmp_path / 'receipts' / service
+        directory.mkdir(parents=True)
+        (directory / 'receipt.json').write_text('{}')
+        (directory / 'inputs.tfvars.json').write_text('private input')
+        (directory / 'terraform.log').write_text('private log')
+    (tmp_path / 'receipts' / 'security' / 'failure-receipt.json').write_text('{}')
+    files, missing = uploader.collect_paths('receipts/*/*receipt.json', tmp_path, tmp_path)
+    assert missing == 0
+    assert [name for _, name in files] == ['foundation/receipt.json', 'security/failure-receipt.json', 'security/receipt.json']
+
+
 def test_uploader_uses_runner_irsa_without_changing_parent_credentials(tmp_path):
     env = dict(os.environ, AWS_ACCESS_KEY_ID='deployment-key', AWS_SECRET_ACCESS_KEY='deployment-secret',
                AWS_SESSION_TOKEN='deployment-session', AWS_PROFILE='deployment',
@@ -268,7 +281,13 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
                 if uses.endswith('/upload-ci-evidence-s3'):
                     deploy_pool = path.name in DEPLOY_POOL_WORKFLOWS or job_name in DEPLOY_POOL_JOBS.get(path.name, [])
                     expected_pool = 'arc-runner-deploy' if deploy_pool else 'arc-runner-org'
-                    assert job['runs-on'] == expected_pool
+                    if path.name == 'l5-services-release.yml' and job_name == 'publish':
+                        assert job['runs-on'] == "${{ inputs.service == 'transform' && 'ubuntu-24.04' || 'arc-runner-org' }}"
+                        # The hosted branch has no IRSA. Its selected release
+                        # authority retains receipts through a separate step.
+                        assert step['if'] == "inputs.service != 'transform'"
+                    else:
+                        assert job['runs-on'] == expected_pool
                     assert str(step['with'].get('retention-days', 90)) in {'7', '14', '90'}
     assert actual == handoffs
     action = yaml.safe_load((ROOT / '.github/actions/upload-ci-evidence-s3/action.yml').read_text())

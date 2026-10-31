@@ -60,7 +60,7 @@ def verify_wa_safety(case, fixture, read, absent):
             and recovery.get("remote_state_at_timeout") in {"unknown", "running"},
             "wa_safety_recovery_unverified")
     region = fixture.queue_arn.split(":")[3]
-    prefix = f"arn:aws:wellarchitected:{region}:{fixture.account_id}:profile/"
+    prefix = f"arn:aws:wellarchitected:{region}:{fixture.account_id}:agent-profile/"
     profile, generation_id, name = (native.get(field) for field in ("profile_arn", "generation_id", "name"))
     require(isinstance(profile, str) and profile.startswith(prefix)
             and isinstance(generation_id, str) and generation_id

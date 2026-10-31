@@ -9,6 +9,7 @@ from l5_services.models.binding import Binding
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src import l5_integration
+from src.l5_service_identity import worker_id
 from src.shared.models.base import Base as GatewayBase
 from src.shared.models.vault import CredentialServiceDelegation
 
@@ -73,7 +74,7 @@ async def test_finops_result_source_rights_fail_closed_after_revocation(monkeypa
                 id="delegation-example",
                 tenant_id="tenant-example",
                 credential_id="connection-example",
-                service_id="l5-worker",
+                service_id=worker_id("finops"),
                 product_id="product-example",
                 project_id="project-example",
                 created_by="owner-example",
@@ -88,6 +89,13 @@ async def test_finops_result_source_rights_fail_closed_after_revocation(monkeypa
             await session.commit()
             actor = SimpleNamespace(org_id="tenant-example", user_id="owner-example", account_type="human")
             backend = l5_integration.GatewayConfigurationBackend(session, actor)
+            assert await backend.run_source_rights("project-example", [run]) == [run]
+            for service_id in ("l5-worker", "l5-devops-worker", "l5-transform-worker"):
+                grant.service_id = service_id
+                await session.flush()
+                assert await backend.run_source_rights("project-example", [run]) == []
+            grant.service_id = "l5-finops-worker"
+            await session.flush()
             assert await backend.run_source_rights("project-example", [run]) == [run]
             visible_connections.clear()
             assert await backend.run_source_rights("project-example", [run]) == []

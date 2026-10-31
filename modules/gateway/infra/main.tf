@@ -86,9 +86,10 @@ data "aws_security_group" "l5_endpoints" {
   }
 }
 
+# Legacy existing-state compatibility only. New installations use the independent L5 roots.
 module "l5_security" {
   count                      = var.enable_l5_security ? 1 : 0
-  source                     = "../../L5-services/infra/security"
+  source                     = "../../L5-services/infra/modules/worker-runtime"
   environment                = var.environment
   vpc_id                     = local.vpc_id
   private_subnet_ids         = local.private_subnets
@@ -810,6 +811,7 @@ module "orchestration_tick" {
   # nothing and reports `commands_enabled=false`.
   engine_enabled                     = var.orchestration_engine_enabled
   agent_authority_enabled            = var.orchestration_agent_authority_enabled
+  product_story_dispatch_enabled     = var.orchestration_product_story_dispatch_enabled
   engine_operations_executor_enabled = try(local.worker_runtime_wiring.engine_operations_executor_enabled, false)
   shared_run_reporting_enabled       = try(local.worker_runtime_wiring.shared_run_reporting_enabled, false)
   shared_worker_continuation_enabled = try(local.worker_runtime_wiring.shared_worker_continuation_enabled, false)

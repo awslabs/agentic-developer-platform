@@ -89,6 +89,19 @@ _STRIPPED_ENV: frozenset[str] = frozenset(
 # Default timeout, matching `Commands.call`.
 _TIMEOUT = 120
 
+# Only these kubectl transport failures qualify for a bounded GET retry. Do not
+# match arbitrary "timeout" text, which can accompany a denial or another error.
+_GET_TIMEOUT_ERRORS = frozenset(
+    "Unable to connect to the server: " + reason
+    for reason in (
+        "context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
+        "net/http: request canceled while waiting for connection "
+        "(Client.Timeout exceeded while awaiting headers)",
+        "net/http: timeout awaiting response headers",
+        "net/http: TLS handshake timeout",
+    )
+)
+
 # The bootstrap taint key, restated here rather than imported from `workspace.py`
 # because that module imports this one's siblings and the import would be a cycle. The
 # two are pinned to the same value by `tests/test_adapters.py`, so a change in one that
@@ -601,22 +614,36 @@ class KubectlClusterAccess:
         return payload
 
     def _kube(self, *args: str, data: str | None = None) -> CommandResult:
-        if hasattr(self, "_bound_target"):
-            from .target import _binding_identity
+        for attempt in range(3):
+            if hasattr(self, "_bound_target"):
+                from .target import _binding_identity
 
-            _binding_identity(self._operation_binding)
-            if not hasattr(self, "_transport_path"):
-                raise BootstrapRefused("bound cluster transport is closed")
-        return self.runner.run(
-            (
-                "kubectl",
-                "--kubeconfig",
-                str(getattr(self, "_transport_path", self.kubeconfig)),
-                f"--request-timeout={self.request_timeout}",
-                *args,
-            ),
-            data=data,
-        )
+                _binding_identity(self._operation_binding)
+                if not hasattr(self, "_transport_path"):
+                    raise BootstrapRefused("bound cluster transport is closed")
+            # Re-enter the runner for every attempt: WorkerProcesses checks the
+            # current operation/deadline before, during and after each command.
+            # The caller's bootstrap journal fence remains held across retries.
+            result = self.runner.run(
+                (
+                    "kubectl",
+                    "--kubeconfig",
+                    str(getattr(self, "_transport_path", self.kubeconfig)),
+                    f"--request-timeout={self.request_timeout}",
+                    *args,
+                ),
+                data=data,
+            )
+            if (
+                attempt == 2
+                or not args
+                or args[0] != "get"
+                or data is not None
+                or result.returncode != 1
+                or result.stdout.strip()
+                or result.stderr.strip() not in _GET_TIMEOUT_ERRORS
+            ):
+                return result
 
     def bootstrap_permission(self, *, verb, resource, namespace=None, name=None):
         resource, _, group = resource.partition(".")

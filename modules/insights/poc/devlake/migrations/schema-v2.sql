@@ -17,7 +17,8 @@ CREATE OR REPLACE FUNCTION devlake_meta.require_compatible_schema(
 BEGIN
     IF EXISTS (SELECT 1 FROM devlake_meta.schema_receipts
         WHERE cell_id <> expected_cell OR db_resource_id <> expected_resource
-           OR manifest_sha256 <> expected_digest OR status <> 'applied') THEN
+           OR manifest_sha256 NOT IN (expected_digest, 'db902ed429de0cd914efe352bb192bab72bcb410b6441fef8a8e207d7554b8d6')
+           OR status <> 'applied') THEN
         RAISE EXCEPTION 'incompatible schema receipt' USING ERRCODE = '55000';
     END IF;
 END;
@@ -38,13 +39,15 @@ CREATE TABLE IF NOT EXISTS devlake_meta.collection_batch_manifests (
     batch_id uuid PRIMARY KEY,
     cell_id text NOT NULL,
     generation bigint NOT NULL,
-    item_count bigint NOT NULL CHECK (item_count BETWEEN 1 AND 100000),
+    item_count bigint NOT NULL CHECK (item_count BETWEEN 0 AND 100000),
     manifest_payload bytea NOT NULL,
     content_digest bytea NOT NULL CHECK (octet_length(content_digest) = 32),
     checkpoint_updates jsonb NOT NULL,
     sealed_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (cell_id, generation)
 );
+ALTER TABLE devlake_meta.collection_batch_manifests DROP CONSTRAINT IF EXISTS collection_batch_manifests_item_count_check;
+ALTER TABLE devlake_meta.collection_batch_manifests ADD CONSTRAINT collection_batch_manifests_item_count_check CHECK (item_count BETWEEN 0 AND 100000);
 CREATE TABLE IF NOT EXISTS devlake_meta.collection_batch_items (
     batch_id uuid NOT NULL REFERENCES devlake_meta.collection_batch_manifests(batch_id),
     item_key text NOT NULL,
@@ -160,6 +163,8 @@ DECLARE
     key jsonb;
     link jsonb;
     checkpoint jsonb;
+    supplied_source_key text;
+    source_identity jsonb;
     previous_cursor text;
     total_bytes bigint := 0;
     position integer := 0;
@@ -169,8 +174,9 @@ BEGIN
     IF NOT FOUND OR active.generation <> requested_generation OR active.state = 'cancelled' THEN
         RAISE EXCEPTION 'collection generation is inactive' USING ERRCODE = '42501';
     END IF;
-    IF requested_batch IS NULL OR item_payloads IS NULL OR array_ndims(item_payloads) <> 1 OR
-       array_lower(item_payloads, 1) <> 1 OR cardinality(item_payloads) NOT BETWEEN 1 AND 100000 OR
+    IF requested_batch IS NULL OR item_payloads IS NULL OR
+       (cardinality(item_payloads) > 0 AND (array_ndims(item_payloads) <> 1 OR array_lower(item_payloads, 1) <> 1)) OR
+       cardinality(item_payloads) NOT BETWEEN 0 AND 100000 OR
        supplied_manifest IS NULL OR octet_length(supplied_manifest) > 104857600 OR
        checkpoints IS NULL OR jsonb_typeof(checkpoints) <> 'array' OR jsonb_array_length(checkpoints) > 100 THEN
         RAISE EXCEPTION 'invalid bounded batch';
@@ -181,6 +187,26 @@ BEGIN
        jsonb_typeof(manifest->'ItemDigests') IS DISTINCT FROM 'array' OR
        jsonb_array_length(manifest->'ItemDigests') <> cardinality(item_payloads) THEN
         RAISE EXCEPTION 'invalid batch manifest';
+    END IF;
+    IF manifest ? 'SourceKeys' THEN
+        IF jsonb_typeof(manifest->'SourceKeys') IS DISTINCT FROM 'array' OR
+           jsonb_array_length(manifest->'SourceKeys') NOT BETWEEN 1 AND 100 OR
+           (SELECT count(DISTINCT value) FROM jsonb_array_elements(manifest->'SourceKeys')) <> jsonb_array_length(manifest->'SourceKeys') OR
+           jsonb_array_length(checkpoints) <> jsonb_array_length(manifest->'SourceKeys') THEN
+            RAISE EXCEPTION 'invalid batch source coverage';
+        END IF;
+        FOR supplied_source_key IN SELECT jsonb_array_elements_text(manifest->'SourceKeys') LOOP
+            source_identity := supplied_source_key::jsonb;
+            IF (source_identity->>'CellID', source_identity->>'TenantID', source_identity->>'ProjectID') IS DISTINCT FROM
+               (requested_cell, active.tenant_id, active.project_id) OR
+               coalesce(source_identity->>'Tool', '') NOT IN ('github', 'jira') OR
+               coalesce(source_identity->>'ConnectionID', '') = '' OR coalesce(source_identity->>'Scope', '') = '' OR
+               NOT EXISTS (SELECT 1 FROM jsonb_array_elements(checkpoints) WHERE value->>'source_key' = supplied_source_key) THEN
+                RAISE EXCEPTION 'invalid batch source coverage';
+            END IF;
+        END LOOP;
+    ELSIF cardinality(item_payloads) = 0 THEN
+        RAISE EXCEPTION 'empty batch requires source coverage';
     END IF;
     SELECT * INTO prior FROM devlake_meta.collection_batch_manifests WHERE batch_id = requested_batch;
     IF FOUND THEN
@@ -202,13 +228,28 @@ BEGIN
            coalesce(key->>'Tool', '') NOT IN ('github', 'jira') OR
            coalesce(key->>'ConnectionID', '') = '' OR coalesce(key->>'Scope', '') = '' OR
            coalesce(key->>'Kind', '') = '' OR coalesce(key->>'NativeID', '') = '' OR
-           coalesce(doc->>'Revision', '') = '' OR coalesce(doc->>'PolicyVersion', '') = '' OR
+           coalesce(doc->>'PolicyVersion', '') = '' OR
            coalesce(doc->>'FieldMapVersion', '') = '' OR coalesce(doc->>'SchemaVersion', '') = '' OR
-           coalesce(octet_length(decode(doc->>'NativeBytes', 'base64')), 0) = 0 OR
-           coalesce(octet_length(decode(doc->>'NormalizedBytes', 'base64')), 0) = 0 OR
            manifest->'ItemDigests'->position->'Key' IS DISTINCT FROM key OR
            manifest->'ItemDigests'->position->>'SHA256' IS DISTINCT FROM encode(sha256(item), 'hex') THEN
             RAISE EXCEPTION 'batch item identity or digest mismatch';
+        END IF;
+        IF manifest ? 'SourceKeys' AND NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements_text(manifest->'SourceKeys') AS source(value)
+            WHERE source.value::jsonb = key - 'Kind' - 'NativeID'
+        ) THEN RAISE EXCEPTION 'item outside batch source coverage'; END IF;
+        IF coalesce(doc->>'RemovalReason', '') <> '' THEN
+            IF doc->>'RemovalReason' NOT IN ('policy_excluded', 'absent_in_complete_source') OR
+               coalesce(doc->>'Revision', '') <> '' OR
+               coalesce(octet_length(decode(doc->>'NativeBytes', 'base64')), 0) <> 0 OR
+               coalesce(octet_length(decode(doc->>'NormalizedBytes', 'base64')), 0) <> 0 OR
+               (doc->'Links' IS NOT NULL AND doc->'Links' NOT IN ('null'::jsonb, '[]'::jsonb)) THEN
+                RAISE EXCEPTION 'removal cannot contain native payload or links';
+            END IF;
+        ELSIF coalesce(doc->>'Revision', '') = '' OR
+              coalesce(octet_length(decode(doc->>'NativeBytes', 'base64')), 0) = 0 OR
+              coalesce(octet_length(decode(doc->>'NormalizedBytes', 'base64')), 0) = 0 THEN
+            RAISE EXCEPTION 'native record requires payload and revision';
         END IF;
         IF doc->'Links' IS NOT NULL AND doc->'Links' <> 'null'::jsonb THEN
             IF jsonb_typeof(doc->'Links') <> 'array' THEN RAISE EXCEPTION 'invalid links'; END IF;
@@ -241,8 +282,8 @@ BEGIN
     FOREACH item IN ARRAY item_payloads LOOP
         doc := convert_from(item, 'UTF8')::jsonb;
         INSERT INTO devlake_meta.collection_batch_items VALUES (
-            requested_batch, (doc->'Key')::text, item, decode(doc->>'NativeBytes', 'base64'),
-            decode(doc->>'NormalizedBytes', 'base64'), sha256(item)
+            requested_batch, (doc->'Key')::text, item, coalesce(decode(doc->>'NativeBytes', 'base64'), ''::bytea),
+            coalesce(decode(doc->>'NormalizedBytes', 'base64'), ''::bytea), sha256(item)
         );
     END LOOP;
     IF (SELECT count(DISTINCT value->>'source_key') FROM jsonb_array_elements(checkpoints)) <> jsonb_array_length(checkpoints) THEN
@@ -663,4 +704,5 @@ FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 INSERT INTO devlake_meta.schema_receipts (
     cell_id, db_resource_id, schema_version, manifest_sha256, status
 ) VALUES (:'cell_id', :'db_resource_id', 2, :'manifest_sha256', 'applied')
-ON CONFLICT (cell_id, db_resource_id, schema_version) DO NOTHING;
+ON CONFLICT (cell_id, db_resource_id, schema_version) DO UPDATE
+SET manifest_sha256 = EXCLUDED.manifest_sha256, applied_at = now();

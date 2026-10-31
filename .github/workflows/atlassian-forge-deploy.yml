@@ -1,0 +1,73 @@
+name: Deploy Atlassian Forge app
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Protected ADP deployment environment
+        type: choice
+        options: [dev, prod]
+        default: dev
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: atlassian-forge-${{ inputs.environment }}
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    timeout-minutes: 15
+    environment: ${{ inputs.environment == 'prod' && 'adp-tools-deploy-prod' || 'adp-tools-deploy-dev' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare registered app for this ADP environment
+        env:
+          FORGE_APP_ID: ${{ vars.ADP_ATLASSIAN_FORGE_APP_ID }}
+          ADP_BASE_URL: ${{ vars.ADP_TOOLS_EVAL_GATEWAY_URL }}
+        run: |
+          python - <<'PY'
+          import importlib.util, os
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location('prepare', 'modules/tools/atlassian-forge/prepare.py')
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          output = Path(os.environ['RUNNER_TEMP']) / ('adp-forge-' + os.environ['GITHUB_RUN_ID'])
+          module.prepare({'app_id': os.environ['FORGE_APP_ID'], 'adp_base_url': os.environ['ADP_BASE_URL']}, output)
+          with open(os.environ['GITHUB_ENV'], 'a') as stream:
+              stream.write('ADP_FORGE_BUILD=' + str(output) + '\n')
+          PY
+      - name: Build, verify and publish Forge artifact
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+          FORGE_ENVIRONMENT: ${{ vars.ADP_ATLASSIAN_FORGE_ENVIRONMENT_NAME }}
+        run: |
+          set -euo pipefail
+          test -n "$FORGE_EMAIL"
+          test -n "$FORGE_API_TOKEN"
+          test -n "$FORGE_ENVIRONMENT"
+          cd "$ADP_FORGE_BUILD"
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm test
+          npm run forge -- settings set usage-analytics false
+          npm run forge -- deploy --non-interactive --environment "$FORGE_ENVIRONMENT"
+      - name: Remove private generated configuration
+        if: always()
+        run: |
+          python - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          path = Path(os.environ['RUNNER_TEMP']) / ('adp-forge-' + os.environ['GITHUB_RUN_ID'])
+          if path.exists():
+              shutil.rmtree(path)
+          PY

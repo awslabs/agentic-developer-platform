@@ -3,7 +3,7 @@ import { productReceipt, type RecordReference } from '@/services/products';
 import {
   getFinOpsBindingOperation, getFinOpsConfiguration, getFinOpsOptions, getFinOpsPublication, getFinOpsResult,
   getFinOpsRun, listFinOpsBindings, listFinOpsResults, listFinOpsRuns, matchesSecurityScope,
-  saveFinOpsConfiguration, startFinOpsBinding, submitFinOpsRun,
+  saveFinOpsConfiguration, startFinOpsBinding, submitFinOpsRun, getFinOpsNativeAnswer,
   type FinOpsBinding, type FinOpsConfiguration, type FinOpsResult, type FinOpsRun, type SecurityBindingOperation,
   type SecurityPublication, type Versioned,
 } from '@/services/l5Services';
@@ -39,6 +39,7 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
   const [resultCursor, setResultCursor] = useState<string | undefined>();
   const [loadingResults, setLoadingResults] = useState(false);
   const [result, setResult] = useState<Versioned<FinOpsResult> | null>(null);
+  const [nativeAnswer, setNativeAnswer] = useState<string | null>(null);
   const [publication, setPublication] = useState<SecurityPublication | null>(null);
   const [bindingId, setBindingId] = useState('');
   const [nativeReference, setNativeReference] = useState('');
@@ -59,7 +60,7 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
     generation.current++;
     resultRead.current++;
     setConfiguration(null); setBindings([]); setOperation(null); setRuns([]); setRun(null);
-    setResults([]); setResult(null); setPublication(null); setChoices(''); setUnavailable([]); setConnections([]); setRegions([]);
+    setResults([]); setResult(null); setNativeAnswer(null); setPublication(null); setChoices(''); setUnavailable([]); setConnections([]); setRegions([]);
     setRunCursor(undefined); setResultCursor(undefined); setLoadingRuns(false); setLoadingResults(false);
   }, []);
 
@@ -89,7 +90,7 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
       if (current) setChoices(JSON.stringify(editableChoices(current.value), null, 2));
       setBindings(bindingPage.items); setRuns(runPage.items); setResults(resultPage.items);
       setRunCursor(runPage.next_cursor); setResultCursor(resultPage.next_cursor);
-      setOperation(null); setRun(null); setResult(null); setPublication(null);
+      setOperation(null); setRun(null); setResult(null); setNativeAnswer(null); setPublication(null);
       setBindingId(previous => bindingPage.items.some(item => item.binding_id === previous) ? previous : bindingPage.items[0]?.binding_id ?? '');
       setRevoked(false); setStale(false); setMessage('');
     } catch (error) {
@@ -232,10 +233,20 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
 
   async function readResult(resultId: string) {
     const request = ++resultRead.current;
+    setNativeAnswer(null); setResult(null);
     try {
       const current = await getFinOpsResult(productId, projectId, resultId);
       if (request !== resultRead.current) return;
       if (!scoped(current.value.scope, tenantId, projectId) || current.value.scope.product_id !== productId) throw { status: 403 };
+      if (current.value.native.answer_artifact && ['answered', 'refused'].includes(current.value.native.status)) {
+        const answer = await getFinOpsNativeAnswer(productId, projectId, resultId, current.value.revision);
+        if (request !== resultRead.current) return;
+        if (answer.result_id !== resultId || answer.run_id !== current.value.run_id
+          || answer.revision !== current.value.revision
+          || JSON.stringify(answer.artifact) !== JSON.stringify(current.value.native.answer_artifact)
+          || !answer.text?.trim()) throw { status: 409 };
+        setNativeAnswer(answer.text);
+      }
       setResult(current); setPublication(null);
       if (current.value.publication_id) {
         try {
@@ -305,7 +316,8 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
         {result && <div aria-label="FinOps answer and evidence">
           <p>Result {result.value.result_id}; native {result.value.native.status}; billing {result.value.oracle.measure.coverage}; attribution {result.value.attribution}; ETag {result.etag}.</p>
           <h5>Original scoped inquiry</h5><pre>{JSON.stringify(result.value.query, null, 2)}</pre>
-          <h5>Original native answer</h5><pre>{JSON.stringify(result.value.native, null, 2)}</pre>
+          <h5>Original native answer</h5><pre>{nativeAnswer ?? 'Original answer content unavailable'}</pre>
+          <h5>Native answer receipt</h5><pre>{JSON.stringify(result.value.native, null, 2)}</pre>
           <h5>Independent billing evidence</h5><pre>{JSON.stringify(result.value.oracle, null, 2)}</pre>
           <h5>Attribution evidence</h5><pre>{JSON.stringify(result.value.attribution_evidence, null, 2)}</pre>
           <h5>Comparison</h5><pre>{JSON.stringify(result.value.comparison, null, 2)}</pre>

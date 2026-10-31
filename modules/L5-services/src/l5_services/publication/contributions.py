@@ -60,6 +60,72 @@ def create_publication(run, result, detail, findings, *, now):
                        attempts=0, revision=1, invalidation_watermark=0, applied_watermark=0)
 
 
+def create_devops_publications(run, result, detail, findings, *, now):
+    """Retain result delivery with collection, without inventing ungrounded native findings."""
+    from l5_services.devops.context import translate_result
+
+    if (run.service_id != "devops" or run.tenant_id != result.tenant_id
+            or run.run_id != result.run_id or detail.tenant_id != result.tenant_id
+            or detail.result_id != result.result_id
+            or detail.payload.get("run_id") != run.run_id
+            or detail.payload.get("revision") != result.version
+            or detail.payload.get("native_job_ref") != run.native_job_ref):
+        raise ValueError("DevOps result lineage does not match its run")
+    scope = deepcopy(detail.payload["scope"])
+    if (any(scope.get(field) != getattr(run, field) for field in (
+            "tenant_id", "product_id", "project_id")) or scope != run.admission.get("scope")):
+        raise ValueError("DevOps result scope does not match its run")
+    sources = deepcopy((run.manifest or {}).get("sources", [])
+                       if run.input.get("capability") == "release_readiness"
+                       else run.input.get("sources", []))
+    if any(not isinstance(source, dict)
+           or source.get("tenant_id") != run.tenant_id or source.get("project_id") != run.project_id
+           or any(not isinstance(source.get(field), str) or not source[field] for field in (
+               "source_connection_id", "record_type", "record_id", "record_revision"))
+           or source["record_revision"].lower() in {"head", "latest", "null"} for source in sources):
+        raise ValueError("DevOps contribution requires pinned scoped sources")
+    findings = sorted(findings, key=lambda item: item.finding_id)
+    selected = set()
+    for finding in findings:
+        if finding.tenant_id != run.tenant_id or finding.result_id != result.result_id:
+            raise ValueError("DevOps finding belongs to another result")
+        refs = finding.payload.get("source_refs") or []
+        if any(source not in sources for source in refs):
+            raise ValueError("DevOps finding cites an unpinned source")
+        if refs:
+            selected.add(finding.finding_id)
+    translated = translate_result(detail, findings, selected_finding_ids=selected)
+    evidence_refs = [deepcopy(reference) for finding in translated["findings"]
+                     for reference in finding["evidence"]]
+    for field in ("evidence_ref", "manifest_ref"):
+        if detail.payload.get(field):
+            evidence_refs.append({"kind": field.removesuffix("_ref"), "artifact": deepcopy(detail.payload[field])})
+    grounded = bool(sources and evidence_refs and len(selected) == len(findings))
+    publications = []
+    for destination in ("product-context", "engineering-insights"):
+        identity = (f"{run.tenant_id}/{run.product_id}/{run.project_id}/"
+                    f"{result.result_id}/{result.version}/{destination}/1.0")
+        publication_id = str(uuid5(NAMESPACE_URL, identity))
+        payload = {
+            "schema_version": "1.0", "kind": "devops_result", "contribution_id": publication_id,
+            "scope": deepcopy(scope),
+            "result_ref": {"tenant_id": run.tenant_id, "project_id": run.project_id,
+                           "source_connection_id": "l5-devops", "record_type": "devops_result",
+                           "record_id": result.result_id, "record_revision": str(result.version)},
+            "run_id": run.run_id, "result": deepcopy(translated),
+            "source_refs": deepcopy(sources), "evidence_refs": deepcopy(evidence_refs),
+        }
+        digest = sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        publications.append(Publication(
+            tenant_id=run.tenant_id, publication_id=publication_id,
+            result_id=result.result_id, result_version=result.version,
+            destination=destination, schema_version="1.0", contribution_hash=digest,
+            payload=payload, state="pending" if grounded else "unavailable", next_due_at=now,
+            last_error=None if grounded else "source_evidence_unavailable",
+            attempts=0, revision=1, invalidation_watermark=0, applied_watermark=0))
+    return publications
+
+
 def create_finops_publications(run, result, detail, *, now):
     if (run.service_id != "finops" or run.tenant_id != result.tenant_id
             or run.run_id != result.run_id or detail.tenant_id != result.tenant_id
@@ -228,7 +294,7 @@ def validate_receipt(publication, receipt):
             for field in ("receipt_id", "contribution_id", "admitted_schema", "consumer_revision")):
         raise ValueError("Context did not return a durable receipt")
     result_contribution = publication.payload.get("kind") in {
-        "finops_cost_result", "transform_result", "well_architected_result"}
+        "devops_result", "finops_cost_result", "transform_result", "well_architected_result"}
     if (receipt["contribution_id"] != publication.publication_id
             or receipt["admitted_schema"] != publication.schema_version
             or not isinstance(receipt.get("record_refs"), list) or len(receipt["record_refs"]) > 100

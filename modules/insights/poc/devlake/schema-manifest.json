@@ -63,7 +63,7 @@
       "collection_checkpoints"
     ],
     "write_contract": "workspace triggers; staging writable only through fixed-search-path generation and sealing routines",
-    "batch_format": "exact Go BatchItem and manifest JSON bytes, SHA-256 verified in SQL"
+    "batch_format": "exact Go BatchItem and manifest JSON bytes, SHA-256 verified in SQL; non-native RemovalReason records; SourceKeys bind empty results to atomic checkpoints"
   },
-  "migration_sql_sha256": "80ddaf5d4ef18aeacbb174af9f2b56158c43b1ad3aaa940c63e5adcf38892778"
+  "migration_sql_sha256": "063c5665b420f80b123d8580fc56fe7ca2d30b85454feb6053b3f65e8c5878ff"
 }

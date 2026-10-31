@@ -41,6 +41,7 @@ class Backend:
     def __init__(self):
         self.run = SimpleNamespace(
             run_id=RUN_ID,
+            service_id="transform",
             revision=2,
             state="outcome_unknown",
             provider_state="unknown",

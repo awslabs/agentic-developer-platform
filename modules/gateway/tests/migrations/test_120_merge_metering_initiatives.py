@@ -5,6 +5,7 @@ import pytest
 from psycopg2 import sql
 
 from tests.migrations.conftest_postgres import run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 METERING_TABLES = ("metering_scope_gates", "metering_attempts", "metering_attempt_scopes", "budget_settlement_receipts")
 CATALOG_TABLES = (
@@ -94,7 +95,7 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
     assert snapshot(existing_tables) == before_upgrade
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("169_atlassian_system",)]
+        assert cursor.fetchall() == [(GATEWAY_HEAD,)]
         cursor.execute("SELECT to_regclass('product_onboarding_sessions'), to_regclass('metering_reconciliation_events')")
         assert cursor.fetchone() == ("product_onboarding_sessions", "metering_reconciliation_events")
         cursor.execute("SELECT to_regclass('product_source_bindings')")
@@ -108,10 +109,10 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
     before_rollback = snapshot(METERING_TABLES + CATALOG_TABLES)
     refused = run_alembic(pg_url, "downgrade", "112_product_profile_foundation")
     assert refused.returncode != 0
-    assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
+    assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("169_atlassian_system",)]
+        assert cursor.fetchall() == [(GATEWAY_HEAD,)]
     assert snapshot(METERING_TABLES + CATALOG_TABLES) == before_rollback
     upgrade(pg_url, "head")
     assert snapshot(METERING_TABLES + CATALOG_TABLES) == before_rollback

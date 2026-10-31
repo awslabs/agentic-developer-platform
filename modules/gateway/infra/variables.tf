@@ -716,6 +716,12 @@ variable "orchestration_agent_authority_enabled" {
   default     = false
 }
 
+variable "orchestration_product_story_dispatch_enabled" {
+  description = "Enable Product-bound story dispatch only after compatible gateway, tick and worker consumers are deployed. Shared by gateway readiness and the tick; independent of flow pauses."
+  type        = bool
+  default     = false
+}
+
 variable "orchestration_webhook_events_kms_key_arn" {
   type        = string
   description = <<-EOT

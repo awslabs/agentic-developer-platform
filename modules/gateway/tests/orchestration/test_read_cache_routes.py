@@ -2,6 +2,7 @@
 
 # ruff: noqa: F811 -- imported pytest fixtures are requested by the tests
 
+import asyncio
 from decimal import Decimal
 
 import fakeredis.aioredis
@@ -105,3 +106,39 @@ async def test_list_reuses_structure_but_costs_permissions_and_worker_changes_ar
     assert foreign.json()["flows"] == []
     client_for(app, permitted=False).close()
     assert (await client.get("/orchestration/flows")).status_code == 403
+
+
+async def test_cancelled_cost_query_rolls_back_without_hiding_flows(route_database, monkeypatch):
+    from src.orchestration import cost_cache
+
+    db, client, _app = route_database
+    flow = await seed_flow(db, slug="cost-timeout")
+    await seed_node(db, flow, node_ref="story", epic="epic", wave="wave")
+    db.add(_usage(org_id=ORG_A, address="cost-timeout/epic/wave/story", cost="1.25"))
+    await db.commit()
+    cache = cost_cache.DisplayCostCache(None, "cost-timeout-test")
+    monkeypatch.setattr(cost_cache, "display_cost_cache", lambda: cache)
+    monkeypatch.setattr(cost_cache, "LOAD_SECONDS", 0.05)
+    original = cost_cache.get_cost_by_address_prefixes
+
+    async def slow_ledger(snapshot, **_kwargs):
+        await snapshot.execute(text("SELECT pg_sleep(1)"))
+        raise AssertionError("The ledger read should have timed out")
+
+    monkeypatch.setattr(cost_cache, "get_cost_by_address_prefixes", slow_ledger)
+    response = await client.get("/orchestration/flows")
+    assert response.status_code == 200
+    result = response.json()
+    assert result["total"] == 1
+    assert result["flows"][0]["total_nodes"] == 1
+    cost = result["flows"][0]["delivery_cost"]
+    assert cost["status"] == "unknown" and cost["amount_usd"] is None
+    assert cost["reason"] == "cost_refresh_unavailable"
+
+    monkeypatch.setattr(cost_cache, "get_cost_by_address_prefixes", original)
+    monkeypatch.setattr(cost_cache, "LOAD_SECONDS", 6)
+    async with asyncio.timeout(3):
+        response = await client.get("/orchestration/flows")
+    assert response.status_code == 200
+    cost = response.json()["flows"][0]["delivery_cost"]
+    assert cost["status"] == "known" and Decimal(cost["amount_usd"]) == Decimal("1.25")

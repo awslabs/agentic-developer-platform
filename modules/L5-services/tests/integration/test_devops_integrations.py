@@ -53,7 +53,11 @@ class Product:
 
 class GitHub:
     async def read_repository(self, connection, repository_id, revision):
-        return {"repository_id": repository_id, "revision": revision, "content_readable": True}
+        return {"repository_id": repository_id, "revision": revision, "content_readable": True,
+                "repository": {"id": int(repository_id), "name": "repository-" + repository_id,
+                               "full_name": "example-owner/repository-" + repository_id,
+                               "owner": {"login": "example-owner", "type": "Organization"},
+                               "html_url": "https://github.com/example-owner/repository-" + repository_id}}
 
     async def read_workflow(self, connection, repository_id, workflow_id, revision):
         return {"repository_id": repository_id, "workflow_id": workflow_id, "source_revision": revision,
@@ -164,13 +168,12 @@ class NativeAssociations:
         self.lose_response = False
         self.fail_before_create = False
 
-    def list_registrations(self, **kwargs):
-        return {"registrations": [{"kind": "github", "connectionId": self.connection_id,
-                                   "registrationId": "registered-github"}]}
+    def list_services(self, **kwargs):
+        return {"services": [{"serviceType": "github", "serviceId": "registered-github",
+                              "additionalServiceDetails": {"github": {"owner": "example-owner", "ownerType": "organization"}}}]}
 
-    def get_registration(self, **kwargs):
-        return {"registration": {"registrationId": "registered-github", "kind": "github",
-                                 "connectionId": self.connection_id, "status": "valid"}}
+    def get_service(self, **kwargs):
+        return {"service": self.list_services()["services"][0]}
 
     def list_associations(self, **kwargs):
         return {"associations": deepcopy(self.associations)}
@@ -181,7 +184,7 @@ class NativeAssociations:
             raise TimeoutError("outcome unknown")
         association = {"associationId": "association-example", "agentSpaceId": kwargs["agentSpaceId"],
                        "serviceId": kwargs["serviceId"], "configuration": kwargs["configuration"],
-                       "status": "valid"}
+                       "status": "valid", "capabilities": kwargs["capabilities"]}
         self.associations.append(association)
         if self.lose_response:
             raise TimeoutError("response lost")

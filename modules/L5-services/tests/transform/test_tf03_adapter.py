@@ -102,6 +102,99 @@ async def test_bounded_provider_bridge_preserves_native_identity():
 
 
 @pytest.mark.asyncio
+async def test_collection_requires_an_original_provider_patch():
+    run, _, attempt = pinned()
+    bridge = FakeExecutor()
+    adapter = TransformAdapter(bridge, require_original_patch=True)
+    intent = adapter._intent(run, attempt)
+    native = {"tenant_id": run.tenant_id, "project_id": run.project_id,
+              "executor_name": intent["executor_name"], "executor_uid": "uid-a",
+              "native_id": "session-a", "attempt_token": intent["attempt_token"],
+              "input_hash": intent["input_hash"]}
+    bridge.native_ref = native
+    bridge.receipt = {**{key: intent[key] for key in (
+        "tenant_id", "project_id", "run_id", "executor_binding_ref", "image_digest",
+        "binary_sha256", "definition_revision")},
+        "executor_name": intent["executor_name"], "executor_uid": native["executor_uid"],
+        "readback": {"native_id": native["native_id"], "attempt_token": intent["attempt_token"],
+                     "input_hash": intent["input_hash"], "state": "completed"}}
+    assert (await adapter.collect(run, native, attempt, SESSION)).classification == "unknown"
+
+    async def empty_collection(*, intent, authority):
+        return {"native_job_ref": native, "state": "completed", "artifacts": {}}
+
+    bridge.collect_provider = empty_collection
+    assert (await adapter.collect(run, native, attempt, SESSION)).classification == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_strict_collection_requires_current_completed_native_readback():
+    run, _, attempt = pinned()
+    bridge = FakeExecutor()
+    adapter = TransformAdapter(bridge, require_original_patch=True)
+    intent = adapter._intent(run, attempt)
+    native = {"tenant_id": run.tenant_id, "project_id": run.project_id,
+              "executor_name": intent["executor_name"], "executor_uid": "uid-a",
+              "native_id": "session-a", "attempt_token": intent["attempt_token"],
+              "input_hash": intent["input_hash"]}
+    bridge.native_ref = native
+    bridge.receipt = {**{key: intent[key] for key in (
+        "tenant_id", "project_id", "run_id", "executor_binding_ref", "image_digest",
+        "binary_sha256", "definition_revision")},
+        "executor_name": native["executor_name"], "executor_uid": native["executor_uid"],
+        "readback": {"native_id": native["native_id"], "attempt_token": native["attempt_token"],
+                     "input_hash": native["input_hash"], "state": "running"}}
+    calls = []
+
+    async def collect_provider(*, intent, authority):
+        calls.append(intent)
+        return {"native_job_ref": native, "state": "completed", "artifacts": {"patch": "fake"}}
+
+    bridge.collect_provider = collect_provider
+    assert (await adapter.collect(run, native, attempt, SESSION)).classification == "unknown"
+    bridge.receipt["readback"]["state"] = "completed"
+    bridge.receipt["executor_uid"] = "replacement-uid"
+    assert (await adapter.collect(run, native, attempt, SESSION)).classification == "unknown"
+    assert calls == []
+    bridge.receipt["executor_uid"] = native["executor_uid"]
+    assert (await adapter.collect(run, native, attempt, SESSION)).classification == "unknown"
+    assert calls == [intent]
+
+
+@pytest.mark.asyncio
+async def test_strict_submission_rejects_missing_callbacks_before_launch():
+    run, manifest, attempt = pinned()
+    bridge = FakeExecutor()
+    adapter = TransformAdapter(bridge, detached_runner=object(), retention_store=object(),
+                               require_original_patch=True)
+    with pytest.raises(PermissionError, match="callbacks"):
+        await adapter.submit(run, manifest, attempt, SESSION)
+    assert bridge.launches == []
+
+
+@pytest.mark.asyncio
+async def test_strict_readback_requires_admitted_executor_and_provider_pins():
+    run, _, attempt = pinned()
+    bridge = FakeExecutor()
+    adapter = TransformAdapter(bridge, require_original_patch=True)
+    intent = adapter._intent(run, attempt)
+    bridge.receipt = {"executor_name": intent["executor_name"], "executor_uid": "uid-a",
+                      "readback": {"native_id": "session-a", "attempt_token": attempt.idempotency_token,
+                                   "input_hash": attempt.input_hash, "state": "running"}}
+    assert (await adapter.reconcile_submit(run, attempt, SESSION)).classification == "unknown"
+    bridge.receipt.update({key: intent[key] for key in (
+        "tenant_id", "project_id", "run_id", "executor_binding_ref", "image_digest",
+        "binary_sha256", "definition_revision")})
+    assert (await adapter.reconcile_submit(run, attempt, SESSION)).classification == "accepted"
+    for key in ("tenant_id", "project_id", "run_id", "executor_binding_ref", "image_digest",
+                "binary_sha256", "definition_revision"):
+        original = bridge.receipt[key]
+        bridge.receipt[key] = "substituted"
+        assert (await adapter.reconcile_submit(run, attempt, SESSION)).classification == "unknown"
+        bridge.receipt[key] = original
+
+
+@pytest.mark.asyncio
 async def test_unqualified_or_mismatched_receipts_never_launch_or_claim_success():
     run, manifest, attempt = pinned()
     bridge = FakeExecutor()

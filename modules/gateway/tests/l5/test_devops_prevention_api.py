@@ -133,6 +133,7 @@ async def prevention_host(tmp_path, monkeypatch):
         scopes={"account_id": selection.account_id, "role_arn": "arn:aws:iam::123456789012:role/example"},
     )
     grant = SimpleNamespace(
+        execution_scope=None,
         operations=["credential:session"],
         capabilities=["prevention"],
         binding_generation=1,
@@ -185,7 +186,7 @@ async def prevention_host(tmp_path, monkeypatch):
             raise l5_integration.HTTPException(404, detail={"code": "not_found"})
         return configuration, version
 
-    async def provider(selected_credential, selected_space, action_id):
+    async def provider(selected_credential, selected_space, action_id, *, update=False):
         assert selected_credential is credential and selected_space == selection
         return native
 
@@ -264,47 +265,14 @@ async def test_prevention_host_denies_changed_binding_or_grant(prevention_host):
 
 
 @pytest.mark.asyncio
-async def test_prevention_session_uses_selected_role(prevention_host, monkeypatch):
+async def test_prevention_refuses_unscoped_fallback(prevention_host):
     client, root, version, grant, budget, native, sessions, binding, credential, selection = prevention_host
     backend = l5_integration.GatewayConfigurationBackend(
         SimpleNamespace(bind=sessions.kw["bind"]), SimpleNamespace(org_id=selection.tenant_id, user_id="owner-example")
     )
     backend.prevention_provider = None
-
-    class SecretStore:
-        def __init__(self, *, region_name):
-            assert region_name
-
-        def current_version_id(self, arn):
-            assert arn == credential.secret_arn
-            return credential.aws_verified_version_id
-
-        def get_secret_at_version(self, arn, revision):
-            return json.dumps(
-                {"role_arn": binding.provider_identity["role_arn"], "account_id": selection.account_id, "external_id": "trust-example"}
-            ), revision
-
-    def assume(**kwargs):
-        assert kwargs["role_arn"] == binding.provider_identity["role_arn"]
-        assert kwargs["external_id"] == credential.aws_external_id
-        return SimpleNamespace(
-            assumed_role_arn=("arn:aws:sts::123456789012:assumed-role/example/example-session"),
-            access_key_id="example-key",
-            secret_access_key="example-secret",
-            session_token="example-token",
-        )
-
-    def session(**kwargs):
-        assert kwargs["region_name"] == selection.region
-        assert kwargs["aws_access_key_id"] == "example-key"
-        return SimpleNamespace(client=lambda service: native if service == "devops-agent" else None)
-
-    monkeypatch.setattr(l5_integration, "SecretsManagerHelper", SecretStore)
-    monkeypatch.setenv("ADP_GATEWAY_ACCOUNT_ID", "999999999999")
-    monkeypatch.setattr(l5_integration, "assume_role", assume)
-    monkeypatch.setattr(l5_integration.boto3, "Session", session)
-    assert await backend._prevention_client(credential, selection, "action-example") is native
-    credential.aws_external_id = "changed-trust"
     with pytest.raises(l5_integration.HTTPException) as denied:
         await backend._prevention_client(credential, selection, "action-example")
     assert denied.value.status_code == 503
+    assert denied.value.detail["code"] == "prevention_provider_unavailable"
+    assert native.updates == []

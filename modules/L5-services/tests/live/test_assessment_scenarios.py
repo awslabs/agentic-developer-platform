@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from assessment_scenarios import real_security_assessments
-from assessment_native import native_job, native_jobs
+from l5_services.adapters.security.native_readback import native_job, native_jobs
 from providers import verify_assessment
 
 
@@ -169,7 +169,8 @@ def test_native_threat_probe_reads_job_and_claims_without_cached_product_claims(
 
     ref = {"agent_space_id": "space-example", "threat_model_id": "model-example",
            "threat_model_job_id": "job-example", "artifact_id": "artifact-example"}
-    run = {"native_job_ref": ref, "input": {"capability": "threat_model"}, "admission": {}}
+    run = {"native_job_ref": ref, "input": {"capability": "threat_model"},
+           "admission": {"native_space_ref": {"record_id": "space-example"}}}
     job = {"agentSpaceId": "space-example", "threatModelId": "model-example", "threatModelJobId": "job-example",
            "documents": [{"artifactId": "artifact-example"}], "status": "COMPLETED"}
     client = SimpleNamespace(
@@ -249,7 +250,7 @@ def test_assessment_fixture_guards_private_journal_and_exact_source(tmp_path, mo
         validate_assessment_fixture(case)
     tmp_path.chmod(0o700)
     validate_assessment_fixture(case)
-    entry["url"] = "https://source.example/latest"
+    plan["input"]["sources"][0]["record_revision"] = "latest"
     with pytest.raises(ValueError, match="exact revision"):
         validate_assessment_fixture(case)
 

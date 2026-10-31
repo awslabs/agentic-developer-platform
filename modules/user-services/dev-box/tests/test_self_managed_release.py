@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -153,3 +155,21 @@ def test_launch_plan_from_the_foundation_outputs_enters_the_manifest():
     assert planned["fallback_sizes"] == ["m6a.xlarge", "m6i.xlarge"]
     assert planned["instance_hour_rates_usd"] == {"m6a.xlarge": "0.1728", "m6i.xlarge": "0.192"}
     assert [item["availability_zone"] for item in planned["private_subnets"]] == ["us-east-1a", "us-east-1b"]
+
+
+@pytest.mark.parametrize("model_id, valid", [
+    ("x", True), ("global.anthropic.example-model:1", True),
+    ("a" * 256, True), ("a" * 257, False),
+    ("", False), ("bad/model", False), ("bad model", False),
+    ("model\n", False),
+])
+def test_model_id_validation_is_portable_and_bounded(model_id, valid):
+    script = (SCRIPTS / "deploy-dev-box.sh").read_text()
+    patterns = re.findall(r'\[\[ "\$CREW_MODEL_ID" =~ (\S+) \]\]', script)
+    assert len(patterns) == 2  # Flag and persisted SSM model pin.
+    for pattern in patterns:
+        result = subprocess.run(
+            ["bash", "-c", '[[ "$1" =~ $2 ]]', "validate-model", model_id, pattern],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == (0 if valid else 1), result.stderr

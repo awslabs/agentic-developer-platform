@@ -1,0 +1,404 @@
+"""Resource consent, installed worker and authentic Product workload references."""
+
+import json
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from l5_services import runtime_support
+from l5_services.models.binding import Binding
+from l5_services.models.devops_space import DevopsSpaceIntent
+
+from tests.products.test_l5_devops_setup_activation import (
+    activation_settings,
+    complete_setup,
+)
+from tests.products.test_l5_devops_setup_activation import (
+    api_setup as api_setup,
+)
+from tests.products.test_l5_devops_setup_activation import (
+    l5_owner as l5_owner,
+)
+
+__all__ = ["api_setup", "l5_owner"]
+
+
+async def resource_consent(client, setup, operation, selection, key="devops_resource_consent_01"):
+    request = {
+        "binding_id": operation["binding_id"],
+        "for_control": True,
+        "control_action": "devops_resource_verification",
+        "resource_selection": selection,
+    }
+    preview = await client.post(setup.path + "/delegation-scope", json=request)
+    assert preview.status_code == 200, preview.text
+    grant = await client.post(
+        setup.path + "/delegations",
+        json={**request, "scope_digest": preview.json()["scope_digest"], "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat()},
+        headers={"If-Match": preview.headers["etag"], "Idempotency-Key": key},
+    )
+    assert grant.status_code == 200, grant.text
+    return grant.json()
+
+
+@pytest.fixture
+async def resource_setup(test_client, api_setup, monkeypatch):
+    setup = api_setup
+    consent, operation = await complete_setup(test_client, setup)
+    revoked = await test_client.delete(setup.path + "/delegations/" + consent["delegation_id"], headers={"If-Match": '"1"'})
+    assert revoked.status_code == 200, revoked.text
+    selection = {
+        "account_id": "123456789012",
+        "region": "us-east-1",
+        "role_arn": "arn:aws:iam::123456789012:role/resource",
+        "setup_role_arn": setup.fixture.role,
+        "connection_ref": {**setup.fixture.reference, "record_type": "credential"},
+        "workload_kind": "lambda",
+        "cluster_name": None,
+        "namespace": None,
+        "resource_arn": "arn:aws:lambda:us-east-1:123456789012:function:dedicated",
+        "telemetry_arn": "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/dedicated:*",
+    }
+    iam, function, logs = Mock(), Mock(), Mock()
+    trust = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": {"Service": "aidevops.amazonaws.com"},
+                "Action": "sts:AssumeRole",
+                "Condition": {
+                    "StringEquals": {"aws:SourceAccount": "123456789012"},
+                    "ArnEquals": {"aws:SourceArn": "arn:aws:aidevops:us-east-1:123456789012:agentspace/new-space"},
+                },
+            }
+        ],
+    }
+    iam.get_role.return_value = {"Role": {"Arn": selection["role_arn"], "AssumeRolePolicyDocument": trust}}
+    iam.list_attached_role_policies.return_value = {"AttachedPolicies": []}
+    iam.list_role_policies.return_value = {"PolicyNames": ["bounded"]}
+    iam.get_role_policy.return_value = {
+        "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+                {"Effect": "Allow", "Action": "lambda:GetFunction", "Resource": selection["resource_arn"]},
+                {"Effect": "Allow", "Action": "logs:FilterLogEvents", "Resource": selection["telemetry_arn"]},
+            ],
+        }
+    }
+    iam.simulate_principal_policy.return_value = {"EvaluationResults": [{"EvalDecision": "allowed"}]}
+    function.get_function.return_value = {"Configuration": {"FunctionArn": selection["resource_arn"]}}
+    logs.filter_log_events.return_value = {"events": [{"message": "fixture error"}]}
+    association = {
+        "associationId": "association-one",
+        "agentSpaceId": "new-space",
+        "serviceId": "aws",
+        "status": "valid",
+        "configuration": {"aws": {"accountId": selection["account_id"], "accountType": "monitor", "assumableRoleArn": selection["role_arn"]}},
+    }
+    associations = []
+    setup.native.list_associations.side_effect = lambda **kwargs: {"associations": associations.copy()}
+
+    def associate(**kwargs):
+        associations.append(deepcopy(association))
+        return {"association": association}
+
+    setup.native.associate_service.side_effect = associate
+    setup.native.get_association.return_value = {"association": association}
+    clients = {"devops-agent": setup.native, "iam": iam, "lambda": function, "logs": logs}
+    monkeypatch.setattr(runtime_support, "provider_session", lambda credentials, region: SimpleNamespace(client=lambda name, **kwargs: clients[name]))
+    return SimpleNamespace(setup=setup, operation=operation, selection=selection, iam=iam, function=function, logs=logs, association=association)
+
+
+async def begin_verification(client, db, fixture):
+    grant = await resource_consent(client, fixture.setup, fixture.operation, fixture.selection)
+    binding = await db.get(Binding, (fixture.setup.tenant, fixture.operation["binding_id"]), populate_existing=True)
+    accepted = await client.post(
+        fixture.setup.path + "/binding-operations",
+        json={"action": "check", "configuration_revision": 1, "binding_id": binding.binding_id, "resource_selection": fixture.selection},
+        headers={"If-Match": f'"{binding.revision}"', "Idempotency-Key": "devops_resource_check_0001"},
+    )
+    assert accepted.status_code == 202, accepted.text
+    return grant, accepted.json()
+
+
+async def test_resource_worker_and_authentic_selection(test_client, db_session, resource_setup):
+    item, setup = resource_setup, resource_setup.setup
+    before = await db_session.get(DevopsSpaceIntent, (setup.tenant, item.operation["operation_id"]), populate_existing=True)
+    old_goal = before.prevention_observation["observed_at"]
+    grant, accepted = await begin_verification(test_client, db_session, item)
+    assert grant["operations"] == ["binding:verify-resource", "credential:session"] and grant["capabilities"] == []
+    assert await setup.worker.execute(setup.messages.pop())
+    completed = await test_client.get(setup.path + "/binding-operations/" + accepted["operation_id"])
+    assert completed.json()["state"] == "succeeded", completed.text
+    resources = await test_client.get(setup.path + "/bindings/" + item.operation["binding_id"] + "/resources")
+    assert resources.status_code == 200, resources.text
+    refs = resources.json()
+    assert refs["native_readiness"] == "verifying"
+    assert refs["resource_refs"][0]["record_id"] == item.selection["resource_arn"]
+    assert refs["telemetry_refs"][0]["record_id"] == item.selection["telemetry_arn"]
+    refreshed = await db_session.get(DevopsSpaceIntent, (setup.tenant, item.operation["operation_id"]), populate_existing=True)
+    assert refreshed.prevention_observation["observed_at"] > old_goal
+    assert refreshed.resource_observation["effective_scope"]["policy_snapshot"]["role_arn"] == item.selection["role_arn"]
+    setup.native.create_agent_space.assert_called_once()
+    setup.native.update_goal.assert_not_called()
+    setup.native.create_backlog_task.assert_not_called()
+    setup.native.associate_service.assert_called_once_with(agentSpaceId="new-space", serviceId="aws", configuration=item.association["configuration"])
+    policy = json.loads(setup.assumed.call_args.kwargs["session_policy"])
+    actions = [
+        action
+        for statement in policy["Statement"]
+        for action in (statement["Action"] if isinstance(statement["Action"], list) else [statement["Action"]])
+    ]
+    assert len(setup.assumed.call_args.kwargs["session_policy"]) <= 2048
+    assert "aidevops:AssociateService" in actions
+    assert not any(action.startswith("iam:Put") or action in {"aidevops:CreateBacklogTask", "aidevops:UpdateGoal"} for action in actions)
+    settings = await activation_settings(db_session, setup, item.operation)
+    settings["devops"]["accounts"][0]["environments"][0]["resource_refs"] = refs["resource_refs"]
+    settings["devops"]["trigger_policies"][0].update(resource_refs=refs["resource_refs"], telemetry_refs=refs["telemetry_refs"])
+    activated = await test_client.put(
+        setup.path + "/configuration",
+        json=settings,
+        headers={"If-Match": '"' + setup.draft["hash"] + '"', "Idempotency-Key": "devops_resource_activate_01"},
+    )
+    assert activated.status_code == 200, activated.text
+    assert activated.json()["state"] == "ready"
+    revoked = await test_client.delete(setup.path + "/delegations/" + grant["delegation_id"], headers={"If-Match": '"1"'})
+    assert revoked.status_code == 200, revoked.text
+    preview = await test_client.get(setup.path + "/delegation-scope", params={"binding_id": item.operation["binding_id"]})
+    assert preview.status_code == 200, preview.text
+    normal = await test_client.post(
+        setup.path + "/delegations",
+        json={
+            "scope_digest": preview.json()["scope_digest"],
+            "binding_id": item.operation["binding_id"],
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        },
+        headers={"If-Match": preview.headers["etag"], "Idempotency-Key": "devops_resource_execution_01"},
+    )
+    assert normal.status_code == 200, normal.text
+    run = await test_client.post(
+        setup.path + "/runs",
+        json={
+            "service_id": "devops",
+            "configuration_revision": 2,
+            "binding_id": item.operation["binding_id"],
+            "capability": "investigation",
+            "devops_input": {
+                "kind": "investigation",
+                "question": "Investigate the selected failed fixture invocation.",
+                "resource_refs": refs["resource_refs"],
+                "telemetry_refs": refs["telemetry_refs"],
+            },
+        },
+        headers={"Idempotency-Key": "devops_resource_run_0001"},
+    )
+    assert run.status_code == 202, run.text
+    # Admission is permission to run; no native task is submitted by this test.
+    setup.native.create_backlog_task.assert_not_called()
+    from src.auth.l5_execution_scope import current_execution_scope
+    from src.shared.models.vault import CredentialServiceDelegation
+
+    execution = await db_session.get(CredentialServiceDelegation, normal.json()["delegation_id"])
+    assert await current_execution_scope(db_session, execution)
+    observed = deepcopy(refreshed.resource_observation)
+    observed["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    refreshed.resource_observation = observed
+    await db_session.commit()
+    assert not await current_execution_scope(db_session, execution)
+    # Expired readbacks do not trap the owner in an unrecoverable configuration.
+    settings["enabled"] = False
+    settings["devops"]["accounts"][0]["environments"][0]["resource_refs"] = []
+    settings["devops"]["trigger_policies"] = []
+    disabled = await test_client.put(
+        setup.path + "/configuration",
+        json=settings,
+        headers={"If-Match": '"' + activated.json()["hash"] + '"', "Idempotency-Key": "devops_resource_disable_01"},
+    )
+    assert disabled.status_code == 200, disabled.text
+    assert (await test_client.delete(setup.path + "/delegations/" + normal.json()["delegation_id"], headers={"If-Match": '"1"'})).status_code == 200
+    await resource_consent(test_client, setup, item.operation, item.selection, key="devops_resource_consent_refresh")
+    binding = await db_session.get(Binding, (setup.tenant, item.operation["binding_id"]), populate_existing=True)
+    checked = await test_client.post(
+        setup.path + "/binding-operations",
+        json={"action": "check", "configuration_revision": 3, "binding_id": binding.binding_id, "resource_selection": item.selection},
+        headers={"If-Match": f'"{binding.revision}"', "Idempotency-Key": "devops_resource_check_refresh"},
+    )
+    assert checked.status_code == 202, checked.text
+    # The admitted run remains in the queue. Execute only the setup envelope.
+    assert await setup.worker.execute(setup.messages.pop())
+    refreshed_options = await test_client.get(setup.path + "/bindings/" + binding.binding_id + "/resources")
+    assert refreshed_options.status_code == 200, refreshed_options.text
+    settings["enabled"] = True
+    settings["devops"]["accounts"][0]["environments"][0]["resource_refs"] = refreshed_options.json()["resource_refs"]
+    settings["devops"]["trigger_policies"] = [
+        {
+            "trigger_id": "manual-investigation",
+            "kind": "manual",
+            "enabled": True,
+            "capability": "investigation",
+            "binding_id": binding.binding_id,
+            "environment_ref": setup.environment,
+            "resource_refs": refreshed_options.json()["resource_refs"],
+            "telemetry_refs": refreshed_options.json()["telemetry_refs"],
+        }
+    ]
+    reactivated = await test_client.put(
+        setup.path + "/configuration",
+        json=settings,
+        headers={"If-Match": '"' + disabled.json()["hash"] + '"', "Idempotency-Key": "devops_resource_reactivate_01"},
+    )
+    assert reactivated.status_code == 200, reactivated.text
+    setup.native.create_agent_space.assert_called_once()
+    setup.native.associate_service.assert_called_once()
+    setup.native.create_backlog_task.assert_not_called()
+    original = await db_session.get(DevopsSpaceIntent, (setup.tenant, item.operation["operation_id"]), populate_existing=True)
+    assert original.configuration_revision == 1 and original.prevention_observation["configuration_revision"] == 3
+
+
+@pytest.mark.parametrize("change", ["revoke", "connection", "purpose", "operations", "role", "membership"])
+async def test_resource_worker_rechecks_current_authority(test_client, db_session, resource_setup, l5_owner, change):
+    from sqlalchemy import delete
+
+    from src.shared.models.organization import TeamMembership
+    from src.shared.models.vault import CredentialServiceDelegation
+
+    item, setup = resource_setup, resource_setup.setup
+    view, _ = await begin_verification(test_client, db_session, item)
+    grant = await db_session.get(CredentialServiceDelegation, view["delegation_id"])
+    if change == "revoke":
+        grant.revoked_at = datetime.now(UTC)
+    elif change == "connection":
+        setup.fixture.credential.aws_verified_version_id = "changed"
+    elif change == "purpose":
+        grant.execution_scope = {**grant.execution_scope, "purpose": "devops_setup"}
+    elif change == "operations":
+        grant.operations = [*grant.operations, "product:read"]
+    elif change == "role":
+        grant.execution_scope = {
+            **grant.execution_scope,
+            "resource_selection": {**grant.execution_scope["resource_selection"], "role_arn": "arn:aws:iam::123456789012:role/other"},
+        }
+    else:
+        await db_session.execute(delete(TeamMembership).where(TeamMembership.user_id == l5_owner.user_id))
+    await db_session.commit()
+    setup.native.reset_mock()
+    setup.assumed.reset_mock()
+    assert not await setup.worker.execute(setup.messages.pop())
+    assert setup.native.mock_calls == []
+    assert item.iam.mock_calls == []
+    setup.assumed.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["account", "role", "role_wildcard", "connection", "function", "logs", "kind"])
+async def test_resource_preview_rejects_unbounded_selection(test_client, resource_setup, change):
+    item = resource_setup
+    selection = deepcopy(item.selection)
+    if change == "account":
+        selection["account_id"] = "000000000001"
+    elif change == "role":
+        selection["role_arn"] = selection["setup_role_arn"]
+    elif change == "role_wildcard":
+        selection["role_arn"] = "arn:aws:iam::123456789012:role/*"
+    elif change == "connection":
+        selection["connection_ref"]["record_revision"] = "foreign"
+    elif change == "function":
+        selection["resource_arn"] += "*"
+    elif change == "logs":
+        selection["telemetry_arn"] = "*"
+    else:
+        selection["workload_kind"] = "eks"
+    response = await test_client.post(
+        item.setup.path + "/delegation-scope",
+        json={"control_action": "devops_resource_verification", "binding_id": item.operation["binding_id"], "resource_selection": selection},
+    )
+    assert response.status_code == 422, response.text
+    item.setup.native.associate_service.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["role_scope", "managed_policy", "function", "logs", "association"])
+async def test_resource_verification_retains_actionable_failure(test_client, db_session, resource_setup, failure):
+    item, setup = resource_setup, resource_setup.setup
+    if failure == "role_scope":
+        item.iam.get_role.return_value["Role"]["AssumeRolePolicyDocument"]["Statement"][0]["Condition"]["ArnEquals"]["aws:SourceArn"] += "other"
+    elif failure == "managed_policy":
+        item.iam.list_attached_role_policies.return_value = {"AttachedPolicies": [{"PolicyArn": "arn:aws:iam::123456789012:policy/extra"}]}
+    elif failure == "function":
+        item.function.get_function.return_value = {"Configuration": {"FunctionArn": "other"}}
+    elif failure == "logs":
+        item.logs.filter_log_events.return_value = {}
+    else:
+        item.association["configuration"]["aws"]["assumableRoleArn"] += "other"
+    _, accepted = await begin_verification(test_client, db_session, item)
+    assert await setup.worker.execute(setup.messages.pop())
+    binding = await db_session.get(Binding, (setup.tenant, item.operation["binding_id"]), populate_existing=True)
+    assert binding.state == "blocked" and binding.gaps
+    expected = {
+        "role_scope": "resource_role_trust_outside_selected_space",
+        "managed_policy": "resource_role_requires_inline_policy",
+        "function": "resource_readback_outside_selection",
+        "logs": "telemetry_readback_incomplete",
+        "association": "association_readback_mismatch",
+    }
+    assert binding.gaps == [expected[failure]]
+    resources = await test_client.get(setup.path + "/bindings/" + binding.binding_id + "/resources")
+    assert resources.status_code == 409, resources.text
+    item.iam.get_policy.assert_not_called()
+    setup.native.create_backlog_task.assert_not_called()
+    if failure != "association":
+        setup.native.associate_service.assert_not_called()
+
+
+async def test_resource_lost_association_response_reconciles_without_recreation(test_client, db_session, resource_setup):
+    item, setup = resource_setup, resource_setup.setup
+    original = setup.native.associate_service.side_effect
+
+    def lost(**kwargs):
+        original(**kwargs)
+        raise TimeoutError("lost association response")
+
+    setup.native.associate_service.side_effect = lost
+    grant, _ = await begin_verification(test_client, db_session, item)
+    assert await setup.worker.execute(setup.messages.pop())
+    receipt = await db_session.get(DevopsSpaceIntent, (setup.tenant, item.operation["operation_id"]), populate_existing=True)
+    assert receipt.resource_observation["reason"] == "association_outcome_unknown"
+    assert (await test_client.delete(setup.path + "/delegations/" + grant["delegation_id"], headers={"If-Match": '"1"'})).status_code == 200
+    await resource_consent(test_client, setup, item.operation, item.selection, key="devops_resource_consent_retry")
+    binding = await db_session.get(Binding, (setup.tenant, item.operation["binding_id"]), populate_existing=True)
+    response = await test_client.post(
+        setup.path + "/binding-operations",
+        json={"action": "check", "configuration_revision": 1, "binding_id": binding.binding_id, "resource_selection": item.selection},
+        headers={"If-Match": f'"{binding.revision}"', "Idempotency-Key": "devops_resource_check_retry"},
+    )
+    assert response.status_code == 202, response.text
+    assert await setup.worker.execute(setup.messages.pop())
+    resources = await test_client.get(setup.path + "/bindings/" + binding.binding_id + "/resources")
+    assert resources.status_code == 200, resources.text
+    setup.native.associate_service.assert_called_once()
+
+
+async def test_resource_stale_lease_denied_before_provider_call(test_client, db_session, resource_setup, monkeypatch):
+    from l5_services.models.setup import SetupWork
+    from sqlalchemy import update
+
+    item, setup = resource_setup, resource_setup.setup
+    _, accepted = await begin_verification(test_client, db_session, item)
+
+    async def change_fence():
+        async with setup.sessions() as db:
+            await db.execute(update(SetupWork).where(SetupWork.operation_id == accepted["operation_id"]).values(fence=SetupWork.fence + 1))
+            await db.commit()
+
+    original_authorize = setup.worker.binding_authorize
+
+    async def authorize(intent, claim):
+        result = await original_authorize(intent, claim)
+        await change_fence()
+        return result
+
+    setup.worker.binding_authorize = authorize
+    setup.native.reset_mock()
+    assert not await setup.worker.execute(setup.messages.pop())
+    assert setup.native.mock_calls == [] and item.iam.mock_calls == []

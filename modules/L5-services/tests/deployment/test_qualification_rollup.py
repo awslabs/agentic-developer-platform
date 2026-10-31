@@ -41,6 +41,8 @@ def complete_bundle():
         "run_id": RUN_ID,
         "run_attempt": RUN_ATTEMPT,
         "source_revision": SOURCE,
+        "definition_revision": "d" * 40,
+        "workflow_path": MODULE.WORKFLOW_PATH,
         "gateway_revision": SOURCE,
         "reader": {"identity": "independent-reader", "revision": "b" * 40},
         "target": {
@@ -62,6 +64,8 @@ def complete_bundle():
                 "evidence_verified": True,
                 "requirement_revision": MODULE.proposal_revision(),
                 "source_revision": SOURCE,
+                "definition_revision": "d" * 40,
+                "workflow_path": MODULE.WORKFLOW_PATH,
                 "runtime_revision": SOURCE,
                 "run_id": RUN_ID,
                 "run_attempt": RUN_ATTEMPT,
@@ -129,6 +133,7 @@ def test_complete_independent_evidence_satisfies_every_required_record(tmp_path)
     assert report["cleanup"]["outcome"] == "passed"
     assert report["source_revision"] == SOURCE
     assert report["definition_revision"] == "d" * 40
+    assert report["workflow_path"] == MODULE.WORKFLOW_PATH
     assert report["gateway_revision"] == SOURCE
     assert report["run_id"] == RUN_ID
     assert report["run_attempt"] == RUN_ATTEMPT
@@ -158,6 +163,8 @@ def test_independent_ci_criteria_may_accompany_independent_live_checks(tmp_path)
 @pytest.mark.parametrize(
     "fault",
     ["fabricated", "unbound-evidence", "foreign-evidence", "invalid-digest",
+     "wrong-definition", "wrong-workflow", "missing-definition", "missing-workflow",
+     "wrong-bundle-definition", "wrong-bundle-workflow",
      "stale", "wrong-source", "wrong-runtime", "wrong-requirement", "wrong-run", "incomplete",
      "self-reported", "self-reported-criterion", "ci-layer-on-live", "ci-layer-on-live-scenario",
      "unbound-live-criterion", "ci-layer-on-release-scenario", "unbound-release-criterion",
@@ -180,6 +187,20 @@ def test_rollup_refuses_unverified_or_incomplete_reports(tmp_path, fault):
             datetime.now(UTC) - timedelta(days=2)).isoformat()
     elif fault == "wrong-source":
         bundle["story_criteria"][0]["source_revision"] = "e" * 40
+    elif fault == "wrong-bundle-definition":
+        bundle["definition_revision"] = "e" * 40
+    elif fault == "wrong-bundle-workflow":
+        bundle["workflow_path"] = ".github/workflows/other.yml"
+    elif fault in {"wrong-definition", "missing-definition"}:
+        if fault == "wrong-definition":
+            bundle["story_criteria"][0]["definition_revision"] = "e" * 40
+        else:
+            bundle["story_criteria"][0].pop("definition_revision")
+    elif fault in {"wrong-workflow", "missing-workflow"}:
+        if fault == "wrong-workflow":
+            bundle["live_checks"][0]["workflow_path"] = ".github/workflows/other.yml"
+        else:
+            bundle["live_checks"][0].pop("workflow_path")
     elif fault == "wrong-runtime":
         bundle["story_criteria"][0]["runtime_revision"] = "e" * 40
     elif fault == "wrong-requirement":

@@ -14,6 +14,10 @@ RUN --network=none python -m pip install --no-index --no-deps --no-cache-dir /tm
 COPY pyproject.toml .
 # Install core dependencies
 RUN pip install --no-cache-dir .
+COPY common-wheel/ /tmp/common-wheel/
+RUN (cd /tmp/common-wheel && sha256sum -c wheel.sha256) \
+    && for wheel in /tmp/common-wheel/adp_common-*.whl; do pip install --no-cache-dir "${wheel}[l5-consumers]"; done \
+    && python -c 'from adp_platform_common.l5_contributions import assertions, http, stores'
 COPY .l5-release/ /tmp/l5-release/
 RUN (cd /tmp/l5-release && sha256sum -c *.whl.sha256) \
     && pip install --no-cache-dir --no-deps /tmp/l5-release/*.whl

@@ -21,6 +21,7 @@ from l5_services.wa_safety_evidence import verify_wa_safety
 from l5_services.installed_release_probe import (
     InstalledFixture, ReleaseProofError, require, verify_installed_release,
 )
+from l5_services.runtime_names import functions, queue_scope
 
 
 def verify_wa_release(fixture, observed, *, now=None):
@@ -83,10 +84,10 @@ def _live_worker_readback(fixture, observed, label):
             and identity["Arn"].startswith(
                 f"arn:aws:sts::{fixture.account_id}:assumed-role/{role_name}/"),
             "wa_release_selected_role_changed")
-    region = fixture.queue_arn.split(":")[3]
-    environment = fixture.queue_arn.rsplit(":", 1)[-1].removeprefix("adp-").removesuffix("-l5-work")
-    for name in ("worker", "repair"):
-        arn = f"arn:aws:lambda:{region}:{fixture.account_id}:function:adp-{environment}-l5-{name}"
+    region, account, environment, service = queue_scope(fixture.queue_arn)
+    require(account == fixture.account_id and service == "well_architected", "wa_release_selected_service_changed")
+    for name, function in zip(("worker", "repair"), functions(environment, service), strict=True):
+        arn = f"arn:aws:lambda:{region}:{fixture.account_id}:function:{function}"
         config = _aws_read(label, "lambda", "get-function-configuration", "--function-name", arn)
         part = observed.get(name)
         require(isinstance(part, dict) and all((
@@ -244,7 +245,7 @@ def test_live_readback_checks_selected_role_before_worker_access(monkeypatch):
 def test_live_readback_requires_matching_code_and_absent_urls(monkeypatch):
     fixture = SimpleNamespace(account_id="000000000000",
                               role_arn="arn:aws:iam::000000000000:role/selected-role",
-                              queue_arn="arn:aws:sqs:us-east-1:000000000000:adp-dev-l5-work",
+                              queue_arn="arn:aws:sqs:us-east-1:000000000000:adp-dev-l5-well-architected-work",
                               worker_code_sha256="A" * 43 + "=")
     calls = []
 
@@ -296,7 +297,11 @@ def test_ac_02():
     cases = json.loads(Path(portable).read_text())
     _live_worker_readback(fixture, observed, label)
     verify_wa_release(fixture, observed)
-    verify_portable_native_reviews(cases, fixture, lambda *args: _aws_read(label, *args))
+    from l5_services.adapters.well_architected.source_evidence import read_broker_archive
+
+    read = lambda *args: _aws_read(label, *args)
+    verify_portable_native_reviews(cases, fixture, read,
+                                  read_archive=lambda uri, reference: read_broker_archive(read, uri, reference))
 
 
 def _aws_absent(label, *arguments):

@@ -11,7 +11,10 @@ import stat
 from datetime import UTC, datetime
 from pathlib import Path
 
-from release_context import authorize_engine, release_identity
+from release_context import WORKFLOW, authorize_engine, release_identity
+
+
+WORKFLOW_PATH = f".github/workflows/{WORKFLOW}"
 
 
 def rollup_module():
@@ -783,6 +786,7 @@ def validate_native(readback, context, environment, fixture, *, now=None):
     selected = {
         "source_revision": context["source_revision"],
         "definition_revision": context["definition_revision"],
+        "workflow_path": WORKFLOW_PATH,
         "run_id": str(context["run_id"]), "run_attempt": str(context["run_attempt"]),
         "wheel_digest": environment["WHEEL_DIGEST"], "archive_digest": environment["ARCHIVE_DIGEST"],
         "manifest_version": environment["MANIFEST_VERSION"],
@@ -892,6 +896,8 @@ def verified_native_checks(readback, native, context, digest, environment):
     return [{"id": identifier, "outcome": "passed", "evidence_verified": True,
              "requirement_revision": context["requirement_revision"],
              "source_revision": context["source_revision"],
+             "definition_revision": context["definition_revision"],
+             "workflow_path": WORKFLOW_PATH,
              "runtime_revision": context["source_revision"],
              "run_id": str(context["run_id"]), "run_attempt": str(context["run_attempt"]),
              "verification_layer": "independent-live", "observation": "independent-live",
@@ -910,6 +916,8 @@ def verified_native_coverage(readback, native, context, digest, environment):
     record = {"outcome": "passed", "evidence_verified": True,
               "requirement_revision": context["requirement_revision"],
               "source_revision": context["source_revision"],
+              "definition_revision": context["definition_revision"],
+              "workflow_path": WORKFLOW_PATH,
               "runtime_revision": context["source_revision"],
               "run_id": str(context["run_id"]), "run_attempt": str(context["run_attempt"]),
               "verification_layer": "independent-live", "evidence_ref": reference,
@@ -920,7 +928,8 @@ def verified_native_coverage(readback, native, context, digest, environment):
 
 
 def emit(environment):
-    context = release_identity(environment)
+    identity = release_identity(environment)
+    context = identity.copy()
     if context["service"] != "security":
         raise ValueError("Security evidence cannot qualify another service")
     rollup = rollup_module()
@@ -930,13 +939,14 @@ def emit(environment):
     native = validate_native(raw, context, environment, fixture)
     target = None
     if context["contract_digest"] is not None and native["gateway_revision"] is not None:
-        selected = authorize_engine(environment, context, target=True)
+        selected = authorize_engine(environment, identity, target=True)
         if (selected is None or selected["account_id"] != environment["L5_MUTATION_ROLE_ARN"].split(":")[4]
                 or selected["region"] != environment["AWS_REGION"]):
             raise ValueError("Engine target differs from independently read deployed account and region")
         target = {field: selected[field] for field in ("connection_id", "resource_kind", "resource_id")}
     bundle = {"schema_version": 1, "run_id": str(context["run_id"]),
               "run_attempt": str(context["run_attempt"]), "source_revision": context["source_revision"],
+              "definition_revision": context["definition_revision"], "workflow_path": WORKFLOW_PATH,
               "gateway_revision": native["gateway_revision"],
               "reader": {"identity": "security-native-product-provider-worker", "revision": context["source_revision"]},
               **({"target": target} if target is not None else {}),
@@ -951,6 +961,11 @@ def emit(environment):
         "run_attempt": str(context["run_attempt"]), "correlation_id": context["correlation"],
         "contract_digest": context["contract_digest"]}, rollup.expected_records(), datetime.now(UTC), 900)
     report["native_observation"] = {"sha256": digest, **native,
+        "source_revision": context["source_revision"],
+        "definition_revision": context["definition_revision"],
+        "workflow_path": WORKFLOW_PATH,
+        "run_id": str(context["run_id"]),
+        "run_attempt": str(context["run_attempt"]),
         "wheel_sha256": environment["WHEEL_DIGEST"], "archive_sha256": environment["ARCHIVE_DIGEST"],
         "fixture_sha256": environment["L5_FIXTURE_DIGEST"]}
     if any(item["outcome"] != "passed" for section in ("epic_criteria", "story_criteria", "scenarios")
@@ -980,7 +995,8 @@ def emit(environment):
         delivery_report["qualification_sha256"] = hashlib.sha256(qualification.read_bytes()).hexdigest()
         delivery_report["native_observation"] = {
             field: report["native_observation"][field] for field in (
-                "sha256", "wheel_sha256", "archive_sha256", "fixture_sha256",
+                "sha256", "source_revision", "definition_revision", "workflow_path",
+                "run_id", "run_attempt", "wheel_sha256", "archive_sha256", "fixture_sha256",
                 "installed_scope_sha256", "gateway_revision", "selector_receipts")}
         rollup.write_private(delivery, delivery_report)
     finally:
@@ -988,9 +1004,25 @@ def emit(environment):
     return report
 
 
+def preflight(environment):
+    context = release_identity(environment)
+    if context["service"] != "security":
+        raise ValueError("Security evidence cannot qualify another service")
+    selected_fixture(environment, context)
+    directory = Path(environment["PRIVATE_EVIDENCE_DIR"])
+    if (not directory.is_absolute() or directory.is_symlink()
+            or directory.resolve(strict=True).is_relative_to(Path(__file__).resolve().parents[3])
+            or not directory.is_dir() or directory.stat().st_mode & 0o077):
+        raise ValueError("Security readback directory must be private and outside the checkout")
+
+
 if __name__ == "__main__":
     if os.environ.get("L5_QUALIFICATION_PREFLIGHT") == "1":
-        raise SystemExit("Security release cannot start until all independent criterion readers are connected")
+        try:
+            preflight(os.environ)
+        except (KeyError, TypeError, ValueError, OSError):
+            raise SystemExit("Security qualification preflight unavailable") from None
+        raise SystemExit(0)
     try:
         result = emit(os.environ)
     except (KeyError, TypeError, ValueError, OSError):

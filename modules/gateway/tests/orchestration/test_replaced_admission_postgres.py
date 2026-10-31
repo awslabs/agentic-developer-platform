@@ -41,10 +41,13 @@ pg_url = pg_url_fixture
 pytestmark = pytest.mark.integration
 
 
+async def decision_history(session):
+    rows = await session.scalars(select(OrchestrationDecision).order_by(OrchestrationDecision.id))
+    return [(row.id, row.kind, row.reason) for row in rows]
+
+
 @pytest.fixture
-async def replacement(pg_engine, pg_session_factory, graph):  # noqa: F811
-    async with pg_engine.begin() as conn:
-        await conn.run_sync(OrchestrationDecision.__table__.create)
+async def replacement(pg_session_factory, graph):  # noqa: F811
     async with pg_session_factory() as session:
         node = await session.get(OrchestrationNode, graph["node_a"])
         node.attempts, node.state, node.issue_ref = 2, "passed", "5142"
@@ -71,7 +74,14 @@ async def replacement(pg_engine, pg_session_factory, graph):  # noqa: F811
             "status": {"S": "completed"},
             "terminal_outcome": {"S": "failed"},
         }
-        return {"old": old.record.id, "new": new.record.id, "node": node.id, "flow": node.flow_id, "raw": raw}
+        return {
+            "old": old.record.id,
+            "new": new.record.id,
+            "node": node.id,
+            "flow": node.flow_id,
+            "raw": raw,
+            "decisions": await decision_history(session),
+        }
 
 
 async def test_concurrent_recovery_records_one_retirement(pg_session_factory, replacement):  # noqa: F811
@@ -93,8 +103,11 @@ async def test_concurrent_recovery_records_one_retirement(pg_session_factory, re
     async with pg_session_factory() as session:
         old = await session.get(OrchestrationExecution, replacement["old"])
         assert old.status == "superseded" and old.claim_generation == 1 and old.attempts == 0
-        decisions = list(await session.scalars(select(OrchestrationDecision)))
-        assert len(decisions) == 1
+        decisions = await decision_history(session)
+        initial_ids = {row[0] for row in replacement["decisions"]}
+        assert [row for row in decisions if row[0] in initial_ids] == replacement["decisions"]
+        created = [row for row in decisions if row[0] not in initial_ids]
+        assert len(created) == 1 and created[0][1] == "replaced_admission_settled"
 
 
 @pytest.mark.parametrize("model,key", [(OrchestrationFlow, "flow"), (OrchestrationNode, "node")])
@@ -141,7 +154,7 @@ async def test_change_after_snapshot_prevents_retirement(pg_session_factory, rep
         assert await asyncio.wait_for(recovery, 5) == (0, "")
         async with pg_session_factory() as observer:
             assert (await observer.get(OrchestrationExecution, replacement["old"])).status == "runnable"
-            assert list(await observer.scalars(select(OrchestrationDecision))) == []
+            assert await decision_history(observer) == replacement["decisions"]
     finally:
         release.set()
         await recovery
@@ -160,5 +173,5 @@ async def test_commit_failure_rolls_back_retirement_and_audit(pg_session_factory
     assert AsyncSession.commit is original
     async with pg_session_factory() as observer:
         assert (await observer.get(OrchestrationExecution, replacement["old"])).status == "runnable"
-        assert list(await observer.scalars(select(OrchestrationDecision))) == []
+        assert await decision_history(observer) == replacement["decisions"]
     assert await recover_replaced_admissions(pg_session_factory, store=store) == (1, "")

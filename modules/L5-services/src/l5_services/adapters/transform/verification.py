@@ -8,6 +8,10 @@ from typing import Protocol
 from l5_services.adapters.transform.provenance import compare_source_trees
 
 
+class DetachedCheckPending(RuntimeError):
+    """SQL work must revisit a launched check rather than recording a failed baseline."""
+
+
 class DetachedCheckRunner(Protocol):
     async def run_check(self, *, stage: str, files: dict[str, bytes], source_tree: str,
                         file_modes: dict[str, str],
@@ -38,6 +42,17 @@ def _timestamp(value):
     except ValueError:
         return None
     return parsed if parsed.tzinfo is not None else None
+
+
+def _submission_order_valid(stage, observed, submitted_at):
+    if (not isinstance(submitted_at, datetime) or submitted_at.tzinfo is None
+            or not isinstance(observed, dict)):
+        return False
+    if stage == "before":
+        ended = _timestamp(observed.get("ended_at"))
+        return ended is not None and ended <= submitted_at
+    started = _timestamp(observed.get("started_at"))
+    return stage == "after" and started is not None and started >= submitted_at
 
 
 def _check_policy(policy):
@@ -129,8 +144,7 @@ async def verify_detached_checks(runner: DetachedCheckRunner, policy: dict,
             if stage == "before" and baseline_receipts is not None:
                 observed = baseline_receipts[index]
                 entry = await _receipt(stage, tree, command, policy, observed, runner, authority)
-                end = _timestamp(observed.get("ended_at")) if isinstance(observed, dict) else None
-                if submitted_at is None or submitted_at.tzinfo is None or end is None or end > submitted_at:
+                if not _submission_order_valid(stage, observed, submitted_at):
                     entry["status"] = "inconclusive"
                 output[key].append(entry)
                 continue
@@ -148,6 +162,9 @@ async def verify_detached_checks(runner: DetachedCheckRunner, policy: dict,
             except TimeoutError:
                 output[key].append({"stage": stage, "status": "inconclusive", "receipt": None})
                 continue
-            output[key].append(await _receipt(stage, tree, command, policy, observed,
-                                              runner, authority))
+            entry = await _receipt(stage, tree, command, policy, observed, runner, authority)
+            if stage == "after" and submitted_at is not None:
+                if not _submission_order_valid(stage, observed, submitted_at):
+                    entry["status"] = "inconclusive"
+            output[key].append(entry)
     return output

@@ -14,7 +14,7 @@ locals {
     {
       Sid    = "JiraSystemProviderSetup"
       Effect = "Allow"
-      Action = ["bedrock-agentcore:CreateApiKeyCredentialProvider", "bedrock-agentcore:DeleteApiKeyCredentialProvider"]
+      Action = ["bedrock-agentcore:CreateApiKeyCredentialProvider", "bedrock-agentcore:UpdateApiKeyCredentialProvider", "bedrock-agentcore:DeleteApiKeyCredentialProvider"]
       Resource = [
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default",
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:token-vault/default/apikeycredentialprovider/adp-tools-${var.environment}-atlassian-mcp-system-*"

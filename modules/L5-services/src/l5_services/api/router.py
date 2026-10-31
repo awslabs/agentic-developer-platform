@@ -86,10 +86,13 @@ def create_router(backend_dependency):
         _check_service(service_id)
         if not idempotency_key or if_match is None:
             raise HTTPException(428, detail={"code": "precondition_required"})
-        if re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None or set(refresh_input) != {"profile_ref"}:
+        if (re.fullmatch(r"[A-Za-z0-9_-]{16,128}", idempotency_key) is None
+                or "profile_ref" not in refresh_input or set(refresh_input) - {"profile_ref", "choices"}
+                or ("choices" in refresh_input and not isinstance(refresh_input["choices"], dict))):
             raise HTTPException(422, detail={"code": "validation_error"})
         configuration = await backend.refresh(
             product_id, project_id, service_id, refresh_input["profile_ref"], idempotency_key, if_match,
+            **({"choices": refresh_input["choices"]} if "choices" in refresh_input else {}),
         )
         response.headers["ETag"] = f'"{configuration["hash"]}"'
         response.headers["Cache-Control"] = "no-store"

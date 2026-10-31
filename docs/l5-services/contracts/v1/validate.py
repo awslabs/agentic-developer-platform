@@ -64,7 +64,7 @@ def main():
         for direction in ("inputSchema", "outputSchema"):
             walk_refs(tool[direction], tool[direction].get("$defs", {}))
         assert not ({"tenant_id", "root_human_id", "run_id", "user_id", "adp_assertion"} & tool["inputSchema"]["properties"].keys())
-    assert set(definitions["BindingAction"]["enum"]) == {"create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup"}
+    assert set(definitions["BindingAction"]["enum"]) == {"create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup", "sync_knowledge"}
     scenarios = json.loads((HOME / "scenarios.json").read_text())
     owners = {"Configuration": {"configuration_api"}, "Operation": {"setup_worker"}, "Binding": {"setup_worker", "lifecycle_api"}, "Run": {"execution_worker"}, "Publication": {"publication_worker"}}
     for scenario in scenarios:

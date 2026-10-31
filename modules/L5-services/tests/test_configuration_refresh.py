@@ -99,6 +99,19 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await reader.get(Configuration, ("tenant-a", self.configuration_id))).current_revision, 1)
             self.assertEqual(await reader.scalar(select(func.count()).select_from(ConfigurationVersion)), 1)
 
+    async def test_refresh_requires_configuration_owner_even_without_choices(self):
+        async with self.sessions() as session:
+            owner = ConfigurationStore(session, "tenant-a", "user-a")
+            configuration, previous = await owner.current("product-a", "project-a", "security")
+            other = ConfigurationStore(session, "tenant-a", "user-b")
+            for choices in (None, {"exclusions": ["other/"]}):
+                with self.assertRaises(HTTPException) as caught:
+                    await other.refresh(configuration, previous, self.profile, self.profile_ref,
+                                        self.sources, self.etag, choices=choices)
+                self.assertEqual(caught.exception.status_code, 404)
+            self.assertEqual(configuration.current_revision, 1)
+            self.assertEqual(await session.scalar(select(func.count()).select_from(ConfigurationVersion)), 1)
+
     async def test_conditional_edit_race_keeps_one_complete_version(self):
         newer = {**self.profile, "revision": 7}
         async with self.sessions() as first_session, self.sessions() as second_session:

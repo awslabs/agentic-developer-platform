@@ -11,13 +11,14 @@ from sqlalchemy.exc import IntegrityError
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def test_publication_bridge_extends_the_existing_gateway_head():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["169_atlassian_system"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("153_l5_publications").down_revision == "152_merge_gitlab_prevention"
     assert scripts.get_revision("152_merge_gitlab_prevention").down_revision == ("151_merge_gitlab_l5_runs", "151_l5_devops_prevention_obs")
 
@@ -137,9 +138,9 @@ def test_gateway_upgrade_preserves_results_and_publication_obligations(pg_url, s
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "152_merge_gitlab_prevention")
         assert refused.returncode != 0
-        assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
+        assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_atlassian_system"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before
             assert dict(connection.execute(select(AssessmentResult)).mappings().one()) == result_before
             assert dict(connection.execute(select(Publication)).mappings().one()) == publication_before

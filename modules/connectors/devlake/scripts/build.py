@@ -80,6 +80,7 @@ def stage(lock, destination, customization, component):
     shutil.copyfile(entry, target / "main.go")
     if component == "worker":
         shutil.copytree(worker / "cmd/collector-worker/internal", target / "internal", dirs_exist_ok=True)
+        shutil.copytree(ROOT / "sourceapi", target / "internal/sourceapi", dirs_exist_ok=True)
     assets = destination / "backend" / "adp"
     assets.mkdir(exist_ok=True)
     schema = worker / "schema-manifest.json"

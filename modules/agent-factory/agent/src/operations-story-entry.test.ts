@@ -1,3 +1,7 @@
+jest.mock('./operations-story-tools', () => ({
+  ...jest.requireActual('./operations-story-tools'),
+  invokeOperationsStoryTool: jest.fn().mockResolvedValue(JSON.stringify({ story_board: { state: 'absent' } })),
+}));
 jest.mock('@anthropic-ai/claude-agent-sdk', () => ({
   query: jest.fn(), createSdkMcpServer: jest.fn(({ tools }) => ({ tools })),
   tool: jest.fn((name) => ({ name })),
@@ -89,7 +93,7 @@ it('projects the dedicated no-AWS operations story instructions and repair tools
   try {
     const prompt = storyPrompt({ title: 'Run the approved wave', issue: 12, workflows: ['deploy.yml'] });
     expect(prompt).toContain('never raw AWS or GitHub credentials');
-    expect(prompt).toContain('Start by recording the assigned work in TodoWrite');
+    expect(prompt).toContain('Continue the automatically restored story board');
     expect(prompt).toContain('deploy.yml');
     expect(operationsStoryTools().allowedTools).toEqual([
       'mcp__pipeline-actions__actions_runs', 'mcp__pipeline-actions__actions_run', 'mcp__pipeline-actions__actions_wait',
@@ -102,7 +106,7 @@ it('projects the dedicated no-AWS operations story instructions and repair tools
 });
 
 it('refuses oversized broker requests before invoking the subprocess', async () => {
-  await expect(invokeOperationsStoryTool('actions_dispatch', { workflow: 'deploy.yml', padding: 'x'.repeat(8192) }))
+  await expect(jest.requireActual('./operations-story-tools').invokeOperationsStoryTool('actions_dispatch', { workflow: 'deploy.yml', padding: 'x'.repeat(8192) }))
     .rejects.toThrow('Actions request exceeds limit');
 });
 

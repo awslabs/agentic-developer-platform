@@ -143,6 +143,18 @@ jobs:
       PRODUCT_BROWSER_WORKFLOW_REVISION: ${{ github.workflow_sha }}
 
     steps:
+      - name: Require explicit live browser authorization
+        id: live-browser-policy
+        shell: bash
+        env:
+          LIVE_BROWSER_AUTHORIZED: ${{ vars.ADP_LIVE_BROWSER_AUTOMATION_ENABLED }}
+        run: |
+          if [ "$LIVE_BROWSER_AUTHORIZED" != true ]; then
+            echo "::error::live_browser_not_authorized: browser checks were not run. The target owner must explicitly authorize live browser automation in the selected protected GitHub environment."
+            echo 'BLOCKED: live browser automation is not authorized for this target. No browser acceptance evidence was produced. After target-owner authorization, set ADP_LIVE_BROWSER_AUTOMATION_ENABLED=true in the selected protected GitHub environment and rerun. Keep it false when automation is prohibited.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -332,7 +344,7 @@ jobs:
 
       - name: Recover remaining owned Product fixtures
         id: product-cleanup
-        if: always() && inputs.product_source_revision != '' && (!inputs.product_scope || steps.browser-run.outcome != 'success')
+        if: always() && steps.live-browser-policy.outcome == 'success' && inputs.product_source_revision != '' && (!inputs.product_scope || steps.browser-run.outcome != 'success')
         run: |
           umask 077
           python -m tests.e2e.new_ui.product_fixture_provider
@@ -342,7 +354,7 @@ jobs:
       # pytest still exits 0. A green check that asserted nothing is worse than
       # no check, so assert on the executed count, not just the exit code.
       - name: Assert the run was not vacuous
-        if: always()
+        if: always() && steps.live-browser-policy.outcome == 'success'
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -382,7 +394,7 @@ jobs:
 
       - name: Verify complete scenario evidence
         id: browser-report
-        if: always()
+        if: always() && steps.live-browser-policy.outcome == 'success'
         run: |
           umask 077
           python .github/scripts/regression_report.py junit \
@@ -392,21 +404,21 @@ jobs:
 
       - name: Verify exact V11 browser case inventory
         id: v11-inventory
-        if: always() && inputs.product_v11
+        if: always() && steps.live-browser-policy.outcome == 'success' && inputs.product_v11
         run: |
           python -m tests.e2e.product_onboarding.product_v11_selection \
             --inventory test-results/new-ui-inventory.json
 
       - name: Verify exact B03 browser and API inventory
         id: b03-inventory
-        if: always() && inputs.product_scope
+        if: always() && steps.live-browser-policy.outcome == 'success' && inputs.product_scope
         run: |
           python -m tests.e2e.product_onboarding.product_v04_selection \
             --inventory test-results/new-ui-inventory.json
 
       - name: Bind private B03 surface and cleanup evidence
         id: b03-bind
-        if: always() && inputs.product_scope
+        if: always() && steps.live-browser-policy.outcome == 'success' && inputs.product_scope
         env:
           B03_SOURCE_REVISION: ${{ inputs.product_source_revision }}
           B03_WORKFLOW_REVISION: ${{ github.workflow_sha }}
@@ -427,7 +439,7 @@ jobs:
 
       - name: Bind Product B02 evidence to the browser result
         id: bind-product
-        if: always() && inputs.product_source_revision != '' && !inputs.product_v11 && !inputs.product_scope
+        if: always() && steps.live-browser-policy.outcome == 'success' && inputs.product_source_revision != '' && !inputs.product_v11 && !inputs.product_scope
         env:
           PRODUCT_RELEASE_REVISION: ${{ inputs.product_source_revision }}
           BROWSER_WORKFLOW_REVISION: ${{ github.workflow_sha }}
@@ -449,7 +461,7 @@ jobs:
 
       - name: Bind V11 reports to the reviewed browser result
         id: v11-bind
-        if: always() && inputs.product_v11
+        if: always() && steps.live-browser-policy.outcome == 'success' && inputs.product_v11
         env:
           V11_SOURCE_REVISION: ${{ inputs.product_source_revision }}
           V11_WORKFLOW_REVISION: ${{ github.workflow_sha }}
@@ -469,7 +481,7 @@ jobs:
 
       - name: Upload test results
         id: upload-results
-        if: always()
+        if: always() && steps.live-browser-policy.outcome == 'success'
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: e2e-new-ui-results
@@ -477,7 +489,7 @@ jobs:
           retention-days: 14
 
       - name: Expose B03 only after complete private publication
-        if: always() && inputs.product_scope
+        if: always() && steps.live-browser-policy.outcome == 'success' && inputs.product_scope
         env:
           B03_BROWSER_STATUS: ${{ steps.browser-run.outcome }}
           B03_CLEANUP_STATUS: ${{ steps.browser-run.outcome == 'success' && 'success' || steps.product-cleanup.outcome }}
@@ -513,7 +525,7 @@ jobs:
           PYCODE
 
       - name: Expose the reviewed B02 packet revision
-        if: always() && inputs.product_source_revision != '' && !inputs.product_v11 && !inputs.product_scope
+        if: always() && steps.live-browser-policy.outcome == 'success' && inputs.product_source_revision != '' && !inputs.product_v11 && !inputs.product_scope
         env:
           PRODUCT_BROWSER_STATUS: ${{ steps.browser-run.outcome == 'success' && steps.product-cleanup.outcome == 'success' && 'success' || 'failure' }}
           PRODUCT_REPORT_STATUS: ${{ steps.browser-report.outcome }}
@@ -551,7 +563,7 @@ jobs:
           PY
 
       - name: Expose V11 contribution only after private upload
-        if: always() && inputs.product_v11
+        if: always() && steps.live-browser-policy.outcome == 'success' && inputs.product_v11
         env:
           V11_BROWSER_STATUS: ${{ steps.browser-run.outcome }}
           V11_REPORT_STATUS: ${{ steps.browser-report.outcome }}
@@ -590,7 +602,7 @@ jobs:
       # Screenshots contain real UI data (see tests/e2e/new_ui/README.md) and the
       # suite writes them 0600 locally; review before sharing.
       - name: Upload failure screenshots
-        if: failure()
+        if: failure() && steps.live-browser-policy.outcome == 'success'
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: e2e-new-ui-screenshots

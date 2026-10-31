@@ -257,7 +257,9 @@ def run_alembic(url: str, *args: str) -> subprocess.CompletedProcess:
             "PATH": "/usr/bin:/bin:/usr/local/bin",
             "BG_DATABASE_URL": to_async_url(url),
             "BG_RDS_IAM_AUTH": "false",
-            "PYTHONPATH": str(GATEWAY_ROOT),
+            "PYTHONPATH": os.pathsep.join(
+                map(str, [GATEWAY_ROOT, GATEWAY_ROOT.parent / "L5-services/src", GATEWAY_ROOT.parents[1] / "libs/python/adp-common/src"])
+            ),
         },
         check=False,
     )

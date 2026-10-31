@@ -39,6 +39,7 @@ UNIT_MODULES = [
     "src.auth.connections_routes",  # OAuth consent and Identity-owned vault pointers
     "src.auth.atlassian_mcp_routes",  # Owner-bound Atlassian MCP Identity connection
     "src.auth.atlassian_system_routes",
+    "src.auth.atlassian_forge_routes",
     "src.products.jira_context",
     "src.auth.vault_authority_routes",  # Workspace delegation and independent validation
     "src.auth.aws_connect_routes",  # Issue #562: self-serve AWS account connect
@@ -53,9 +54,14 @@ UNIT_MODULES = [
     "src.internal.controller_execution_routes",
     "src.internal.assume_role_routes",  # Issue #481: aws_role STS assume delivery path
     "src.internal.l5_product_routes",
+    "src.internal.l5_consumer_routes",
+    "src.products.l5_consumer_routes",
     "src.internal.connector_context_routes",
+    "src.internal.connector_source_broker",
+    "src.products.collection_jobs",
     "src.l5_integration",
     "src.internal.l5_snapshot_routes",
+    "src.internal.l5_schedule_routes",
     "src.products.source_snapshot_routes",
     "src.internal.l5_credential_routes",
     "src.internal.task_credentials",  # Existing customer trust principal, restricted task session
@@ -79,6 +85,7 @@ UNIT_MODULES = [
     "src.usage.conversations_routes",  # #9026: my conversations, newest first
     "src.crew.host_tools",  # #8380: Dev Box Crew tools under the host's signed model identity.
     "src.crew.host_github",  # #8555: the owner's GitHub token for the Dev Box's gh/git, same host proof.
+    "src.crew.host_aws",  # Owner connections through the same host proof and existing STS broker.
     "src.agentauth.installation_ui",
     "src.agentauth.chat_cancellation",
     "src.agentauth.work_routes",  # Producer signature and protected invocation; no worker-selected ownership.
@@ -119,6 +126,8 @@ UNIT_MODULES = [
     "src.orchestration.shared_review",
     "src.orchestration.deployment_credentials",
     "src.orchestration.operations_release_job",
+    "src.orchestration.l5_observation_export_routes",
+    "src.orchestration.security_evidence_release",
     "src.orchestration.tool_adapter_release",
     # #5223: mediated GitHub operations. A separate module from
     # registration_routes even though it shares the /self prefix, because this is
@@ -673,6 +682,10 @@ def create_app() -> FastAPI:
                 "Module not available, skipping",
                 extra={"module_path": module_path, "error": str(e)},
             )
+
+    from src.l5_backend_registry import install_l5_backends
+
+    install_l5_backends(app)
 
     # Issue #2047: Startup warning when knowledge dispatch is enabled but queue is absent.
     if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":

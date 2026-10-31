@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,12 +57,23 @@ class BindingInput(BaseModel):
     repository_id: str | None = Field(default=None, max_length=20)
     source_revision: str | None = Field(default=None, max_length=512)
 
+    @field_validator("source_revision", mode="before")
+    @classmethod
+    def validate_raw_repository_pin(cls, value, info: ValidationInfo):
+        if info.data.get("kind") == "repository" and info.data.get("provider") == "github" and isinstance(value, str):
+            if value != value.strip():
+                raise ValueError("GitHub repository source_revision must be a full lowercase commit SHA without padding")
+        return value
+
     @model_validator(mode="after")
     def validate_selection(self):
         if self.kind == "environment" and self.environment is None:
             raise ValueError("environment selection requires environment metadata")
         if self.kind == "pipeline" and (not self.repository_id or not self.source_revision):
             raise ValueError("pipeline selection requires a discovered repository and revision")
+        if self.kind == "repository" and self.provider == "github" and self.source_revision is not None:
+            if re.fullmatch(r"[a-f0-9]{40}", self.source_revision) is None:
+                raise ValueError("GitHub repository source_revision must be a full lowercase commit SHA")
         if any(not value or value != value.strip() for value in (self.namespace, self.native_id)):
             raise ValueError("native identities cannot be blank or padded")
         return self
@@ -373,6 +384,17 @@ async def list_sources(
             source.update(resources=resources, coverage=coverage)
             if continuation:
                 source["resource_cursor"] = continuation
+        elif source["provider"] == "jira" and connection_kind == "credential":
+            from src.internal.connector_source_broker import jira_boards
+
+            if resource_cursor is not None and (
+                not resource_cursor.isascii() or not resource_cursor.isdecimal() or not 1 <= int(resource_cursor) <= 5
+            ):
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
+            resources, continuation, coverage = await jira_boards(connection, secrets_manager, page=int(resource_cursor or 1), limit=limit)
+            source.update(resources=resources, coverage=coverage)
+            if continuation:
+                source["resource_cursor"] = continuation
         elif source["provider"] == "aws" and connection_kind == "credential":
             if resource_cursor is not None:
                 raise HTTPException(400, detail={"code": "invalid_cursor"})
@@ -432,6 +454,10 @@ async def list_sources(
 
 
 def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourceBinding) -> dict | None:
+    from src.auth.l5_transform_branch_scope import OCCURRENCE, occurrence_binding, occurrence_source
+
+    if isinstance(grant.execution_scope, dict) and OCCURRENCE in grant.execution_scope:
+        return occurrence_source(grant) if occurrence_binding(grant, binding) else None
     revision = (binding.observed or {}).get("source_revision") or (binding.desired or {}).get("source_revision")
     required_fields = {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
     for ref in grant.sources:
@@ -456,7 +482,51 @@ def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourc
     return None
 
 
+def source_ref_authorized(grant, binding, reference):
+    """Permit a consented release base SHA only while its selected head remains current.
+
+    This exception is confined to explicit DevOps release consent. It does not
+    grant arbitrary repository history or change other services' revision rules.
+    """
+    current = allowed_source_ref(grant, binding)
+    if current == reference:
+        return current is not None
+    from src.l5_service_identity import worker_id
+
+    scope = grant.execution_scope
+    return bool(
+        current is not None
+        and grant.service_id == worker_id("devops")
+        and "release_readiness" in grant.capabilities
+        and isinstance(scope, dict)
+        and reference in grant.sources
+        and reference in scope.get("sources", [])
+        and binding.kind == "repository"
+        and binding.provider == "github"
+        and isinstance(reference, dict)
+        and set(reference) == set(current)
+        and reference.get("record_type") == "repository_commit"
+        and re.fullmatch(r"[a-f0-9]{40}", reference.get("record_revision", ""))
+        and all(reference.get(key) == current.get(key) for key in current if key != "record_revision")
+    )
+
+
 async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDelegation) -> list[ProductSourceBinding]:
+    from src.auth.l5_devops_knowledge_scope import current_knowledge_scope, is_knowledge_scope
+    from src.auth.l5_transform_branch_scope import OCCURRENCE
+    from src.shared.identity.product_scope import current_l5_parent, product_member
+
+    knowledge = is_knowledge_scope(grant)
+    knowledge_owner = None
+    if knowledge:
+        if not await current_knowledge_scope(db, grant, admitted=True):
+            return []
+        knowledge_owner = await product_member(db, user_id=grant.created_by, org_id=grant.tenant_id)
+        if knowledge_owner is None:
+            return []
+
+    if isinstance(grant.execution_scope, dict) and OCCURRENCE in grant.execution_scope and not await current_l5_parent(db, grant):
+        return []
     if "source:read" not in grant.operations or not grant.sources:
         return []
     rows = (
@@ -484,8 +554,18 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
         if binding is None or allowed_source_ref(grant, binding) is None:
             continue
         if binding.credential_id is not None:
-            if binding.credential_id != grant.credential_id:
+            if binding.credential_id != grant.credential_id and not knowledge:
                 continue
+            if knowledge:
+                # The AWS connection and selected document connections differ.
+                # Only this explicit publication grant may use its current
+                # consenting owner's visibility, never worker attribution.
+                from types import SimpleNamespace
+
+                owner = SimpleNamespace(org_id=grant.tenant_id, user_id=knowledge_owner.id, team_id=knowledge_owner.team_id, is_admin=False)
+                visible = _visible_credential_filter(owner)
+                if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == binding.credential_id, or_(*visible))):
+                    continue
             credential = await db.scalar(
                 select(UserCredential).where(UserCredential.id == binding.credential_id).execution_options(populate_existing=True)
             )
@@ -496,6 +576,8 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
                 if expiry <= utcnow():
                     continue
         else:
+            if grant.installation_id is not None and grant.installation_id != binding.installation_id:
+                continue
             mapping = await db.scalar(
                 select(ChannelTenantMap).where(ChannelTenantMap.id == binding.installation_id).execution_options(populate_existing=True)
             )
@@ -505,6 +587,7 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
                 or mapping.provider != binding.provider
                 or mapping.ownership_disputed
                 or not mapping.installation_id
+                or (mapping.provider_scope_id.startswith("personal:") and mapping.installed_by_user_id != grant.created_by)
             ):
                 continue
             try:

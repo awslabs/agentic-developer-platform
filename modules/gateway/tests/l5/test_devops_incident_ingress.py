@@ -180,6 +180,7 @@ async def test_signed_webhook_selects_matching_project_without_user_identity(tmp
     )
     grant = SimpleNamespace(
         id="grant-b",
+        execution_scope=None,
         revision=2,
         operations=["credential:session"],
         capabilities=["investigation"],
@@ -187,6 +188,14 @@ async def test_signed_webhook_selects_matching_project_without_user_identity(tmp
         sources=[{**reference("b", "connection"), "record_type": "credential", "record_id": "connector-b"}],
     )
     monkeypatch.setattr("src.l5_integration.verified_connection_evidence", lambda observed: observed is credential)
+
+    # This fixture isolates routing/budget races with synthetic authority.
+    # test_l5_owner_incident_delegation covers real owner and child issuance.
+    async def derived(db, receipt, parent, selected_credential, binding, connection, deadline):
+        assert parent is grant and selected_credential is credential
+        return SimpleNamespace(id="grant-b-child", revision=1, created_by="owner-b")
+
+    monkeypatch.setattr("src.l5_integration.issue_l5_incident_delegation", derived)
     queue = []
 
     async def publish(envelope, delay):
@@ -203,6 +212,8 @@ async def test_signed_webhook_selects_matching_project_without_user_identity(tmp
         async def get(self, model, identifier, **kwargs):
             if model is UserCredential:
                 return credential if identifier == credential.id else None
+            if model is CredentialServiceDelegation:
+                return grant if identifier == grant.id else None
             return await self.session.get(model, identifier, **kwargs)
 
         async def scalar(self, statement):
@@ -319,7 +330,8 @@ async def test_signed_webhook_selects_matching_project_without_user_identity(tmp
             "owner_id": "owner-b",
             "visibility": "only_me",
         }
-        assert run.admission["binding_generation"] == 3 and run.admission["actor_id"] == "record-b"
+        assert run.admission["binding_generation"] == 3 and run.admission["actor_id"] == "owner-b"
+        assert run.admission["event_source_ref"]["record_id"] == "record-b"
         assert queue == [({"schema_version": "1.0", "work_id": owed.work_id, "generation": 1}, 0)]
     async with sessions() as reset:
         version = await reset.get(ConfigurationVersion, ("tenant-b", "config-b", 1))
@@ -490,12 +502,21 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
     )
     grant = SimpleNamespace(
         id="grant-manual",
+        execution_scope=None,
         revision=2,
         operations=["credential:session"],
         capabilities=["investigation"],
         binding_generation=3,
         sources=[{**connection, "record_type": "credential"}],
     )
+
+    async def issue_child(*arguments, previous_id=None):
+        assert arguments[2] is grant
+        assert arguments[6] == [] and arguments[7] == "investigation"
+        assert previous_id is None
+        return SimpleNamespace(id="manual-work-grant", revision=1)
+
+    monkeypatch.setattr("src.l5_integration.issue_l5_work_delegation", issue_child)
     monkeypatch.setattr("src.l5_integration.verified_connection_evidence", lambda observed: observed is credential)
     queue = []
 
@@ -588,7 +609,7 @@ async def test_gateway_submits_only_with_scoped_binding_and_delegation(tmp_path,
             receipt = (await independent.scalars(select(RunReceipt))).one()
             work = (await independent.scalars(select(Work))).one()
             assert (run.run_id, receipt.run_id, work.run_id) == (submitted.json()["run_id"],) * 3
-            assert run.admission["scope"] == scope and run.admission["delegation_id"] == "grant-manual"
+            assert run.admission["scope"] == scope and run.admission["delegation_id"] == "manual-work-grant"
             assert run.input == request and queue == [({"schema_version": "1.0", "work_id": work.work_id, "generation": 1}, 0)]
         await session.rollback()
 

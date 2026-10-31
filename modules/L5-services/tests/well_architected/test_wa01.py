@@ -53,7 +53,7 @@ def test_ac_02():
     now = datetime(2026, 10, 27, tzinfo=UTC)
     prepared = PreparedGeneration(
         tenant_id="tenant-example", project_id="project-example",
-        profile_arn="arn:aws:wellarchitected:example-region-1:000000000000:profile/example",
+        profile_arn="arn:aws:wellarchitected:example-region-1:000000000000:agent-profile/example",
         name="wa-generation-1", creator="approved-operator", model_hash=MODEL_HASH,
         request_hash="prepared-request-hash", created_after=now,
         created_before=now + timedelta(minutes=1),

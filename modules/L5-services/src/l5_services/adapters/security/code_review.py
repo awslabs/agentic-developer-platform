@@ -8,6 +8,7 @@ from hashlib import sha256
 from botocore.exceptions import ClientError
 
 from l5_services.adapters.protocol import AdapterOutcome
+from l5_services.security_registration import bucket_name
 from l5_services.source_archive import verify_review_event, verify_review_selection
 from l5_services.source_manifest import SourceIntegrityError, _verify_artifact
 
@@ -152,7 +153,7 @@ class CodeReviewAdapter:
         if role not in roles:
             roles.append(role)
         bucket_arn = f"arn:aws:s3:::{bucket}"
-        if bucket_arn not in buckets:
+        if not any(bucket_name(value) == bucket for value in buckets):
             buckets.append(bucket_arn)
         try:
             updated = await asyncio.to_thread(

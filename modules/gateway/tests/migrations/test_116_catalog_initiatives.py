@@ -11,6 +11,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from src.catalog.models import CatalogReceipt, ContributionHead, ContributionVersion, InitiativeHead, InitiativeVersion, PortfolioVersion
 from tests.migrations.conftest_postgres import run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 MIGRATION = Path(__file__).resolve().parents[2] / "alembic/versions/116_catalog_initiatives.py"
 
@@ -20,7 +21,7 @@ def test_116_is_additive_single_head_and_refuses_downgrade(monkeypatch):
     config = Config(str(root / "alembic.ini"))
     config.set_main_option("script_location", str(root / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["169_atlassian_system"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("116_catalog_initiatives").down_revision == "115_product_onboarding_sessions"
     spec = importlib.util.spec_from_file_location("catalog_initiative_migration", MIGRATION)
     module = importlib.util.module_from_spec(spec)

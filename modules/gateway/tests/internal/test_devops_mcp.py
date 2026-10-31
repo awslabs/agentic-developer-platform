@@ -77,7 +77,7 @@ async def test_mcp_configuration(monkeypatch):
                 )
             ]
 
-    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert service_id == "devops"
         assert request.app is app
         assert actor.agent_registry_id == "registry-a"
@@ -212,7 +212,7 @@ async def test_mcp_operations(monkeypatch):
             assert (product_id, project_id, service_id) == scope
             return Store()
 
-    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert service_id == scope[2] and request.app is app
         assert actor.agent_registry_id == "registry-a"
         return Backend(x_l5_delegation_id)
@@ -324,7 +324,7 @@ async def test_mcp_denial(monkeypatch, denial):
             calls.append((product_id, project_id, service_id, key))
             raise HTTPException(410, detail={"code": "source_expired", "launch_url": protected})
 
-    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert service_id == "devops" and x_l5_delegation_id == "grant-a"
         assert request.app is app
         return Backend()
@@ -482,7 +482,7 @@ async def test_mcp_configuration_stdio_identities(monkeypatch):
             selected.append((self.actor.agent_registry_id, product_id, project_id))
             return {"configuration_id": product_id + ":" + project_id, "hash": self.delegation_id}
 
-    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert service_id == "devops" and request.app is app
         return Backend(actor, x_l5_delegation_id)
 
@@ -614,7 +614,7 @@ async def test_mcp_operations_stdio_identity(monkeypatch, tmp_path):
             assert (product_id, project_id, service_id) == tuple(scope.values())
             return Store()
 
-    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert request.app is app and service_id == "devops"
         assert actor.agent_registry_id == "registry-one" and x_l5_delegation_id == "grant-one"
         return Backend()
@@ -716,7 +716,7 @@ async def test_mcp_denial_stdio_identity(monkeypatch, tmp_path, denial):
             calls.append("submit")
             raise HTTPException(410, detail={"code": "source_expired", "launch_url": protected})
 
-    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert service_id == "devops" and request.app is app
         assert actor.agent_registry_id == "registry-one" and x_l5_delegation_id == "grant-one"
         return Backend()

@@ -1,5 +1,7 @@
 """Read native prevention independently of inbound incident triggers."""
 
+from datetime import UTC, datetime
+
 from l5_services.adapters.devops.spaces import SpaceIdentityError, SpaceSelection
 
 
@@ -49,7 +51,7 @@ class PreventionAdapter:
         else:
             raise ValueError("native goal readback exceeded page limit")
         return {"scope_fingerprint": fingerprint, "configuration_revision": configuration_revision,
-                "native_space_id": agent_space_id,
+                "native_space_id": agent_space_id, "observed_at": datetime.now(UTC).isoformat(),
                 "native_schedule": ({"enabled": any(goal["state"] == "ENABLED" for goal in goals),
                                      "goals": goals} if goals else None)}
 

@@ -286,6 +286,17 @@ def test_app_fixture_closes_resources(request, monkeypatch, resource):
 
 
 class TestConnectStart:
+    @pytest.mark.parametrize("consent", [None, False, True])
+    def test_new_connection_defaults_to_agent_access_and_honors_opt_out(self, app_and_client, alice_client, consent):
+        app, _ = app_and_client
+        body = {"nickname": "devbox", "account_id": "123456789012"}
+        if consent is not None:
+            body["agent_consent"] = consent
+        response = alice_client.post("/auth/credentials/aws/connect", json=body)
+        assert response.status_code == 201
+        row = load_credential(app, response.json()["credential_id"])
+        assert row.agent_consent is (consent is not False)
+
     def test_creates_pending_row_and_returns_launch_url(self, alice_client, mock_sm):
         resp = alice_client.post(
             "/auth/credentials/aws/connect",

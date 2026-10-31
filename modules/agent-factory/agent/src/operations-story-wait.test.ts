@@ -116,6 +116,14 @@ it('keeps a rejected merge on the repair path and refuses dispatch of the unmerg
   expect((execFile as unknown as jest.Mock).mock.calls.map(call => call[1][2])).toEqual(['repair_merge', 'repair_tasks']);
 });
 
+it('preserves an actionable gateway refusal instead of replacing it with a merge retry instruction', async () => {
+  const refusal = { error: 'repair_scope_not_accepted: Ask the flow owner to accept a plan amendment and reapprove invalidated limits.' };
+  broker([refusal]);
+  const result = await callTool('repair_merge', { pull_number: 7, expected_head: 'a'.repeat(40) });
+  expect(result.isError).toBe(true);
+  expect(JSON.parse(result.content[0].text)).toEqual(refusal);
+});
+
 it('lets the agent dispatch through the existing broker after the exact repair merge is recorded', async () => {
   broker([board(true), { dispatched: true, workflow: 'deploy.yml' }]);
   const dispatch = await callTool('actions_dispatch', { workflow: 'deploy.yml' });

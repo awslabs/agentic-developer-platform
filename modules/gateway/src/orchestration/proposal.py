@@ -152,6 +152,7 @@ class OperationalReleaseBinding(BaseModel):
     proof_phase: Literal["none", "stage.identity-proof"] = "none"
     definition_predecessor: str | None = None
     default_branch: str = Field(min_length=1, max_length=255)
+    maintenance_adoption_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
 
     @field_validator("default_branch")
     @classmethod
@@ -197,6 +198,10 @@ class OperationalReleaseBinding(BaseModel):
     @model_serializer(mode="wrap")
     def _preserve_existing_bindings(self, handler):
         document = handler(self)
+        # Keep both historical identities: omission before this field existed,
+        # and explicit nulls persisted while its separate serializer was shadowed.
+        if self.maintenance_adoption_id is None and "maintenance_adoption_id" not in self.model_fields_set:
+            document.pop("maintenance_adoption_id", None)
         if self.delivery_contract is None:
             document.pop("delivery_contract", None)
         if self.product_cases == "none":

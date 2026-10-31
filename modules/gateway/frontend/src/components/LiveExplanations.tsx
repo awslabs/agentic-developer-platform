@@ -178,7 +178,7 @@ export function LiveExplanations({ invocationId, isOpen, terminal, onTerminal, w
     {workspace && <nav aria-label="Activity filters" className="run-tabs">
       {(['all', 'updates', 'tools'] as const).map(value => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{value === 'all' ? 'All activity' : value === 'updates' ? 'Updates' : 'Tools & logs'}</button>)}
     </nav>}
-    {tasks && <p className="live-muted task-link-help">Select a task to see updates that mention its ID. Updates without a task reference stay in All activity.</p>}
+    {tasks?.some(task => task.kind !== 'task') && <p className="live-muted task-link-help">Select a task to see updates that mention its ID. Updates without a task reference stay in All activity.</p>}
     {selection && <div className="task-selection" role="status">
       <p>Activity mentioning <strong>{selection.id}</strong></p>
       <p>{selection.description}</p>

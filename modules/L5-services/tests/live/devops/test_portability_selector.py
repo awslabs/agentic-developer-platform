@@ -9,7 +9,7 @@ import pytest
 from context_selector import (PORTABILITY_ACTIONS, PORTABILITY_READS, HTTPSScopedTarget,
                               authorize_channels, qualify_portability)
 from test_portability import FakePlatform, FakeReader, portable
-from test_selector import FakeReader as FakeReleaseReader, selector_case
+from test_selector import FakeReader as FakeReleaseReader, offline_policy, selector_case
 
 NOW = datetime(2026, 10, 28, tzinfo=UTC)
 
@@ -49,6 +49,13 @@ class PortableAdapter:
 
 def test_portability_selector_records_two_results_on_identical_artifacts(portable_selection):
     manifest, path, directory, prior_reader = portable_selection
+    manifest["readback_channels"].pop("ingress")
+    path.write_text(json.dumps(manifest))
+
+    class NoHTTPIngress(FakeReleaseReader):
+        def read_ingress(self, target):
+            pytest.fail("portability must use the selected AWS ingress policy")
+
     adapters = []
     def factory(fixture, evidence_dir, scenario, **kwargs):
         adapter = PortableAdapter(fixture, evidence_dir, scenario, **kwargs)
@@ -56,8 +63,8 @@ def test_portability_selector_records_two_results_on_identical_artifacts(portabl
         return adapter
     run_id = qualify_portability(manifest["release"]["source_sha"], path, directory,
                                  target_factory=factory,
-                                 release_reader_factory=lambda fixture, **kwargs: FakeReleaseReader(
-                                     fixture, prior_reader, **kwargs), now=NOW)
+                                 release_reader_factory=lambda fixture, **kwargs: NoHTTPIngress(
+                                     fixture, prior_reader, **kwargs), policy_reader=offline_policy, now=NOW)
     evidence = json.loads((directory / f"devops-{run_id}-portability.json").read_text())
     assert len(evidence["projects"]) == 2
     assert evidence["requirements_revision"] == "R3-secure-native-ui-ingress"
@@ -93,7 +100,7 @@ def test_portability_selector_rejects_bad_provider_and_cleanup_readbacks(portabl
                             target_factory=lambda fixture, evidence_dir, scenario, **kwargs: PortableAdapter(
                                 fixture, evidence_dir, scenario, fault=fault, **kwargs),
                             release_reader_factory=lambda fixture, **kwargs: FakeReleaseReader(
-                                fixture, prior_reader, **kwargs), now=NOW)
+                                fixture, prior_reader, **kwargs), policy_reader=offline_policy, now=NOW)
     assert list(directory.iterdir()) == []
 
 

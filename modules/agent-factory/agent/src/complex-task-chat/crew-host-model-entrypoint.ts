@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { statSync } from 'node:fs';
-import { defaultProvider } from '@aws-sdk/credential-provider-node';
+import { fromInstanceMetadata } from '@smithy/credential-provider-imds';
 import { z } from 'zod';
 import { startCrewModelAdapter } from './crew-model-adapter';
 import { HOST_MODEL_REQUEST_LIMITS } from './gateway/chat-model-contract';
@@ -146,7 +146,7 @@ export async function warmCrewTools(warm: () => Promise<number>, report: (line: 
 
 export async function startCrewHostModel(options: {
   config?: () => ReturnType<typeof currentCrewHostModel>;
-  credentials?: ReturnType<typeof defaultProvider>;
+  credentials?: ReturnType<typeof fromInstanceMetadata>;
   modelToken?: () => Promise<string>;
   launch?: (environment: NodeJS.ProcessEnv, args: string[]) => ChildProcess;
   send?: typeof fetch;
@@ -160,6 +160,7 @@ export async function startCrewHostModel(options: {
   warmTools?: () => Promise<number>;
   warmupWaitMs?: number;
   clearQuarantine?: (home: string) => Promise<void>;
+  refreshAws?: (environment: NodeJS.ProcessEnv) => Promise<void>;
   report?: (line: string) => void;
 } = {}) {
   const config = options.config ?? currentCrewHostModel;
@@ -173,7 +174,7 @@ export async function startCrewHostModel(options: {
   };
   // IMDS answers slowly under load; one slow answer must not fail a turn (#8223 cause 48: a local
   // credential failure surfaced to Claude Code as 403 and latched the backend as signed out).
-  const credentials = options.credentials ?? defaultProvider({ maxRetries: 2, timeout: 3000 });
+  const credentials = options.credentials ?? fromInstanceMetadata({ maxRetries: 2, timeout: 3000 });
   // Both readers are `async` so a refused or expired token file *rejects* instead of throwing
   // synchronously: `() => Promise.resolve(read())` evaluated `read()` before any promise existed,
   // so the route's `.catch` never saw the throw. On dev 2026-10-22 (#8223 cause 55) every model
@@ -193,6 +194,7 @@ export async function startCrewHostModel(options: {
     modelToken: options.modelToken ?? modelToken, modelTokenExpiresAt: options.modelToken ? undefined : modelTokenExpiresAt,
     send: options.send }, hostCancellation.signal), initial.modelId, hostCancellation.signal, true, HOST_MODEL_REQUEST_LIMITS);
   let shellPublished = false;
+  let awsTimer: NodeJS.Timeout | undefined;
   try {
     currentRun();
     // #8380: Kiro Crew and Claude Code reach ADP tools through this adapter; register the shim
@@ -216,6 +218,8 @@ export async function startCrewHostModel(options: {
     currentRun();
     const environment: NodeJS.ProcessEnv = {
       HOME: '/mnt/crew', KIROCREW_HOME: '/mnt/crew',
+      AWS_CONFIG_FILE: '/run/adp-crew-aws/config', AWS_EC2_METADATA_DISABLED: 'true', AWS_REGION: initial.region,
+      AWS_SHARED_CREDENTIALS_FILE: '/dev/null',
       // host/ first: the Claude agent adapter is a `#!/usr/bin/env node` script and the guest has no
       // system Node (#8223 cause 31) — without it every ACP session died at exec and turns hung.
       PATH: '/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin',
@@ -226,6 +230,18 @@ export async function startCrewHostModel(options: {
       ANTHROPIC_DEFAULT_HAIKU_MODEL: CREW_MODEL_FAMILY_DEFAULTS.haiku,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1',
     };
+    let syncingAws = false;
+    const refreshAws = async () => {
+      if (syncingAws || hostCancellation.signal.aborted) return;
+      syncingAws = true;
+      try { await (options.refreshAws ?? refreshOwnerAwsProfiles)(environment); }
+      catch { report('Dev Box AWS profiles unavailable; retrying connection discovery'); }
+      finally { syncingAws = false; }
+    };
+    await refreshAws();
+    currentRun();
+    awsTimer = setInterval(() => { void refreshAws(); }, 60_000);
+    awsTimer.unref();
     // Name the Claude backend's state in the journal before Kiro Crew starts (dev 2026-10-20:
     // the dashboard offered "set up Kiro CLI" and nothing on the host said whether the Claude
     // adapter and CLI it is configured to use were even runnable). Advisory: a failed probe is
@@ -246,18 +262,25 @@ export async function startCrewHostModel(options: {
       if (closed) return;
       closed = true;
       hostCancellation.abort();
+      clearInterval(awsTimer);
       adapter.suspend();
       child.kill('SIGTERM');
       try { await (options.removeShell ?? removeOwnerShellModel)(); }
       finally { await adapter.close(); }
     } };
   } catch (error) {
+    clearInterval(awsTimer);
     hostCancellation.abort();
     adapter.suspend();
     try { if (shellPublished) await (options.removeShell ?? removeOwnerShellModel)(); }
     finally { await adapter.close(); }
     throw error;
   }
+}
+
+async function refreshOwnerAwsProfiles(environment: NodeJS.ProcessEnv): Promise<void> {
+  await promisify(runFile)('/opt/adp/crew/current/host/adp-cred', ['sync'],
+    { env: environment, timeout: 45_000, maxBuffer: 4096 });
 }
 
 const shellPublisher = '/opt/adp/crew/publish_shell_model.py';

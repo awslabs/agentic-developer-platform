@@ -6,13 +6,14 @@ from sqlalchemy import create_engine, inspect, text
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_adapter_and_source_branches_converge_without_rewriting_published_revisions():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["169_atlassian_system"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert set(scripts.get_revision("140_merge_adapter_sources").down_revision) == {
         "139_merge_admin_sources",
         "138_tool_adapter_transition",

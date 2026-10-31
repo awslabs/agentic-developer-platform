@@ -237,7 +237,10 @@ async def test_prevention_limits(tmp_path, selection):
         async with sessions() as session:
             receipt = await session.get(DevopsSpaceIntent, (selection.tenant_id, "operation-example"))
             assert receipt.prevention_policy["state"] == "pending"
-            assert receipt.prevention_observation == recovered
+            assert {key: value for key, value in receipt.prevention_observation.items() if key != "observed_at"} == {
+                key: value for key, value in recovered.items() if key != "observed_at"
+            }
+            assert receipt.prevention_observation["observed_at"] >= recovered["observed_at"]
             assert receipt.prevention_operation_id == "pause-example"
         assert (await lifecycle.prevention_status(selection, "operation-example", settings))["status"] == "blocked"
         assert len([call for call in provider.calls if isinstance(call, tuple)]) == 2

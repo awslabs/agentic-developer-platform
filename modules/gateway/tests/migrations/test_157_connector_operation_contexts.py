@@ -5,11 +5,12 @@ from sqlalchemy import create_engine, inspect, text
 from alembic.script import ScriptDirectory
 from src.products.models import ConnectorOperationContext
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_context_history_follows_cell_registry():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["169_atlassian_system"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("157_connector_operation_contexts").down_revision == "156_connector_cell_authority"
 
 

@@ -63,18 +63,7 @@ export async function captureReportProbe(persona, model) {
     });
   } catch (error) { if (!body) throw error; }
   if (calls !== 1 || !body) throw new Error('Expected one SDK request');
-  // The shared bridge already removes SDK identity metadata. Normalize only
-  // its synthetic temporary environment, clock and equivalent UTC spellings.
-  for (const message of body.input) for (const part of message.content ?? []) {
-    if (part.type !== 'input_text' || typeof part.text !== 'string') continue;
-    // Writable tool surfaces add a <permissions instructions> message naming the
-    // synthetic session directory; normalize it like the other environment parts.
-    if (part.text.startsWith('<environment_context>') || part.text.startsWith('<skills_instructions>') || part.text.startsWith('<permissions instructions>'))
-      part.text = part.text.replace(/\/[^<>\s`]*adp-codex-session-[^/<>\s`]+/g, '/adp-report-probe');
-    if (part.text.startsWith('<environment_context>')) part.text = part.text
-      .replace(/<current_date>\d{4}-\d{2}-\d{2}<\/current_date>/, '<current_date>2026-01-01</current_date>')
-      .replace(/<timezone>(?:Etc\/UTC|\/UTC|UTC)<\/timezone>/, '<timezone>UTC</timezone>');
-  }
+  normalizeReportProbeEnvironment(body);
   function canonical(v) { return Array.isArray(v) ? '[' + v.map(canonical).join(',') + ']' : v && typeof v === 'object'
     ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}' : JSON.stringify(v); }
   const serialized = canonical(body);
@@ -84,4 +73,24 @@ export async function captureReportProbe(persona, model) {
   const captured = { body: serialized, digest: createHash('sha256').update(serialized).digest('hex') };
   if (Buffer.byteLength(JSON.stringify(captured)) > 128 * 1024) throw new Error('Report probe capture exceeds transport bound');
   return captured;
+}
+
+/** Ignore only host-dependent fields in this synthetic invocability probe. */
+export function normalizeReportProbeEnvironment(body) {
+  // The shared bridge removes SDK identity metadata. Normalize only the
+  // synthetic host environment; retain instructions, permissions and tools.
+  for (const message of body.input) for (const part of message.content ?? []) {
+    if (part.type !== 'input_text' || typeof part.text !== 'string') continue;
+    // Writable tool surfaces add a <permissions instructions> message naming the
+    // synthetic session directory; normalize it like the other environment parts.
+    if (part.text.startsWith('<environment_context>') || part.text.startsWith('<skills_instructions>') || part.text.startsWith('<permissions instructions>'))
+      part.text = part.text.replace(/\/[^<>\s`]*adp-codex-session-[^/<>\s`]+/g, '/adp-report-probe');
+    // macOS resolves the SDK's standard /tmp writable root through /private.
+    if (part.text.startsWith('<permissions instructions>'))
+      part.text = part.text.replace(/`\/private\/tmp`/g, '`/tmp`');
+    if (part.text.startsWith('<environment_context>')) part.text = part.text
+      .replace(/<current_date>\d{4}-\d{2}-\d{2}<\/current_date>/, '<current_date>2026-01-01</current_date>')
+      .replace(/<timezone>[^<>]*<\/timezone>/, '<timezone>UTC</timezone>')
+      .replace(/<shell>[^<>]*<\/shell>/, '<shell>bash</shell>');
+  }
 }

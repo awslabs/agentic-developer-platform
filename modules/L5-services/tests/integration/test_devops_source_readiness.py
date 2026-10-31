@@ -4,6 +4,7 @@ import pytest
 
 from l5_services.adapters.devops.integrations import IntegrationAdapter
 from l5_services.devops.source_readiness import qualify_source_readiness
+from l5_services.devops.release_prerequisites import INDEXING_UNAVAILABLE
 from test_devops_integrations import CloudWatch, GitHub, Product, fixture
 
 
@@ -41,6 +42,20 @@ async def test_readiness_distinguishes_registration_association_index_and_access
         assert checking["status"] == "verifying"
         assert checking["stages"]["registration"] == "ready"
         assert checking["stages"]["association"] == "verifying"
+
+
+@pytest.mark.asyncio
+async def test_native_indexing_unavailability_is_not_fabricated_or_an_admission_gate():
+    selection, evidence, native = await readiness_fixture()
+    native["indexing"] = dict(INDEXING_UNAVAILABLE)
+    observed = qualify_source_readiness(selection, evidence, native)
+    assert observed["status"] == "ready"
+    assert observed["stages"]["indexing"] == "unavailable"
+    assert observed["indexing"] == INDEXING_UNAVAILABLE
+    native["association"]["source_refs"] = []
+    assert qualify_source_readiness(selection, evidence, native)["status"] == "verifying"
+    native["indexing"]["revisions"] = ["fabricated-indexed-revision"]
+    assert qualify_source_readiness(selection, evidence, native)["stages"]["indexing"] == "verifying"
 
 
 @pytest.mark.asyncio

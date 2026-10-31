@@ -1,6 +1,8 @@
 """Verify the Security adapter against pinned Product snapshots and native readback."""
 
+import asyncio
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
@@ -11,10 +13,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from l5_services.adapters.security.threat_model import ThreatModelAdapter
-from l5_services.models import AssessmentResult, Configuration, ConfigurationVersion, Finding, Run, Work
+from l5_services.models import AssessmentResult, Configuration, ConfigurationVersion, Finding, Run, Work, WorkerAttempt
 from l5_services.models.base import Base
 from l5_services.source_manifest import materialize_inputs
-from l5_services.workers.execution import ExecutionService
+from l5_services.workers.execution import AuthorityRevoked, ExecutionService
 
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -144,9 +146,15 @@ async def prepared(tenant, product, revision="rev-1"):
     attempt = SimpleNamespace(work_id="work-1", fence=1, attempt_id="attempt-1")
     run.manifest, _ = await materialize_inputs(run, attempt, sources, now=NOW)
     native = NativeSecurity(f"space-{tenant}", f"model-{product}")
+    space_ref = {"tenant_id": tenant, "project_id": run.project_id,
+                 "source_connection_id": "connector", "record_type": "security_space",
+                 "record_id": native.space, "record_revision": NOW.isoformat()}
+    model_ref = {**space_ref, "record_type": "threat_model", "record_id": native.model}
     session = {"client": native, "tenant_id": tenant, "project_id": run.project_id,
-               "binding_id": run.binding_id, "native_space_ref": {"record_id": native.space},
-               "native_model_ref": {"record_id": native.model}}
+               "binding_id": run.binding_id, "native_space_ref": space_ref,
+               "native_model_ref": model_ref}
+    run.admission["native_space_ref"] = session["native_space_ref"]
+    run.admission["native_model_ref"] = session["native_model_ref"]
     return run, sources, native, session, attempt
 
 
@@ -298,11 +306,25 @@ def test_securityagent_sdk_shapes():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("tenant", "product", "deny"), (("tenant-one", "product-one", False),
-                                                        ("tenant-two", "product-two", False),
-                                                        ("tenant-three", "product-three", True)))
-async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny):
+@pytest.mark.parametrize(("tenant", "product", "deny", "lost_start"), (
+    ("tenant-one", "product-one", False, False),
+    ("tenant-two", "product-two", False, False),
+    ("tenant-three", "product-three", "revoked", False),
+    ("tenant-four", "product-four", False, True),
+    ("tenant-five", "product-five", "foreign", False),
+    ("tenant-six", "product-six", "stale", False),
+    ("tenant-seven", "product-seven", "expired", False),
+))
+async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny, lost_start):
     run, sources, native, provider_session, _ = await prepared(tenant, product)
+    if lost_start:
+        original_start = native.start_threat_model_job
+
+        def start_without_receipt(**kwargs):
+            original_start(**kwargs)
+            raise TimeoutError("native start response lost")
+
+        native.start_threat_model_job = start_without_receipt
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'assessment.db'}")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -320,7 +342,8 @@ async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny
                          configuration_revision=1, binding_id=run.binding_id, trigger_id="trigger",
                          binding_generation=1, input=run.input,
                          admission={**run.admission, "monitoring_policy": {"poll_interval_seconds": 600}},
-                         capture_limits=run.capture_limits, deadline_at=NOW + timedelta(hours=1)))
+                         capture_limits=run.capture_limits, deadline_at=(
+                             NOW - timedelta(seconds=1) if deny == "expired" else NOW + timedelta(hours=1))))
         database.add(Work(tenant_id=run.tenant_id, work_id="work-start", run_id=run.run_id,
                           kind="execute", generation=1, step=0, due_at=NOW))
         await database.commit()
@@ -332,14 +355,28 @@ async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny
 
     async def authorize(stored, claim, operation):
         assert stored.tenant_id == claim.tenant_id and stored.binding_id == provider_session["binding_id"]
+        if deny == "foreign" and operation == "submit":
+            raise AuthorityRevoked("foreign Product credential receipt")
         return provider_session
 
-    service = ExecutionService(sessions, sources, ThreatModelAdapter(sources, clock=lambda: clock["now"]),
-                               publish, authorize, clock=lambda: clock["now"])
+    service = ExecutionService(sessions, sources, None, publish, authorize,
+                               security_threat_adapter=ThreatModelAdapter(sources, clock=lambda: clock["now"]),
+                               clock=lambda: clock["now"])
     delivered.append({"schema_version": "1.0", "work_id": "work-start", "generation": 1})
     try:
-        for step in range(4):
-            if step == 1 and deny:
+        if deny == "stale":
+            assert not await service.execute({**delivered[0], "generation": 2})
+            assert native.starts == 0 and not native.artifacts
+        if deny == "expired":
+            assert await service.execute(delivered[0])
+            async with sessions() as database:
+                stored = await database.get(Run, (run.tenant_id, run.run_id))
+                assert stored.state == "expired"
+                assert (await database.scalars(select(WorkerAttempt))).all() == []
+            assert native.starts == 0 and not native.artifacts
+            return
+        for step in range(5 if lost_start else 4):
+            if step == 1 and deny == "revoked":
                 sources.revoked = "http"
                 assert await service.execute(delivered[step])
                 async with sessions() as database:
@@ -347,7 +384,17 @@ async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny
                     assert denied.state == "blocked" and denied.native_job_ref is None
                 assert native.starts == 0 and not native.artifacts
                 return
-            if step == 3:
+            if step == 1 and deny == "foreign":
+                assert await service.execute(delivered[step])
+                async with sessions() as database:
+                    rejected = await database.get(Run, (run.tenant_id, run.run_id))
+                    attempts = (await database.scalars(select(WorkerAttempt))).all()
+                    assert rejected.state == "blocked" and rejected.native_job_ref is None
+                    assert len(attempts) == 1 and attempts[0].status == "prepared"
+                assert native.starts == 0 and not native.artifacts
+                assert not await service.execute(delivered[step])
+                return
+            if step == 3 and not lost_start:
                 original_list = native.list_threats
 
                 def partial_page(**kwargs):
@@ -363,11 +410,23 @@ async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny
                 native.list_threats = original_list
                 clock["now"] += timedelta(seconds=61)
             assert await service.execute(delivered[step])
-            if step == 1:
+            if step == 1 and lost_start:
+                async with sessions() as database:
+                    stored = await database.get(Run, (run.tenant_id, run.run_id))
+                    attempts = (await database.scalars(select(WorkerAttempt).where(
+                        WorkerAttempt.run_id == run.run_id))).all()
+                    results = (await database.scalars(select(AssessmentResult).where(
+                        AssessmentResult.run_id == run.run_id))).all()
+                    assert stored.state == "outcome_unknown" and stored.native_job_ref is None
+                    assert len(attempts) == 1 and attempts[0].status == "outcome_unknown"
+                    assert results == [] and native.starts == 1
+                assert not await service.execute(delivered[1])
+            if (step == 1 and not lost_start) or (step == 2 and lost_start):
                 async with sessions() as database:
                     stored = await database.get(Run, (run.tenant_id, run.run_id))
                     assert stored.native_job_ref["threat_model_job_id"] == "job-1"
-            if step == 1:
+                assert native.starts == 1
+            if step == 1 or (step == 2 and lost_start):
                 clock["now"] += timedelta(minutes=10)
         async with sessions() as database:
             stored = await database.get(Run, (run.tenant_id, run.run_id))
@@ -378,8 +437,14 @@ async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny
             assert findings[0].payload["source_refs"] == run.input["sources"]
             assert findings[0].payload["validation"] == "candidate"
             assert results[0].payload["native_job_ref"] == stored.native_job_ref
+            if lost_start:
+                attempts = (await database.scalars(select(WorkerAttempt).where(
+                    WorkerAttempt.run_id == run.run_id))).all()
+                assert len(attempts) == 1 and attempts[0].status == "accepted"
         assert not await service.execute(delivered[1])
         assert native.starts == 1
+        if lost_start:
+            native.start_threat_model_job = original_start
         revised, revised_source, _, _, _ = await prepared(tenant, product, "rev-2")
         async with sessions() as database:
             database.add(Run(tenant_id=tenant, run_id=revised.run_id, product_id=product,
@@ -396,9 +461,10 @@ async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny
         async def publish_revision(envelope, delay):
             revision_delivery.append(envelope)
 
-        revised_service = ExecutionService(sessions, revised_source,
-                                           ThreatModelAdapter(revised_source, clock=lambda: clock["now"]),
-                                           publish_revision, authorize, clock=lambda: clock["now"])
+        revised_service = ExecutionService(sessions, revised_source, None, publish_revision, authorize,
+                                           security_threat_adapter=ThreatModelAdapter(
+                                               revised_source, clock=lambda: clock["now"]),
+                                           clock=lambda: clock["now"])
         for step in range(4):
             assert await revised_service.execute(revision_delivery[step])
             if step == 1:
@@ -413,5 +479,176 @@ async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny
             assert {result.run_id for result in results} == {run.run_id, revised.run_id}
             assert {finding.payload["source_refs"][0]["record_revision"] for finding in findings} == {
                 "rev-1", "rev-2"}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_two_workers_serialize_jobs_on_one_product_model(tmp_path):
+    first, first_source, native, first_session, _ = await prepared("tenant-one", "product-one")
+    second, second_source, _, second_session, _ = await prepared("tenant-one", "product-one", "rev-2")
+    second_session["client"] = native
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'shared-model.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions() as database:
+        database.add(Configuration(tenant_id=first.tenant_id, configuration_id="configuration",
+                                   product_id=first.product_id, project_id=first.project_id, service_id="security",
+                                   relationship_revision="1", owner_id="owner", current_revision=1,
+                                   handoff_state="linked"))
+        database.add(ConfigurationVersion(tenant_id=first.tenant_id, configuration_id="configuration",
+                                          revision=1, settings={}, inherited_fields=[], gaps=[],
+                                          state="ready", hash="f" * 64))
+        for index, run in enumerate((first, second), 1):
+            database.add(Run(tenant_id=run.tenant_id, run_id=run.run_id, product_id=run.product_id,
+                             project_id=run.project_id, service_id="security", configuration_id="configuration",
+                             configuration_revision=1, binding_id=run.binding_id, trigger_id="trigger",
+                             binding_generation=1, input=run.input,
+                             admission={**run.admission, "monitoring_policy": {"poll_interval_seconds": 600}},
+                             manifest=run.manifest, state="queued", capture_limits=run.capture_limits,
+                             deadline_at=NOW + timedelta(hours=1)))
+            database.add(Work(tenant_id=run.tenant_id, work_id=f"submit-{index}", run_id=run.run_id,
+                              kind="submit", generation=1, step=1, due_at=NOW))
+        await database.commit()
+
+    started = threading.Event()
+    release = threading.Event()
+    original_start = native.start_threat_model_job
+
+    def pause_first_start(**kwargs):
+        if not started.is_set():
+            started.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("first native start was not released")
+        return original_start(**kwargs)
+
+    native.start_threat_model_job = pause_first_start
+
+    async def authorize(run, claim, operation):
+        assert operation == "submit" and run.run_id == claim.run_id
+        return first_session if run.run_id == first.run_id else second_session
+
+    async def publish(envelope, delay):
+        pass
+
+    workers = [ExecutionService(sessions, source, None, publish, authorize,
+                                security_threat_adapter=ThreatModelAdapter(source, clock=lambda: NOW),
+                                clock=lambda: NOW)
+               for source in (first_source, second_source)]
+    first_message = {"schema_version": "1.0", "work_id": "submit-1", "generation": 1}
+    second_message = {"schema_version": "1.0", "work_id": "submit-2", "generation": 1}
+    try:
+        first_task = asyncio.create_task(workers[0].execute(first_message))
+        assert await asyncio.to_thread(started.wait, 3)
+        second_task = asyncio.create_task(workers[1].execute(second_message))
+        await asyncio.sleep(0.15)
+        assert native.starts == 0
+        release.set()
+        assert await asyncio.wait_for(first_task, 5)
+        assert await asyncio.wait_for(second_task, 5)
+        async with sessions() as database:
+            stored = (await database.scalars(select(Run).where(Run.run_id.in_((first.run_id, second.run_id))))).all()
+            attempts = (await database.scalars(select(WorkerAttempt))).all()
+        assert len(attempts) == 2 and all(attempt.status == "accepted" for attempt in attempts)
+        assert len(stored) == 2 and native.starts == 2
+        for run in stored:
+            artifact_id = run.native_job_ref["artifact_id"]
+            assert native.jobs[run.native_job_ref["threat_model_job_id"]]["documents"] == [
+                {"artifactId": artifact_id}]
+            assert native.artifacts[artifact_id][0] == f"{run.run_id}.md"
+        assert not await workers[0].execute(first_message)
+        assert not await workers[1].execute(second_message)
+        assert native.starts == 2
+    finally:
+        release.set()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_installed_security_factory_executes_document_model_without_ambient_provider_identity(tmp_path, monkeypatch):
+    from l5_services import runtime
+    from l5_services.adapters.security.code_review import CodeReviewAdapter
+
+    run, sources, native, _, _ = await prepared("tenant-one", "product-one")
+    run.admission["connection_ref"] = {"tenant_id": run.tenant_id, "project_id": run.project_id,
+                                       "source_connection_id": "connector", "record_type": "connection",
+                                       "record_id": "connector", "record_revision": "1"}
+    identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
+                "region": "us-east-1"}
+    run.admission["provider_identity"] = identity
+    run.admission["monitoring_policy"] = {"poll_interval_seconds": 600}
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'installed.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions() as database:
+        database.add(Configuration(tenant_id=run.tenant_id, configuration_id="configuration",
+                                   product_id=run.product_id, project_id=run.project_id, service_id="security",
+                                   relationship_revision="1", owner_id="owner", current_revision=1,
+                                   handoff_state="linked"))
+        database.add(ConfigurationVersion(tenant_id=run.tenant_id, configuration_id="configuration",
+                                          revision=1, settings={}, inherited_fields=[], gaps=[],
+                                          state="ready", hash="f" * 64))
+        database.add(Run(tenant_id=run.tenant_id, run_id=run.run_id, product_id=run.product_id,
+                         project_id=run.project_id, service_id="security", configuration_id="configuration",
+                         configuration_revision=1, binding_id=run.binding_id, trigger_id="trigger",
+                         binding_generation=1, input=run.input, admission=run.admission,
+                         capture_limits=run.capture_limits, deadline_at=NOW + timedelta(hours=1)))
+        database.add(Work(tenant_id=run.tenant_id, work_id="work-start", run_id=run.run_id,
+                          kind="execute", generation=1, step=0, due_at=NOW))
+        await database.commit()
+
+    class Gateway:
+        async def request(self, *args, **kwargs):
+            raise AssertionError("source access must use Product-scoped client")
+
+        def stream(self, *args, **kwargs):
+            raise AssertionError("source access must use Product-scoped client")
+
+        async def post(self, path, *, json):
+            assert path == "/internal/v1/l5/credential-session"
+            async with sessions() as database:
+                claimed = await database.get(Work, (run.tenant_id, json["attempt_id"]))
+                assert claimed.lease_owner == json["lease_owner"] and claimed.fence == json["lease_fence"]
+            receipt = {"operation_id": json["operation_id"], "attempt_id": json["attempt_id"],
+                       "delegation_revision": json["delegation_revision"],
+                       "provider_identity": identity,
+                       "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
+            return SimpleNamespace(json=lambda: receipt, raise_for_status=lambda: None)
+
+    messages = [{"schema_version": "1.0", "work_id": "work-start", "generation": 1}]
+
+    async def publish(envelope, delay):
+        messages.append(envelope)
+
+    monkeypatch.setenv("L5_SERVICE_ID", "security")
+    monkeypatch.setattr(runtime, "_gateway_transport", Gateway)
+    monkeypatch.setattr(runtime, "_sessions", lambda: sessions)
+    monkeypatch.setattr(runtime, "_archive_store", lambda: SimpleNamespace(put_archive=lambda *args: None,
+                                                                           get_archive=lambda *args: None))
+    monkeypatch.setattr(runtime, "_queue_publisher", lambda: publish)
+    monkeypatch.setattr(runtime, "_ScopedSources", lambda transport: sources)
+    monkeypatch.setattr(runtime, "_provider_session", lambda receipt, region: SimpleNamespace(
+        client=lambda service, region_name: native if service == "securityagent" else None))
+    worker = runtime.factory()
+    clock = {"now": NOW}
+    worker.clock = lambda: clock["now"]
+    worker.security_threat_adapter.clock = lambda: clock["now"]
+    assert isinstance(worker.adapter, CodeReviewAdapter)
+    assert isinstance(worker.security_threat_adapter, ThreatModelAdapter)
+    try:
+        for step in range(4):
+            assert await worker.execute(messages[step])
+            if step == 1:
+                clock["now"] += timedelta(minutes=10)
+        async with sessions() as database:
+            stored = await database.get(Run, (run.tenant_id, run.run_id))
+            results = (await database.scalars(select(AssessmentResult))).all()
+            assert stored.state == "succeeded" and stored.native_job_ref["threat_model_id"] == native.model
+            assert results[0].payload["findings"][0]["source_refs"] == run.input["sources"]
+        assert native.starts == 1
+        assert not await worker.execute(messages[1])
+        assert native.starts == 1
     finally:
         await engine.dispose()

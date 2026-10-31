@@ -10,6 +10,7 @@ import pytest
 from l5_services.installed_release_probe import ReleaseProofError
 from l5_services.wa_native_evidence import verify_native_reviews, verify_portable_native_reviews
 from test_wa07_portability import cases as configuration_cases
+from wa_source_fixture import read_archive, source_fixture
 
 
 ACCOUNT = "000000000000"
@@ -20,28 +21,40 @@ def cases():
     projects = []
     for index in (1, 2):
         project = f"external-project-{index}"
-        profile = f"arn:aws:wellarchitected:{REGION}:{ACCOUNT}:profile/profile-{index}"
+        profile = f"arn:aws:wellarchitected:{REGION}:{ACCOUNT}:agent-profile/profile-{index}"
         generation = f"generation-{index}"
-        arn = f"arn:aws:wellarchitected:{REGION}:{ACCOUNT}:recommendation/item-{index}"
+        arn = f"arn:aws:wellarchitected:{REGION}:{ACCOUNT}:agent-recommendation/00000000-0000-0000-0000-{index:012d}"
         native = {"tenant_id": "tenant-example", "project_id": project,
-                  "profile_arn": profile, "generation_id": generation}
+                  "profile_arn": profile, "generation_id": generation,
+                  "name": f"adp-wa-{index}"}
         architecture = {"tenant_id": "tenant-example", "project_id": project,
+                        "record_type": "document",
                         "record_id": f"architecture-{index}", "record_revision": "pinned"}
         goal = {"tenant_id": "tenant-example", "project_id": project,
                 "record_id": f"goal-{index}", "record_revision": "pinned"}
+        source_manifest, citation = source_fixture(architecture, architecture, f"run-{index}", text=f"IaC {index}")
+        archive = source_manifest["archive"]
+        files = source_manifest["architecture"]["files"]
+        uri = f"s3://fictional-wa-bucket/" + archive["artifact_id"]
         projects.append({
+            "run_id": f"run-{index}", "result_revision": 1,
+            "run_input": {"sources": [architecture]},
+            "source_manifest": source_manifest,
             "project_kind": "non_adp", "architecture": architecture, "goal": goal,
             "native_job_ref": native,
             "source_receipt": {"architecture": architecture, "native_job_ref": native,
-                               "provider_coverage": "verified", "archive_sha256": f"{index}" * 64},
+                               "provider_coverage": "provider_coverage_unverified",
+                               "sources": [architecture], "files": files, "archive": archive,
+                               "provider_source_uri": uri},
             "result": {"scope": {"tenant_id": "tenant-example", "project_id": project},
-                       "native_job_ref": native, "revision": 2, "kind": "well_architected_result",
+                       "native_job_ref": native, "run_id": f"run-{index}", "revision": 1,
+                       "manifest_ref": archive, "coverage": files,
+                       "limitations": ["provider_source_coverage_unverified"],
+                       "kind": "well_architected_result",
                        "review_mode": "source_only", "goals": [goal["record_id"]],
                        "recommendations": [{"native_id": arn, "generation_id": generation,
                                             "title": f"Review {index}",
-                                            "comparison": {"status": "supported", "citations": [
-                                                {"source_ref": architecture, "quote": f"IaC {index}",
-                                                 "sha256": "a" * 64}]}}]},
+                                            "comparison": {"status": "supported", "citations": [citation]}}]},
         })
     return projects
 
@@ -56,8 +69,10 @@ def native_reader(projects, calls):
             source = next(case["source_receipt"] for case in projects
                           if case["native_job_ref"] == native)
             return {"id": native["generation_id"], "profileArn": native["profile_arn"],
-                    "status": "COMPLETED", "additionalContext": {
-                        "sourceArchive": {"sha256": source["archive_sha256"]}}}
+                    "name": native["name"], "status": "COMPLETED", "additionalContext": {
+                        "s3Uri": source["provider_source_uri"],
+                        "s3VersionId": source["archive"]["version"],
+                        "lensArns": ["arn:aws:wellarchitected::aws:lens/wellarchitected"]}}
         item = next((case, recommendation) for case in projects
                     for recommendation in case["result"]["recommendations"]
                     if recommendation["native_id"] == arguments[-1])
@@ -78,10 +93,19 @@ def portable_cases():
     configured = configuration_cases()
     for config, native in zip(configured, cases()):
         native["architecture"] = config["architecture"]
+        native["run_input"] = config["run_input"]
         native["goal"] = config["goal"]
         native["source_receipt"]["architecture"] = config["architecture"]
+        native["source_receipt"]["sources"] = [config["architecture"]]
+        native["source_receipt"]["files"][0]["source_ref"] = config["architecture"]
+        native["source_receipt"]["files"][0]["revision"] = config["architecture"]["record_revision"]
         native["result"]["goals"] = [config["goal"]["record_id"]]
         native["result"]["recommendations"][0]["comparison"]["citations"][0]["source_ref"] = config["architecture"]
+        manifest, citation = source_fixture(config["architecture"], config["architecture"], native["run_id"])
+        native["source_manifest"] = manifest
+        native["source_receipt"].update(archive=manifest["archive"], files=manifest["architecture"]["files"])
+        native["result"].update(manifest_ref=manifest["archive"], coverage=manifest["architecture"]["files"])
+        native["result"]["recommendations"][0]["comparison"]["citations"] = [citation]
         config.update(native)
     return configured
 
@@ -99,7 +123,7 @@ def pinned_fixture(configured):
 
 def test_native_case_checks_two_independent_generation_and_recommendation_reads():
     projects, calls = cases(), []
-    assert len(verify_native_reviews(projects, fixture(), native_reader(projects, calls))) == 2
+    assert len(verify_native_reviews(projects, fixture(), native_reader(projects, calls), read_archive=read_archive)) == 2
     assert calls == ["get-agent-recommendation-generation", "get-agent-recommendation"] * 2
 
 
@@ -107,7 +131,7 @@ def test_portable_native_case_matches_pinned_installed_artifacts_and_configured_
     projects = portable_cases()
     calls = []
     assert len(verify_portable_native_reviews(projects, pinned_fixture(projects),
-                                              native_reader(projects, calls))) == 2
+                                              native_reader(projects, calls), read_archive=read_archive)) == 2
     assert calls == ["get-agent-recommendation-generation", "get-agent-recommendation"] * 2
 
 
@@ -128,7 +152,7 @@ def test_portable_native_case_refuses_incompatible_evidence_before_provider_read
     change(projects)
     calls = []
     with pytest.raises(ReleaseProofError, match=error):
-        verify_portable_native_reviews(projects, installed, native_reader(projects, calls))
+        verify_portable_native_reviews(projects, installed, native_reader(projects, calls), read_archive=read_archive)
     assert calls == []
 
 
@@ -173,7 +197,7 @@ def test_native_case_refuses_foreign_unattributed_or_unverified_results(change, 
     projects = cases()
     change(projects)
     with pytest.raises(ReleaseProofError, match=f"wa_native_{error}"):
-        verify_native_reviews(projects, fixture(), native_reader(projects, []))
+        verify_native_reviews(projects, fixture(), native_reader(projects, []), read_archive=read_archive)
 
 
 def test_live_selector_without_fixtures_skips_not_passes(monkeypatch):

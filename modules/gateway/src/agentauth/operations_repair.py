@@ -11,7 +11,7 @@ import yaml
 from src.orchestration.execution_policy import Action
 
 from .actions_logs import redact_text
-from .github_operations import OperationRefusedError, escalating_paths
+from .github_operations import OperationRefusedError, RepairScopeMissingError, escalating_paths
 from .github_provider import ProviderBranchRulesUnavailableError, ProviderConflictError
 
 
@@ -152,7 +152,9 @@ async def ensure_repair_readiness(authorized, reauthorize):
 def check_paths(paths, authorized):
     scope = set(getattr(authorized.policy, "repair_paths", ()))
     repository_scope = getattr(authorized.policy, "repair_scope", None) == "repository"
-    if not (scope or repository_scope) or not paths:
+    if not (scope or repository_scope):
+        raise RepairScopeMissingError("repair paths are not accepted")
+    if not paths:
         raise OperationRefusedError("repair paths are not accepted")
     for path in paths:
         if (
@@ -295,21 +297,59 @@ async def repair_status(provider, pull_number, *, expected_head=None, required_c
     return result
 
 
-async def repair_paths(provider, pull_number):
-    paths = []
+async def repair_file_entries(provider, pull_number):
+    entries = []
     for page in range(1, 7):
         files = await provider._call("GET", f"/repos/{provider.repo}/pulls/{pull_number}/files?per_page=100&page={page}")
         if not isinstance(files, list):
             raise OperationRefusedError("repair diff unavailable")
         for entry in files:
-            paths.append(entry["filename"])
-            if entry.get("previous_filename"):
-                paths.append(entry["previous_filename"])
+            if (
+                not isinstance(entry, dict)
+                or not isinstance(entry.get("filename"), str)
+                or "previous_filename" in entry
+                and not isinstance(entry["previous_filename"], str)
+            ):
+                raise OperationRefusedError("repair diff unavailable")
+            entries.append(entry)
         if len(files) < 100:
             break
     else:
         raise OperationRefusedError("repair diff exceeds bound")
-    return tuple(sorted(paths))
+    return entries
+
+
+def file_paths(entries):
+    return tuple(sorted(path for entry in entries for path in (entry["filename"], entry.get("previous_filename")) if path is not None))
+
+
+async def repair_paths(provider, pull_number):
+    return file_paths(await repair_file_entries(provider, pull_number))
+
+
+async def qualified_merge_paths(provider, pull_number, authorized, *, head):
+    """Only merge/refresh may inherit a verified progress board beside source.
+
+    Keep the complete diff for race checks and workflow validation. The edit and
+    publication paths still call the unchanged check_paths and forbid all .adp.
+    """
+    from .operations_progress_board import assigned_story_issue, verify_progress_board
+
+    entries = await repair_file_entries(provider, pull_number)
+    paths = file_paths(entries)
+    if not paths:
+        raise OperationRefusedError("repair diff is empty")
+    protected = [entry for entry in entries if any(".adp" in path.lower().split("/") for path in file_paths([entry]))]
+    if protected:
+        issue = await assigned_story_issue(provider, authorized)
+        if len(protected) != 1:
+            raise OperationRefusedError("repair may only inherit one assigned story progress board")
+        await verify_progress_board(provider, protected[0], head=head, issue=issue)
+    ordinary = file_paths([entry for entry in entries if entry not in protected])
+    if not ordinary:
+        raise OperationRefusedError("repair diff is progress_only; implement the accepted source repair before requesting merge or refresh")
+    check_paths(ordinary, authorized)
+    return paths
 
 
 async def workflow_content(provider, path, revision):
@@ -414,10 +454,7 @@ async def refresh_repair_base(provider, body, authorized, reauthorize, status):
         comparison = await provider._call("GET", f"/repos/{provider.repo}/compare/{status['base']}...{status['base_head']}")
         if comparison.get("status") != "ahead" or comparison.get("merge_base_commit", {}).get("sha") != status["base"]:
             return None
-    paths = await repair_paths(provider, body.pull_number)
-    if not paths:
-        raise OperationRefusedError("repair diff is empty")
-    check_paths(paths, authorized)
+    paths = await qualified_merge_paths(provider, body.pull_number, authorized, head=status["head"])
     await check_workflow_authority(provider, paths, base=status["base_head"], head=status["head"])
     await reauthorize()
     fresh = await repair_status(
@@ -425,7 +462,7 @@ async def refresh_repair_base(provider, body, authorized, reauthorize, status):
     )
     if any(fresh[key] != status[key] for key in ("base", "base_head", "head", "checks_verified", "blockers")):
         raise ProviderConflictError("repair checks or branch changed before refresh")
-    if await repair_paths(provider, body.pull_number) != paths:
+    if await qualified_merge_paths(provider, body.pull_number, authorized, head=fresh["head"]) != paths:
         raise ProviderConflictError("repair diff changed before refresh")
     await reauthorize()
     await provider._call(
@@ -460,8 +497,7 @@ async def merge_repair(provider, body, authorized, reauthorize):
             compared = await provider._call("GET", f"/repos/{provider.repo}/compare/{status['merge_sha']}...{status['base_head']}")
             if compared.get("status") != "ahead" or compared.get("merge_base_commit", {}).get("sha") != status["merge_sha"]:
                 raise OperationRefusedError("merged repair is not on the current base")
-        paths = await repair_paths(provider, body.pull_number)
-        check_paths(paths, authorized)
+        paths = await qualified_merge_paths(provider, body.pull_number, authorized, head=status["head"])
         await check_workflow_authority(provider, paths, base=parents[0], head=status["head"])
         return {"merged": True, "sha": status["merge_sha"]}
     if not status["ready"]:
@@ -469,10 +505,7 @@ async def merge_repair(provider, body, authorized, reauthorize):
         if refreshed is not None:
             return refreshed
         return {"merged": False, "reason": "checks_or_branch_not_ready", **status}
-    paths = await repair_paths(provider, body.pull_number)
-    if not paths:
-        raise OperationRefusedError("repair diff is empty")
-    check_paths(paths, authorized)
+    paths = await qualified_merge_paths(provider, body.pull_number, authorized, head=status["head"])
     await check_workflow_authority(provider, paths, base=status["base_head"], head=status["head"])
 
     async def checked():
@@ -480,10 +513,9 @@ async def merge_repair(provider, body, authorized, reauthorize):
         fresh = await repair_status(provider, body.pull_number, expected_head=body.expected_head, required_checks=required_checks)
         if not fresh["ready"] or any(fresh[key] != status[key] for key in ("base", "base_head")):
             raise ProviderConflictError("repair checks or base changed before merge")
-        updated_paths = await repair_paths(provider, body.pull_number)
+        updated_paths = await qualified_merge_paths(provider, body.pull_number, authorized, head=fresh["head"])
         if updated_paths != paths:
             raise ProviderConflictError("repair diff changed before merge")
-        check_paths(updated_paths, authorized)
         await check_workflow_authority(provider, updated_paths, base=fresh["base_head"], head=fresh["head"])
 
     # GitHub enforces branch protections too. There is no bypass/admin merge.

@@ -6,6 +6,7 @@ from sqlalchemy import MetaData, Table, create_engine, inspect, text
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 from tests.migrations.test_146_project_budgets import seed
 
 
@@ -13,7 +14,7 @@ def test_join_preserves_both_revision_histories():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["169_atlassian_system"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("152_merge_gitlab_prevention").down_revision == (
         "151_merge_gitlab_l5_runs",
         "151_l5_devops_prevention_obs",
@@ -77,7 +78,7 @@ def test_upgrade_preserves_prevention_receipts_and_product_homes(pg_url, prior_r
         upgrade(pg_url)
         upgrade(pg_url)
         with engine.connect() as connection:
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["169_atlassian_system"]
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == [GATEWAY_HEAD]
             after = dict(connection.execute(text("SELECT * FROM l5_devops_space_intents")).mappings().one())
             assert {key: after[key] for key in before} == before
             for field in ("prevention_observation", "prevention_policy", "prevention_operation_id"):

@@ -12,6 +12,7 @@ from sqlalchemy import MetaData, Table, create_engine, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
 from tests.migrations.conftest_postgres import run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 @pytest.mark.parametrize("service_id", ["devops", "security"])
@@ -132,9 +133,9 @@ def test_gateway_upgrade_preserves_admission_and_enables_native_identity(pg_url,
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "149_merge_l5_project_budgets")
         assert refused.returncode != 0
-        assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
+        assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_atlassian_system"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert dict(connection.execute(select(Run).where(Run.run_id == "admitted-run")).mappings().one()) == after
             assert dict(connection.execute(select(RunReceipt)).mappings().one()) == receipt_before
             assert dict(connection.execute(select(NativeRunIdentity)).mappings().one()) == identity

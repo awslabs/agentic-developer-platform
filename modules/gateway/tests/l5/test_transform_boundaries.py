@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src import l5_integration
 from src.internal import tools_l5
+from src.l5_service_identity import worker_id
 from src.shared.models.base import Base as GatewayBase
 from src.shared.models.vault import CredentialServiceDelegation
 
@@ -163,7 +164,7 @@ async def boundary(monkeypatch):
             id="grant-a",
             tenant_id="tenant-a",
             credential_id="connection-a",
-            service_id="l5-worker",
+            service_id=worker_id("transform"),
             product_id="product-a",
             project_id="project-a",
             created_by="owner-a",
@@ -614,6 +615,22 @@ async def test_foreign_revoked_and_source_denials_leave_retained_evidence_and_ef
             await boundary.db.flush()
     assert await effect_counts(boundary.db) == baseline
     assert len(boundary.effects) == 1
+    boundary.publisher.assert_not_awaited()
+    boundary.work_authority.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_replay_refuses_receipt_pointing_at_sibling_service(boundary):
+    original = await boundary.client.post(ROOT + "/runs", json=INPUT, headers={"Idempotency-Key": KEY})
+    assert original.status_code == 202
+
+    run = await boundary.db.get(Run, ("tenant-a", "run-a"))
+    run.service_id = "devops"
+    await boundary.db.commit()
+
+    replay = await boundary.client.post(ROOT + "/runs", json=INPUT, headers={"Idempotency-Key": KEY})
+    assert replay.status_code == 404
+    assert replay.json()["detail"]["code"] == "not_found"
     boundary.publisher.assert_not_awaited()
     boundary.work_authority.assert_not_awaited()
 

@@ -5,11 +5,12 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import httpx
 import pytest
 from botocore.exceptions import ReadTimeoutError
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from jsonschema import Draft202012Validator
 from l5_services.adapters.devops.release_verification import ReleaseVerificationAdapter
 from l5_services.admission import submit_and_dispatch
@@ -26,14 +27,14 @@ from l5_services.models.run import Run
 from l5_services.models.work import Work
 from l5_services.run_access import RunStore
 from l5_services.workers.execution import ExecutionService
-from sqlalchemy import select
+from sqlalchemy import null, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 NOW = datetime(2026, 10, 26, 9, tzinfo=UTC)
 SCHEMA = json.loads((Path(__file__).resolve().parents[4] / "docs/l5-services/contracts/v1/schemas.json").read_text())
 
 
-def fixture_data():
+def fixture_data(*, historical=False):
     scope = {"tenant_id": "tenant-one", "product_id": "product-one", "project_id": "project-one",
              "relationship_revision": "1", "owner_id": "owner-one", "visibility": "only_me"}
 
@@ -82,6 +83,11 @@ def fixture_data():
                 "limits": {"deadline_seconds": 3600, "max_provider_attempts": 1, "max_polls": 10,
                            "concurrency": 1, "max_cost": "1.00", "currency": "USD",
                            "policy_ref": reference("policy", "budget")}}
+    if not historical:
+        profile = reference("test_profile", "api-profile", "3")
+        options["test_profile_ref"] = profile
+        verified["trigger"]["test_profile_ref"] = profile
+        verified["adapter_revision"] = "devops-release-verification-v2"
     return scope, request, observation, verified
 
 
@@ -166,11 +172,84 @@ class NativeProvider:
         return {"tasks": [self.task] if self.task else []}
 
 
+async def seed_historical_run(session, request, observation, verified, key, *, status="prepared"):
+    """Persist pre-profile history directly; never authorize a new legacy effect."""
+    scope = verified["scope"]
+    run_id, work_id, attempt_id = (str(uuid4()) for _ in range(3))
+    deadline = NOW + timedelta(hours=1)
+    fields = ("scope", "profile_ref", "connection_ref", "delegation_id", "delegation_version",
+              "binding_generation", "actor_id", "configuration_hash", "adapter_revision", "limits",
+              "visibility", "classification", "causal_origin", "exclusions", "monitoring_policy",
+              "service_id", "native_space_ref", "provider_identity")
+    admission = {**{key: verified[key] for key in fields}, "verification": observation, "source_snapshots": [],
+                 "admitted_at": NOW.isoformat().replace("+00:00", "Z"),
+                 "expires_at": deadline.isoformat().replace("+00:00", "Z")}
+    manifest = {"schema_version": "1.0", "scope": scope, "run_id": run_id,
+                "configuration_revision": 1, "binding_generation": 2, "sources": [],
+                "verification": observation, "scenarios": request["devops_input"]["scenarios"],
+                "coverage_mode": "deployment_verification"}
+    digest = sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    run = Run(tenant_id=scope["tenant_id"], run_id=run_id, product_id=scope["product_id"],
+              project_id=scope["project_id"], service_id="devops", configuration_id="configuration-one",
+              configuration_revision=1, binding_id="binding-one", trigger_id="trigger-one",
+              binding_generation=2, input=request, admission=admission, deadline_at=deadline,
+              state="outcome_unknown", provider_state="unknown", manifest=manifest,
+              capture_limits={"max_bytes": 1024, "max_files": 10})
+    session.add(run)
+    await session.flush()
+    session.add_all([
+        RunReceipt(tenant_id=scope["tenant_id"], product_id=scope["product_id"],
+                   project_id=scope["project_id"], service_id="devops", actor_id=scope["owner_id"],
+                   operation="submit", idempotency_key=key, run_id=run_id, expires_at=deadline,
+                   request_hash=sha256(json.dumps({"input": request, "event_id": None, "exclusions": []},
+                       sort_keys=True, separators=(",", ":")).encode()).hexdigest()),
+        Work(tenant_id=scope["tenant_id"], work_id=work_id, run_id=run_id, kind="reconcile",
+             generation=1, step=1, due_at=NOW),
+        WorkerAttempt(tenant_id=scope["tenant_id"], attempt_id=attempt_id, run_id=run_id,
+                      operation="submit", first_work_id=work_id, first_fence=1, input_hash=digest,
+                      idempotency_token=sha256(f"{scope['tenant_id']}:{run_id}:{digest}".encode()).hexdigest(),
+                      started_at=NOW, status=status),
+    ])
+    await session.commit()
+    return run
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [None, "request", "no_receipt", "revoked"])
+async def test_historical_receipt_replay_never_admits_legacy_work(tmp_path, change):
+    from copy import deepcopy
+    from l5_services.admission import admit_run
+
+    scope, request, observation, verified = fixture_data(historical=True)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'historical.db'}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    async with sessions() as session:
+        original = await seed_historical_run(session, request, observation, verified, "historical-key-0001")
+        body, authority = deepcopy(request), deepcopy(verified)
+        if change == "request":
+            body["devops_input"]["target_ref"]["record_id"] = "other-target"
+        if change == "revoked":
+            authority["delegation_active"] = False
+        key = "different-key-0001" if change == "no_receipt" else "historical-key-0001"
+        if change:
+            with pytest.raises(HTTPException) as caught:
+                await admit_run(session, None, body, authority, key, now=NOW)
+            assert caught.value.status_code == {"request": 409, "revoked": 404, "no_receipt": 409}[change]
+        else:
+            replay = await admit_run(session, None, body, authority, key, now=NOW)
+            assert replay is original and replay.input == request
+        assert len((await session.scalars(select(Run))).all()) == 1
+        assert len((await session.scalars(select(WorkerAttempt))).all()) == 1
+    await engine.dispose()
+
+
 async def _release_verification_scenario(tmp_path, fault):
-    scope, request, observation, verified = fixture_data()
+    scope, request, observation, verified = fixture_data(historical=True)
     native_failure = fault is not None and fault.startswith("native_failure")
     scenarios_pass = fault in {"all_pass", "native_failure_all_pass"}
-    assert not list(Draft202012Validator({**SCHEMA, "$ref": "#/$defs/RunInput"}).iter_errors(request))
+    assert list(Draft202012Validator({**SCHEMA, "$ref": "#/$defs/RunInput"}).iter_errors(request))
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'release.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with engine.begin() as connection:
@@ -184,12 +263,20 @@ async def _release_verification_scenario(tmp_path, fault):
                                          revision=1, settings={}, inherited_fields=[], gaps=[],
                                          state="ready", hash="f" * 64))
         await session.commit()
+        await seed_historical_run(session, request, observation, verified, "release-fixture-one-00001",
+                                  status="outcome_unknown" if fault == "lost_ack" else "prepared")
     messages = []
 
     async def publish(envelope, delay):
         messages.append(envelope)
 
     reader = EvidenceReader(observation)
+
+    from l5_services.dispatcher import dispatch_work
+    async with sessions() as session:
+        work = (await session.scalars(select(Work))).one()
+        work_id = work.work_id
+    await dispatch_work(sessions, scope["tenant_id"], work_id, publish, now=NOW)
 
     async def budget_guard(session, limits, scope, now, replay):
         return await replay()
@@ -228,13 +315,12 @@ async def _release_verification_scenario(tmp_path, fault):
         replay = await client.post(path + "/runs", json=request,
                                    headers={"Idempotency-Key": "release-fixture-one-00001"})
         assert replay.status_code == 202 and replay.json() == response.json()
-    assert reader.calls == 1 and len(messages) == 1
+    assert reader.calls == 0 and len(messages) == 1
     async with sessions() as independent:
         run = (await independent.scalars(select(Run))).one()
         assert run.admission["verification"] == observation and run.input == request
         assert run.run_id == response.json()["run_id"]
     provider = NativeProvider(reader)
-    provider.lose_ack = fault == "lost_ack"
     identity = verified["provider_identity"]
     provider_session = SimpleNamespace(**{key: identity[key] for key in ("account_id", "region", "role_arn")},
                                        client=lambda service: provider if service == "devops-agent" else None)
@@ -243,85 +329,33 @@ async def _release_verification_scenario(tmp_path, fault):
         return provider_session
 
     clock = {"now": NOW}
-    class InterruptedAdapter(ReleaseVerificationAdapter):
-        async def submit(self, *args):
-            await super().submit(*args)
-            raise RuntimeError("synthetic worker loss after provider submission")
-
-    def create_worker(interrupted=False, missing_native_reader=False):
-        adapter = InterruptedAdapter(reader, provider, clock=lambda: clock["now"]) if interrupted else (
-            ReleaseVerificationAdapter(reader, None if missing_native_reader else provider,
-                                       clock=lambda: clock["now"]))
+    def create_worker(missing_native_reader=False):
+        adapter = ReleaseVerificationAdapter(reader, None if missing_native_reader else provider,
+                                             clock=lambda: clock["now"])
         return ExecutionService(sessions, None, adapter, publish, authorize, clock=lambda: clock["now"])
 
+    # Model an already accepted historical effect, including lost acknowledgement
+    # or worker state. The current adapter must only read it, never resubmit it.
+    async with sessions() as session:
+        attempt = (await session.scalars(select(WorkerAttempt))).one()
+        description = ReleaseVerificationAdapter(reader)._description(run, attempt)
+    provider.task = {"agentSpaceId": "space-one", "taskType": "RELEASE_TESTING",
+                     "description": description, "taskId": "task-one", "executionId": "execution-one",
+                     "status": "IN_PROGRESS"}
+    for spec in observation["scenario_specs"]:
+        reference = spec["cleanup_ref"]
+        reader.fixture_data[reference["record_id"]] = {
+            "fixture_ref": reference, "state": "present", "owner_run_id": run.run_id,
+            "execution_id": "execution-one"}
     worker = create_worker()
     assert await worker.execute(messages[0]) is True
-    if fault in {"stale_before_submit", "admin_before_submit", "outside_before_submit"}:
-        field, value, reason = {
-            "stale_before_submit": ("deployed_sha", "b" * 40, "verification_deployment_stale"),
-            "admin_before_submit": ("admin", True, "verification_fixture_privileged"),
-            "outside_before_submit": ("network_scope", "production-network",
-                                      "verification_target_out_of_scope"),
-        }[fault]
-        reader.observation[field] = value
-        assert await worker.execute(messages[1]) is True
-        async with sessions() as independent:
-            refused = await independent.get(Run, ("tenant-one", run.run_id))
-            attempt = (await independent.scalars(select(WorkerAttempt))).one()
-            assert refused.state == "failed" and refused.provider_state == "not_started"
-            assert refused.monitoring["last_poll_error"]["code"] == reason
-            assert attempt.status == "definitive_failure" and attempt.native_job_ref is None
-            assert not (await independent.scalars(select(Work).where(Work.completed_at.is_(None)))).all()
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                    base_url="http://offline.invalid") as client:
-            readback = await client.get(path + "/runs/" + run.run_id)
-            assert readback.status_code == 200
-            assert readback.json()["monitoring"]["last_poll_error"]["code"] == reason
-        assert provider.calls == provider.get_space_calls == 0
-        assert provider.task is None and len(messages) == 2
-        await engine.dispose()
-        return
-    if fault == "submit_crash" or native_failure:
-        with pytest.raises(RuntimeError, match="synthetic worker loss"):
-            await create_worker(interrupted=True).execute(messages[1])
-        async with sessions() as independent:
-            original_attempt = (await independent.scalars(select(WorkerAttempt))).one()
-            assert original_attempt.status == "prepared" and original_attempt.native_job_ref is None
-            assert (await independent.get(Run, ("tenant-one", run.run_id))).native_job_ref is None
-            assert provider.calls == 1
-        clock["now"] += timedelta(seconds=61)
-        assert await create_worker().execute(messages[1]) is True
-        async with sessions() as independent:
-            recovered_attempt = (await independent.scalars(select(WorkerAttempt))).one()
-            assert recovered_attempt.attempt_id == original_attempt.attempt_id
-            assert recovered_attempt.idempotency_token == original_attempt.idempotency_token
-            assert recovered_attempt.native_job_ref["record_id"] == "execution-one"
-    elif fault == "lost_ack":
-        assert await worker.execute(messages[1]) is True
-        async with sessions() as independent:
-            uncertain = await independent.get(Run, ("tenant-one", run.run_id))
-            original_attempt = (await independent.scalars(select(WorkerAttempt))).one()
-            outstanding = (await independent.scalars(select(Work).where(Work.completed_at.is_(None)))).one()
-            assert uncertain.state == "outcome_unknown" and uncertain.native_job_ref is None
-            assert original_attempt.status == "outcome_unknown"
-            assert outstanding.kind == "reconcile" and provider.calls == 1
-        assert len(messages) == 3 and messages[-1]["work_id"] == outstanding.work_id
-        clock["now"] += timedelta(seconds=600)
-        assert await create_worker().execute(messages[-1]) is True
-        async with sessions() as independent:
-            recovered_attempt = (await independent.scalars(select(WorkerAttempt))).one()
-            assert recovered_attempt.attempt_id == original_attempt.attempt_id
-            assert recovered_attempt.idempotency_token == original_attempt.idempotency_token
-            assert recovered_attempt.native_job_ref["record_id"] == "execution-one"
-        assert provider.calls == 1
-    else:
-        assert await worker.execute(messages[1]) is True
-    assert provider.calls == 1 and reader.calls == 2
+    assert provider.calls == 0 and reader.calls == 0
     async with sessions() as independent:
         run = await independent.get(Run, ("tenant-one", run.run_id))
         assert run.native_job_ref["record_id"] == "execution-one" and run.state == "running"
-        assert run.manifest["verification"] == observation
-        assert (await independent.scalars(select(Work).where(Work.completed_at.is_(None)))).one().kind == "poll"
+        recovered = (await independent.scalars(select(WorkerAttempt))).one()
+        assert recovered.attempt_id == attempt.attempt_id
+        assert recovered.idempotency_token == attempt.idempotency_token
     def evidence(identifier):
         return {"artifact_id": identifier, "version": "1",
                 "sha256": sha256(identifier.encode()).hexdigest(),
@@ -369,7 +403,7 @@ async def _release_verification_scenario(tmp_path, fault):
     if fault == "oracle_deployment_mismatch":
         reader.results[0]["deployed_sha"] = "b" * 40
     clock["now"] += timedelta(seconds=600)
-    poll_index = 3 if fault == "lost_ack" else 2
+    poll_index = 1
     assert await worker.execute(messages[poll_index]) is True
     collect_index = poll_index + 1
     if native_failure:
@@ -377,7 +411,7 @@ async def _release_verification_scenario(tmp_path, fault):
             failed = await independent.get(Run, ("tenant-one", run.run_id))
             outstanding = (await independent.scalars(select(Work).where(Work.completed_at.is_(None)))).one()
             assert failed.state == "collecting" and failed.provider_state == "failed"
-            assert outstanding.kind == "collect" and provider.calls == 1
+            assert outstanding.kind == "collect" and provider.calls == 0
     if fault in {"oracle_mismatch", "native_receipt_mismatch", "oracle_deployment_mismatch"}:
         expected_error = ("native scenario receipt" if fault == "native_receipt_mismatch"
                           else "independent scenario outcome" if fault == "oracle_mismatch"
@@ -387,7 +421,7 @@ async def _release_verification_scenario(tmp_path, fault):
         async with sessions() as independent:
             assert (await independent.get(Run, ("tenant-one", run.run_id))).state == "collecting"
             assert not (await independent.scalars(select(ResultDetail))).all()
-        assert reader.delete_count == 0 and provider.calls == 1
+        assert reader.delete_count == 0 and provider.calls == 0
         if fault == "oracle_mismatch":
             reader.results[1]["negative"]["observed_outcome"] = "allowed"
         elif fault == "native_receipt_mismatch":
@@ -401,7 +435,7 @@ async def _release_verification_scenario(tmp_path, fault):
         async with sessions() as independent:
             assert (await independent.get(Run, ("tenant-one", run.run_id))).state == "collecting"
             assert not (await independent.scalars(select(ResultDetail))).all()
-        assert provider.calls == 1 and reader.delete_count == 0
+        assert provider.calls == 0 and reader.delete_count == 0
         clock["now"] += timedelta(seconds=61)
     if fault in {"reporting_failure", "deployment_changed_at_cleanup", "native_failure_reporting"}:
         reader.fail_after_cleanup = fault in {"reporting_failure", "native_failure_reporting"}
@@ -409,7 +443,7 @@ async def _release_verification_scenario(tmp_path, fault):
         with pytest.raises((OSError, ValueError), match=("synthetic reporting failure" if
                              fault != "deployment_changed_at_cleanup" else "deployment changed during fixture cleanup")):
             await worker.execute(messages[collect_index])
-        assert provider.calls == 1 and reader.delete_count == 2
+        assert provider.calls == 0 and reader.delete_count == 2
         async with sessions() as independent:
             assert (await independent.get(Run, ("tenant-one", run.run_id))).state == "collecting"
             assert not (await independent.scalars(select(ResultDetail))).all()
@@ -420,7 +454,7 @@ async def _release_verification_scenario(tmp_path, fault):
         stored = await independent.get(Run, ("tenant-one", run.run_id))
         detail = (await independent.scalars(select(ResultDetail))).one()
         raw = (await independent.scalars(select(AssessmentResult))).one()
-        assert stored.state == ("succeeded" if fault == "all_pass" else "failed") and provider.calls == 1
+        assert stored.state == ("succeeded" if fault == "all_pass" else "failed") and provider.calls == 0
         assert detail.payload["scenarios"] == (provider.native_receipt or {}).get("scenario_results", [])
         assert detail.payload["independent_observations"] == (reader.results or [])
         if native_failure:
@@ -434,7 +468,7 @@ async def _release_verification_scenario(tmp_path, fault):
         assert all(row["state"] == "absent" and row["owner_run_id"] == run.run_id
                    for row in detail.payload["cleanup"])
         assert reader.delete_count == 2 and reader.observation["deployed_sha"] == "a" * 40
-        assert reader.calls >= 3
+        assert reader.calls >= 1
         assert raw.payload["provider_outcome"] == ("completed" if fault == "all_pass" else "failed")
         assert detail.payload["admission"] == stored.admission
         assert not list(Draft202012Validator({**SCHEMA, "$ref": "#/$defs/Result"}).iter_errors(detail.payload))
@@ -457,11 +491,7 @@ async def _release_verification_scenario(tmp_path, fault):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fault", [None, "all_pass", "oracle_mismatch", "native_receipt_mismatch",
-                                   "oracle_deployment_mismatch", "stale_before_submit", "admin_before_submit",
-                                   "outside_before_submit"],
-                         ids=["failed-scenario", "all-pass", "oracle-disagreement", "native-receipt-mismatch",
-                              "oracle-wrong-deployment", "stale-at-worker", "admin-at-worker",
-                              "wrong-network-at-worker"])
+                                   "oracle_deployment_mismatch"])
 async def test_release_verification(tmp_path, fault):
     await _release_verification_scenario(tmp_path, fault)
 
@@ -580,13 +610,19 @@ async def test_verification_target_denial(tmp_path, invalid):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("denial", [None, "delegated_capability", "trigger_capability", "binding", "owner"])
-async def test_gateway_release_verification_authorization(tmp_path, monkeypatch, denial):
+@pytest.mark.parametrize("denial", [None, "delegated_capability", "trigger_capability", "binding", "owner",
+                                  "revoked_membership", "missing_team_membership"])
+async def test_gateway_release_verification_authorization(tmp_path, denial):
     from decimal import Decimal
 
     from l5_services.models.binding import Binding
     from src import l5_integration
-    from src.shared.models.budget import BudgetConfig, BudgetUsage
+    from src.auth.aws_connection_authority import connection_binding
+    from src.products.models import Product
+    from src.shared.models.base import Base as GatewayBase
+    from src.shared.models.budget import BudgetConfig
+    from src.shared.models.onboarding import TenantMembership
+    from src.shared.models.organization import Organization, Team, TeamMembership, User
     from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
     scope, request, observation, verified = fixture_data()
@@ -597,8 +633,7 @@ async def test_gateway_release_verification_authorization(tmp_path, monkeypatch,
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-        await connection.run_sync(BudgetConfig.__table__.create)
-        await connection.run_sync(BudgetUsage.__table__.create)
+        await connection.run_sync(GatewayBase.metadata.create_all)
     trigger = dict(verified["trigger"])
     if denial == "trigger_capability":
         trigger["capability"] = "investigation"
@@ -608,7 +643,34 @@ async def test_gateway_release_verification_authorization(tmp_path, monkeypatch,
     settings.update(enabled=True, devops={
         "region": verified["provider_identity"]["region"],
         "hosting_connection_ref": verified["connection_ref"], "trigger_policies": [trigger]})
+    credential = UserCredential(
+        id="connection-one", org_id=scope["tenant_id"], user_id=scope["owner_id"], service="aws",
+        credential_type="aws_role", label="release-verification", secret_arn="offline-secret",
+        aws_external_id="offline-external-id", aws_verified_at=now,
+        aws_verification_attempt="verification-one", aws_verified_version_id="revision-one",
+        scopes={**verified["provider_identity"], "status": "verified"})
+    grant = CredentialServiceDelegation(
+        id=verified["delegation_id"], tenant_id=scope["tenant_id"], product_id=scope["product_id"],
+        project_id=scope["project_id"], credential_id=credential.id, created_by=scope["owner_id"],
+        service_id="l5-devops-worker", revision=1, binding_generation=2,
+        operations=["product:read", "credential:session"],
+        capabilities=["investigation" if denial == "delegated_capability" else "release_verification"],
+        sources=[{**verified["connection_ref"], "record_type": "credential"}],
+        visibility="only_me", expires_at=now + timedelta(hours=4))
     async with sessions() as session:
+        session.add_all([
+            Organization(id=scope["tenant_id"], name="Release verification fixture", created_via="operator"),
+            Team(id="team-one", org_id=scope["tenant_id"], department_id="department-one", name="Release team"),
+            User(id=scope["owner_id"], org_id=scope["tenant_id"], team_id="team-one", email="owner@example.test"),
+            TenantMembership(user_id=scope["owner_id"], tenant_id=scope["tenant_id"], is_active=True,
+                             revoked_at=now if denial == "revoked_membership" else None),
+            Product(tenant_id=scope["tenant_id"], id=scope["product_id"], name="Release product",
+                    purpose="Offline authorization fixture", intended_users=[], owner_user_id=scope["owner_id"],
+                    team_id="team-one", starting_point="new", created_by=scope["owner_id"]),
+            credential, grant,
+        ])
+        if denial != "missing_team_membership":
+            session.add(TeamMembership(user_id=scope["owner_id"], team_id="team-one", org_id=scope["tenant_id"]))
         session.add(Configuration(
             tenant_id=scope["tenant_id"], configuration_id=verified["configuration_id"],
             product_id=scope["product_id"], project_id=scope["project_id"], service_id="devops",
@@ -625,33 +687,9 @@ async def test_gateway_release_verification_authorization(tmp_path, monkeypatch,
         session.add(BudgetConfig(
             id=verified["limits"]["policy_ref"]["record_id"], org_id=scope["tenant_id"], entity_type="org",
             entity_id=scope["tenant_id"], period_type="daily", budget_amount_usd=Decimal(100), enforcement_mode="hard"))
+        await session.flush()
+        credential.aws_verified_binding = connection_binding(credential)
         await session.commit()
-    credential = SimpleNamespace(
-        id="connection-one", org_id=scope["tenant_id"], user_id=scope["owner_id"], service="aws",
-        credential_type="aws_role", aws_verified_version_id="revision-one", scopes=verified["provider_identity"])
-    grant = SimpleNamespace(
-        id=verified["delegation_id"], revision=1, operations=["credential:session"], binding_generation=2,
-        capabilities=["investigation" if denial == "delegated_capability" else "release_verification"],
-        sources=[{**verified["connection_ref"], "record_type": "credential"}])
-    monkeypatch.setattr(l5_integration, "verified_connection_evidence", lambda selected: selected is credential)
-
-    class AuthoritySession:
-        def __init__(self, session):
-            self.session = session
-            self.bind = engine
-
-        def __getattr__(self, name):
-            return getattr(self.session, name)
-
-        async def get(self, model, identifier, **kwargs):
-            if model is UserCredential:
-                return credential if identifier == credential.id else None
-            return await self.session.get(model, identifier, **kwargs)
-
-        async def scalar(self, statement):
-            if statement.column_descriptions[0]["entity"] is CredentialServiceDelegation:
-                return grant
-            return await self.session.scalar(statement)
 
     class GatewayBackend(l5_integration.GatewayConfigurationBackend):
         async def current(self, product_id, project_id, service_id):
@@ -662,31 +700,33 @@ async def test_gateway_release_verification_authorization(tmp_path, monkeypatch,
     async def publish(envelope, delay):
         messages.append(envelope)
 
-    actor = SimpleNamespace(org_id=scope["tenant_id"], account_type="human",
+    actor = SimpleNamespace(org_id=scope["tenant_id"], account_type="human", team_id="team-one", is_admin=False,
                             user_id="other-owner" if denial == "owner" else scope["owner_id"])
 
     async def backend():
         async with sessions() as session:
-            yield GatewayBackend(AuthoritySession(session), actor, publish=publish, verification_reader=reader)
+            yield GatewayBackend(session, actor, publish=publish, verification_reader=reader)
 
     app = FastAPI()
     app.include_router(create_router(backend))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://offline.invalid") as client:
         response = await client.post("/v1/products/product-one/projects/project-one/services/devops/runs",
                                      json=request, headers={"Idempotency-Key": "gateway-release-00001"})
+        if denial is None:
+            assert response.status_code == 409, response.text
+            assert response.json()["detail"]["code"] == "test_profile_schema_unqualified"
     async with sessions() as independent:
         if denial is None:
-            assert response.status_code == 202, response.text
-            run = (await independent.scalars(select(Run))).one()
-            assert run.input == request and run.admission["verification"] == observation
-            assert run.admission["delegation_id"] == grant.id
-            assert run.trigger_id == trigger["trigger_id"] and len(messages) == 1
-            assert (await independent.scalars(select(Work))).one().run_id == run.run_id
+            assert not (await independent.scalars(select(Run))).all()
+            assert not (await independent.scalars(select(Work))).all()
+            assert not messages and reader.calls == 1
         else:
-            assert response.status_code == (403 if denial == "delegated_capability" else 404), response.text
+            assert response.status_code == (403 if denial in {
+                "delegated_capability", "revoked_membership", "missing_team_membership"} else 404), response.text
             assert not (await independent.scalars(select(Run))).all()
             assert not (await independent.scalars(select(Work))).all()
             assert not (await independent.scalars(select(AdmissionPreparation))).all()
+            assert (await independent.scalars(select(CredentialServiceDelegation))).one().id == grant.id
             assert not messages and reader.calls == 0
     await engine.dispose()
 
@@ -713,3 +753,178 @@ def test_result_readers_must_be_distinct():
     reader = EvidenceReader(fixture_data()[2])
     with pytest.raises(ValueError, match="distinct readers"):
         ReleaseVerificationAdapter(reader, reader)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("historical", [True, False])
+@pytest.mark.parametrize("drift", [None, "stale", "admin", "network"])
+async def test_no_profile_contract_can_start_a_native_test(historical, drift):
+    scope, request, observation, verified = fixture_data(historical=historical)
+    reader, provider = EvidenceReader(observation), NativeProvider()
+    manifest = {"scope": scope, "run_id": "run-one", "verification": observation,
+                "scenarios": request["devops_input"]["scenarios"]}
+    run = SimpleNamespace(service_id="devops", tenant_id=scope["tenant_id"], product_id=scope["product_id"],
+                          project_id=scope["project_id"], run_id="run-one", input=request,
+                          admission={**verified, "verification": observation}, manifest=manifest,
+                          deadline_at=NOW + timedelta(hours=1))
+    if drift:
+        field, value = {"stale": ("deployed_sha", "b" * 40), "admin": ("admin", True),
+                        "network": ("network_scope", "other-network")}[drift]
+        reader.observation = {**observation, field: value}
+    session = SimpleNamespace(**{key: verified["provider_identity"][key]
+                                 for key in ("account_id", "region", "role_arn")}, client=lambda name: provider)
+    outcome = await ReleaseVerificationAdapter(reader, clock=lambda: NOW).submit(run, manifest, None, session)
+    assert outcome.classification == "definitive_failure"
+    assert outcome.observation["code"] == ({
+        "stale": "verification_deployment_stale", "admin": "verification_fixture_privileged",
+        "network": "verification_target_out_of_scope",
+    }[drift] if drift else "native_test_profile_required" if historical else "test_profile_schema_unqualified")
+    assert provider.calls == provider.get_space_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_v2_exact_description_reconciliation_does_not_resubmit():
+    from copy import deepcopy
+
+    scope, request, observation, verified = fixture_data()
+    reader, provider = EvidenceReader(observation), NativeProvider()
+    manifest = {"scope": scope, "run_id": "run-one", "verification": observation,
+                "scenarios": request["devops_input"]["scenarios"],
+                "adapter_revision": verified["adapter_revision"],
+                "test_profile_ref": request["devops_input"]["test_profile_ref"]}
+    run = SimpleNamespace(service_id="devops", tenant_id=scope["tenant_id"], product_id=scope["product_id"],
+                          project_id=scope["project_id"], run_id="run-one", input=request,
+                          admission={**verified, "verification": observation}, manifest=manifest)
+    digest = sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    attempt = SimpleNamespace(run_id=run.run_id, attempt_id="original-attempt", input_hash=digest,
+                              idempotency_token=sha256(f"{run.tenant_id}:{run.run_id}:{digest}".encode()).hexdigest())
+    adapter = ReleaseVerificationAdapter(reader)
+    description = adapter._description(run, attempt)
+    provider.task = {"agentSpaceId": "space-one", "taskType": "RELEASE_TESTING", "description": description,
+                     "taskId": "task-one", "executionId": "execution-one", "status": "IN_PROGRESS"}
+    session = SimpleNamespace(**{key: verified["provider_identity"][key]
+                                 for key in ("account_id", "region", "role_arn")}, client=lambda name: provider)
+    outcome = await adapter.reconcile_submit(run, attempt, session)
+    assert outcome.classification == "accepted"
+    assert (await adapter.observe(run, outcome.native_job_ref, attempt, session)).classification == "running"
+    message = json.loads(json.loads(description)["webhookEventMessage"])
+    assert message["attempt_id"] == attempt.attempt_id and message["idempotency_token"] == attempt.idempotency_token
+    changed = deepcopy(attempt)
+    changed.attempt_id = "another-attempt"
+    assert (await adapter.reconcile_submit(run, changed, session)).classification == "unknown"
+    with pytest.raises(ValueError, match="pinned verification"):
+        await adapter.observe(run, outcome.native_job_ref, changed, session)
+    assert provider.calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("historical", [True, False])
+async def test_materialization_preserves_legacy_and_pins_v2_profile(tmp_path, historical):
+    scope, request, observation, verified = fixture_data(historical=historical)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'materialization.db'}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    async with sessions() as session:
+        run = await seed_historical_run(session, request, observation, verified, "materialization-0001")
+        run.state, run.provider_state, run.manifest = "admitted", "not_started", null()
+        work = (await session.scalars(select(Work))).one()
+        work.kind, work.step = "execute", 0
+        run_id, work_id = run.run_id, work.work_id
+        await session.delete((await session.scalars(select(WorkerAttempt))).one())
+        await session.commit()
+    messages = []
+
+    async def publish(envelope, delay):
+        messages.append(envelope)
+
+    async def authorize(*args):
+        return None
+
+    from l5_services.dispatcher import dispatch_work
+    await dispatch_work(sessions, scope["tenant_id"], work_id, publish, now=NOW)
+    worker = ExecutionService(sessions, None, ReleaseVerificationAdapter(EvidenceReader(observation)),
+                              publish, authorize, clock=lambda: NOW)
+    assert await worker.execute(messages[0]) is True
+    async with sessions() as session:
+        materialized = await session.get(Run, (scope["tenant_id"], run_id))
+        manifest = materialized.manifest
+    if historical:
+        assert set(manifest) == {"schema_version", "scope", "run_id", "configuration_revision",
+                                 "binding_generation", "sources", "coverage_mode", "verification", "scenarios"}
+    else:
+        assert manifest["adapter_revision"] == verified["adapter_revision"]
+        assert manifest["test_profile_ref"] == request["devops_input"]["test_profile_ref"]
+    await engine.dispose()
+
+
+@pytest.mark.parametrize("changed_attempt", [False, True])
+async def test_historical_verification_cancel_retry_uses_original_attempt(tmp_path, changed_attempt):
+    """Cancellation stays unsupported; a retried read must use the SQL attempt."""
+    from l5_services.work_store import WorkClaim
+
+    scope, request, observation, verified = fixture_data(historical=True)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'cancel-retry.db'}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    reader, provider = EvidenceReader(observation), NativeProvider()
+    adapter = ReleaseVerificationAdapter(reader)
+    async with sessions() as session:
+        run = await seed_historical_run(session, request, observation, verified,
+                                        "historical-cancel-retry-0001", status="accepted")
+        attempt = (await session.scalars(select(WorkerAttempt))).one()
+        description = adapter._description(run, attempt)
+        provider.task = {"agentSpaceId": "space-one", "taskType": "RELEASE_TESTING", "description": description,
+                         "taskId": "task-one", "executionId": "execution-one", "status": "IN_PROGRESS"}
+        native = adapter._outcome(run, "space-one", provider.task, description).native_job_ref
+        run.native_job_ref = attempt.native_job_ref = native
+        run.state, run.provider_state = "cancel_requested", "running"
+        work = (await session.scalars(select(Work))).one()
+        work.kind = "cancel"
+        envelope = {"schema_version": "1.0", "work_id": work.work_id, "generation": 1}
+        original_id, original_token = attempt.attempt_id, attempt.idempotency_token
+        await session.commit()
+    authority = []
+    current = {"now": NOW}
+
+    async def authorize(run, claim, operation):
+        assert isinstance(claim, WorkClaim)
+        authority.append((claim.fence, operation))
+        return SimpleNamespace(**verified["provider_identity"], client=lambda name: provider)
+
+    async def publish(envelope, delay):
+        pass
+
+    class InterruptedCancellation(ReleaseVerificationAdapter):
+        async def cancel(self, run, native_job_ref, attempt, provider_session):
+            assert attempt.attempt_id == original_id
+            assert (await super().cancel(run, native_job_ref, attempt, provider_session)).classification == "unknown"
+            raise RuntimeError("offline crash after unsupported cancellation")
+
+    worker = ExecutionService(sessions, None, InterruptedCancellation(reader), publish, authorize,
+                              clock=lambda: current["now"])
+    try:
+        with pytest.raises(RuntimeError, match="crash after unsupported cancellation"):
+            await worker.execute(envelope)
+        worker.adapter = adapter
+        current["now"] += timedelta(seconds=61)
+        provider.task["status"] = "CANCELED"
+        if changed_attempt:
+            changed = json.loads(description)
+            changed["attempt_id"] = "foreign-attempt"
+            provider.task["description"] = json.dumps(changed, sort_keys=True, separators=(",", ":"))
+            with pytest.raises(ValueError, match="native task differs from pinned verification"):
+                await worker.execute(envelope)
+        else:
+            assert await worker.execute(envelope) is True
+        async with sessions() as session:
+            stored = await session.get(Run, (scope["tenant_id"], run.run_id))
+            original = (await session.scalars(select(WorkerAttempt))).one()
+            assert stored.state == ("cancel_requested" if changed_attempt else "cancelled")
+            assert original.native_job_ref == stored.native_job_ref == native
+            assert (original.attempt_id, original.idempotency_token) == (original_id, original_token)
+        assert authority == [(1, "cancel"), (2, "observe")]
+        assert provider.calls == 0
+    finally:
+        await engine.dispose()

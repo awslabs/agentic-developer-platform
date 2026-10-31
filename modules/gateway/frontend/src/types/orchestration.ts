@@ -259,6 +259,16 @@ export interface NodeFileGroup {
   modify_after: Array<{ path: string; created_by: string }>;
 }
 
+export interface StoryRunInsight {
+  run_id: string;
+  attempt: number;
+  persona: string;
+  outcome: 'complete' | 'failed' | null;
+  board_access: 'available' | 'not_recorded' | 'restricted';
+  task_board: { generation: number; sequence: number; observed_at: string; text: string } | null;
+  failure: { code: string; detail: string; responsible: string; next_action: string; exit_code: number | null; report_available: boolean; report_text?: string | null; reported_blocker?: string | null; suggested_fix?: string | null } | null;
+}
+
 export interface GraphNode {
   evaluation_waiver?: {
     decision_id: string;
@@ -312,6 +322,7 @@ export interface GraphNode {
   } | null;
   binding_hold?: string | null;
   delivery_progress?: DeliveryProgress | null;
+  run_insight?: StoryRunInsight | null;
   configuration_problem?: string | null;
   last_gate_decision?: {
     action: 'approved' | 'changes_requested';
@@ -509,6 +520,7 @@ export interface FlowActivityItem {
   run_id: string | null;
   availability: 'available' | 'unavailable' | 'not_started';
   execution_history: StoryExecution | null;
+  run_insight?: StoryRunInsight | null;
 }
 
 export interface FlowActivity {

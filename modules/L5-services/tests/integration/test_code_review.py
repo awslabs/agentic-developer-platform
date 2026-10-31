@@ -111,7 +111,8 @@ def test_review_selection_does_not_substitute_repository_or_revision():
     (False, False, None, "validationMode"), (False, False, None, "codeRemediationStrategy")],
     ids=["authorized", "denied_registration", "tampered_after_preparation", "forged_event", "valid_event",
          "endpoint_override", "remediation_override"])
-async def test_native_job_scoped_findings_and_zero_finding_coverage(denied, tampered, event_case, override):
+@pytest.mark.parametrize("native_buckets", [[], ["fictional-archive"], ["arn:aws:s3:::fictional-archive"]])
+async def test_native_job_scoped_findings_and_zero_finding_coverage(denied, tampered, event_case, override, native_buckets):
     source = {"tenant_id": "tenant-one", "project_id": "project-one", "source_connection_id": "conn",
               "record_type": "repository_commit", "record_id": "repo", "record_revision": "commit-one"}
     zipped = io.BytesIO()
@@ -169,7 +170,7 @@ async def test_native_job_scoped_findings_and_zero_finding_coverage(denied, tamp
 
         def batch_get_agent_spaces(self, **kwargs):
             return {"agentSpaces": [{"agentSpaceId": "space", "name": "existing", "createdAt": NOW,
-                                     "awsResources": {"iamRoles": [], "s3Buckets": []}}]}
+                                     "awsResources": {"iamRoles": [], "s3Buckets": native_buckets}}]}
 
         def update_agent_space(self, **kwargs):
             self.requests.append(("register", kwargs))
@@ -244,6 +245,7 @@ async def test_native_job_scoped_findings_and_zero_finding_coverage(denied, tamp
         return
     assert submitted.classification == "accepted"
     assert [action for action, _ in provider.requests] == ["register", "create", "start"]
+    assert provider.requests[0][1]["awsResources"]["s3Buckets"] == (native_buckets or ["arn:aws:s3:::fictional-archive"])
     request = provider.requests[1][1]
     assert request["validationMode"] == request["codeRemediationStrategy"] == "DISABLED"
     assert not any(action in {"validate", "remediate"} for action, _ in provider.requests)

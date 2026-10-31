@@ -4,14 +4,14 @@ import userEvent from '@testing-library/user-event';
 import FinOpsServiceTab from '@/pages/products/services/FinOpsServiceTab';
 import ProductServices from '@/pages/products/services/ProductServices';
 import {
-  getFinOpsConfiguration, getFinOpsOptions, getFinOpsPublication, getFinOpsResult,
+  getFinOpsConfiguration, getFinOpsOptions, getFinOpsPublication, getFinOpsResult, getFinOpsNativeAnswer,
   getFinOpsRun, listFinOpsBindings, listFinOpsResults, listFinOpsRuns, saveFinOpsConfiguration,
   startFinOpsBinding, submitFinOpsRun,
 } from '@/services/l5Services';
 
 vi.mock('@/services/l5Services', () => ({
   getFinOpsBindingOperation: vi.fn(), getFinOpsConfiguration: vi.fn(), getFinOpsOptions: vi.fn(),
-  getFinOpsPublication: vi.fn(), getFinOpsResult: vi.fn(), getFinOpsRun: vi.fn(),
+  getFinOpsPublication: vi.fn(), getFinOpsResult: vi.fn(), getFinOpsNativeAnswer: vi.fn(), getFinOpsRun: vi.fn(),
   listFinOpsBindings: vi.fn(), listFinOpsResults: vi.fn(), listFinOpsRuns: vi.fn(),
   saveFinOpsConfiguration: vi.fn(), startFinOpsBinding: vi.fn(), submitFinOpsRun: vi.fn(),
   matchesSecurityScope: (scope: { tenant_id: string; product_id: string; project_id: string; relationship_revision: string }, expected: typeof scope, product: string, project: string) =>
@@ -54,6 +54,8 @@ describe('FinOps Product service', () => {
     vi.mocked(submitFinOpsRun).mockResolvedValue({ value: run, etag: '"run-etag"' } as never);
     vi.mocked(getFinOpsRun).mockResolvedValue({ value: run, etag: '"run-etag"' } as never);
     vi.mocked(getFinOpsResult).mockResolvedValue({ value: result, etag: '"result-etag"' } as never);
+    vi.mocked(getFinOpsNativeAnswer).mockResolvedValue({ result_id: result.result_id, run_id: result.run_id,
+      revision: result.revision, artifact, text: 'Original example native answer' });
   });
 
   it('saves with the opaque ETag, shows blocked setup and keeps 202 inquiry separate from the result', async () => {
@@ -144,7 +146,7 @@ describe('FinOps Product service', () => {
     'keeps %s native answer, billed Decimal and attribution evidence separate', async status => {
       const user = userEvent.setup();
       const variant = { ...result,
-        native: { ...result.native, status, measure: { ...result.native.measure,
+        native: { ...result.native, status, answer_artifact: status === 'answered' ? artifact : null, measure: { ...result.native.measure,
           amount: status === 'answered' ? '-10.0000' : null } },
         comparison: { ...result.comparison, delta: status === 'answered' ? '-2.3400' : null },
       };
@@ -155,8 +157,10 @@ describe('FinOps Product service', () => {
       const answer = await screen.findByLabelText('FinOps answer and evidence');
       const section = (title: string) => JSON.parse(screen.getByText(title).nextElementSibling?.textContent ?? 'null');
       expect(section('Original scoped inquiry')).toEqual(query);
-      expect(section('Original native answer')).toEqual(variant.native);
-      expect(section('Original native answer').measure.amount).toBe(status === 'answered' ? '-10.0000' : null);
+      expect(screen.getByText('Original native answer').nextElementSibling).toHaveTextContent(status === 'answered' ? 'Original example native answer' : 'Original answer content unavailable');
+      expect(getFinOpsNativeAnswer).toHaveBeenCalledTimes(status === 'answered' ? 1 : 0);
+      expect(section('Native answer receipt')).toEqual(variant.native);
+      expect(section('Native answer receipt').measure.amount).toBe(status === 'answered' ? '-10.0000' : null);
       expect(section('Independent billing evidence')).toEqual(variant.oracle);
       expect(section('Independent billing evidence').measure.amount).toBe('-12.3400');
       expect(section('Attribution evidence')).toEqual([artifact]);
@@ -176,7 +180,7 @@ describe('FinOps Product service', () => {
     await user.click(await screen.findByRole('button', { name: 'result-example: outcome_unknown; billing partial' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Publication status is unavailable');
     expect(screen.getByLabelText('FinOps answer and evidence')).toHaveTextContent('Publication: status unavailable');
-    expect(JSON.parse(screen.getByText('Original native answer').nextElementSibling?.textContent ?? 'null')).toEqual(pending.native);
+    expect(JSON.parse(screen.getByText('Native answer receipt').nextElementSibling?.textContent ?? 'null')).toEqual(pending.native);
     expect(submitFinOpsRun).not.toHaveBeenCalled();
   });
   it.each([403, 404])('clears cached details after a deferred publication denial (%s)', async status => {
@@ -332,5 +336,30 @@ describe('FinOps Product service', () => {
     expect(screen.getByLabelText('FinOps answer and evidence')).toHaveTextContent('Result result-other; native refused');
     expect(screen.getByLabelText('FinOps answer and evidence')).toHaveTextContent('Publication: pending');
     expect(submitFinOpsRun).not.toHaveBeenCalled();
+  });
+
+  it.each([403, 404])('clears cached native details on denied answer readback (%s)', async status => {
+    const user = userEvent.setup();
+    const answered = { ...result, native: { ...result.native, status: 'answered', answer_artifact: artifact } };
+    vi.mocked(listFinOpsResults).mockResolvedValue({ items: [answered] } as never);
+    vi.mocked(getFinOpsResult).mockResolvedValue({ value: answered, etag: '"result-etag"' } as never);
+    vi.mocked(getFinOpsNativeAnswer).mockRejectedValue({ status, detail: { code: 'not_found' } });
+    renderTab();
+    await user.click(await screen.findByRole('button', { name: 'result-example: answered; billing partial' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Previously shown details were removed.');
+    expect(screen.queryByLabelText('FinOps answer and evidence')).not.toBeInTheDocument();
+  });
+
+  it('rejects a fabricated native answer revision without showing old result data', async () => {
+    const user = userEvent.setup();
+    const answered = { ...result, native: { ...result.native, status: 'answered', answer_artifact: artifact } };
+    vi.mocked(listFinOpsResults).mockResolvedValue({ items: [answered] } as never);
+    vi.mocked(getFinOpsResult).mockResolvedValue({ value: answered, etag: '"result-etag"' } as never);
+    vi.mocked(getFinOpsNativeAnswer).mockResolvedValue({ result_id: result.result_id,
+      run_id: result.run_id, revision: 2, artifact, text: 'wrong-revision answer' });
+    renderTab();
+    await user.click(await screen.findByRole('button', { name: 'result-example: answered; billing partial' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('previous answer is not a fresh read');
+    expect(screen.queryByLabelText('FinOps answer and evidence')).not.toBeInTheDocument();
   });
 });

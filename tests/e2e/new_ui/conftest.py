@@ -85,6 +85,24 @@ def pytest_collection_modifyitems(config, items):
         items[:] = [item for item in items if item not in deselected]
 
 
+def pytest_collection_finish(session):
+    # Selection plugins and flag filters have finished. Validate only the cases
+    # that will actually run, before any browser or credential fixture starts.
+    if os.environ.get("E2E_NEW_UI_ENABLED", "").lower() not in ("1", "true", "yes"):
+        return
+    if any(Path(item.path).resolve().is_relative_to(PACKAGE) and Path(item.path).name.startswith("test_product_")
+           for item in session.items):
+        from .product_live_release import selection_from_environment
+
+        try:
+            selection_from_environment(os.environ)
+        except ValueError as error:
+            raise pytest.UsageError(
+                str(error) + ". Supply the matched Product source, frontend release run/attempt and workflow revision "
+                "for the selected Product cases. The full New UI suite includes Product checks."
+            ) from None
+
+
 @pytest.fixture(scope="session")
 def base_url():
     return CLOUDFRONT_URL.rstrip("/")
@@ -206,8 +224,9 @@ def product_run_fixture(request, product_provider):
 
 @pytest.fixture(scope="package")
 def product_scope_fixture(product_provider, request):
-    from .product_scope_fixture import load_scope_fixture, prepare_scope_fixture, verify_scope_sources
     from tests.e2e.product_onboarding.product_v02_record import CaseEvidence
+
+    from .product_scope_fixture import load_scope_fixture, prepare_scope_fixture, verify_scope_sources
 
     if os.environ.get("PRODUCT_B03_MODE") != "true" or product_provider.scope_inputs is None:
         pytest.fail("B03 scope setup requires the correlated protected browser workflow")
@@ -287,8 +306,9 @@ def product_resume_provider(browser_instance, cognito_tokens, base_url):
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
 
-    from .product_fixture_provider import build_provider
     from tests.e2e.product_onboarding.product_v04_cli import install_served_cli
+
+    from .product_fixture_provider import build_provider
 
     context = browser_instance.new_context(service_workers="block")
     try:
@@ -316,8 +336,9 @@ def product_resume_provider(browser_instance, cognito_tokens, base_url):
 
 @pytest.fixture
 def product_resume_fixture(request, product_resume_provider, page):
-    from .product_release import private_capture_directory
     from tests.e2e.product_onboarding.product_v05_record import ResumeEvidence
+
+    from .product_release import private_capture_directory
 
     evidence = getattr(request.config, "product_resume_evidence", None)
     if evidence is None:

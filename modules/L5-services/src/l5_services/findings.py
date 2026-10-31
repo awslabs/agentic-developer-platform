@@ -7,6 +7,7 @@ from hashlib import sha256
 from uuid import uuid4
 
 import httpx
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -31,6 +32,10 @@ def _findings_bytes(findings):
 
 
 def normalize_result(run, result_id, version, collected, now):
+    if run.service_id == "devops" and run.input.get("capability") == "investigation":
+        from l5_services.devops.results import normalize_investigation_result
+
+        return normalize_investigation_result(run, result_id, version, collected, now)
     sources = (run.manifest.get("sources") or [] if run.service_id == "devops"
                and run.input.get("capability") == "release_readiness" else run.input.get("sources") or [])
     pinned = {_source_identity(source) for source in sources}
@@ -107,17 +112,30 @@ def normalize_result(run, result_id, version, collected, now):
 class ResultStore:
     def __init__(self, session, runs, *, actor_id=None, clock=None,
                  transform_artifact_store=None, artifact_authority=None, service_id=None,
-                 wa_source_authority=None, wa_context_client=None, wa_insights_client=None):
+                 wa_source_authority=None, wa_context_client=None, wa_insights_client=None,
+                 finops_answer_reader=None, contribution_authority=None, task_authority=None, wa_reuse_authority=None):
         self.session = session
         self.runs = {run.run_id: run for run in runs}
         self.actor_id = actor_id
         self.clock = clock or (lambda: datetime.now(UTC))
         self.transform_artifact_store = transform_artifact_store
+        self.finops_answer_reader = finops_answer_reader
         self.artifact_authority = artifact_authority
         self.service_id = service_id
         self.wa_source_authority = wa_source_authority
         self.wa_context_client = wa_context_client
         self.wa_insights_client = wa_insights_client
+        self.contribution_authority = contribution_authority
+        self.task_authority = task_authority
+        self.wa_reuse_authority = wa_reuse_authority
+
+    async def _authorize_contribution(self, run, publication):
+        # The initial run list is only a selection snapshot. The host must check
+        # current authority and the durable publication again before releasing a copy.
+        if (not isinstance(self.actor_id, str) or not self.actor_id
+                or not callable(self.contribution_authority)
+                or await self.contribution_authority(run, publication) is not True):
+            raise HTTPException(404, detail={"code": "not_found"})
 
     @property
     def wa_reader_ready(self):
@@ -172,7 +190,15 @@ class ResultStore:
             result["consumer_revision"] = receipt["consumer_revision"]
         return publication, result
 
-    async def use_wa_result(self, result_id, task_id):
+    async def _wa_task_authorize(self, run, task_id):
+        if not callable(self.task_authority) or await self.task_authority(run, task_id, self.actor_id) is not True:
+            raise HTTPException(404, detail={"code": "not_found"})
+
+    async def _wa_reuse_authorize(self, run, result_id):
+        if callable(self.wa_reuse_authority) and await self.wa_reuse_authority(run, result_id) is not True:
+            raise HTTPException(404, detail={"code": "not_found"})
+
+    async def use_wa_result(self, result_id, task_id, *, read_only=False):
         result = await self.get(result_id)
         run = self.runs[result["run_id"]]
         if (run.service_id != "well_architected" or not isinstance(self.actor_id, str)
@@ -201,22 +227,32 @@ class ResultStore:
         citation = f"well_architected_result:{result_id}@{result['revision']}"
         key = (run.tenant_id, context.publication_id, task_id)
         existing = await self.session.get(WellArchitectedUsage, key)
+        await self._wa_task_authorize(run, task_id)
+        await self._wa_reuse_authorize(run, result_id)
         if existing is not None:
             if existing.actor_id != self.actor_id or existing.result_id != result_id:
                 raise HTTPException(404, detail={"code": "not_found"})
             await self._wa_authorize(run)
+            await self._wa_task_authorize(run, task_id)
+            await self._wa_reuse_authorize(run, result_id)
             return {"result": result, "citation": citation,
                     "retrieval_receipt": existing.retrieval_receipt,
                     "usage_receipt": existing.usage_receipt}
+        if read_only:
+            raise HTTPException(404, detail={"code": "not_found"})
         try:
             retrieval = await self.wa_context_client.reuse_receipt(
                 context, task_id=task_id, actor_id=self.actor_id, citation=citation)
+            await self._wa_task_authorize(run, task_id)
+            await self._wa_reuse_authorize(run, result_id)
             usage = await self.wa_insights_client.reuse_receipt(
                 insights, task_id=task_id, actor_id=self.actor_id, citation=citation,
                 retrieval_receipt_id=retrieval["receipt_id"])
         except (ValueError, httpx.HTTPError) as error:
             raise HTTPException(503, detail={"code": "consumer_reuse_unavailable"}) from error
         await self._wa_authorize(run)
+        await self._wa_task_authorize(run, task_id)
+        await self._wa_reuse_authorize(run, result_id)
         self.session.add(WellArchitectedUsage(
             tenant_id=run.tenant_id, publication_id=context.publication_id,
             task_id=task_id, result_id=result_id, actor_id=self.actor_id,
@@ -227,6 +263,8 @@ class ResultStore:
             await self.session.rollback()
             raise HTTPException(409, detail={"code": "usage_conflict"}) from None
         await self._wa_authorize(run)
+        await self._wa_task_authorize(run, task_id)
+        await self._wa_reuse_authorize(run, result_id)
         return {"result": result, "citation": citation,
                 "retrieval_receipt": retrieval, "usage_receipt": usage}
 
@@ -332,6 +370,27 @@ class ResultStore:
     async def finops_publication_status(self, result_id):
         return await self._result_publication_status(result_id, "finops_cost_inquiry", "finops_cost_result")
 
+    async def finops_answer(self, result_id, revision):
+        if (self.service_id != "finops" or not isinstance(self.actor_id, str)
+                or not self.actor_id or self.finops_answer_reader is None):
+            raise HTTPException(404, detail={"code": "not_found"})
+        result = await self.get(result_id)
+        run = self.runs.get(result.get("run_id"))
+        if run is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        reference = (result.get("native") or {}).get("answer_artifact")
+        if (result.get("kind") != "finops_cost_inquiry" or result.get("revision") != revision
+                or (result.get("native") or {}).get("status") not in {"answered", "refused"}
+                or reference is None or reference != (run.provider_readback_ref or {}).get("answer_artifact")
+                or result.get("scope") != (run.admission or {}).get("scope")):
+            raise HTTPException(404, detail={"code": "not_found"})
+        try:
+            text = await asyncio.wait_for(self.finops_answer_reader.read(run.run_id, reference), timeout=5)
+        except (ValueError, UnicodeError, TimeoutError, ClientError, BotoCoreError):
+            raise HTTPException(503, detail={"code": "artifact_unavailable"}) from None
+        return {"result_id": result_id, "revision": revision, "run_id": run.run_id,
+                "artifact": reference, "text": text}
+
     async def well_architected_publication_status(self, result_id):
         return await self._result_publication_status(result_id, "well_architected_result", "well_architected_result")
 
@@ -364,11 +423,49 @@ class ResultStore:
             consumers.append(status)
         return {"result_id": result_id, "revision": detail["revision"], "consumers": consumers}
 
+    async def devops_contribution(self, result_id, destination):
+        from l5_services.models.evidence import AssessmentResult
+        from l5_services.publication.contributions import create_devops_publications, validate_receipt
+
+        detail = await self.get(result_id)
+        run = self.runs.get(detail.get("run_id"))
+        if (run is None or run.service_id != "devops" or not isinstance(run.admission, dict)
+                or destination not in {"product-context", "engineering-insights"}):
+            raise HTTPException(404, detail={"code": "not_found"})
+        publication = await self.session.scalar(select(Publication).where(
+            Publication.tenant_id == run.tenant_id, Publication.result_id == result_id,
+            Publication.result_version == detail["revision"], Publication.destination == destination,
+            Publication.state == "published", Publication.invalidation_watermark == 0,
+            Publication.payload["kind"].as_string() == "devops_result"))
+        result = await self.session.get(AssessmentResult, (run.tenant_id, result_id))
+        stored_detail = await self.session.get(ResultDetail, (run.tenant_id, result_id))
+        if publication is None or result is None or stored_detail is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        findings = (await self.session.scalars(select(Finding).where(
+            Finding.tenant_id == run.tenant_id, Finding.result_id == result_id).order_by(Finding.finding_id))).all()
+        try:
+            candidates = create_devops_publications(run, result, stored_detail, findings, now=self.clock())
+            expected = next(row for row in candidates if row.destination == destination)
+            validate_receipt(publication, publication.receipt)
+            if (expected.state != "pending" or expected.payload != publication.payload
+                    or expected.contribution_hash != publication.contribution_hash
+                    or expected.publication_id != publication.publication_id):
+                raise ValueError("stored DevOps contribution differs from original result")
+        except (KeyError, ValueError, TypeError):
+            raise HTTPException(404, detail={"code": "not_found"}) from None
+        await self._authorize_contribution(run, publication)
+        return {**publication.payload, "contribution_hash": publication.contribution_hash,
+                "receipt": publication.receipt,
+                "citation": {"result_ref": publication.payload["result_ref"],
+                             "source_refs": publication.payload["source_refs"],
+                             "evidence_refs": publication.payload["evidence_refs"]}}
+
     async def cost_contribution(self, result_id, destination):
         from l5_services.models.publication import Publication
 
         detail = await self.get(result_id)
-        if detail.get("kind") != "finops_cost_inquiry" or destination not in {
+        run = self.runs.get(detail.get("run_id"))
+        if run is None or run.service_id != "finops" or detail.get("kind") != "finops_cost_inquiry" or destination not in {
                 "product-context", "engineering-insights"}:
             raise HTTPException(404, detail={"code": "not_found"})
         publication = await self.session.scalar(select(Publication).where(
@@ -389,13 +486,14 @@ class ResultStore:
                 or sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
                 != publication.contribution_hash):
             raise HTTPException(404, detail={"code": "not_found"})
+        await self._authorize_contribution(run, publication)
         return {**payload, "contribution_hash": publication.contribution_hash,
                 "citation": {"result_ref": payload["result_ref"],
                              "evidence_refs": payload["evidence_refs"]}}
 
     @property
     def transform_contribution_reader_ready(self):
-        return self.actor_id is not None
+        return self.actor_id is not None and callable(self.contribution_authority)
 
     async def transform_contribution(self, result_id, destination):
         if not self.transform_contribution_reader_ready or destination not in {
@@ -444,6 +542,7 @@ class ResultStore:
                 or sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
                 != publication.contribution_hash):
             raise HTTPException(404, detail={"code": "not_found"})
+        await self._authorize_contribution(run, publication)
         return {**payload, "contribution_hash": publication.contribution_hash,
                 "citation": {"result_ref": payload["result_ref"],
                              "evidence_refs": payload["evidence_refs"]}}
@@ -515,7 +614,8 @@ class ResultStore:
 
             result_id = artifact_id.removeprefix("readback-")
             result = await self.get(result_id)
-            reference = result.get("evidence_ref") if result.get("origin") == "native" else None
+            reference = result.get("evidence_ref") if (result.get("service_id") == "devops"
+                and result.get("origin") in {"native", "adp_submitted"}) else None
             if reference is None or reference["artifact_id"] != artifact_id:
                 raise HTTPException(404, detail={"code": "not_found"})
             raw = await self.session.get(AssessmentResult, (result["scope"]["tenant_id"], result_id))

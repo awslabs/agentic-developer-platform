@@ -1,5 +1,6 @@
 """Security admission validates current Product scope before capture."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace as Namespace
 from unittest.mock import AsyncMock
 
@@ -40,6 +41,10 @@ async def test_security_admission_authority(monkeypatch):
     )
     version = Namespace(revision=1, state="ready", gaps=[], settings=settings, hash="a" * 64, inherited_fields=[])
     scope = dict(tenant_id="tenant", product_id="product", project_id="project", relationship_revision="1", owner_id="owner", visibility="only_me")
+    observed_at = datetime.now(UTC).isoformat()
+    native = {**connection, "record_type": "security_space", "record_id": "space-one"}
+    model = {**native, "record_type": "threat_model", "record_id": "model-one"}
+    identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected", "region": "us-east-1"}
     binding = Namespace(
         configuration_id="config",
         revision=1,
@@ -50,12 +55,23 @@ async def test_security_admission_authority(monkeypatch):
         generation=2,
         binding_id="binding",
         ownership="managed",
-        readiness=[],
-        native_resource_ref=None,
-        provider_identity=None,
+        readiness=[
+            {
+                "kind": "code_review_source_registration",
+                "observed_at": observed_at,
+                "registration": {"service_role": "arn:aws:iam::123456789012:role/Reader", "bucket": "example-source-bucket"},
+            },
+            {"kind": "threat_model", "observed_at": observed_at, "native_model_ref": model},
+        ],
+        native_resource_ref=native,
+        provider_identity=identity,
     )
-    credential = Namespace(org_id="tenant", user_id="owner", id="credential", aws_verified_version_id="v1", service="aws", credential_type="aws_role")
+    credential = Namespace(
+        org_id="tenant", user_id="owner", id="credential", aws_verified_version_id="v1", service="aws", credential_type="aws_role", scopes=identity
+    )
     grant = Namespace(
+        # This legacy admission fixture predates owner-retained execution scope.
+        execution_scope=None,
         binding_generation=2,
         operations=["source:pin", "credential:session"],
         capabilities=["threat_model"],
@@ -76,6 +92,12 @@ async def test_security_admission_authority(monkeypatch):
     run = dict(binding_id="binding", capability="threat_model", sources=[source])
     verified, selected = await backend.admission_authority("product", "project", "security", run)
     assert selected is client and verified["scope"] == scope and verified["delegation_id"] == "grant"
+    assert verified["native_model_ref"] == model
+    binding.readiness = binding.readiness[:1]
+    with pytest.raises(HTTPException) as unqualified:
+        await backend.admission_authority("product", "project", "security", run)
+    assert unqualified.value.status_code == 409
+    binding.readiness.append({"kind": "threat_model", "observed_at": observed_at, "native_model_ref": model})
     backend.source_rights.return_value = set()
     with pytest.raises(HTTPException) as denied:
         await backend.admission_authority("product", "project", "security", run)

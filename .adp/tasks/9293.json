@@ -1,0 +1,919 @@
+{
+  "version": 2,
+  "issue": 9293,
+  "updated_at": "2026-10-29T19:02:14.563Z",
+  "node_address": "l5-security-8682/epic-8682/w04-release-qualification/security-working-integration",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Give threat modeling a persistent, authorized native model",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P2",
+      "title": "Run both Security capabilities through the installed worker",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c-wire",
+        "AC-01-t2",
+        "AC-01-t3",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Reject unauthorized work and recover without duplicate effects",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P4",
+      "title": "Make native qualification executable and resistant to false evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-t4"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "P5",
+      "title": "Integrate the current base without regressions",
+      "status": "done",
+      "taskIds": [
+        "MERGE-c1",
+        "MERGE-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P6",
+      "title": "Clear the required CI lint failure without changing runtime behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-c1",
+        "CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P7",
+      "title": "Run archive and readiness tests reliably in clean CI",
+      "status": "done",
+      "taskIds": [
+        "CI-archive-c1",
+        "CI-readiness-t1",
+        "CI-shards-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P8",
+      "title": "Keep durable-work authorization tests aligned with verified Security authority",
+      "status": "done",
+      "taskIds": [
+        "CI-authorizer-t1",
+        "CI-authorizer-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P9",
+      "title": "Make the frontend qualification test wait for loaded bindings",
+      "status": "done",
+      "taskIds": [
+        "CI-frontend-t1",
+        "CI-frontend-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P10",
+      "title": "Keep L5 evidence publication compatible with the verified delivery reader",
+      "status": "done",
+      "taskIds": [
+        "CI-evidence-c1",
+        "CI-evidence-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P11",
+      "title": "Make cache-expiry verification independent of runner timing",
+      "status": "done",
+      "taskIds": [
+        "CI-cache-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist a verified, unambiguous native threat-model identity through setup and binding",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; implementation unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give threat modeling a persistent, authorized native model"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; implementation unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit and integration tests with native-model create, reconcile and ambiguous-selection fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior verification retained; not rerun in this cache-test repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give threat modeling a persistent, authorized native model"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; not rerun in this cache-test repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire both Security adapters into installed factory and durable provider sessions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Reviewed runtime wiring preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run both Security capabilities through the installed worker"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Reviewed runtime wiring preserved."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run worker-archive integration tests with mounted Product and durable-work fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior mounted-worker verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run both Security capabilities through the installed worker"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior mounted-worker verification retained."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run installed-package load check against the built worker archive",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior archive-load verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run both Security capabilities through the installed worker"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior archive-load verification retained."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect valid durable Security scope through archive-loaded factory",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run both Security capabilities through the installed worker"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run L5 and Gateway integration scenario with a valid durable-scope fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior mounted Security scenario verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run both Security capabilities through the installed worker"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior mounted Security scenario verification retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Keep Security submission and recovery scoped to current Product authority",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Production work-authority logic unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unauthorized work and recover without duplicate effects"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Production work-authority logic unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run boundary tests with valid durable Product and native-session fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior authorization, admission, broker, and mounted Security verification retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unauthorized work and recover without duplicate effects"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior authorization, admission, broker, and mounted Security verification retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative boundary tests for foreign, revoked, stale and expired fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior denial verification retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unauthorized work and recover without duplicate effects"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior denial verification retained."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run recovery tests with duplicate delivery and uncertain-outcome fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior recovery verification retained; implementation unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unauthorized work and recover without duplicate effects"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior recovery verification retained; implementation unchanged."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Route rejected and repeated Security requests through durable recovery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unauthorized work and recover without duplicate effects"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run service recovery scenario for foreign, revoked, stale and duplicate fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior scenario verification retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reject unauthorized work and recover without duplicate effects"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior scenario verification retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Drive Security qualification from Product-scoped API fixtures and independent native reads",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Readback implementation unchanged; prior completion retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make native qualification executable and resistant to false evidence"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Readback implementation unchanged; prior completion retained."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect qualification observations and publications to the native evaluator schema",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Evaluator wiring and P10 evidence-transport repair preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make native qualification executable and resistant to false evidence"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Evaluator wiring and P10 evidence-transport repair preserved."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run driver and evaluator integration tests with valid Product and mocked-provider fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior emitter, publication, and driver verification retained; not rerun here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make native qualification executable and resistant to false evidence"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior emitter, publication, and driver verification retained; not rerun here."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative qualification tests for absent and fabricated observations",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior rejection-case verification retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make native qualification executable and resistant to false evidence"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior rejection-case verification retained."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative evaluator tests for wrong revision and incompatible schema",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior revision/schema rejection verification retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make native qualification executable and resistant to false evidence"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior revision/schema rejection verification retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect source-bound Security observations to executable qualification",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/live/recovery_live.py",
+        "modules/L5-services/scripts/qualify-security-readbacks.py",
+        "modules/gateway/src/products/l5_security_readback.py"
+      ],
+      "note": "Unchanged: an authorized, independently verifiable installed fault-control contract remains unresolved with the coordinator/release owner. This was not expanded into the CI-repair assignment.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make native qualification executable and resistant to false evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: an authorized, independently verifiable installed fault-control contract remains unresolved with the coordinator/release owner. This was not expanded into the CI-repair assignment."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run qualification scenario with valid and falsified source-bound fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_security_emitter.py"
+      ],
+      "note": "Prior offline verification retained; no installed fault controller or native live acceptance verified.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make native qualification executable and resistant to false evidence"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline verification retained; no installed fault controller or native live acceptance verified."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run Product-source and Gateway native-readback tests with mocked-provider fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior verification retained; implementation unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make native qualification executable and resistant to false evidence"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; implementation unchanged."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Resolve current-base conflicts without losing service isolation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/l5-services-release.yml",
+        "modules/L5-services/src/l5_services/api/runs.py",
+        "modules/L5-services/src/l5_services/workers/execution.py",
+        "modules/L5-services/tests/deployment/test_qualification_dispatch.py",
+        "modules/gateway/src/internal/l5_credential_routes.py",
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/src/l5_readiness.py",
+        "modules/gateway/tests/products/test_l5_security_wired.py"
+      ],
+      "note": "Prior merge repair preserved; no new conflict assigned.",
+      "planStep": {
+        "id": "P5",
+        "title": "Integrate the current base without regressions"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior merge repair preserved; no new conflict assigned."
+    },
+    {
+      "id": "MERGE-t1",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify integrated runtime, broker, readbacks, and release packaging",
+      "status": "done",
+      "covers": [
+        "MERGE-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_security_wired.py",
+        "modules/gateway/tests/products/test_wa_backend_authority.py",
+        "modules/L5-services/tests/integration/test_finops_binding.py",
+        "modules/L5-services/tests/deployment/test_devops_release.py"
+      ],
+      "note": "Prior runtime, release-wiring, and delivery-reader verification retained.",
+      "planStep": {
+        "id": "P5",
+        "title": "Integrate the current base without regressions"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior runtime, release-wiring, and delivery-reader verification retained."
+    },
+    {
+      "id": "CI-c1",
+      "kind": "code",
+      "criterion": "Required Gateway lint check",
+      "title": "Make the Security changes pass the required Gateway lint rules",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/l5_credential_routes.py",
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/src/l5_readiness.py",
+        "modules/gateway/src/products/l5_security_readback.py",
+        "modules/gateway/tests/l5/test_security_admission.py",
+        "modules/gateway/tests/products/test_l5_credential_session.py",
+        "modules/gateway/tests/products/test_l5_security_readback.py",
+        "modules/gateway/tests/products/test_l5_security_wired.py"
+      ],
+      "note": "Prior lint repair preserved.",
+      "planStep": {
+        "id": "P6",
+        "title": "Clear the required CI lint failure without changing runtime behavior"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior lint repair preserved."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "Required Gateway lint check",
+      "title": "Verify the exact lint gate and affected authorization/readback behavior",
+      "status": "done",
+      "covers": [
+        "CI-c1"
+      ],
+      "files": [
+        ".github/workflows/gateway-ci.yml",
+        "modules/gateway/tests/products/test_l5_security_readback.py",
+        "modules/gateway/tests/products/test_l5_security_wired.py"
+      ],
+      "note": "Full Gateway Ruff lint and format checks pass again; all 2,736 files are formatted. Prior authorization/readback verification retained.",
+      "planStep": {
+        "id": "P6",
+        "title": "Clear the required CI lint failure without changing runtime behavior"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Full Gateway Ruff lint and format checks pass again; all 2,736 files are formatted. Prior authorization/readback verification retained."
+    },
+    {
+      "id": "CI-archive-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Declare the pinned archive builder for isolated test environments",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/pyproject.toml"
+      ],
+      "note": "Prior dev-dependency repair preserved; dependencies unchanged.",
+      "planStep": {
+        "id": "P7",
+        "title": "Run archive and readiness tests reliably in clean CI"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior dev-dependency repair preserved; dependencies unchanged."
+    },
+    {
+      "id": "CI-readiness-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Align readiness fixtures with verified native-model requirements",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_current_service_readiness.py"
+      ],
+      "note": "Prior fixture repair and verification retained.",
+      "planStep": {
+        "id": "P7",
+        "title": "Run archive and readiness tests reliably in clean CI"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture repair and verification retained."
+    },
+    {
+      "id": "CI-shards-t1",
+      "kind": "test",
+      "criterion": "Required Gateway test shards",
+      "title": "Verify failed shard cases using only declared test dependencies",
+      "status": "done",
+      "covers": [
+        "CI-archive-c1",
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_ci_dependencies.py",
+        "modules/gateway/tests/l5/test_current_service_readiness.py",
+        "modules/gateway/tests/products/test_l5_security_wired.py"
+      ],
+      "note": "Prior local verification retained. The newly assigned shard-14 timing failure is repaired under P11; full remote shards remain controller-owned.",
+      "planStep": {
+        "id": "P7",
+        "title": "Run archive and readiness tests reliably in clean CI"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior local verification retained. The newly assigned shard-14 timing failure is repaired under P11; full remote shards remain controller-owned."
+    },
+    {
+      "id": "CI-authorizer-t1",
+      "kind": "test",
+      "criterion": "Required Gateway Test shard 2; AC-02",
+      "title": "Repair the durable-work fixture and verify rejection of invalid native authority",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_durable_work_authorizer.py"
+      ],
+      "note": "Prior repair and 10-test verification retained; unchanged here.",
+      "planStep": {
+        "id": "P8",
+        "title": "Keep durable-work authorization tests aligned with verified Security authority"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and 10-test verification retained; unchanged here."
+    },
+    {
+      "id": "CI-authorizer-t2",
+      "kind": "test",
+      "criterion": "Affected Security integration and required Gateway lint checks",
+      "title": "Verify the repaired fixture against admission, broker, readiness, and installed-worker behavior",
+      "status": "done",
+      "covers": [
+        "CI-authorizer-t1"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_durable_work_authorizer.py",
+        "modules/gateway/tests/l5/test_security_admission.py",
+        "modules/gateway/tests/l5/test_current_service_readiness.py",
+        "modules/gateway/tests/products/test_l5_credential_session.py",
+        "modules/gateway/tests/products/test_l5_security_wired.py"
+      ],
+      "note": "Prior 74-test verification retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P8",
+        "title": "Keep durable-work authorization tests aligned with verified Security authority"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior 74-test verification retained; not rerun in this batch."
+    },
+    {
+      "id": "CI-frontend-t1",
+      "kind": "test",
+      "criterion": "Required Frontend Unit Tests",
+      "title": "Reproduce and repair the asynchronous binding-selection race",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/TransformRunsResults.test.tsx"
+      ],
+      "note": "Prior repair preserved; supplied current-head CI reports Frontend Unit Tests successful.",
+      "planStep": {
+        "id": "P9",
+        "title": "Make the frontend qualification test wait for loaded bindings"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved; supplied current-head CI reports Frontend Unit Tests successful."
+    },
+    {
+      "id": "CI-frontend-t2",
+      "kind": "test",
+      "criterion": "Required frontend test and lint checks",
+      "title": "Verify the repaired test against the full frontend suite and lint gate",
+      "status": "done",
+      "covers": [
+        "CI-frontend-t1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/TransformRunsResults.test.tsx"
+      ],
+      "note": "Prior full run of 3,903 tests and lint verification retained; frontend unchanged.",
+      "planStep": {
+        "id": "P9",
+        "title": "Make the frontend qualification test wait for loaded bindings"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior full run of 3,903 tests and lint verification retained; frontend unchanged."
+    },
+    {
+      "id": "CI-evidence-c1",
+      "kind": "code",
+      "criterion": "Required release-contracts check; AC-03",
+      "title": "Publish L5 qualification metadata and delivery receipts through maintained S3 transports",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/l5-services-release.yml"
+      ],
+      "note": "Prior S3 transport repair preserved; supplied current-head CI reports release-contracts successful.",
+      "planStep": {
+        "id": "P10",
+        "title": "Keep L5 evidence publication compatible with the verified delivery reader"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior S3 transport repair preserved; supplied current-head CI reports release-contracts successful."
+    },
+    {
+      "id": "CI-evidence-t1",
+      "kind": "test",
+      "criterion": "Required release-contracts check and affected publication/security contracts",
+      "title": "Verify staged-only publication, signed delivery compatibility, and affected release checks",
+      "status": "done",
+      "covers": [
+        "CI-evidence-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_release_report_publication.py",
+        ".github/scripts/tests/test_ci_evidence_s3.py",
+        ".github/scripts/tests/test_release_evidence_s3.py",
+        "modules/gateway/tests/orchestration/test_deployment_evidence_store.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_provider.py"
+      ],
+      "note": "Prior 589-test offline verification retained; live access and publication remain unverified.",
+      "planStep": {
+        "id": "P10",
+        "title": "Keep L5 evidence publication compatible with the verified delivery reader"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Prior 589-test offline verification retained; live access and publication remain unverified."
+    },
+    {
+      "id": "CI-cache-t1",
+      "kind": "test",
+      "criterion": "Required Gateway Test shard 14",
+      "title": "Verify source-age cache expiry with a controlled Redis clock",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_activity_reads.py"
+      ],
+      "note": "Reproduced the exact missing-key failure at a controlled Fakeredis clock boundary. Synchronized the simulator clock with the reader and strengthened TTL assertions to 1,000 ms, 500 ms, local rejection at five seconds, and Redis expiry immediately afterward. All 16 cache tests and 76 related activity tests pass; the broader run used two workers. Full Gateway Ruff checks and git diff --check pass. P",
+      "planStep": {
+        "id": "P11",
+        "title": "Make cache-expiry verification independent of runner timing"
+      },
+      "started_at": "2026-10-29T19:02:14.563Z",
+      "finished_at": "2026-10-29T19:02:14.563Z",
+      "run_id": "63ad8290-ea80-5104-8a12-8431bd6d54b3",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the exact missing-key failure at a controlled Fakeredis clock boundary. Synchronized the simulator clock with the reader and strengthened TTL assertions to 1,000 ms, 500 ms, local rejection at five seconds, and Redis expiry immediately afterward. All 16 cache tests and 76 related activity tests pass; the broader run used two workers. Full Gateway Ruff checks and git diff --check pass. P"
+    }
+  ]
+}

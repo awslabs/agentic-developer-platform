@@ -75,10 +75,12 @@ def connection_view(credential, connection):
         "expires_at": credential.expires_at,
         "verified_at": connection.verified_at,
         "capabilities": sorted(connection.schemas),
+        "connection_method": connection.connection_method or "service_account",
+        "installation_id": connection.forge_installation_id,
     }
 
 
-async def adapter_read(connection, operation, arguments=None, *, timeout=20, deadline_at_ms=None):
+async def adapter_read(connection, operation, arguments=None, *, timeout=20, deadline_at_ms=None, forge_delivery=None):
     """Call the existing private adapter transport with an explicit system identity."""
     url, key, role, release = observation_settings()
     deadline = min(int(time.time() * 1000) + timeout * 1000, deadline_at_ms or float("inf"))
@@ -91,12 +93,21 @@ async def adapter_read(connection, operation, arguments=None, *, timeout=20, dea
         "site_id": connection.site_id,
         "workload": connection.workload_name,
         "provider": connection.provider_name,
+        "connection_method": connection.connection_method or "service_account",
+        "forge_app_id": connection.forge_app_id,
+        "forge_environment_id": connection.forge_environment_id,
+        "forge_installation_id": connection.forge_installation_id,
+        "forge_action": None,
+        "forge_invocation": None,
+        "forge_token": None,
         "operation": operation,
         "arguments": arguments or {},
         "schemas": connection.schemas or {},
         "release": release,
         "deadline_at_ms": deadline,
     }
+    if forge_delivery is not None:
+        payload.update(forge_delivery)
     claims = {
         "audience": "tool-adapters:jira-system",
         "caller_role_arn": role,
@@ -110,7 +121,7 @@ async def adapter_read(connection, operation, arguments=None, *, timeout=20, dea
         async with httpx.AsyncClient(timeout=remaining, follow_redirects=False, trust_env=False) as client:
             response = await client.post(url, content=request.body, headers=dict(request.headers))
         if response.status_code != 200:
-            status = response.status_code if response.status_code in {403, 404, 429} else 503
+            status = response.status_code if response.status_code in {403, 404, 422, 429} else 503
             raise HTTPException(status, detail={"error": "jira_system_read_failed"})
         if len(response.content) > 4 * 1024 * 1024:
             raise ValueError("oversized response")
@@ -201,7 +212,9 @@ async def list_system_connections(actor=Depends(get_current_user), db: AsyncSess
     # discover their assigned connections through the Product source endpoints.
     if not actor.is_admin:
         raise HTTPException(403, detail={"error": "admin_required"})
-    return {"connections": [connection_view(*row) for row in rows]}
+    from src.auth.atlassian_forge_routes import forge_configuration
+
+    return {"connections": [connection_view(*row) for row in rows], "forge_available": forge_configuration() is not None}
 
 
 def audit(db, actor, event, credential_id, **details):
@@ -265,6 +278,8 @@ async def save_connection(body, actor, db, credential_id=None):
     existing = await db.get(AtlassianSystemConnection, credential_id, with_for_update=True) if credential_id else None
     if credential_id and (existing is None or existing.org_id != actor.org_id):
         raise HTTPException(404, detail={"error": "connection_not_found"})
+    if existing and existing.connection_method == "forge_app":
+        raise HTTPException(409, detail={"error": "use_forge_connection_setup"})
     if (existing.revision if existing else None) != body.expected_revision:
         raise HTTPException(409, detail={"error": "connection_changed"})
     credential_id = credential_id or new_uuid()
@@ -385,6 +400,7 @@ async def disconnect_system_connection(credential_id: str, actor=Depends(require
         raise HTTPException(404, detail={"error": "connection_not_found"})
     credential = await db.get(UserCredential, credential_id)
     row.status, row.revision = "revoked", new_uuid()
+    row.pairing_hash, row.pairing_expires_at = None, None
     credential.agent_consent = False
     await db.commit()
     audit(db, actor, "jira_system_disconnected", credential_id)

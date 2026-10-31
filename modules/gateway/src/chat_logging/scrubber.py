@@ -237,6 +237,8 @@ SENSITIVE_HEADERS = {
     "x-adp-report-credential",
     "x-adp-native-test-capability",
     "x-api-key",
+    "x-forge-oauth-system",
+    "x-forge-oauth-user",
     "cookie",
     "set-cookie",
     "x-auth-token",

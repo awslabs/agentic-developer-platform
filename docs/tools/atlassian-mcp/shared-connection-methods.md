@@ -5,11 +5,13 @@ connection: **Install ADP app** and **Connect service account**. Product members
 select a shared connection and its Jira sources. Agents use the same MCP tool
 regardless of the administrator's choice.
 
-This is the target design. The current draft implements service-account API-key
-access through Atlassian Rovo MCP. Forge installation, app token handling and Jira
-API transport are additional implementation work; service-account OAuth is also
-not implemented. Neither method is claimed to have passed live acceptance using
-a real machine identity. A working personal OAuth grant is insufficient evidence.
+The draft implements both service-account API-key access through Atlassian Rovo
+MCP and Forge pairing, app token storage/refresh, Jira API transport and admin UI.
+The Forge source and deployment workflow are included; a registered app-owner
+account and installed app are still required for live acceptance. Service-account
+OAuth is not implemented. Neither method is claimed to have passed live acceptance
+using a real machine identity. A working personal OAuth grant is insufficient
+evidence. See the [app setup and release guide](../../../modules/tools/atlassian-forge/README.md).
 
 ## Administrator and user experience
 
@@ -98,11 +100,12 @@ token expiry and missed refreshes, and show that shared access requires attentio
 
 Reuse AgentCore Identity for supported credential storage and workload-authorized
 retrieval. It is not the issuer or renewal mechanism for Forge app tokens.
-The Forge token handoff, protected storage, replacement and cleanup must be
-implemented and verified explicitly before enabling this method; the existing
-API-key provider alone does not supply those lifecycle behaviors. Store provider
-references and installation metadata in ADP, never raw tokens in connection rows,
-browser storage or logs.
+The Forge token handoff verifies the invocation in the adapter before the core
+stores the bearer secret in an AgentCore key provider. A bound, verified delivery
+replaces that secret only when its expiry advances. Revocation and delivery lock
+the same connection; late callbacks cannot restore access. Only references and
+installation metadata are stored in ADP rows. Live lifecycle acceptance remains
+required before claiming the app works in an environment.
 
 ## Service-account OAuth
 
@@ -123,8 +126,10 @@ The existing service-account draft remains described in
 [Live Jira context for Products and Projects](product-project-context.md).
 Add Forge support without changing the delivery engine or requiring another EKS
 container: the existing adapter hosts its transport and token intake. Forge itself
-needs a versioned app deployment step alongside the ADP releases. An existing
-workflow can own that step; deploying the adapter image alone is insufficient.
+needs a versioned app deployment step alongside the ADP releases. The separate
+**Deploy Atlassian Forge app** GitHub Actions workflow publishes that artifact;
+deploying the adapter image alone is insufficient. Gateway Terraform manages its
+optional app configuration in every environment.
 
 | Work | Required evidence before enabling it |
 | --- | --- |

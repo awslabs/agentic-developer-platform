@@ -195,6 +195,24 @@ def value_from_result(result):
 
 
 def execute(body, *, key_loader=resource_key, transport_factory=ReadMCPTransport):
+    if getattr(body, "connection_method", "service_account") == "forge_app":
+        import jwt
+
+        from tool_adapters.forge_jira import read, verified_delivery
+
+        if body.forge_action is not None:
+            if body.operation != "verify":
+                raise ValueError("invalid_forge_delivery")
+            try:
+                delivery = verified_delivery(body)
+            except (ValueError, KeyError, TypeError, jwt.InvalidTokenError):
+                raise HTTPException(403, detail={"error": "forge_delivery_refused"}) from None
+            return {**read(body, body.forge_token), **delivery}
+        if body.forge_invocation is not None or body.forge_token is not None:
+            raise ValueError("invalid_forge_delivery")
+        return read(body, key_loader(body))
+    if any(getattr(body, name, None) is not None for name in ("forge_action", "forge_invocation", "forge_token")):
+        raise ValueError("invalid_forge_delivery")
     key = key_loader(body)
     remaining = (body.deadline_at_ms - int(time.time() * 1000)) / 1000
     if remaining <= 0:
@@ -250,9 +268,15 @@ async def system_read(body: JiraSystemRequest, request, configuration):
             raise TimeoutError()
         return await asyncio.wait_for(asyncio.to_thread(execute, body), timeout=remaining)
     except ProviderResponseError as error:
-        status = {"provider_unauthorized": 401, "provider_forbidden": 403, "not_found": 404, "rate_limited": 429}.get(
-            error.code, 503
-        )
+        status = {
+            "provider_unauthorized": 401,
+            "provider_forbidden": 403,
+            "not_found": 404,
+            "rate_limited": 429,
+            "unsupported_view": 422,
+        }.get(error.code, 503)
         raise HTTPException(status, detail={"error": error.code}) from None
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(503, detail={"error": "jira_context_unavailable"}) from None

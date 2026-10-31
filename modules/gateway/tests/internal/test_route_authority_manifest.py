@@ -169,6 +169,19 @@ def test_named_inline_route_refuses_absent_independent_proof(path, handler, monk
         else MagicMock()
         for name in inspect.signature(endpoint).parameters
     }
+    if path == "/internal/v1/l5/contribution-authority":
+
+        async def stream():
+            yield b"{}"
+
+        request.stream = stream
+        reader = AsyncMock()
+        monkeypatch.setattr(module, "authorize_assertion", reader)
+        refused = asyncio.run(endpoint(**kwargs))
+        assert refused.status_code == 200
+        assert refused.body == b'{"authorized":false}'
+        reader.assert_not_awaited()
+        return
     if path in {"/internal/v1/tools/knowledge/mcp", "/internal/v1/tools/github/mcp", "/internal/v1/tools/jira/mcp", "/internal/v1/tools/slack/mcp"}:
         request.headers = Headers({})
         with pytest.raises(HTTPException) as error:

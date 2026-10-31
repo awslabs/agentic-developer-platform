@@ -4,13 +4,14 @@ export interface JiraSystemConnection {
   id: string; revision: string; label: string; site_id: string; account_id: string | null;
   product_ids: string[]; status: string; expires_at: string; verified_at: string | null;
   capabilities: string[];
+  connection_method?: 'service_account' | 'forge_app'; installation_id?: string | null;
 }
 export interface JiraSystemInput {
   label: string; api_key: string; site_id: string; expires_at: string; product_ids: string[];
   expected_revision?: string;
 }
 const adminPath = '/auth/connections/atlassian-mcp/system';
-export const listJiraSystemConnections = () => apiClient.get<{ connections: JiraSystemConnection[] }>(adminPath);
+export const listJiraSystemConnections = () => apiClient.get<{ connections: JiraSystemConnection[]; forge_available?: boolean }>(adminPath);
 export const saveJiraSystemConnection = (body: JiraSystemInput, id?: string) =>
   apiClient.request<JiraSystemConnection>(id ? `${adminPath}/${encodeURIComponent(id)}` : adminPath, {
     method: id ? 'PUT' : 'POST', body,
@@ -19,6 +20,13 @@ export const verifyJiraSystemConnection = (id: string) =>
   apiClient.post<JiraSystemConnection>(`${adminPath}/${encodeURIComponent(id)}/verify`, {});
 export const disconnectJiraSystemConnection = (id: string) =>
   apiClient.delete<{ status: string; provider_cleanup_pending: boolean }>(`${adminPath}/${encodeURIComponent(id)}`);
+
+export interface ForgePairing { connection: JiraSystemConnection; pairing_code: string; expires_at: string; install_url: string }
+const forgePath = '/auth/connections/atlassian-mcp/forge';
+export const startJiraForgePairing = (body: { label: string; product_ids: string[]; connection_id?: string; expected_revision?: string }) =>
+  apiClient.post<ForgePairing>(`${forgePath}/pairings`, body);
+export const updateJiraConnectionAccess = (id: string, body: { label: string; product_ids: string[]; expected_revision: string }) =>
+  apiClient.request<JiraSystemConnection>(`${forgePath}/${encodeURIComponent(id)}/access`, { method: 'PUT', body });
 
 export interface JiraConnection { id: string; label: string; site_id: string }
 export interface JiraResource { id: string | number; key?: string; name: string; type?: string }

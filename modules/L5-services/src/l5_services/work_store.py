@@ -32,7 +32,7 @@ class WorkClaim:
     native_job_ref: dict | None
 
 
-async def claim_work(sessions, work_id, generation, *, now=None, lease_seconds=60):
+async def claim_work(sessions, work_id, generation, *, now=None, lease_seconds=60, service_id=None):
     """An early, duplicate or already leased message has no authority to execute."""
     now = now or datetime.now(UTC)
     if not isinstance(work_id, str) or type(generation) is not int or generation < 1:
@@ -58,7 +58,7 @@ async def claim_work(sessions, work_id, generation, *, now=None, lease_seconds=6
             await session.rollback()
             return None
         run = await session.get(Run, (work.tenant_id, work.run_id))
-        if run is None:
+        if run is None or (service_id is not None and run.service_id != service_id):
             await session.rollback()
             return None
         claim = WorkClaim(work.tenant_id, work_id, work.run_id, generation, work.kind,
@@ -273,6 +273,10 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                 from l5_services.publication.contributions import create_publication
 
                 session.add(create_publication(run, assessment, detail, findings, now=now))
+            elif run.service_id == "devops":
+                from l5_services.publication.contributions import create_devops_publications
+
+                session.add_all(create_devops_publications(run, assessment, detail, findings, now=now))
             elif run.service_id == "well_architected":
                 from l5_services.publication.contributions import create_wa_publications
 
@@ -511,8 +515,14 @@ async def prepare_submit_attempt(sessions, claim, *, now=None):
         elif existing.input_hash != manifest_hash or existing.question_hash != question_hash:
             raise ValueError("provider attempt input changed")
         if run.service_id == "well_architected":
-            if run.manifest.get("provider_coverage") != "verified":
-                raise ValueError("provider source consumption unverified")
+            archive = run.manifest.get("archive") or {}
+            if (created and (run.manifest.get("provider_coverage") != "provider_coverage_unverified"
+                    or run.manifest.get("archive_readback") != {
+                        "sha256": archive.get("sha256"), "bytes": archive.get("bytes"),
+                        "artifact": archive}
+                    or not archive.get("sha256") or not archive.get("version")
+                    or not isinstance(archive.get("bytes"), int))):
+                raise ValueError("verified immutable source archive required")
             from l5_services.adapters.well_architected.generation import prepare_generation
 
             prepared = prepare_generation(run, existing.attempt_id, now=existing.started_at.replace(

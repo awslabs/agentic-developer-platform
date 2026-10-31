@@ -10,6 +10,7 @@ vi.mock('@/services/jiraContext', () => ({
   jiraConnections: vi.fn(), jiraResources: vi.fn(), jiraSources: vi.fn(), readJiraSource: vi.fn(),
   selectJiraSource: vi.fn(), unlinkJiraSource: vi.fn(), listJiraSystemConnections: vi.fn(),
   saveJiraSystemConnection: vi.fn(), disconnectJiraSystemConnection: vi.fn(), verifyJiraSystemConnection: vi.fn(),
+  startJiraForgePairing: vi.fn(), updateJiraConnectionAccess: vi.fn(),
 }));
 vi.mock('@/services/products', () => ({ listProducts: vi.fn() }));
 const source: jira.JiraSource = { id: 'source', revision: 1, connection_id: 'shared', site_id: 'site', label: 'App', jira_project_id: '100', jira_project_key: 'APP', board_id: 5 };
@@ -23,6 +24,32 @@ beforeEach(() => {
 });
 
 describe('Shared Jira', () => {
+  it('offers both admin methods only when Forge is configured and creates a pairing without a user token', async () => {
+    vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [], forge_available: true });
+    const connection: jira.JiraSystemConnection = { id: 'app', revision: 'r1', label: 'Shared Jira', site_id: '', account_id: null,
+      product_ids: ['product'], status: 'unverified', expires_at: '2099-01-01T00:00:00Z', verified_at: null, capabilities: [], connection_method: 'forge_app' };
+    vi.mocked(jira.startJiraForgePairing).mockResolvedValue({ connection, pairing_code: 'a'.repeat(43), expires_at: connection.expires_at,
+      install_url: 'https://developer.atlassian.com/console/install/example' });
+    render(<JiraSystemConnection />);
+    fireEvent.click(await screen.findByText('Set up shared Jira'));
+    expect(screen.getByRole('radio', { name: 'Install ADP app' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Connect service account' })).not.toBeChecked();
+    expect(screen.queryByLabelText('Service account token')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Example Product'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create connection code' }));
+    expect(await screen.findByLabelText('Connection code')).toHaveValue('a'.repeat(43));
+    expect(jira.startJiraForgePairing).toHaveBeenCalledWith({ label: 'Shared Jira', product_ids: ['product'] });
+    expect(jira.saveJiraSystemConnection).not.toHaveBeenCalled();
+    expect(screen.getByRole('link', { name: /Install or open/ })).toHaveAttribute('href', 'https://developer.atlassian.com/console/install/example');
+  });
+
+  it('does not offer an app installation that this deployment cannot serve', async () => {
+    render(<JiraSystemConnection />);
+    fireEvent.click(await screen.findByText('Set up shared Jira'));
+    expect(screen.queryByRole('radio', { name: 'Install ADP app' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Service account token')).toBeInTheDocument();
+  });
+
   it('requires explicit Product sharing and reads a selected backlog through the saved source', async () => {
     render(<MemoryRouter><JiraContextSources productId="product" projectId="project" onSaved={vi.fn()} /></MemoryRouter>);
     fireEvent.change(await screen.findByLabelText('Shared connection'), { target: { value: 'shared' } });

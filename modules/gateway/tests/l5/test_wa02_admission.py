@@ -28,7 +28,7 @@ async def test_wa_admission_fences_drift_and_keeps_pinned_readback():
     account, region = "123456789012", "us-east-1"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/execution-example"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/example"
     source = {
         "tenant_id": tenant,
         "project_id": project,

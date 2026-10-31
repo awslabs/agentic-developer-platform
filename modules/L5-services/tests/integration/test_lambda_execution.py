@@ -1925,3 +1925,32 @@ async def test_minute_repair_recovers_lost_send_without_early_poll_or_repeat_eff
         run = await session.get(Run, ("tenant-one", "run-one"))
         assert completed.completed_at is not None and completed.last_error is None
         assert run.state == "running" and run.revision == 2
+
+
+async def test_service_repair_and_claim_leave_foreign_work_untouched(work_db):
+    from unittest.mock import AsyncMock
+    from l5_services.dispatcher import repair_owed_work
+
+    publish = AsyncMock()
+    assert await repair_owed_work(work_db, publish, now=NOW, service_id="devops") == 0
+    assert await claim_work(work_db, "work-one", 1, now=NOW, service_id="devops") is None
+    async with work_db() as session:
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        assert work.attempts == 0 and work.fence == 0 and work.lease_owner is None
+    publish.assert_not_awaited()
+    assert await repair_owed_work(work_db, publish, now=NOW, service_id="security") == 1
+    assert await claim_work(work_db, "work-one", 1, now=NOW, service_id="security") is not None
+
+
+async def test_service_dispatch_rechecks_durable_ownership_before_queue_send(work_db):
+    from unittest.mock import AsyncMock
+    from l5_services.dispatcher import dispatch_work
+
+    publish = AsyncMock()
+    assert await dispatch_work(work_db, "tenant-one", "work-one", publish, now=NOW, service_id="devops") is False
+    async with work_db() as session:
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        assert work.attempts == 0 and work.dispatch_owner is None and work.last_enqueued_at is None
+    publish.assert_not_awaited()
+    assert await dispatch_work(work_db, "tenant-one", "work-one", publish, now=NOW, service_id="security") is True
+    publish.assert_awaited_once_with({"schema_version": "1.0", "work_id": "work-one", "generation": 1}, 0)

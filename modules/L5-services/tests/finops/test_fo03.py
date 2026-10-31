@@ -444,6 +444,7 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
     connection_ref = {"tenant_id": scope["tenant_id"], "project_id": scope["project_id"],
                       "source_connection_id": "connection-example", "record_type": "connection",
                       "record_id": "connection-example", "record_revision": "version-one"}
+    agent_ref["source_connection_id"] = connection_ref["source_connection_id"]
     verified = {"scope": scope, "service_id": "finops", "actor_id": "owner-example", "actor_type": "human",
                 "configuration_id": "configuration-example", "configuration_revision": 1,
                 "configuration_hash": "f" * 64, "configuration_enabled": True,
@@ -451,7 +452,9 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
                 "connection_ref": connection_ref, "binding_connection_ref": connection_ref,
                 "delegation_id": "delegation-example", "delegation_version": 1,
                 "delegation_active": True, "native_qualified": True, "native_agent_ref": agent_ref,
-                "billing_scope": {"scope_generation": 3},
+                "provider_identity": {"account_id": "000000000000", "region": "us-east-1",
+                                      "role_arn": "arn:aws:iam::000000000000:role/Example"},
+                "billing_scope": {"scope_generation": 3, "scope_digest": "a" * 64},
                 "profile_ref": {**connection_ref, "record_type": "product", "record_id": "product-example"},
                 "trigger": {"trigger_id": "manual-example", "kind": "manual", "enabled": True,
                             "capability": "cost_inquiry", "binding_id": "binding-example"},
@@ -521,6 +524,32 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
             assert first.status_code == replay.status_code == 202
             assert first.json()["run_id"] == replay.json()["run_id"]
             assert conflict.status_code == 409 and conflict.json()["detail"]["code"] == "idempotency_conflict"
+            from l5_services import runtime, runtime_finops
+            from unittest.mock import AsyncMock
+
+            admitted = await session.get(Run, (scope["tenant_id"], first.json()["run_id"]))
+            assert admitted.admission["provider_identity"] == verified["provider_identity"]
+            claim = SimpleNamespace(work_id="current-work", owner="worker-example", fence=1, generation=1, kind="submit")
+            broker_reply = {"operation_id": admitted.run_id, "attempt_id": claim.work_id,
+                            "delegation_revision": verified["delegation_version"],
+                            "provider_identity": verified["provider_identity"],
+                            "expires_at": (datetime.now(UTC) + timedelta(minutes=2)).isoformat()}
+            transport = SimpleNamespace(post=AsyncMock(return_value=SimpleNamespace(
+                status_code=200, json=lambda: broker_reply, raise_for_status=lambda: None)))
+            monkeypatch.setenv("L5_SERVICE_ID", "finops")
+            monkeypatch.setattr(runtime_finops, "_resources", lambda: SimpleNamespace(
+                gateway_transport=lambda: transport, sessions=lambda: sessions,
+                archive_store=lambda service: None, queue_publisher=lambda service: publish,
+                ScopedSources=runtime._ScopedSources))
+            monkeypatch.setattr(runtime_finops, "_private_executor", lambda: SimpleNamespace(**{
+                method: AsyncMock() for method in ("submit", "read_submit", "observe", "read_answer", "read_native_cost", "stop")}))
+            monkeypatch.setattr(runtime_finops, "_independent_billing", lambda: SimpleNamespace(
+                collect_billing_page=AsyncMock(), read_billing_page=AsyncMock()))
+            factory = runtime_finops.factory()
+            assert (await factory.authorize(admitted, claim, "submit"))["provider_identity"] == verified["provider_identity"]
+            broker_reply["provider_identity"] = {**verified["provider_identity"], "account_id": "000000000001"}
+            with pytest.raises(execution.AuthorityRevoked, match="another work or provider identity"):
+                await factory.authorize(admitted, claim, "submit")
         lose_queue_ack = False
 
         async with sessions() as session:
@@ -555,7 +584,8 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
                 submits.append(attempt.attempt_id)
                 assert manifest["native_agent_ref"] == agent_ref
                 native = {
-                    "tenant_id": run.tenant_id, "project_id": run.project_id,
+                    "tenant_id": run.tenant_id, "product_id": run.product_id,
+                    "project_id": run.project_id,
                     "agent_id": agent_ref["record_id"], "conversation_id": "conversation-example",
                     "turn_id": "turn-example", "question_hash": attempt.question_hash}
                 if lose_turn_id:
@@ -565,7 +595,8 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
             async def reconcile_submit(self, run, attempt, provider_session):
                 readbacks.append(attempt.attempt_id)
                 return AdapterOutcome("accepted", native_job_ref={
-                    "tenant_id": run.tenant_id, "project_id": run.project_id,
+                    "tenant_id": run.tenant_id, "product_id": run.product_id,
+                    "project_id": run.project_id,
                     "agent_id": agent_ref["record_id"], "conversation_id": "conversation-example",
                     "turn_id": "turn-example", "question_hash": attempt.question_hash})
 

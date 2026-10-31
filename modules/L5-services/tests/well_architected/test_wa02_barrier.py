@@ -30,7 +30,7 @@ async def test_wa_configuration_and_admission_transactions_preserve_pinned_profi
     account, region = "123456789012", "us-east-1"
     role = f"arn:aws:iam::{account}:role/execution-example"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/example"
     source = {"tenant_id": tenant, "project_id": project, "source_connection_id": "connection-example",
               "record_type": "document", "record_id": "design-example", "record_revision": "source-1"}
     connection_ref = {**source, "record_type": "connection", "record_id": "connection-example"}
@@ -183,7 +183,7 @@ async def test_wa_second_and_drifted_admissions_leave_original_work_unchanged():
     account, region = "123456789012", "us-east-1"
     execution_role = f"arn:aws:iam::{account}:role/execution-example"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/example"
     selection = ProfileSelection(tenant, product, project, account, region, broker_role, execution_role,
                                  ("SECURITY",), {"account_id": account, "region": region,
                                                  "broker_role_arn": broker_role,

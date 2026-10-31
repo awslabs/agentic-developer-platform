@@ -37,8 +37,9 @@ adopted. There is no method field, no URL field, and no way to name another run.
 
 Refusals collapse to one 404 for the same reason as the rest of this router: a
 caller able to tell "not authorized" from "does not exist" learns what exists.
-Conflicts are the exception — a 409 is information the worker needs to reconcile,
-and it is only reachable after full authorization.
+Conflicts and missing repair scope are exceptions reachable only after full
+authorization. Missing scope is a fixed diagnostic about the caller's own
+accepted plan, reauthorized again before disclosure; it grants no write access.
 """
 
 from __future__ import annotations
@@ -63,6 +64,7 @@ from src.agentauth.github_operations import (
     MAX_OPERATION_REQUEST_BYTES,
     GitHubOperation,
     OperationRefusedError,
+    RepairScopeMissingError,
     idempotency_key,
     request_hash,
 )
@@ -265,15 +267,37 @@ async def perform_github_operation(
                 )
 
         authorized = await authorize()
-        result = await _perform(body, authorized, authorize, now=now)
+        try:
+            result = await _perform(body, authorized, authorize, now=now)
+        except RepairScopeMissingError:
+            # An own-assignment policy prerequisite is actionable, but a stale,
+            # revoked or foreign assignment must still look exactly like 404.
+            # Reauthorize before returning only gateway-owned static guidance.
+            current = await authorize()
+            if current != authorized or not current.operations_repair:
+                raise OperationRefusedError("repair authority changed before diagnosis") from None
+            raise HTTPException(
+                403,
+                detail={
+                    "code": "repair_scope_not_accepted",
+                    "message": "The accepted plan has neither repair_paths nor repair_scope='repository'.",
+                    "next_action": (
+                        "Ask the flow owner to review and accept a supported plan amendment with explicit repair paths "
+                        "(or reviewed repository scope). Review approval changes and reapprove any invalidated budget/limit "
+                        "supplements before retrying. Retrying unchanged cannot resolve this."
+                    ),
+                },
+                headers={"Cache-Control": "no-store"},
+            ) from None
         if authorized.operations_repair and body.operation is GitHubOperation.READ_REPOSITORY and body.pull_number is not None:
             from src.orchestration.operations_tasks import record_repair_pr
 
             if await authorize() != authorized:
                 raise OperationRefusedError("repair authority changed before recording PR")
             async with get_session_factory()() as session:
-                await record_repair_pr(session, authorized.assignment, result["repair"])
+                observation = await record_repair_pr(session, authorized.assignment, result["repair"])
                 await session.commit()
+            result["repair"].update(observation)
         if authorized.operations_repair and body.operation is GitHubOperation.MERGE_PULL_REQUEST:
             from src.orchestration.operations_repair import record_repair_merge
 
@@ -327,8 +351,24 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
     the control, not an omission.
     """
     assignment = authorized.assignment
+    if body.operation is GitHubOperation.RECONCILE_WORK_BRANCH:
+        # A first start or an already-current branch needs no write credential,
+        # especially for installations that do not grant workflow editing.
+        token = await installation_token(
+            org_id=assignment.tenant_id,
+            installation_id=assignment.installation_id,
+            repository=assignment.repository,
+            permissions=operation_permissions(GitHubOperation.READ_REPOSITORY),
+        )
+        async with GitHubProvider(token=token, assignment=assignment) as provider:
+            reconciliation = await provider.inspect_work_branch()
+        if await authorize() != authorized:
+            raise OperationRefusedError("the protected assignment changed during reconciliation")
+        if reconciliation["status"] != "needs_merge":
+            return {"reconciliation": reconciliation}
     if authorized.operations_repair and body.operation in {
         GitHubOperation.VALIDATE_REPAIR_EDIT,
+        GitHubOperation.RECONCILE_WORK_BRANCH,
         GitHubOperation.PUBLISH_COMMIT,
         GitHubOperation.UPSERT_PULL_REQUEST,
         GitHubOperation.MERGE_PULL_REQUEST,
@@ -363,7 +403,10 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
             tasks["repair_paths"] = sorted(authorized.policy.repair_paths)
             if getattr(authorized.policy, "repair_scope", None) is not None:
                 tasks["repair_scope"] = authorized.policy.repair_scope
-            return {"operations_tasks": tasks}
+            from src.orchestration.story_checkpoints import read_story_checkpoint
+
+            checkpoint = await read_story_checkpoint(session, assignment)
+            return {"operations_tasks": tasks, "story_checkpoint": checkpoint}
     if body.operation is GitHubOperation.VALIDATE_REPAIR_EDIT:
         from hashlib import sha256
 
@@ -430,6 +473,8 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
         if body.operation is GitHubOperation.READ_REPOSITORY:
             return {"repository": await provider.read_repository(), "branch": assignment.branch, "idempotency_key": key}
 
+        if body.operation is GitHubOperation.RECONCILE_WORK_BRANCH:
+            return {"reconciliation": await provider.reconcile_work_branch(reauthorize=reauthorize), "idempotency_key": key}
         if body.operation is GitHubOperation.FETCH_REPOSITORY_ARCHIVE:
             # Base64 in JSON keeps one response shape for every operation, so the
             # worker's transport, signing and error handling stay identical rather

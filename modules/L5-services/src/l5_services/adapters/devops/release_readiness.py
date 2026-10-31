@@ -2,13 +2,21 @@
 
 import asyncio
 from datetime import UTC, datetime
-from botocore.exceptions import ClientError
 
 import json
 from hashlib import sha256
 
 from l5_services.devops.release_prerequisites import release_eligible
 from l5_services.adapters.protocol import AdapterOutcome
+
+
+QUALIFICATION_CODE = "release_readiness_provider_contract_unqualified"
+QUALIFICATION_MESSAGE = (
+    "Qualify the provider's original base/head comparison, consumed repository revisions, "
+    "static-only execution, and final release_analysis_report schema/finality before enabling "
+    "new release-readiness tasks. Generic recommendations and matching changed-line citations "
+    "do not establish complete release coverage. Existing tasks remain recoverable."
+)
 
 
 def _selection(run, manifest, provider_session):
@@ -25,6 +33,9 @@ def _selection(run, manifest, provider_session):
             or space.get("source_connection_id") != admission["connection_ref"]["source_connection_id"]
             or space.get("record_type") != "agent_space" or not space.get("record_id")
             or manifest != run.manifest or manifest.get("scope") != scope
+            or manifest.get("admission_hash") != sha256(json.dumps(admission, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            or manifest.get("source_snapshot_ids") != [snapshot["snapshot_id"] for snapshot in admission.get("source_snapshots", [])]
+            or manifest.get("sources") != [snapshot["source_ref"] for snapshot in admission.get("source_snapshots", [])]
             or manifest.get("run_id") != run.run_id
             or manifest.get("configuration_revision") != run.configuration_revision
             or manifest.get("binding_generation") != run.binding_generation
@@ -87,28 +98,12 @@ class ReleaseReadinessAdapter:
         self.clock = clock or (lambda: datetime.now(UTC))
 
     async def submit(self, run, manifest, attempt, provider_session):
-        space_id, client, eligibility = _selection(run, manifest, provider_session)
-        description = _description(run, manifest, attempt)
-        reference = _reference(eligibility)
-        observed = await asyncio.to_thread(client.get_agent_space, agentSpaceId=space_id)
-        if (observed.get("agentSpace") or {}).get("agentSpaceId") != space_id:
-            raise ValueError("provider space readback differs from pinned binding")
-        try:
-            created = await asyncio.to_thread(
-                client.create_backlog_task, agentSpaceId=space_id, taskType="RELEASE_READINESS_REVIEW",
-                title=f"Release readiness: {manifest['head_revision']}", description=description,
-                reference=reference, clientToken=attempt.idempotency_token,
-            )
-        except ClientError as error:
-            if error.response.get("Error", {}).get("Code") in {"AccessDenied", "AccessDeniedException"}:
-                return AdapterOutcome("definitive_failure")
-            raise
-        task_id = (created.get("task") or {}).get("taskId")
-        if not task_id:
-            return AdapterOutcome("unknown")
-        task = (await asyncio.to_thread(client.get_backlog_task, agentSpaceId=space_id,
-                                        taskId=task_id)).get("task") or {}
-        return _outcome(run, space_id, task, description, reference)
+        _selection(run, manifest, provider_session)
+        _description(run, manifest, attempt)
+        # Historical raw descriptions remain recoverable, but must never start
+        # another task while original-base/static-report semantics are unknown.
+        return AdapterOutcome("definitive_failure", observation={
+            "code": QUALIFICATION_CODE, "message": QUALIFICATION_MESSAGE})
 
     async def reconcile_submit(self, run, attempt, provider_session):
         space_id, client, eligibility = _selection(run, run.manifest, provider_session)
@@ -133,9 +128,11 @@ class ReleaseReadinessAdapter:
             return AdapterOutcome("unknown")
         task = (await asyncio.to_thread(client.get_backlog_task, agentSpaceId=space_id,
                                         taskId=matches[0]["taskId"])).get("task") or {}
+        if task.get("taskId") != matches[0]["taskId"]:
+            return AdapterOutcome("unknown")
         return _outcome(run, space_id, task, description, _reference(eligibility))
 
-    async def _task(self, run, native_job_ref, provider_session):
+    async def _task(self, run, native_job_ref, attempt, provider_session):
         space_id, client, eligibility = _selection(run, run.manifest, provider_session)
         if (native_job_ref.get("tenant_id") != run.tenant_id
                 or native_job_ref.get("project_id") != run.project_id
@@ -144,14 +141,14 @@ class ReleaseReadinessAdapter:
             raise ValueError("foreign native release task")
         task = (await asyncio.to_thread(client.get_backlog_task, agentSpaceId=space_id,
                                         taskId=native_job_ref["record_revision"])).get("task") or {}
-        if (_outcome(run, space_id, task, _description(run, run.manifest, _attempt(run, task)),
+        if (_outcome(run, space_id, task, _description(run, run.manifest, attempt),
                      _reference(eligibility)).native_job_ref != native_job_ref):
             raise ValueError("native task readback differs from pinned run")
         return client, task
 
 
     async def observe(self, run, native_job_ref, attempt, provider_session):
-        _, task = await self._task(run, native_job_ref, provider_session)
+        _, task = await self._task(run, native_job_ref, attempt, provider_session)
         status = task.get("status")
         classification = ({"COMPLETED": "completed", "FAILED": "failed", "TIMED_OUT": "failed",
                            "CANCELED": "stopped"}.get(status, "running" if status in {
@@ -163,7 +160,7 @@ class ReleaseReadinessAdapter:
                                            "native_task_id": task["taskId"], "status": status})
 
     async def collect(self, run, native_job_ref, attempt, provider_session):
-        client, task = await self._task(run, native_job_ref, provider_session)
+        client, task = await self._task(run, native_job_ref, attempt, provider_session)
         if task.get("status") != "COMPLETED":
             return AdapterOutcome("unknown", native_job_ref=native_job_ref)
         token = None
@@ -230,12 +227,11 @@ class ReleaseReadinessAdapter:
                                       "rubric_version": "release-diff-v1", "findings": findings,
                                       "cleanup": {"action": "retain_native_task", "outcome": "not_required"},
                                       "finding_count": len(findings),
-                                      "coverage": "partial" if any(row["validation"] != "supported"
-                                                                 for row in findings) or not findings else "complete",
-                                      "coverage_mode": "full_snapshot", "manifest_ref": run.manifest["archive"]})
+                                      "coverage": "unknown", "coverage_mode": "native_observation",
+                                      "coverage_reason": QUALIFICATION_CODE, "manifest_ref": run.manifest["archive"]})
 
     async def cancel(self, run, native_job_ref, attempt, provider_session):
-        client, task = await self._task(run, native_job_ref, provider_session)
+        client, task = await self._task(run, native_job_ref, attempt, provider_session)
         terminal = task.get("status") in {"COMPLETED", "FAILED", "TIMED_OUT", "CANCELED"}
         if not terminal:
             await asyncio.to_thread(client.update_backlog_task, agentSpaceId=task["agentSpaceId"],
@@ -246,12 +242,3 @@ class ReleaseReadinessAdapter:
                        "confirmed" if observed.classification == "stopped" else "unconfirmed")}
         return AdapterOutcome(observed.classification, native_job_ref=native_job_ref,
                               observation={**observed.observation, "cleanup": cleanup})
-
-
-def _attempt(run, task):
-    from types import SimpleNamespace
-
-    description = json.loads(task["description"])
-    return SimpleNamespace(run_id=run.run_id, input_hash=description["manifest_hash"],
-                           idempotency_token=description["idempotency_token"],
-                           attempt_id=description["attempt_id"])

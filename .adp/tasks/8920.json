@@ -1,0 +1,582 @@
+{
+  "version": 2,
+  "issue": 8920,
+  "updated_at": "2026-10-29T09:52:47.653Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s13",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Serve reports only when their entire dataset is authorized",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "P2",
+      "title": "Stop revoked readers before release and on later pages",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Isolate datasets, cursors, and retained snapshots",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 7,
+      "total": 8
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Validate a complete versioned dataset policy and require every source and evidence dependency",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/results.py"
+      ],
+      "note": "Existing completion retained; selected reader and descriptor-schema tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Serve reports only when their entire dataset is authorized"
+      },
+      "commits": [
+        "32cac26"
+      ],
+      "started_at": "2026-10-29T08:41:28.730Z",
+      "finished_at": "2026-10-29T08:46:09.640Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; selected reader and descriptor-schema tests pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect gateway serving to fresh Project, source, and evidence authority",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/routes.py"
+      ],
+      "note": "R2 and R3 repaired locally: native Profile references use owning Product/Project authority; shared connections support multiple required selections without choosing an arbitrary binding.",
+      "planStep": {
+        "id": "P1",
+        "title": "Serve reports only when their entire dataset is authorized"
+      },
+      "commits": [
+        "ab448d6"
+      ],
+      "started_at": "2026-10-29T08:46:09.640Z",
+      "finished_at": "2026-10-29T08:55:16.700Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "R2 and R3 repaired locally: native Profile references use owning Product/Project authority; shared connections support multiple required selections without choosing an arbitrary binding."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run qualified shared and restricted reader and gateway unit tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_results_read.py",
+        "modules/gateway/tests/insights/test_results_route.py"
+      ],
+      "note": "Local suites pass, including native Profile references, multiple healthy selections, required-selection revocation, and missing-selection denial. Fixtures are not live admission evidence.",
+      "planStep": {
+        "id": "P1",
+        "title": "Serve reports only when their entire dataset is authorized"
+      },
+      "started_at": "2026-10-29T08:55:16.700Z",
+      "finished_at": "2026-10-29T08:55:16.700Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Local suites pass, including native Profile references, multiple healthy selections, required-selection revocation, and missing-selection denial. Fixtures are not live admission evidence."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Assert Project permission cannot substitute for denied source permission",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_results_read.py",
+        "modules/gateway/tests/insights/test_results_route.py"
+      ],
+      "note": "Whole-result denial tests pass with retained Project visibility and denied source authority.",
+      "planStep": {
+        "id": "P1",
+        "title": "Serve reports only when their entire dataset is authorized"
+      },
+      "started_at": "2026-10-29T08:55:16.700Z",
+      "finished_at": "2026-10-29T08:55:16.700Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Whole-result denial tests pass with retained Project visibility and denied source authority."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Recheck fresh complete authority after construction and before releasing bytes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/results.py",
+        "modules/gateway/src/insights_results/routes.py"
+      ],
+      "note": "R1 repaired locally: final descriptor I/O precedes a fresh, guarded authorization transaction; buffered results are released only after the complete decision.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop revoked readers before release and on later pages"
+      },
+      "started_at": "2026-10-29T08:55:16.700Z",
+      "finished_at": "2026-10-29T08:58:03.502Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "R1 repaired locally: final descriptor I/O precedes a fresh, guarded authorization transaction; buffered results are released only after the complete decision."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run deterministic reader and gateway revocation-barrier unit tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_results_read.py",
+        "modules/gateway/tests/insights/test_results_route.py",
+        "modules/gateway/tests/insights/test_release_authority.py",
+        "modules/gateway/tests/insights/conftest.py"
+      ],
+      "note": "Snapshot and final-policy-read barriers pass. PostgreSQL tests verify concurrent readers, blocked authority writes, inserted revocations, and fail-closed guard acquisition.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop revoked readers before release and on later pages"
+      },
+      "commits": [
+        "9a6dd83"
+      ],
+      "started_at": "2026-10-29T08:58:03.502Z",
+      "finished_at": "2026-10-29T08:58:03.502Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Snapshot and final-policy-read barriers pass. PostgreSQL tests verify concurrent readers, blocked authority writes, inserted revocations, and fail-closed guard acquisition."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Assert a cached Project set cannot survive a source or evidence revocation",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/insights/test_results_route.py"
+      ],
+      "note": "Revoked response/page denial and restored-authority retries pass locally.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop revoked readers before release and on later pages"
+      },
+      "started_at": "2026-10-29T08:58:03.502Z",
+      "finished_at": "2026-10-29T08:58:03.502Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Revoked response/page denial and restored-authority retries pass locally."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject unqualified scope and bind signed cursors to policy and dataset versions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/results.py"
+      ],
+      "note": "Existing implementation retained; selected scope and cursor regressions pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Isolate datasets, cursors, and retained snapshots"
+      },
+      "commits": [
+        "b2aaed5"
+      ],
+      "started_at": "2026-10-29T08:58:03.502Z",
+      "finished_at": "2026-10-29T09:00:15.490Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; selected scope and cursor regressions pass."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Constrain gateway snapshot selection and bounded storage reads to trusted scope",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/routes.py"
+      ],
+      "note": "Fixed-key and bounded-read behavior remains intact. Source-owned publisher integration remains unverified.",
+      "planStep": {
+        "id": "P3",
+        "title": "Isolate datasets, cursors, and retained snapshots"
+      },
+      "commits": [
+        "dcd3a52"
+      ],
+      "started_at": "2026-10-29T09:00:15.490Z",
+      "finished_at": "2026-10-29T09:08:23.893Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Fixed-key and bounded-read behavior remains intact. Source-owned publisher integration remains unverified."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run reader and gateway unit denial matrix for scope, epoch, outage, and bounds",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_results_read.py",
+        "modules/gateway/tests/insights/test_results_route.py"
+      ],
+      "note": "Selected reader and gateway denial tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Isolate datasets, cursors, and retained snapshots"
+      },
+      "started_at": "2026-10-29T09:08:23.893Z",
+      "finished_at": "2026-10-29T09:08:23.893Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Selected reader and gateway denial tests pass."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert foreign cursors and caller-supplied paths cannot select another audience",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_results_read.py",
+        "modules/gateway/tests/insights/test_results_route.py"
+      ],
+      "note": "Foreign-cursor and caller-path denial checks pass locally.",
+      "planStep": {
+        "id": "P3",
+        "title": "Isolate datasets, cursors, and retained snapshots"
+      },
+      "started_at": "2026-10-29T09:08:23.893Z",
+      "finished_at": "2026-10-29T09:08:23.893Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Foreign-cursor and caller-path denial checks pass locally."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Prepare reproducible shared and restricted policy fixtures for the real reader",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s13.py"
+      ],
+      "note": "Existing synthetic fixtures retained; no live qualification claimed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Serve reports only when their entire dataset is authorized"
+      },
+      "commits": [
+        "6ffe8b6"
+      ],
+      "started_at": "2026-10-29T09:08:23.893Z",
+      "finished_at": "2026-10-29T09:10:38.318Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Existing synthetic fixtures retained; no live qualification claimed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local API and CLI fixture assertions against independent shared totals",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s13.py"
+      ],
+      "note": "Local S13 and installed-CLI fixture tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Serve reports only when their entire dataset is authorized"
+      },
+      "started_at": "2026-10-29T09:10:38.318Z",
+      "finished_at": "2026-10-29T09:10:38.318Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Local S13 and installed-CLI fixture tests pass."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Observe installed API and CLI against controlled admitted shared and restricted fixtures",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance: access engineer owns controlled S04/S12 admission and deployed authority verification. Not performed in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Serve reports only when their entire dataset is authorized"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance: access engineer owns controlled S04/S12 admission and deployed authority verification. Not performed in this repair."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide a bounded deterministic read barrier and revocation scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/test_i23_registry.py",
+        "modules/insights/tests/devlake_poc/test_s13.py"
+      ],
+      "note": "Existing local scenario retained; additional final-policy-read regression lives in the gateway tests.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop revoked readers before release and on later pages"
+      },
+      "commits": [
+        "d22eb09"
+      ],
+      "started_at": "2026-10-29T09:10:38.318Z",
+      "finished_at": "2026-10-29T09:14:26.747Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Existing local scenario retained; additional final-policy-read regression lives in the gateway tests."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run local barrier assertions for zero released bytes and rejected later pages",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s13.py"
+      ],
+      "note": "Synthetic Project, source, and evidence revocation scenarios pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop revoked readers before release and on later pages"
+      },
+      "started_at": "2026-10-29T09:14:26.747Z",
+      "finished_at": "2026-10-29T09:14:26.747Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic Project, source, and evidence revocation scenarios pass."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Observe a real grant change while snapshot loading is paused",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance: access engineer and gateway/runtime owners retain deployed-reader, real-grant, and controlled-barrier verification.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop revoked readers before release and on later pages"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance: access engineer and gateway/runtime owners retain deployed-reader, real-grant, and controlled-barrier verification."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Prepare foreign-scope and authority-outage denial scenarios",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s13.py",
+        "modules/insights/tests/test_i23_registry.py"
+      ],
+      "note": "Existing synthetic authority oracle and HTTP scenarios retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Isolate datasets, cursors, and retained snapshots"
+      },
+      "commits": [
+        "3f339e8"
+      ],
+      "started_at": "2026-10-29T09:14:26.747Z",
+      "finished_at": "2026-10-29T09:18:48.139Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Existing synthetic authority oracle and HTTP scenarios retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run local fixed-oracle denial assertions for invalid scope and outage",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s13.py"
+      ],
+      "note": "Selected S13, registry, and reader scope tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Isolate datasets, cursors, and retained snapshots"
+      },
+      "started_at": "2026-10-29T09:18:48.139Z",
+      "finished_at": "2026-10-29T09:18:48.139Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Selected S13, registry, and reader scope tests pass."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Observe live foreign/missing/stale scope and independent object readback",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance: access engineer retains isolated actors, admitted fixtures, deployed-reader checks, and authorized independent object readback.",
+      "planStep": {
+        "id": "P3",
+        "title": "Isolate datasets, cursors, and retained snapshots"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance: access engineer retains isolated actors, admitted fixtures, deployed-reader checks, and authorized independent object readback."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run local reader unit tests for shared, missing, private and mismatched policy",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_results_read.py"
+      ],
+      "note": "Selected reader validation tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Serve reports only when their entire dataset is authorized"
+      },
+      "started_at": "2026-10-29T08:46:09.640Z",
+      "finished_at": "2026-10-29T08:46:09.640Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Selected reader validation tests pass."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run reader unit tests for stale policy, foreign viewer and invalid paths",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_results_read.py"
+      ],
+      "note": "Selected reader scope and invalid-input tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Isolate datasets, cursors, and retained snapshots"
+      },
+      "started_at": "2026-10-29T09:00:15.490Z",
+      "finished_at": "2026-10-29T09:00:15.490Z",
+      "run_id": "orch:15170406-2ff1-57d8-b3c7-48f0b7f03738",
+      "attempt": 1,
+      "checkpoint_note": "Selected reader scope and invalid-input tests pass."
+    }
+  ]
+}

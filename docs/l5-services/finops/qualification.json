@@ -1,8 +1,24 @@
 {
   "schema_version": 1,
-  "recorded_at": "2026-10-27",
+  "recorded_at": "2026-10-29",
   "design_revision": "30ca157aa68c7f3ceace28c5a118f4df7e87bb43",
   "native_ready": false,
+  "operator_preflight": {
+    "status": "reported_not_installed",
+    "source": "Operator-reported bounded native inquiry and fresh-session readback, 2026-10-29; source evidence retained privately",
+    "observed": ["Selected conversation routes use a c parameter; the observed console listed three histories", "Outgoing question bubble is nested in a message wrapper; the incoming answer is in the immediate next message wrapper", "The incoming message includes .chat-markdown and the final answer wrapper exposes Helpful, Not helpful and Copy response controls", "Operator-reported account-wide native answer agreed with separate account-level Cost Explorer rows; this does not establish Product-attributable spending"],
+    "unverified": ["Observed wrapper topology, answer-only selector and terminal classification have not been qualified through an installed private browser", "Per-Product native agent display label in a versioned binding receipt", "Existing associated native data/operator roles are account-wide; a Product-specific Billing View and data-role isolation through installed L5 are unverified", "Installed-worker recovery, executor image readback and live TLS handshake"],
+    "tested_revision": null,
+    "private_evidence_ref": null
+  },
+  "policy_preflight": {
+    "status": "candidate_not_installed",
+    "source": "Operator IAM readback, Access Analyzer and IAM simulation, 2026-10-29; source evidence retained privately",
+    "observed": ["Selected account currently exposes only one healthy primary Billing View", "Candidate CE/billing policy restricts GetCostAndUsage and GetBillingViewData to the selected view with a bounded expiry", "Candidate native launch policy enumerates six documented console actions without agent-resource restrictions, and limits GetRole to associated roles", "Operator reported ten policy simulations: selected billing and launch allowed; foreign view/role, expired sessions, automation and accept-request denied"],
+    "unverified": ["No candidate session policy is installed or exercised through the Product broker", "A primary account-wide view and associated account-wide operator/data roles do not establish Product-level billing isolation", "Web application assumes a separate operator role; narrowing the launch session does not narrow its role permissions", "Selected Product binding, attached view and role identity require installed readback before consumers are enabled"],
+    "tested_revision": null,
+    "private_evidence_ref": null
+  },
   "catalog_mapping": {"status": "unresolved", "module_id": null, "feature_id": null, "owner": "FO01 and PranavSharma1000 with SA01 #8683", "source": "https://github.com/aws-e/adp/issues/8683", "tested_revision": null},
   "billing_boundary": {
     "selection": {"connection": "explicit_only", "billing_view": "explicit_only", "data_role": "explicit_only", "primary_view_fallback": false, "ambient_role_fallback": false},
@@ -20,6 +36,8 @@
   "facts": {
     "provider_version": {"status": "documented", "finding": "AWS FinOps Agent is in preview; no stable automation interface/version is established by this guide.", "source": "https://docs.aws.amazon.com/finops-agent/latest/userguide/what-is.html", "tested_revision": null, "private_evidence_ref": null, "owner": "FO01"},
     "supported_surface": {"status": "documented", "finding": "The public creation guide describes a console wizard and web application, not a qualified native automation API.", "source": "https://docs.aws.amazon.com/finops-agent/latest/userguide/creating-an-agent.html", "tested_revision": null, "private_evidence_ref": null, "owner": "FO01"},
+    "native_iam_resource_scope": {"status": "documented", "finding": "Current FinOps Agent service authorization lists permission-only actions with no resource types or condition keys. Native UI session policy must name only needed actions with Resource *; IAM does not constrain an individual agent. The private executor must select the current Product agent exactly and deny foreign hosts.", "source": "https://docs.aws.amazon.com/service-authorization/latest/reference/list_finops-agent.html", "tested_revision": null, "private_evidence_ref": null, "owner": "FO01/FO07"},
+    "native_console_policy": {"status": "documented", "finding": "AWS setup guide lists GetAgentSpace, ListAgentSpaces, ListConnections, GetConnection, ListIntegrations and CreateOneTimeLoginSession for console access. Bounded native inquiry must exclude setup, delete, automation and accept-request actions; constrain IAM GetRole to selected roles. Operator readback associates existing roles with an account-wide native agent, not a dedicated Product/Billing View; do not infer scoped native readiness.", "source": "https://docs.aws.amazon.com/finops-agent/latest/userguide/setting-up.html", "tested_revision": null, "private_evidence_ref": null, "owner": "FO01/FO07"},
     "automation_terms": {"status": "unverified", "finding": "Permitted automation and supported request interface require current provider qualification; no undocumented endpoint is assumed.", "source": "https://docs.aws.amazon.com/finops-agent/latest/userguide/creating-an-agent.html", "tested_revision": null, "private_evidence_ref": null, "owner": "FO01"},
     "eligibility": {"status": "unverified", "finding": "Selected account eligibility and entitlement have not been checked.", "source": "https://docs.aws.amazon.com/finops-agent/latest/userguide/what-is.html", "tested_revision": null, "private_evidence_ref": null, "owner": "FO01"},
     "regional_availability": {"status": "unverified", "finding": "Availability for the explicitly selected target region has not been checked.", "source": "https://docs.aws.amazon.com/finops-agent/latest/userguide/what-is.html", "tested_revision": null, "private_evidence_ref": null, "owner": "FO01"},

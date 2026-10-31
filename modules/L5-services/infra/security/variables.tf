@@ -69,3 +69,6 @@ variable "rds_connect_arn" {
     error_message = "A scoped RDS IAM database user ARN is required."
   }
 }
+
+
+variable "agent_registry_table_name" { type = string }

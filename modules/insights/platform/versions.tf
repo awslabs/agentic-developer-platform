@@ -75,6 +75,28 @@ variable "github_api_cidrs" {
   }
 }
 
+variable "l5_consumer_verification_keys" {
+  type        = map(string)
+  default     = {}
+  description = "Gateway public Ed25519 verification keys only; never private signing material."
+  validation {
+    condition = alltrue([for key in values(var.l5_consumer_verification_keys) :
+      startswith(key, "-----BEGIN PUBLIC KEY-----") && !strcontains(key, "PRIVATE KEY")
+    ])
+    error_message = "Only public verification keys may be distributed to Insights."
+  }
+}
+
+variable "l5_authority_gateway_url" {
+  type        = string
+  default     = "http://bedrockgateway.adp-gateway.svc.cluster.local:80"
+  description = "Private Gateway authority callback; network policy permits only Gateway pods."
+  validation {
+    condition     = can(regex("^https?://[a-z0-9.-]+(:[0-9]+)?$", var.l5_authority_gateway_url))
+    error_message = "Provide a private origin without credentials, query, fragment, or path."
+  }
+}
+
 data "terraform_remote_state" "platform" {
   backend = "s3"
   config = {

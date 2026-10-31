@@ -78,7 +78,7 @@ async def test_unqualified_finops_submission_never_selects_queue_or_admits(queue
 async def test_finops_rollback_disables_new_submissions_but_keeps_worker_transport(queues, monkeypatch):
     from fastapi import HTTPException
 
-    monkeypatch.setenv("L5_WORK_QUEUE_URL", "https://sqs.example.test/shared-work")
+    monkeypatch.setenv("L5_FINOPS_WORK_QUEUE_URL", "https://sqs.example.test/finops-work")
     app = FastAPI()
     app.state.l5_finops_authority = object()
     selected = l5_integration.backend(
@@ -106,7 +106,7 @@ async def test_finops_rollback_disables_new_submissions_but_keeps_worker_transpo
     dispatched.assert_awaited_once()
 
 
-async def test_finops_host_receives_only_server_selected_authority_and_shared_queue(queues, monkeypatch):
+async def test_finops_host_receives_only_server_selected_authority_and_own_queue(queues, monkeypatch):
     app = FastAPI()
     authority = object()
     app.state.l5_finops_authority = authority
@@ -118,13 +118,12 @@ async def test_finops_host_receives_only_server_selected_authority_and_shared_qu
     selected = l5_integration.backend("finops", request, SimpleNamespace(bind=None), actor, None)
 
     assert selected.finops_authority is authority
-    if "security" in queues:
-        await selected.publish({"work_id": "example-work"}, 0)
-        client.send_message.assert_called_once()
-        assert client.send_message.call_args.kwargs["QueueUrl"] == queues["security"]
-    else:
-        assert selected.publish is None
-        client.send_message.assert_not_called()
+    assert selected.publish is None
+    client.send_message.assert_not_called()
+    monkeypatch.setenv("L5_FINOPS_WORK_QUEUE_URL", "https://sqs.example.test/finops-work")
+    selected = l5_integration.backend("finops", request, SimpleNamespace(bind=None), actor, None)
+    await selected.publish({"work_id": "example-work"}, 0)
+    assert client.send_message.call_args.kwargs["QueueUrl"] == "https://sqs.example.test/finops-work"
 
     other = l5_integration.backend("devops", request, SimpleNamespace(bind=None), actor, None)
     assert other.finops_authority is None

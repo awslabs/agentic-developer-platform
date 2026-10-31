@@ -72,6 +72,9 @@ def authority(receipt):
             "qualified_executor_ref": SOURCE, "delegation_id": "delegation-a", "delegation_version": 1,
             "delegation_active": True, "trigger": deepcopy(TRIGGER), "source_refs": [SOURCE],
             "capabilities": ["refactor"], "transform_settings": SETTINGS,
+            "provider_identity": {"account_id": "123456789012",
+                                  "role_arn": "arn:aws:iam::123456789012:role/example",
+                                  "region": "example-region"},
             "transform_qualification": QUALIFIED,
             "transform_test_policy": {**TEST_POLICY, "test_policy_ref": SOURCE},
             "profile_ref": SOURCE, "adapter_revision": "1", "visibility": "only_me",
@@ -168,6 +171,29 @@ async def test_transform_schedule_denies_changed_authority_before_effects(occurr
         assert (await session.get(EventReceipt, ("tenant-a", "product-a", "project-a", "transform",
                                                  "scheduled-transform", receipt.event_id))).state == "pending"
         assert not source_client.captures and not budget_checks
+        assert await session.scalar(select(func.count()).select_from(Run)) == 0
+        assert await session.scalar(select(func.count()).select_from(Work)) == 0
+
+
+@pytest.mark.asyncio
+async def test_unqualified_check_duration_denies_admission_before_capture(occurrence):
+    sessions, receipt = occurrence
+    source_client = SourceClient()
+    policy = {**TEST_POLICY, "test_policy_ref": SOURCE,
+              "commands": [{**TEST_POLICY["commands"][0], "timeout_seconds": 121}]}
+
+    async def verify_target(selected):
+        return {**authority(selected), "transform_test_policy": policy}, source_client
+
+    async def publish(envelope, delay):
+        pytest.fail("unqualified check cannot publish paid work")
+
+    async with sessions() as session:
+        with pytest.raises(HTTPException) as denied:
+            await admit_source_receipt(session, sessions, receipt, verify_target, publish, now=NOW)
+        assert denied.value.detail == {"code": "transform_test_policy_unavailable"}
+        await session.rollback()
+        assert not source_client.captures
         assert await session.scalar(select(func.count()).select_from(Run)) == 0
         assert await session.scalar(select(func.count()).select_from(Work)) == 0
 

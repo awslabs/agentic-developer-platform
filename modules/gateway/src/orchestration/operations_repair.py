@@ -44,6 +44,41 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
             .order_by(OrchestrationExecution.cycle, OrchestrationAction.created_at, OrchestrationAction.id)
         )
     ).all()
+    # An owner adoption reconciles (rather than overwrites) earlier publication
+    # and merge history. Every consumer validates that immutable checkpoint
+    # before advancing through repairs belonging to the new release.
+    node = await session.get(OrchestrationNode, node_id)
+    if node is None or node.org_id != org_id:
+        return None
+    if contract is None:
+        contract = await accepted_node_contract(session, node)
+    release = contract.node.operational_release_binding if contract is not None else None
+    if release is not None and release.maintenance_adoption_id is not None:
+        from .maintenance_adoption_resolution import verified_adoption
+        from .maintenance_repair_coverage import covered_publication
+        from .review_cycle import CycleBlockedError
+
+        try:
+            adoption = await verified_adoption(session, node, contract)
+        except CycleBlockedError:
+            return None
+        if adoption is None or cycle <= adoption["checkpoint_cycle"] or pins != adoption["pins"]:
+            return None
+        rows = [
+            (action, execution)
+            for action, execution in rows
+            if execution.cycle > adoption["checkpoint_cycle"]
+            and not (
+                action.kind == "operations_repair_pr"
+                and covered_publication(
+                    adoption,
+                    repository=(action.detail or {}).get("repository", release.repository),
+                    receipt_ref=action.receipt_ref,
+                    pull_number=(action.detail or {}).get("pull_number"),
+                    head=(action.detail or {}).get("head"),
+                )
+            )
+        ]
     # A PR can have several recorded heads as CI repairs are published. Only
     # its latest published head needs a merge receipt; progress reports and
     # checks_verified never substitute for the protected merge journal.
@@ -105,7 +140,9 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
             if result is None:
                 return None
         receipt_policy = policy
-        if execution.accepted_plan_version != plan_version:
+        # A historical query may use the original execution version while its
+        # verified contract carries the current plan's authority context.
+        if execution.accepted_plan_version != plan_version or execution.accepted_plan_version != contract.plan_version:
             receipt_policy = await historical_repair_policy(session, node=node, execution=execution, action=row, contract=contract, current=policy)
             if receipt_policy is None:
                 return None

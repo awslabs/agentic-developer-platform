@@ -9,7 +9,7 @@ from src.products.models import Product
 from src.shared.identity import workspaces
 from src.shared.models.base import utcnow
 from src.shared.models.organization import TeamMembership, User
-from src.shared.models.vault import CredentialServiceDelegation, UserCredential
+from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation, UserCredential
 from src.shared.schemas.auth import TokenContext
 
 
@@ -58,6 +58,14 @@ def owner_scope(member: User, tenant_id: str):
 
 
 async def current_l5_parent(db: AsyncSession, grant: CredentialServiceDelegation) -> bool:
+    from src.auth.l5_devops_knowledge_scope import current_knowledge_scope, is_knowledge_scope
+    from src.auth.l5_execution_scope import current_execution_scope
+    from src.auth.l5_transform_branch_scope import occurrence_source, parent_scope
+
+    if is_knowledge_scope(grant):
+        return await current_knowledge_scope(db, grant)
+    if not await current_execution_scope(db, grant):
+        return False
     if grant.parent_delegation_id is None:
         return True
     parent = await db.get(CredentialServiceDelegation, grant.parent_delegation_id, populate_existing=True)
@@ -73,16 +81,22 @@ async def current_l5_parent(db: AsyncSession, grant: CredentialServiceDelegation
         and parent.product_id == grant.product_id
         and parent.project_id == grant.project_id
         and parent.created_by == grant.created_by
+        and parent.execution_scope == parent_scope(grant.execution_scope)
         and parent.binding_generation == grant.binding_generation
         and set(grant.operations).issubset(parent.operations)
         and set(grant.capabilities).issubset(parent.capabilities)
-        and all(source in parent.sources for source in grant.sources)
+        and all(source in parent.sources or source == occurrence_source(grant) for source in grant.sources)
     )
 
 
 async def service_product_scope(
     db: AsyncSession, actor: TokenContext, delegation_id: str | None, product_id: str, project_id: str, operation: str
 ) -> CredentialServiceDelegation | None:
+    return await _service_product_scope(db, actor, delegation_id, product_id, project_id, operation, getattr(actor, "agent_registry_id", ""))
+
+
+async def _service_product_scope(db, actor, delegation_id, product_id, project_id, operation, delegated_service_id):
+    """Shared current-owner checks; callers own any narrow service mediation."""
     from src.auth.vault_service import _visible_credential_filter
 
     if actor.account_type != "service" or actor.auth_source != "iam" or not actor.agent_registry_id or not delegation_id:
@@ -100,9 +114,9 @@ async def service_product_scope(
         credential_expiry = credential_expiry.replace(tzinfo=UTC)
     if (
         grant is None
-        or grant.service_id != actor.agent_registry_id
-        or credential is None
-        or credential.org_id != grant.tenant_id
+        or grant.service_id != delegated_service_id
+        or (credential is None and grant.installation_id is None)
+        or (credential is not None and credential.org_id != grant.tenant_id)
         or (credential_expiry is not None and credential_expiry <= utcnow())
         or grant.product_id != product_id
         or grant.project_id != project_id
@@ -125,6 +139,25 @@ async def service_product_scope(
             "is_admin": False,
         }
     )
+    if grant.installation_id is not None:
+        from src.admin.installations.resolver import InstallationOwnershipError, assert_installation_owned_by
+
+        installation = await db.get(ChannelTenantMap, grant.installation_id, populate_existing=True)
+        if (
+            grant.credential_id is not None
+            or installation is None
+            or installation.org_id != grant.tenant_id
+            or installation.provider != "github"
+            or installation.ownership_disputed
+            or not installation.installation_id
+            or (installation.provider_scope_id.startswith("personal:") and installation.installed_by_user_id != member.id)
+        ):
+            return None
+        try:
+            await assert_installation_owned_by(grant.tenant_id, int(installation.installation_id), db=db)
+        except (InstallationOwnershipError, ValueError):
+            return None
+        return grant
     visible = _visible_credential_filter(owner)
     if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == credential.id, or_(*visible))):
         return None

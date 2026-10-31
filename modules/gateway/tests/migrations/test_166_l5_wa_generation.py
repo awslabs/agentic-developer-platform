@@ -11,11 +11,12 @@ from sqlalchemy.exc import IntegrityError
 
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def test_generation_bridge_extends_retention_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["169_atlassian_system"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("166_l5_wa_generation").down_revision == "165_l5_source_retention"
     assert all(len(revision.revision) <= 32 for revision in scripts.walk_revisions())
 
@@ -128,9 +129,9 @@ def test_gateway_upgrade_preserves_attempts_and_collection_checkpoints(pg_url):
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "165_l5_source_retention")
         assert refused.returncode != 0
-        assert "retains work history" in refused.stderr
+        assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_atlassian_system"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert dict(connection.execute(select(WorkerAttempt)).mappings().one()) == attempt_saved
             assert dict(connection.execute(select(GenerationCollection)).mappings().one()) == collection_saved
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before

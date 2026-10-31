@@ -281,6 +281,7 @@ def contained_worker(monkeypatch):
     than allowed to reach AWS; the authority and token-broker paths stay off so
     this test covers model plumbing only.
     """
+    monkeypatch.setattr("lib.branch_reconciliation.reconcile_git_branch", MagicMock(return_value={"status": "up_to_date"}))
     for leaked in ("ADP_MODEL_REQUESTED", "ADP_MODEL_RESOLVED"):
         monkeypatch.delenv(leaked, raising=False)
     monkeypatch.setattr("entrypoint._start_sigv4_proxy", MagicMock())

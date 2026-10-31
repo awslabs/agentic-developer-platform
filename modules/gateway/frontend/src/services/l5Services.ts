@@ -240,9 +240,9 @@ export const configureDevOpsPrevention = (
 ) => apiClient.request<DevOpsPrevention>(`${devOpsBindingPath(productId, projectId, bindingId)}/prevention`, {
   method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Match': etag }, body: { configuration_revision: configurationRevision, action },
 });
-export const launchDevOpsBrowser = (productId: string, projectId: string, bindingId: string, configurationRevision: number) =>
-  apiClient.request<{ binding_id: string; launch_url: string; expires_at: string }>(`${devOpsBindingPath(productId, projectId, bindingId)}/browser-launch`, {
-    method: 'POST', body: { configuration_revision: configurationRevision },
+export const launchDevOpsBrowser = (productId: string, projectId: string, bindingId: string, configurationRevision: number, observationId?: string) =>
+  apiClient.request<{ binding_id: string; launch_url: string; expires_at: string; observation_receipt_id?: string }>(`${devOpsBindingPath(productId, projectId, bindingId)}/browser-launch`, {
+    method: 'POST', headers: observationId ? { 'X-ADP-Observation-ID': observationId } : {}, body: { configuration_revision: configurationRevision },
   });
 export interface DevOpsRunInput {
   service_id: 'devops'; configuration_revision: number; binding_id: string;
@@ -253,9 +253,9 @@ export const listDevOpsRuns = (productId: string, projectId: string) =>
   apiClient.get<{ items: DevOpsRun[] }>(`${devOpsPath(productId, projectId)}/runs`);
 export const getDevOpsRun = (productId: string, projectId: string, runId: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
-export const submitDevOpsRun = (productId: string, projectId: string, input: DevOpsRunInput, receipt = productReceipt()) =>
+export const submitDevOpsRun = (productId: string, projectId: string, input: DevOpsRunInput, receipt = productReceipt(), observationId?: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs`, {
-    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: input,
+    method: 'POST', headers: { 'Idempotency-Key': receipt, ...(observationId ? { 'X-ADP-Observation-Effect': observationId, 'X-ADP-Observation-Operation': 'submit' } : {}) }, body: input,
   });
 export const listDevOpsResults = (productId: string, projectId: string) =>
   apiClient.get<{ items: DevOpsResult[] }>(`${devOpsPath(productId, projectId)}/results`);
@@ -279,10 +279,11 @@ export const getSecurityConfiguration = (productId: string, projectId: string) =
 
 export const saveSecurityConfiguration = (
   productId: string, projectId: string, settings: Partial<Omit<SecuritySettings, 'profile_ref'>>,
-  etag?: string, receipt = productReceipt(),
+  etag?: string, receipt = productReceipt(), evidenceChallenge?: string,
 ) => apiClient.requestWithEtag<SecurityConfiguration>(`${securityPath(productId, projectId)}/configuration`, {
   method: 'PUT',
-  headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) },
+  headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }),
+    ...(evidenceChallenge ? { 'X-ADP-Security-Evidence': evidenceChallenge } : {}) },
   body: settings,
 });
 
@@ -297,13 +298,55 @@ export interface SecurityBinding {
   connection_ref: RecordReference;
   native_resource_ref?: RecordReference;
   gaps: string[];
-  readiness: { capability: string; state: string; reason_codes: string[] }[];
+  readiness: SecurityReadinessEntry[];
 }
+
+/** Security binding readiness is what the provider adapter observed, not a
+ *  capability/state matrix: the source registration entry is
+ *  {kind: 'code_review_source_registration', registration, observed_at} and the
+ *  optional threat-model entry is {kind: 'threat_model' |
+ *  'threat_model_outcome_unknown' | 'threat_model_selection_required',
+ *  native_model_ref?, candidate_id?, observed_at?}. Other services report
+ *  {capability, state, reason_codes}. Every field is therefore optional and must
+ *  be rendered through securityReadinessSummary rather than assumed present. */
+export interface SecurityReadinessEntry {
+  kind?: string;
+  registration?: { [key: string]: unknown };
+  native_model_ref?: RecordReference;
+  candidate_id?: string;
+  observed_at?: string;
+  capability?: string;
+  state?: string;
+  reason_codes?: string[];
+}
+
+const readinessKindLabels: { [kind: string]: string } = {
+  code_review_source_registration: 'code review source registration',
+  threat_model: 'threat model',
+  threat_model_outcome_unknown: 'threat model outcome unknown',
+  threat_model_selection_required: 'threat model selection required',
+};
+
+export const securityReadinessSummary = (readiness: SecurityReadinessEntry[] | null | undefined) =>
+  (readiness ?? []).map(entry => {
+    if (entry.capability !== undefined || entry.state !== undefined) {
+      const reasons = entry.reason_codes?.length ? ` (${entry.reason_codes.join(', ')})` : '';
+      return `${entry.capability ?? entry.kind ?? 'readiness'}: ${entry.state ?? 'unknown'}${reasons}`;
+    }
+    const label = entry.kind ? readinessKindLabels[entry.kind] ?? entry.kind : 'readiness entry';
+    const detail = [
+      entry.native_model_ref?.record_id ? `model ${entry.native_model_ref.record_id}` : '',
+      entry.candidate_id ? `candidate ${entry.candidate_id}` : '',
+      entry.observed_at ? `observed ${entry.observed_at}` : '',
+      entry.reason_codes?.length ? entry.reason_codes.join(', ') : '',
+    ].filter(Boolean).join(', ');
+    return detail ? `${label} (${detail})` : label;
+  }).join('; ');
 
 export interface SecurityBindingOperation {
   operation_id: string;
   action: BindingAction;
-  state: 'accepted' | 'running' | 'waiting' | 'succeeded' | 'blocked' | 'failed' | 'outcome_unknown';
+  state: 'accepted' | 'running' | 'waiting' | 'succeeded' | 'blocked' | 'failed' | 'outcome_unknown' | 'cancelled' | 'abandoned';
   revision: number;
   gaps: string[];
   binding_id?: string;
@@ -476,7 +519,7 @@ export const retrySecurityPublication = (productId: string, projectId: string, p
 
 export type FinOpsConfiguration = Omit<SecurityConfiguration, 'settings'> & {
   settings: { service_id: 'finops'; enabled: boolean; finops: {
-    agent_mode?: 'create' | 'adopt'; native_agent_ref?: string;
+    agent_mode?: 'create' | 'adopt'; native_agent_ref?: string; native_agent_display_name?: string;
   }; [key: string]: unknown };
 };
 export type FinOpsBinding = SecurityBinding;
@@ -504,7 +547,7 @@ export interface FinOpsResult {
   attribution_evidence: FinOpsArtifact[];
   publication_id?: string;
   native: { status: 'answered' | 'refused' | 'failed' | 'outcome_unknown' | 'unavailable';
-    conversation_id: string | null; turn_id: string | null; answer_artifact: FinOpsArtifact | null;
+    conversation_id: string | null; turn_id: string | null; turn_locator?: string; answer_artifact: FinOpsArtifact | null;
     observed_at: string | null; measure: FinOpsMeasure };
   oracle: { collection_id: string; query_hash: string; observed_at: string | null;
     measure: FinOpsMeasure; pages: FinOpsArtifact[] };
@@ -542,6 +585,9 @@ export const listFinOpsResults = (productId: string, projectId: string, cursor?:
   apiClient.get<{ items: FinOpsResult[]; next_cursor?: string }>(`${finOpsPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const getFinOpsResult = (productId: string, projectId: string, resultId: string) =>
   apiClient.requestWithEtag<FinOpsResult>(`${finOpsPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`);
+export const getFinOpsNativeAnswer = (productId: string, projectId: string, resultId: string, revision: number) =>
+  apiClient.get<{ result_id: string; run_id: string; revision: number; artifact: FinOpsArtifact; text: string }>(
+    `${finOpsPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/native-answer?revision=${revision}`);
 export const getFinOpsPublication = (productId: string, projectId: string, publicationId: string) =>
   apiClient.get<SecurityPublication>(`${finOpsPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}`);
 export const listWellArchitectedRuns = (productId: string, projectId: string) => apiClient.get<{ items: SecurityRun[] }>(`${wellArchitectedPath(productId, projectId)}/runs`);

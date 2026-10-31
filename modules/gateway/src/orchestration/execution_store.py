@@ -1289,6 +1289,39 @@ async def advance_execution(
         next_check_at = advance.next_check_at
 
     now = _now()
+    if (row.phase, row.status) != (advance.phase.value, status.value):
+        # Scheduling polls also change revision/progressed_at. Retain only actual
+        # transitions so an exact capture can reject A -> B -> A without treating
+        # a harmless next_check_at update as changed release authority.
+        from .models import OrchestrationDecision
+
+        session.add(
+            OrchestrationDecision(
+                org_id=row.org_id,
+                flow_id=row.flow_id,
+                node_id=row.node_id,
+                kind="execution_phase_changed",
+                actor_id="system:execution-store",
+                actor_role="engine",
+                actor_kind="service",
+                created_at=now,
+                reason=json.dumps(
+                    {
+                        "execution_id": row.id,
+                        "cycle": row.cycle,
+                        "previous_revision": row.revision,
+                        "revision": row.revision + 1,
+                        "from_phase": row.phase,
+                        "from_status": row.status,
+                        "to_phase": advance.phase.value,
+                        "to_status": status.value,
+                        "claim_id": row.claim_id,
+                        "claim_generation": row.claim_generation,
+                    },
+                    sort_keys=True,
+                ),
+            )
+        )
     row.phase = advance.phase.value
     row.status = status.value
     row.next_check_at = next_check_at

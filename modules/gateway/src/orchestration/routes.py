@@ -88,7 +88,7 @@ from src.orchestration.cost import (
     UnknownReason,
     get_flow_cost,
 )
-from src.orchestration.cost_cache import SNAPSHOT_STARTED, get_display_costs, get_display_flow_cost
+from src.orchestration.cost_cache import SNAPSHOT_STARTED, DisplayCostRefreshUnavailable, get_display_costs, get_display_flow_cost
 from src.orchestration.dispatch_pass import (
     RoutingBlocker,
     issue_number_for_dispatch,
@@ -105,7 +105,9 @@ from src.orchestration.execution_read import MAX_EXECUTIONS_PER_PAGE, load_flow_
 from src.orchestration.executor_read import OperationsExecutorSummary
 from src.orchestration.external_completion_routes import router as external_completion_router
 from src.orchestration.flow_controls import router as flow_controls_router
+from src.orchestration.l5_observation_routes import router as l5_observation_router
 from src.orchestration.legacy_binding_routes import router as legacy_binding_router
+from src.orchestration.maintenance_adoption_routes import router as maintenance_adoption_router
 from src.orchestration.models import DecisionKind, NodeState, OrchestrationAmendmentIssueBinding, OrchestrationNode
 from src.orchestration.node_activity import NodeActivity, StoryExecution, load_bounded_story_execution, load_story_execution
 from src.orchestration.node_files import NodeFileGroup, project_file_groups
@@ -124,6 +126,7 @@ from src.orchestration.pr_identity import PrIdentityError, resolve_pr_identity
 from src.orchestration.proposal import EpicMetadata, LoopProposal, NodeLineage, WaveMetadata, split_address
 from src.orchestration.repository import OrchestrationRepository, WaveAggregate
 from src.orchestration.run_report_read import MAX_REPORTS_PER_PAGE, FlowRunReportsResponse, load_flow_run_reports
+from src.orchestration.security_evidence_roster import router as security_evidence_roster_router
 from src.orchestration.shared_amendment_routes import router as shared_amendment_router
 from src.orchestration.shared_budget_routes import router as shared_budget_router
 from src.orchestration.shared_concurrency_routes import router as shared_concurrency_router
@@ -134,6 +137,7 @@ from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
 
 from .delivery_progress import DeliveryProgress, current_executions, is_preserved_execution, node_progress, with_runtime_budget_wait
+from .story_run_insights import StoryRunInsight, current_story_run_insights
 
 logger = logging.getLogger("bedrockgateway.orchestration")
 
@@ -1316,12 +1320,20 @@ async def list_flows_route(
             load=load,
         )
         response = FlowListResponse.model_validate(projection)
-        # Money has its own freshness clock. Never extend it by embedding a
-        # previously cached cost in the structural summary cache.
-        ledger = await get_display_costs(read_db, org_id=current_user.org_id, address_prefixes=[flow.slug for flow in response.flows])
+    # Optional spend must not make healthy delivery progress unavailable. Use a
+    # separate snapshot so cancellation of the ledger query rolls back before
+    # returning the already-authorized structural response.
+    try:
+        async with _flow_read_snapshot(db) as cost_db:
+            ledger = await get_display_costs(cost_db, org_id=current_user.org_id, address_prefixes=[flow.slug for flow in response.flows])
         measured = _costs_by_flow(ledger)
         for flow in response.flows:
             flow.delivery_cost = _node_cost_response(_roll_up_delivery_cost(flow.slug, measured.get(flow.slug, [])))
+    except DisplayCostRefreshUnavailable:
+        for flow in response.flows:
+            flow.delivery_cost = _node_cost_response(
+                NodeCost(address=flow.slug, status=CostStatus.UNKNOWN, amount_usd=None, reason=UnknownReason.REFRESH_UNAVAILABLE)
+            )
     return response
 
 
@@ -1489,6 +1501,7 @@ class GraphNodeResponse(BaseModel):
     issue_url: str | None = None
     result_summary: str | None = None
     delivery_progress: DeliveryProgress | None = None
+    run_insight: StoryRunInsight | None = None
     configuration_problem: str | None = None
     last_gate_decision: GateDecisionSummary | None = None
     # True when the most recent stall/halt decision for this node was a stall.
@@ -1652,6 +1665,7 @@ class StoryActivityItem(BaseModel):
     run_id: str | None
     availability: Literal["available", "unavailable", "not_started"]
     execution_history: StoryExecution | None
+    run_insight: StoryRunInsight | None = None
 
 
 class FlowActivityResponse(BaseModel):
@@ -1677,6 +1691,7 @@ async def get_flow_activity(
             nodes = await _authorize_story_selection(db=db, current_user=current_user, flow_id=flow_id, node_ids=node_ids)
             bindings = await _current_story_bindings(db=db, org_id=current_user.org_id, flow_id=flow_id, nodes=nodes, deadline=deadline)
             selected = [(node.id, node.attempts, bindings[node.id]) for node in nodes]
+            run_insights = await current_story_run_insights(db, current_user=current_user, flow_id=flow_id, node_ids=[node.id for node in nodes])
             current = await current_continuations(db, org_id=current_user.org_id, flow_id=flow_id, node_ids=[node.id for node in nodes])
             continuations = {
                 run_id: current[node_id]
@@ -1706,6 +1721,7 @@ async def get_flow_activity(
                 run_id=run_id,
                 availability="not_started" if run_id is None else "available" if execution is not None else "unavailable",
                 execution_history=execution,
+                run_insight=run_insights.get(node_id),
             )
         )
     return FlowActivityResponse(flow_id=flow_id, observed_at=observed_at, items=items)
@@ -1740,6 +1756,10 @@ async def get_flow_graph(
 
     async with _flow_read_snapshot(db) as read_db:
         response = await _flow_graph_core(db=read_db, current_user=current_user, flow_id=flow_id)
+        if include_activity:
+            insights = await current_story_run_insights(read_db, current_user=current_user, flow_id=flow_id)
+            for node in response.nodes:
+                node.run_insight = insights.get(node.id)
         current = (
             await current_continuations(
                 read_db,
@@ -2507,6 +2527,9 @@ router.include_router(shared_window_router)
 router.include_router(evaluation_acceptance_router)
 router.include_router(build_completion_router)
 router.include_router(external_completion_router)
+router.include_router(maintenance_adoption_router)
+router.include_router(l5_observation_router)
+router.include_router(security_evidence_roster_router)
 router.include_router(evaluation_waiver_router)
 
 router.include_router(draft_revision_router)

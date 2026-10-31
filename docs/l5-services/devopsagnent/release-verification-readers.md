@@ -9,6 +9,12 @@ backend reads `l5_devops_verification_reader` from trusted application state
 and passes it as `verification_reader` to shared admission. Without a reader, admission returns
 `deployment_evidence_adapter_unavailable` and creates no run.
 
+The [concrete queue producer](queue-verification-producer.md) implements signed
+deployment evidence, a bounded independent Lambda oracle and exact owned-data
+cleanup. Its Gateway-bound factory is not installed in the runtime yet. The
+document lists the actual fixture preparation, permissions, source selection and
+native asset qualification still required before live completion.
+
 The deployment reader supplies `read_deployment(deployment_ref, target_ref)` and
 `read_scenarios(artifact_refs)`. The former returns matching scoped source,
 deployment, test-target and secret references, a deployed SHA, a fresh check time,

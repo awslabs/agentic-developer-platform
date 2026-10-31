@@ -138,6 +138,141 @@ class Counter:
 # --- Ref updates are never forced -------------------------------------------
 
 
+@pytest.mark.parametrize("comparison", ["ahead", "diverged"])
+async def test_reconcile_merges_only_default_into_assigned_branch(comparison):
+    recorder = Recorder()
+
+    def merge():
+        recorder.branch_head = NEW_COMMIT
+        return httpx.Response(201, json={"sha": NEW_COMMIT})
+
+    recorder.overrides = {
+        f"GET /repos/acme/widgets/compare/{HEAD}...{DEFAULT_HEAD}": httpx.Response(200, json={"status": comparison}),
+        "POST /repos/acme/widgets/merges": merge,
+    }
+    counter = Counter()
+    async with provider(recorder) as gh:
+        result = await gh.reconcile_work_branch(reauthorize=counter)
+    assert result["status"] == "merged" and result["head_revision"] == NEW_COMMIT
+    mutations = [(method, path, body) for method, path, body in recorder.requests if method != "GET"]
+    assert mutations == [
+        ("POST", "/repos/acme/widgets/merges", {"base": BRANCH, "head": DEFAULT_HEAD, "commit_message": f"Merge main into {BRANCH}"})
+    ]
+    assert counter.calls == 3
+    # Both the prior story head and the base must be ancestors of the observed result.
+    reads = [path for method, path, _ in recorder.requests if method == "GET"]
+    assert f"/repos/acme/widgets/compare/{NEW_COMMIT}...{HEAD}" in reads
+    assert f"/repos/acme/widgets/compare/{NEW_COMMIT}...{DEFAULT_HEAD}" in reads
+
+
+@pytest.mark.parametrize("head,status", [(None, "new_branch"), (HEAD, "up_to_date")])
+async def test_reconcile_noop_does_not_write(head, status):
+    recorder = Recorder(branch_head=head)
+    async with provider(recorder) as gh:
+        result = await gh.reconcile_work_branch(reauthorize=Counter())
+    assert result["status"] == status
+    assert all(method == "GET" for method, _, _ in recorder.requests)
+
+
+async def test_reconcile_conflict_preserves_story_and_reports_it():
+    recorder = Recorder(
+        overrides={
+            f"GET /repos/acme/widgets/compare/{HEAD}...{DEFAULT_HEAD}": httpx.Response(200, json={"status": "diverged"}),
+            "POST /repos/acme/widgets/merges": httpx.Response(409, json={"message": "Merge conflict"}),
+        }
+    )
+    async with provider(recorder) as gh:
+        result = await gh.reconcile_work_branch(reauthorize=Counter())
+    assert result == {"status": "conflict", "branch": BRANCH, "head_revision": HEAD, "base_revision": DEFAULT_HEAD}
+    assert not any(method in {"PATCH", "DELETE"} for method, _, _ in recorder.requests)
+
+
+async def test_reconcile_refuses_revoked_authority_before_mutation():
+    recorder = Recorder(
+        overrides={
+            f"GET /repos/acme/widgets/compare/{HEAD}...{DEFAULT_HEAD}": httpx.Response(200, json={"status": "ahead"}),
+        }
+    )
+    async with provider(recorder) as gh:
+        with pytest.raises(OperationRefusedError, match="authority withdrawn"):
+            await gh.reconcile_work_branch(reauthorize=Counter(fail_after=0))
+    assert all(method == "GET" for method, _, _ in recorder.requests)
+
+
+async def test_reconcile_detects_a_racing_story_update_before_mutation():
+    recorder = Recorder()
+
+    def comparison():
+        recorder.branch_head = NEW_COMMIT
+        return httpx.Response(200, json={"status": "diverged"})
+
+    recorder.overrides = {f"GET /repos/acme/widgets/compare/{HEAD}...{DEFAULT_HEAD}": comparison}
+    async with provider(recorder) as gh:
+        with pytest.raises(ProviderConflictError, match="branch changed"):
+            await gh.reconcile_work_branch(reauthorize=Counter())
+    assert all(method == "GET" for method, _, _ in recorder.requests)
+
+
+async def test_reconcile_cannot_target_default_branch():
+    recorder = Recorder()
+    with pytest.raises(OperationRefusedError, match="default branch"):
+        async with provider(recorder, _assignment(branch="main")) as gh:
+            await gh.reconcile_work_branch(reauthorize=Counter())
+    assert recorder.requests == []
+
+
+async def test_reconcile_refuses_a_changed_repository_default_branch():
+    recorder = Recorder(
+        overrides={
+            "GET /repos/acme/widgets": httpx.Response(200, json={"id": REPOSITORY_ID, "default_branch": "trunk"}),
+        }
+    )
+    async with provider(recorder) as gh:
+        with pytest.raises(OperationRefusedError, match="default branch changed"):
+            await gh.reconcile_work_branch(reauthorize=Counter())
+    assert all(method == "GET" for method, _, _ in recorder.requests)
+
+
+async def test_reconcile_lost_response_retry_observes_the_merge_without_repeating_it():
+    recorder = Recorder(
+        overrides={
+            f"GET /repos/acme/widgets/compare/{HEAD}...{DEFAULT_HEAD}": httpx.Response(200, json={"status": "diverged"}),
+        }
+    )
+
+    def landed_but_timed_out():
+        recorder.branch_head = NEW_COMMIT
+        raise httpx.ReadTimeout("response lost")
+
+    recorder.overrides["POST /repos/acme/widgets/merges"] = landed_but_timed_out
+    async with provider(recorder) as gh:
+        with pytest.raises(ProviderUnavailableError):
+            await gh.reconcile_work_branch(reauthorize=Counter())
+        result = await gh.reconcile_work_branch(reauthorize=Counter())
+    assert result["status"] == "up_to_date"
+    assert result["head_revision"] == NEW_COMMIT
+    assert len([method for method, _, _ in recorder.requests if method == "POST"]) == 1
+
+
+async def test_reconcile_refuses_success_if_concurrent_force_update_lost_either_parent():
+    recorder = Recorder(
+        overrides={
+            f"GET /repos/acme/widgets/compare/{HEAD}...{DEFAULT_HEAD}": httpx.Response(200, json={"status": "diverged"}),
+            f"GET /repos/acme/widgets/compare/{NEW_COMMIT}...{HEAD}": httpx.Response(200, json={"status": "diverged"}),
+        }
+    )
+
+    def overwritten():
+        recorder.branch_head = NEW_COMMIT
+        return httpx.Response(201, json={"sha": "d" * 40})
+
+    recorder.overrides["POST /repos/acme/widgets/merges"] = overwritten
+    async with provider(recorder) as gh:
+        with pytest.raises(OperationRefusedError):
+            await gh.reconcile_work_branch(reauthorize=Counter())
+    assert not any(method in {"PATCH", "DELETE"} for method, _, _ in recorder.requests)
+
+
 async def test_commit_updates_the_ref_without_force_and_on_the_observed_parent():
     """The two properties that keep a mediated commit from destroying work:
     the parent is the head we actually read, and `force` is false."""

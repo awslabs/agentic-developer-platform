@@ -205,7 +205,7 @@ async def deterministic_guidance(test_client, db_session, test_engine, app, sour
     verified = await test_client.post(path + "/" + binding.json()["id"] + "/verify", headers=mutation_headers(2, "i11_scn01_verify_1234"))
     assert verified.status_code == 202, verified.text
     assert verified.json()["status"] == "succeeded" and verified.json()["coverage"] == "complete"
-    assert provider.calls == [("installation", 17), ("repository", 17, 35)]
+    assert provider.calls == [("installation", 17), ("repository", 17, 35), ("commit", 17, "GET", "/repos/example/app/commits/main")]
     monkeypatch.setattr("boto3.client", lambda *args, **kwargs: pytest.fail("No model or provider calls during guidance"))
     discovered = await test_client.post(guidance_path, json={"message": "What should I do?"}, headers=mutation_headers(2, "i11_scn01_discovered_1"))
     assert discovered.status_code == 200, discovered.text
@@ -257,7 +257,7 @@ async def deterministic_guidance(test_client, db_session, test_engine, app, sour
         model_operations = (await independent.scalars(select(ProductOperation).where(ProductOperation.operation == "guideOnboarding"))).all()
         assert saved_product.purpose == "Updated through direct edit" and saved_product.revision == 3
         assert saved_session.proposals == [] and saved_binding.status == "healthy"
-        assert saved_binding.observed["source_revision"] == "2026-01-01T12:00:00Z"
+        assert saved_binding.observed["source_revision"] == "a" * 40
         assert model_operations == []
     other = source_member.model_copy(update={"org_id": "another-tenant", "user_id": "other-user"})
     app.dependency_overrides[get_current_user] = lambda: other
@@ -889,7 +889,7 @@ async def guidance_recovery(test_client, db_session, test_engine, app, source_me
     monkeypatch.setattr("src.products.source_routes.observe_binding", observe_selected)
     verification = await test_client.post(binding_root + "/" + binding_id + "/verify", headers=mutation_headers(2, "i11_scn03_verify_123"))
     assert verification.status_code == 202 and verification.json()["status"] == "succeeded"
-    assert provider.calls == [("installation", 17), ("repository", 17, 35)]
+    assert provider.calls == [("installation", 17), ("repository", 17, 35), ("commit", 17, "GET", "/repos/example/app/commits/main")]
     session_root = binding_root.removesuffix("/bindings") + "/onboarding-sessions"
     started = await test_client.post(session_root, json={}, headers=mutation_headers(2, "i11_scn03_session_123"))
     assert started.status_code == 201, started.text
@@ -939,7 +939,7 @@ async def guidance_recovery(test_client, db_session, test_engine, app, source_me
     assert accepted.status_code == 200 and accepted.json()["mode"] == "model"
     bound, safe = accepted.json()["proposals"]
     binding = await db_session.get(ProductSourceBinding, (source_member.org_id, binding_id))
-    assert binding.status == "healthy" and binding.observed["source_revision"] == "2026-01-01T12:00:00Z"
+    assert binding.status == "healthy" and binding.observed["source_revision"] == "a" * 40
     bound["provenance"][0]["source_refs"] = [
         {
             "tenant_id": source_member.org_id,

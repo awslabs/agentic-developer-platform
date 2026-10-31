@@ -2405,7 +2405,7 @@
     "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/binding-operations": {
       "post": {
         "operationId": "startBindingOperation",
-        "summary": "Create / link / verify / update / suspend / resume / unlink / owned cleanup; may provision billable resources",
+        "summary": "Create / link / verify / update / suspend / resume / unlink / owned cleanup / explicit knowledge synchronization; may provision billable resources",
         "parameters": [
           {
             "name": "product_id",

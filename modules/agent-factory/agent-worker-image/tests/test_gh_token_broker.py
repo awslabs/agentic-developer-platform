@@ -521,6 +521,7 @@ def test_protected_worker_never_loads_or_reuses_a_shared_signing_key(client, mon
 
 @pytest.fixture(autouse=True)
 def stub_agent_runtime(monkeypatch):
+    monkeypatch.setattr("lib.branch_reconciliation.reconcile_git_branch", MagicMock(return_value={"status": "up_to_date"}))
     # These bootstrap tests stub execution; deadline/process-group tests run real children.
     import subprocess
     monkeypatch.setattr("lib.agent_process.run_agent", lambda command, **options: subprocess.run(command, **options))

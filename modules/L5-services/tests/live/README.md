@@ -35,7 +35,13 @@ create test infrastructure or reuse another account's credentials.
 
 The environment-protection check is a dispatch safeguard, **not** proof that
 API, CLI, UI, MCP, worker and provider revisions match the deployed release.
-Confirm the target and exact selected AWS account **and role** via `adp-cred`
-before provider operations. Retain private evidence and publish only sanitized
-summaries and references. An offline pass or a green workflow without
-independent readback cannot close the issue's live acceptance criteria.
+The qualification runner uses its current Product-authorized private client
+session to read retained snapshots and request a Gateway-owned, read-only
+native readback. Gateway verifies the selected binding, delegated connection,
+account and role against the run before and after reading AWS; no AWS credentials
+are handed to the runner. Do not automate an AWS management or native-agent
+console. The portable release bundle can transport Product client sessions
+without inventing source URLs or acquiring customer credentials in the runner.
+Retain private evidence and publish only sanitized summaries and references.
+An offline pass or a green workflow without independent readback cannot close
+the issue's live acceptance criteria.

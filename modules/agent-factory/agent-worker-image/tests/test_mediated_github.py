@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -488,6 +489,43 @@ def test_a_provider_error_body_is_not_surfaced_to_the_caller(monkeypatch):
     with pytest.raises(mg.MediatedRefused) as exc:
         mg._request({"operation": "read_repository"})
     assert "secret-detail" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "code,path,body,actionable",
+    [
+        (403, mg.MEDIATED_OPERATION_PATH, {"detail": {"code": "repair_scope_not_accepted", "message": "secret-detail"}}, True),
+        (404, mg.MEDIATED_OPERATION_PATH, {"detail": {"code": "repair_scope_not_accepted"}}, False),
+        (403, "/internal/v1/agent/self/actions-operation", {"detail": {"code": "repair_scope_not_accepted"}}, False),
+        (403, mg.MEDIATED_OPERATION_PATH, {"detail": {"code": "unknown", "message": "secret-detail"}}, False),
+        (403, mg.MEDIATED_OPERATION_PATH, {"detail": "secret-detail"}, False),
+        (403, mg.MEDIATED_OPERATION_PATH, [], False),
+        (403, mg.MEDIATED_OPERATION_PATH, b"not json", False),
+        (403, mg.MEDIATED_OPERATION_PATH, {"detail": {"code": "repair_scope_not_accepted", "message": "x" * 1024}}, False),
+    ],
+)
+def test_only_bounded_known_own_scope_code_has_static_actionable_guidance(monkeypatch, code, path, body, actionable):
+    monkeypatch.setenv("ADP_GATEWAY_ENDPOINT", "https://gw.example.invalid")
+    monkeypatch.setattr(mg, "_identity_headers", lambda: {})
+    monkeypatch.setattr(mg, "_sign", lambda method, url, headers, data: headers)
+
+    class Opener:
+        def open(self, request, timeout=None):
+            encoded = body if isinstance(body, bytes) else json.dumps(body).encode()
+            raise HTTPError(request.full_url, code, "secret-detail", {}, io.BytesIO(encoded))
+
+    monkeypatch.setattr(mg, "build_opener", lambda *_: Opener())
+    with pytest.raises(mg.MediatedRefused) as failure:
+        mg._request({"operation": "validate_repair_edit"}, path=path)
+    message = str(failure.value)
+    assert "secret-detail" not in message
+    if actionable:
+        assert "repair_scope_not_accepted" in message
+        assert "plan amendment" in message
+        assert "reapprove any invalidated budget/limit supplements" in message
+        assert "Retrying unchanged cannot resolve this" in message
+    else:
+        assert message == f"mediated operation refused (HTTP {code})"
 
 
 # --- Transport requirements ------------------------------------------------

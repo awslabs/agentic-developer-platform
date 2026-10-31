@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 
+from l5_services.devops.knowledge_contract import MAPPING_VERSION, native_contract
+
 
 class KnowledgeAccessDenied(ValueError):
     pass
@@ -19,16 +21,18 @@ class KnowledgeAsset:
     active: bool
     visibility: str
     content: str
+    native_metadata: dict
 
 
 async def resolve_knowledge(product, tenant_id: str, product_id: str, project_id: str,
                             policy: dict, publications: list[dict], *, delegation_id: str,
                             delegation_revision: int, operation_id: str, attempt_id: str,
-                            lease_fence: int, retain_until: str) -> list[KnowledgeAsset]:
+                            lease_owner: str, lease_fence: int, retain_until: str) -> list[KnowledgeAsset]:
     """Verify each selected immutable source through the delegated Product snapshot API."""
     allowed = policy.get("source_refs")
     if (not isinstance(allowed, list) or not isinstance(publications, list)
             or policy.get("visibility") not in {"only_me", "product_team"}
+            or not isinstance(lease_owner, str) or not 1 <= len(lease_owner) <= 255
             or not all((tenant_id, product_id, project_id, delegation_id, operation_id,
                         attempt_id, retain_until)) or delegation_revision < 1 or lease_fence < 1):
         raise KnowledgeAccessDenied("incomplete knowledge selection")
@@ -54,13 +58,18 @@ async def resolve_knowledge(product, tenant_id: str, product_id: str, project_id
                            and reference in item.get("resources", []) for item in discovered["items"])):
             raise KnowledgeAccessDenied("source outside selected project or publication scope")
         seen.add(identity)
-        selected.append((reference, kind, scope, active))
+        try:
+            _, _, metadata, limit = native_contract(kind, scope, active, policy["visibility"],
+                                                     publication.get("native_metadata"))
+        except ValueError as error:
+            raise KnowledgeAccessDenied(str(error)) from error
+        selected.append((reference, kind, scope, active, metadata, limit))
 
     assets = []
-    for reference, kind, scope, active in selected:
+    for reference, kind, scope, active, metadata, limit in selected:
         pin = {
             "delegation_id": delegation_id, "delegation_revision": delegation_revision,
-            "source_ref": reference, "exclusions": [], "max_bytes": 1024 * 1024,
+            "source_ref": reference, "exclusions": [], "max_bytes": limit,
             "max_files": 1, "retain_until": retain_until,
         }
         key = sha256(json.dumps([tenant_id, product_id, project_id, operation_id, reference],
@@ -71,6 +80,7 @@ async def resolve_knowledge(product, tenant_id: str, product_id: str, project_id
         read_request = {
             "delegation_id": delegation_id, "delegation_revision": delegation_revision,
             "operation_id": operation_id, "attempt_id": attempt_id, "lease_fence": lease_fence,
+            "lease_owner": lease_owner,
         }
         receipt = await product.read_source(product_id, project_id, snapshot["snapshot_id"], read_request)
         if receipt != snapshot:
@@ -88,16 +98,19 @@ async def resolve_knowledge(product, tenant_id: str, product_id: str, project_id
             text = content.decode("utf-8")
         except UnicodeDecodeError as error:
             raise KnowledgeAccessDenied("knowledge source is not UTF-8 text") from error
-        assets.append(KnowledgeAsset(reference, digest, 1, kind, scope, active,
-                                     policy["visibility"], text))
+        assets.append(KnowledgeAsset(reference, digest, MAPPING_VERSION, kind, scope, active,
+                                     policy["visibility"], text, metadata))
     return assets
 
 
 async def synchronize_selected_knowledge(product, synchronizer, selection, binding_operation_id: str,
                                          policy: dict, publications: list[dict], *, delegation_id: str,
                                          delegation_revision: int, operation_id: str,
-                                         attempt_id: str, lease_fence: int, retain_until: str) -> list[dict]:
+                                         attempt_id: str, lease_owner: str, lease_fence: int,
+                                         retain_until: str) -> list[dict]:
     """Resolve the selected project's current Product sources before native effects."""
+    if not isinstance(lease_owner, str) or not 1 <= len(lease_owner) <= 255:
+        raise KnowledgeAccessDenied("current knowledge work lease owner required")
     discovered = await product.list_sources(selection.product_id, selection.project_id)
     if (discovered.get("coverage") != "complete" or discovered.get("next_cursor") is not None
             or not isinstance(discovered.get("items"), list)):
@@ -119,7 +132,8 @@ async def synchronize_selected_knowledge(product, synchronizer, selection, bindi
                                      delegation_id=delegation_id,
                                      delegation_revision=delegation_revision,
                                      operation_id=operation_id, attempt_id=attempt_id,
-                                     lease_fence=lease_fence, retain_until=retain_until)
+                                     lease_owner=lease_owner, lease_fence=lease_fence,
+                                     retain_until=retain_until)
     current = await product.list_sources(selection.product_id, selection.project_id)
     if (current.get("coverage") != "complete" or current.get("next_cursor") is not None
             or not isinstance(current.get("items"), list)

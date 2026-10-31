@@ -381,6 +381,21 @@ it('waits for the new core graph when navigating between flows', async () => {
   expect(vi.mocked(getFlowExecution).mock.calls[1][0]).toBe('flow-2');
 });
 
+it('shows retained task progress when optional run history is unavailable', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({ activity_included: false,
+    nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'current-run' })] }));
+  mockGetFlowActivity.mockResolvedValue({ flow_id: 'flow-1', items: [{
+    node_id: 'id-story-a', attempt: 1, run_id: 'current-run', availability: 'unavailable', execution_history: null,
+    run_insight: { run_id: 'current-run', attempt: 1, persona: 'developer', outcome: null, failure: null,
+      board_access: 'available', task_board: { generation: 1, sequence: 2, observed_at: '2026-10-30T10:00:00Z',
+        text: '**1 of 2 tasks complete** (agent-reported)\n\n- ☑ Preserve branch\n- ☐ Verify restart' } },
+  }] });
+  renderGraph();
+  expect(await screen.findByText('Task board · 1/2 tasks complete')).toBeVisible();
+  expect(screen.getByTestId('activity-unavailable-id-story-a')).toBeVisible();
+  expect(screen.getByTestId('node-story-a')).not.toHaveAttribute('data-display-state', 'complete');
+});
+
 it.each([undefined, true])('AC-03 uses the returned enriched graph when activity_included is %s', async (marker) => {
   mockGetFlowGraph.mockResolvedValue(makeGraph({ activity_included: marker,
     nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'existing-run',

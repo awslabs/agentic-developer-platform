@@ -8,11 +8,12 @@ from alembic.script import ScriptDirectory
 from src.shared.models.atlassian_system import AtlassianSystemConnection, AtlassianSystemKey
 from src.shared.models.vault import UserCredential
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_shared_jira_has_one_additive_head():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["169_atlassian_system"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("169_atlassian_system").down_revision == "168_merge_security_wa"
 
 
@@ -36,7 +37,7 @@ def test_additive_migration_retains_credentials_and_supports_provider_journal(pg
         upgrade(pg_url)
         with engine.begin() as connection:
             assert dict(connection.execute(select(UserCredential.__table__)).mappings().one()) == before
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_atlassian_system"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             connection.execute(
                 AtlassianSystemConnection.__table__.insert().values(
                     credential_id="credential",
@@ -70,7 +71,7 @@ def test_additive_migration_retains_credentials_and_supports_provider_journal(pg
         assert refused.returncode != 0
         assert "Retain Jira Identity provider references" in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "169_atlassian_system"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert dict(connection.execute(select(UserCredential.__table__)).mappings().one()) == before
             assert dict(connection.execute(select(AtlassianSystemConnection.__table__)).mappings().one()) == binding_before
             assert dict(connection.execute(select(AtlassianSystemKey.__table__)).mappings().one()) == journal_before

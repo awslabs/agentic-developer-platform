@@ -204,7 +204,7 @@ async def test_ac_02(tmp_path, readback_mode):
     snapshots, listings, payloads, decisions = [], [], [], {}
 
     def artifact(content):
-        return {"artifact_id": "private-snapshot", "version": "1",
+        return {"artifact_id": "l5/well_architected/work/run-example/private-snapshot", "version": "1",
                 "sha256": sha256(content).hexdigest(), "bytes": len(content)}
 
     for index, selection in enumerate(selections):
@@ -246,6 +246,8 @@ async def test_ac_02(tmp_path, readback_mode):
             yield payloads[0 if snapshot_id == "repo-snapshot" else 1]
 
     class ArchiveStore:
+        bucket = "fictional-wa-bucket"
+
         def __init__(self):
             self.uploaded = None
             self.reads = []

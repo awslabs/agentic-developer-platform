@@ -64,15 +64,24 @@ def verify_recovery(manifest, driver, reader, *, clock=time.monotonic):
 
     scope = recovery["scope"]
     users = recovery["users"]
-    retained_before = reader.read_routes(scope, recovery["retained_routes"])
+    def route_snapshot(*, ownership=False):
+        if hasattr(reader, "read_route_snapshot"):
+            return reader.read_route_snapshot(scope, ownership=ownership)
+        return {"retained": reader.read_routes(scope, recovery["retained_routes"]),
+                "owned": reader.read_routes(scope, recovery["owned_routes"]),
+                "owners": reader.read_route_owners(scope, recovery["owned_routes"]) if ownership else {},
+                "inventory": reader.read_route_inventory(scope)}
+
+    before = route_snapshot(ownership=True)
+    retained_before = before["retained"]
     if set(retained_before) != set(recovery["retained_routes"]):
         raise ValueError("retained route baseline is incomplete")
-    owned_before = reader.read_routes(scope, recovery["owned_routes"])
-    owners = reader.read_route_owners(scope, recovery["owned_routes"])
+    owned_before = before["owned"]
+    owners = before["owners"]
     if (set(owned_before) != set(recovery["owned_routes"])
             or owners != {route: scope for route in recovery["owned_routes"]}):
         raise ValueError("POC route cleanup requires independent exact ownership readback")
-    inventory_before = reader.read_route_inventory(scope)
+    inventory_before = before["inventory"]
     spaces_before = reader.read_spaces(scope)
     if (not isinstance(inventory_before, dict) or not isinstance(spaces_before, dict)
             or any(inventory_before.get(route) != owned_before[route] for route in owned_before)):
@@ -91,20 +100,25 @@ def verify_recovery(manifest, driver, reader, *, clock=time.monotonic):
                        for session in sessions)
                 or len({session["provider_identity"] for session in sessions}) != 2):
             raise ValueError("two-user provider session attribution is not isolated")
-        act("logout", users[0]["credential_ref"])
-        act("revoke", users[1]["credential_ref"])
-        for kind, expected_status in DENIALS.items():
+        def verify_denial(kind):
             attempt_ref = f"{manifest.get('authorization', {}).get('run_id', recovery['binding_id'])}:{kind}"
             if reader.read_provider_calls(attempt_ref) != []:
                 raise ValueError("denied attempt already has provider calls")
             credential = (users[0] if kind == "logged_out" else users[1])["credential_ref"]
             response = act("launch", credential,
                            recovery["foreign_scope"] if kind == "foreign" else scope, kind, attempt_ref)
-            if (not isinstance(response, dict) or response.get("status") != expected_status
+            if (not isinstance(response, dict) or response.get("status") != DENIALS[kind]
                     or set(response) - {"status", "error"}):
                 raise ValueError("denied or throttled launch disclosed a session")
             if reader.read_provider_calls(attempt_ref) != []:
                 raise ValueError("denied or throttled launch reached the provider")
+
+        for kind in ("missing", "invalid", "foreign", "throttled"):
+            verify_denial(kind)
+        act("logout", users[0]["credential_ref"])
+        act("revoke", users[1]["credential_ref"])
+        for kind in ("logged_out", "revoked"):
+            verify_denial(kind)
         for fault in FAULTS:
             receipt = recovery["receipts"][fault]
             act("inject_fault", fault, scope, receipt)
@@ -122,12 +136,13 @@ def verify_recovery(manifest, driver, reader, *, clock=time.monotonic):
             results[fault] = result
     finally:
         act("cleanup_routes", scope, recovery["owned_routes"])
-        if reader.read_routes(scope, recovery["owned_routes"]) != {}:
+        after = route_snapshot()
+        if after["owned"] != {}:
             raise ValueError("owned POC routes remain after cleanup")
-        if (reader.read_route_inventory(scope) != {
+        if (after["inventory"] != {
                 route: value for route, value in inventory_before.items()
                 if route not in recovery["owned_routes"]}
-                or reader.read_routes(scope, recovery["retained_routes"]) != retained_before
+                or after["retained"] != retained_before
                 or reader.read_spaces(scope) != spaces_before):
             raise ValueError("cleanup changed unrelated routes or retained spaces")
     return {"sessions": sessions, "denials": list(DENIALS), "recovery": results,

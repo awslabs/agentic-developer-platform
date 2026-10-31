@@ -16,6 +16,7 @@ on:
       - 'modules/agent-context/personal_context/**'
       - 'modules/agent-context/tests/**'
       - 'modules/agent-context/pyproject.toml'
+      - 'libs/python/adp-common/**'
       # Documentation-only changes do not start this workflow.
       - '!docs/**'
       - '!**/docs/**'
@@ -38,6 +39,7 @@ on:
       - 'modules/agent-context/pipeline/**'
       - 'modules/agent-context/personal_context/**'
       - 'modules/agent-context/pyproject.toml'
+      - 'libs/python/adp-common/**'
       # Documentation-only changes do not start this workflow.
       - '!docs/**'
       - '!**/docs/**'
@@ -109,6 +111,7 @@ jobs:
             opentelemetry-sdk opentelemetry-exporter-otlp \
             opentelemetry-sdk-extension-aws opentelemetry-propagator-aws-xray \
             'playwright==1.63.0'
+          pip install '../../libs/python/adp-common[l5-consumers]'
 
       - name: Install Chromium for ingestion security regression
         run: python -m playwright install --with-deps chromium
