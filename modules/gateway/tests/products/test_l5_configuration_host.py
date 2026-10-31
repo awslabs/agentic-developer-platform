@@ -2246,22 +2246,36 @@ async def retained_devops_access_policy(durable_devops_scope, db_session, monkey
     from src import l5_devops_access_policy
 
     scope = durable_devops_scope
-    resource = ResourceSelection(scope.selection.account_id, scope.selection.region,
-                                 "arn:aws:iam::123456789012:role/resources", scope.role,
-                                 {**scope.reference, "record_type": "credential"}, "lambda",
-                                 resource_arn="arn:aws:lambda:us-east-1:123456789012:function:fixture",
-                                 telemetry_arn="arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/fixture:*")
-    snapshot = {"version": 1, "role_arn": resource.role_arn, "selected_resources": {
-        "lambda:GetFunction": [resource.resource_arn], "logs:FilterLogEvents": [resource.telemetry_arn]}}
-    receipt = await db_session.scalar(select(DevopsSpaceIntent).where(
-        DevopsSpaceIntent.selection["binding_id"].as_string() == scope.selection.binding_id))
+    resource = ResourceSelection(
+        scope.selection.account_id,
+        scope.selection.region,
+        "arn:aws:iam::123456789012:role/resources",
+        scope.role,
+        {**scope.reference, "record_type": "credential"},
+        "lambda",
+        resource_arn="arn:aws:lambda:us-east-1:123456789012:function:fixture",
+        telemetry_arn="arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/fixture:*",
+    )
+    snapshot = {
+        "version": 1,
+        "role_arn": resource.role_arn,
+        "selected_resources": {"lambda:GetFunction": [resource.resource_arn], "logs:FilterLogEvents": [resource.telemetry_arn]},
+    }
+    receipt = await db_session.scalar(
+        select(DevopsSpaceIntent).where(DevopsSpaceIntent.selection["binding_id"].as_string() == scope.selection.binding_id)
+    )
     receipt.resource_observation = {
-        "status": "verifying", "account_id": resource.account_id, "region": resource.region,
-        "role_arn": resource.role_arn, "resource_selection": asdict(resource),
-        "native_space_id": "native-space", "space_fingerprint": scope.selection.fingerprint(),
-        "scope_fingerprint": resource.fingerprint(), "association_id": "association-fixture",
-        "association_status": "valid", "effective_scope": {"trust": "selected_space",
-            "policy_snapshot": snapshot, "policy_sha256": policy_digest(snapshot)},
+        "status": "verifying",
+        "account_id": resource.account_id,
+        "region": resource.region,
+        "role_arn": resource.role_arn,
+        "resource_selection": asdict(resource),
+        "native_space_id": "native-space",
+        "space_fingerprint": scope.selection.fingerprint(),
+        "scope_fingerprint": resource.fingerprint(),
+        "association_id": "association-fixture",
+        "association_status": "valid",
+        "effective_scope": {"trust": "selected_space", "policy_snapshot": snapshot, "policy_sha256": policy_digest(snapshot)},
         "checked_at": datetime.now(UTC).isoformat(),
         "expires_at": (datetime.now(UTC) + timedelta(minutes=10)).isoformat(),
     }
@@ -2272,7 +2286,10 @@ async def retained_devops_access_policy(durable_devops_scope, db_session, monkey
 
 @pytest.mark.asyncio
 async def test_devops_policy_read_and_select_content_addressed_observation(
-    test_client, db_session, l5_owner, retained_devops_access_policy,
+    test_client,
+    db_session,
+    l5_owner,
+    retained_devops_access_policy,
 ):
     scope, operation_id = retained_devops_access_policy
     base = f"/v1/products/{scope.product_id}/projects/{scope.project_id}/services/devops"
@@ -2288,10 +2305,18 @@ async def test_devops_policy_read_and_select_content_addressed_observation(
     # not invalidate the underlying binding's earlier verified observation.
     configuration = await db_session.get(Configuration, (l5_owner.org_id, scope.config_id))
     configuration.current_revision = 2
-    db_session.add(ConfigurationVersion(
-        tenant_id=l5_owner.org_id, configuration_id=scope.config_id, revision=2,
-        settings={**scope.settings, "devops": {**scope.settings["devops"], "access_policy_ref": result["policy_ref"]}},
-        inherited_fields=[], gaps=[], state="ready", hash="policy-selected"))
+    db_session.add(
+        ConfigurationVersion(
+            tenant_id=l5_owner.org_id,
+            configuration_id=scope.config_id,
+            revision=2,
+            settings={**scope.settings, "devops": {**scope.settings["devops"], "access_policy_ref": result["policy_ref"]}},
+            inherited_fields=[],
+            gaps=[],
+            state="ready",
+            hash="policy-selected",
+        )
+    )
     await db_session.commit()
     read = await test_client.get(base + "/configuration")
     assert read.status_code == 200, read.text
@@ -2300,13 +2325,25 @@ async def test_devops_policy_read_and_select_content_addressed_observation(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation,code", [
-    ("expired", "access_policy_expired"), ("partial", "access_policy_unverified"),
-    ("tampered", "access_policy_unverified"), ("revoked", "not_found"),
-    ("selection", "access_policy_selection_changed"), ("rotated", "selected_connection_changed"),
-])
+@pytest.mark.parametrize(
+    "mutation,code",
+    [
+        ("expired", "access_policy_expired"),
+        ("partial", "access_policy_unverified"),
+        ("tampered", "access_policy_unverified"),
+        ("revoked", "not_found"),
+        ("selection", "access_policy_selection_changed"),
+        ("rotated", "selected_connection_changed"),
+    ],
+)
 async def test_devops_policy_rejects_invalid_current_authority(
-    test_client, db_session, l5_owner, retained_devops_access_policy, monkeypatch, mutation, code,
+    test_client,
+    db_session,
+    l5_owner,
+    retained_devops_access_policy,
+    monkeypatch,
+    mutation,
+    code,
 ):
     from src import l5_devops_access_policy
 
@@ -2325,22 +2362,36 @@ async def test_devops_policy_rejects_invalid_current_authority(
     elif mutation == "selection":
         configuration = await db_session.get(Configuration, (l5_owner.org_id, scope.config_id))
         configuration.current_revision = 2
-        db_session.add(ConfigurationVersion(tenant_id=l5_owner.org_id, configuration_id=scope.config_id, revision=2,
-            settings={**scope.settings, "devops": {**scope.settings["devops"], "accounts": [{"changed": True}]}},
-            inherited_fields=[], gaps=[], state="ready", hash="changed-selection"))
+        db_session.add(
+            ConfigurationVersion(
+                tenant_id=l5_owner.org_id,
+                configuration_id=scope.config_id,
+                revision=2,
+                settings={**scope.settings, "devops": {**scope.settings["devops"], "accounts": [{"changed": True}]}},
+                inherited_fields=[],
+                gaps=[],
+                state="ready",
+                hash="changed-selection",
+            )
+        )
     else:
         monkeypatch.setattr(l5_devops_access_policy.SecretsManagerHelper, "current_version_id", lambda *_: "rotated-version")
     receipt.resource_observation = observation
     await db_session.commit()
-    response = await test_client.get(f"/v1/products/{scope.product_id}/projects/{scope.project_id}/services/devops"
-                                     f"/bindings/{scope.selection.binding_id}/access-policy")
+    response = await test_client.get(
+        f"/v1/products/{scope.product_id}/projects/{scope.project_id}/services/devops/bindings/{scope.selection.binding_id}/access-policy"
+    )
     assert response.status_code in {404, 409}, response.text
     assert response.json()["detail"]["code"] == code
 
 
 @pytest.mark.asyncio
 async def test_devops_policy_rechecks_product_after_external_connection_read(
-    test_client, test_engine, l5_owner, retained_devops_access_policy, monkeypatch,
+    test_client,
+    test_engine,
+    l5_owner,
+    retained_devops_access_policy,
+    monkeypatch,
 ):
     from src import l5_devops_access_policy
 
@@ -2357,15 +2408,18 @@ async def test_devops_policy_rechecks_product_after_external_connection_read(
         return "version-one"
 
     monkeypatch.setattr(l5_devops_access_policy, "run_in_threadpool", version_read)
-    result = await test_client.get(f"/v1/products/{scope.product_id}/projects/{scope.project_id}/services/devops"
-                                  f"/bindings/{scope.selection.binding_id}/access-policy")
+    result = await test_client.get(
+        f"/v1/products/{scope.product_id}/projects/{scope.project_id}/services/devops/bindings/{scope.selection.binding_id}/access-policy"
+    )
     assert result.status_code == 404, result.text
     assert calls == 2
 
 
 @pytest.mark.asyncio
 async def test_devops_policy_changed_reference_denied_but_configuration_repair_remains_available(
-    db_session, l5_owner, retained_devops_access_policy,
+    db_session,
+    l5_owner,
+    retained_devops_access_policy,
 ):
     from src.l5_integration import GatewayConfigurationBackend
 
@@ -2373,8 +2427,7 @@ async def test_devops_policy_changed_reference_denied_but_configuration_repair_r
     backend = GatewayConfigurationBackend(db_session, l5_owner)
     response = await backend.devops_access_policy(scope.product_id, scope.project_id, scope.selection.binding_id)
     version = await db_session.get(ConfigurationVersion, (l5_owner.org_id, scope.config_id, 1))
-    version.settings = {**version.settings, "devops": {**version.settings["devops"],
-                                                     "access_policy_ref": response["policy_ref"]}}
+    version.settings = {**version.settings, "devops": {**version.settings["devops"], "access_policy_ref": response["policy_ref"]}}
     receipt = await db_session.get(DevopsSpaceIntent, (l5_owner.org_id, operation_id))
     receipt.resource_observation = {**receipt.resource_observation, "association_id": "different-association"}
     await db_session.commit()
