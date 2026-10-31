@@ -15,7 +15,7 @@ from src.internal.l5_credential_routes import (
 from src.internal.l5_product_routes import service_actor
 from src.products.models import ProductSourceSnapshot
 from src.products.routes import scoped_product
-from src.products.source_routes import allowed_source_ref, service_visible_bindings
+from src.products.source_routes import service_visible_bindings
 from src.products.source_snapshots import SourceReadRequest, SourceSnapshot, _aware, stored_receipt
 from src.shared.database import get_db
 from src.shared.identity.product_scope import service_product_scope
@@ -79,7 +79,9 @@ async def authorized_snapshot(
     async def current_content(row):
         if _aware(row.expires_at) <= utcnow():
             raise HTTPException(410, detail={"code": "snapshot_expired"})
-        if not any(row.source_ref == allowed_source_ref(grant, binding) for binding in await service_visible_bindings(db, grant)):
+        from src.products.source_routes import source_ref_authorized
+
+        if not any(source_ref_authorized(grant, binding, row.source_ref) for binding in await service_visible_bindings(db, grant)):
             raise HTTPException(404, detail={"code": "not_found"})
 
     row = await current_row()

@@ -13,7 +13,7 @@ from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.vault_service import _visible_credential_filter
 from src.l5_service_identity import worker_id
 from src.products.models import Product
-from src.products.source_routes import allowed_source_ref, service_visible_bindings
+from src.products.source_routes import service_visible_bindings, source_ref_authorized
 from src.shared.identity.product_scope import owner_scope, product_member
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 
@@ -60,12 +60,8 @@ async def issue_l5_work_delegation(
     session_ref = {**connection, "record_type": "credential"}
     if session_ref not in template.sources:
         raise denied
-    visible_sources = {
-        tuple(sorted(allowed_source_ref(template, item).items()))
-        for item in await service_visible_bindings(db, template)
-        if allowed_source_ref(template, item) is not None
-    }
-    if any(tuple(sorted(source.items())) not in visible_sources for source in sources):
+    visible = await service_visible_bindings(db, template)
+    if any(not any(source_ref_authorized(template, item, source) for item in visible) for source in sources):
         raise denied
     expiry = template.expires_at.replace(tzinfo=UTC) if template.expires_at.tzinfo is None else template.expires_at
     if expiry <= datetime.now(UTC) + timedelta(seconds=deadline_seconds):
