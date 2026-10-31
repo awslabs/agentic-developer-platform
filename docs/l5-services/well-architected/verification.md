@@ -119,3 +119,54 @@ unqualified here. No AWS call or provider generation was performed.
 No production implementation, deployment, merge, provider job, Support purchase,
 IAM/billing change, new allowance or agent dispatch is part of this design run.
 Unknown costs and blocked/not-run live acceptance remain unknown/incomplete.
+
+## Installed compatibility observations
+
+`modules/L5-services/scripts/qualification_well_architected_compatibility.py`
+collects a bounded part of WA07/AC-01 and SCN-01 (original board tasks
+`AC-01-t2` and `SCN-01-t1`). It reads one existing Security run/result and one
+DevOps run/result through their authenticated Product APIs, plus Security's
+existing recovery-state API. Protected Gateway schema readbacks bracket each
+collection. It does not deploy, restart, invoke workers or submit provider work.
+
+The private selection contains `schema_version: 1`, the target `source_revision`,
+`environment`, an `expires_at` within 24 hours, `records`, and `stages`. Each of
+the two records pins `service_id`, `gateway_url`, `token_env`, the three-part
+`scope` (`tenant_id`, `product_id`, `project_id`), `run_id`, `result_id` and
+`result_revision`. Each stage pins `fixture_path`, `fixture_sha256` and the
+existing installed-artifact `runtime` selection. The fixtures use the existing
+`InstalledFixture` contract. The first stage must identify the prior release;
+the later stages identify the target release. Store all selections and evidence
+outside the checkout with private permissions.
+
+Invoke the collector with a stage, private selection path and evidence directory:
+`before-transition`, `after-transition`, `after-recovery`, then `verify`.
+Capture the first checkpoint before the independently authorized deployment
+transition. The collector performs no transition or recovery operation itself.
+It refuses missing historical baselines, changed fixture pins, reordered
+checkpoints, different scopes or records, and runtime drift during collection.
+Retain the directory as `compatibility-checkpoints` within the WA evidence
+directory so the shared WA emitter can recheck it against installed artifacts.
+
+The resulting `compatibility_progress` is partial evidence. It keeps the original
+criterion incomplete: API readability does not prove all old client journeys,
+the Product origin is not independently bound to the protected Gateway probe,
+and replaced pods do not establish a selected rollback operation. DevOps lacks
+the equivalent durable recovery-state export. These limits, worker/transport
+proof and remaining native acceptance must be resolved with their own evidence;
+the collector does not synthesize them or change task-board statuses.
+
+The remaining source work for complete WA07 compatibility is finite:
+
+1. Add a scoped, owner-authorized DevOps recovery export for the original run's
+   attempts, work, leases/fences and retained recovery identities.
+2. Collect the pinned old API/CLI/MCP caller journeys and consume manual UI
+   observations against the same original records and installed release.
+3. Bind the selected Product origin to the protected Gateway runtime proof.
+4. Verify an actual selected rollback/recovery receipt against the original
+   before/after runtime and durable records, including retained history.
+5. Compose those proofs with installed worker, queue repair, transport and
+   workflow-ordering evidence under the unchanged WA07/AC-01 and SCN-01.
+
+Completing this intermediate collector alone does not resolve that criterion's
+blocker or justify a native release retry.

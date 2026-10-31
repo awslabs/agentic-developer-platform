@@ -51,7 +51,7 @@ def catalog():
     return stories, "sha256:" + sha256(CATALOG.read_bytes()).hexdigest()
 
 
-def evaluate(cases, observations, context, integration=None, installed=None):
+def evaluate(cases, observations, context, integration=None, installed=None, compatibility=None):
     """Native cases have already passed independent source/provider verification.
 
     A current-state snapshot is deliberately insufficient evidence for a fault
@@ -60,6 +60,15 @@ def evaluate(cases, observations, context, integration=None, installed=None):
     """
     if len(cases) != 2 or len(observations) != 2:
         raise ValueError("two independently collected WA cases required")
+    if compatibility is not None:
+        from qualification_well_architected_compatibility import LIMITATIONS
+        if (compatibility.get("contract") != "wa-installed-compatibility-progress/v1"
+                or compatibility.get("source_revision") != context["source_revision"]
+                or compatibility.get("environment") != context.get("environment")
+                or compatibility.get("id") != "WA07/AC-01" or compatibility.get("scenario") != "WA07/SCN-01"
+                or compatibility.get("outcome") != "incomplete" or compatibility.get("native_qualified") is not False
+                or compatibility.get("limitations") != LIMITATIONS):
+            raise ValueError("compatibility progress cannot promote unobserved original acceptance")
     for case, observed in zip(cases, observations, strict=True):
         if (observed["run_id"] != case["run_id"] or observed["result_revision"] != case["result_revision"]
                 or observed["scope"] != case["result"]["scope"]):
@@ -187,6 +196,7 @@ def evaluate(cases, observations, context, integration=None, installed=None):
         "live_checks": checks, "cleanup": {"outcome": "passed" if "owned-cleanup" in available else "incomplete"},
         "unresolved": unresolved, "client_progress": progress, "runtime_progress": runtime_progress,
         "installed_progress": installed,
+        "compatibility_progress": compatibility,
         "periodic_progress": periodic_progress,
         "reuse_progress": reuse_progress,
         "reuse_effect_progress": reuse_effect_progress,

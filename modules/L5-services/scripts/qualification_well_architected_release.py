@@ -30,6 +30,7 @@ FAILURE_ACTIONS = {
     "selection": "Verify the private fixture digest and selected workflow identity before retrying.",
     "integration": "Inspect private integration-output.txt and integration-results.xml; fix the failed original criterion at the reviewed source before native submission.",
     "installed-artifacts": "Restore the exact selected modular release and protected runtime reader. Retain original installed checkpoints; never create a retrospective baseline for completed native work.",
+    "compatibility": "Read the retained before/after/recovery checkpoints through their original scoped readers. Restore changed authority or installed pins; never backfill historical records or label a pod replacement as verified rollback.",
     "prerequisites": "Restore the selected Product configuration, source authority and provider delegation; no setup was submitted.",
     "bootstrap": "Inspect the private bootstrap-journal and original Product work. Preserve its request and idempotency key; do not submit a new generation.",
     "cleanup": "Inspect the private cleanup-journal and exact owned binding operation. Reconcile that operation; retain native observations and never replace its idempotency key.",
@@ -330,8 +331,13 @@ def emit(argv=None):
             stage = "installed-artifacts"
             installed = artifacts.SnapshotSeries(directory, selected["qualification_installed_artifacts"],
                                                   fixture, context, driver).verify(current_cases)
+        compatibility = None
+        if (directory / "compatibility-checkpoints").exists():
+            stage = "compatibility"
+            from qualification_well_architected_compatibility import read_progress
+            compatibility = read_progress(directory, context, installed)
         stage = "acceptance"
-        report = acceptance.evaluate(current_cases, evaluations, context, integration, installed)
+        report = acceptance.evaluate(current_cases, evaluations, context, integration, installed, compatibility)
         report["native_observation_sha256"] = sha256(observation_path.read_bytes()).hexdigest()
         report["cases"] = current_cases
         stage = "output"
