@@ -41,3 +41,11 @@ contains `schema_version: 1`, the actual `provider_base_image`, the actual
 built by the real dispatched main release workflow using its actual run/attempt
 and immutable wheel/archive receipt. Local operator base-build journals must
 identify themselves as `operator-cli`; never manufacture GitHub run identity.
+
+Only Transform's publication job selects the isolated `ubuntu-24.04` hosted
+runner, which supplies Docker. Installation and live qualification retain ARC
+for private connectivity. The existing protected environment and OIDC deployment
+role remain required. A failed hosted assignment produces an ARC diagnostic for
+organization runner policy, Actions usage limits and billing; repair the reported
+cause and rerun the original publication job. No automatic remote-daemon fallback
+is configured.
