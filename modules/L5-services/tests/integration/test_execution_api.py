@@ -761,7 +761,7 @@ async def test_mcp_lost_response_replays_one_stored_run(execution_scenario, monk
             grants.append(values)
             return SimpleNamespace(all=lambda: ["authorized-grant"])
 
-    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert request.app is gateway
         assert isinstance(db, ProductGrants)
         assert (service_id, actor, x_l5_delegation_id) == ("security", current_actor, "authorized-grant")

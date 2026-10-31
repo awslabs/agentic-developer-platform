@@ -69,6 +69,9 @@ INTERNAL_ROUTE_MODULES = (
     "src.internal.l5_credential_routes",
     "src.internal.l5_product_routes",
     "src.internal.l5_snapshot_routes",
+    # Schedule admission uses current Product, source, binding and delegation
+    # authority. It cannot approve or advance an orchestration release.
+    "src.internal.l5_schedule_routes",
     # L5 publication forwarding and current-authority checks access Product,
     # run, binding, delegation and Task records, never promotion state.
     "src.internal.l5_consumer_routes",
@@ -101,6 +104,8 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/github-installation-token", "POST"),
     ("/internal/v1/l5/credential-session", "POST"),
     ("/internal/v1/l5/contribution-authority", "POST"),
+    ("/internal/v1/l5/well-architected/schedule-admissions", "POST"),
+    ("/internal/v1/l5/transform/schedule-admissions", "POST"),
     ("/internal/v1/context/l5-contributions", "POST"),
     ("/internal/v1/context/l5-contributions/{contribution_id}", "GET"),
     ("/internal/v1/context/l5-contributions/{contribution_id}/projection", "GET"),
@@ -612,6 +617,7 @@ class TestOrchestrationRouterIsOperatorPlane:
             ("/orchestration/flows/{flow_id}/l5-observations/{challenge_id}", "GET"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/l5-observations/{challenge_id}/observe", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/l5-observations/{challenge_id}/endorse", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/l5-observations/{challenge_id}/effects", "GET"): "Permission.PLAN_APPROVE",
             # Read-only acknowledgment projection; no worker capability,
             # acceptance identity, ownership nonce or raw envelope is exposed.
             ("/orchestration/flows/{flow_id}/run-reports", "GET"): "Permission.USAGE_READ",
