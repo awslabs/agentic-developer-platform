@@ -371,6 +371,14 @@ networking disabled, and only that project's declared artifact prefix is
 writable. The publishing dispatcher updates only the exact worker build-tag
 parameter; no Docker daemon is mounted into the protected ARC runner.
 
+L5 Transform image publication alone uses an isolated `ubuntu-24.04` hosted
+runner because ARC has no Docker daemon. The job still requires protected main,
+the selected deployment environment, OIDC authority and reviewed source checks.
+All other L5 publication, installation, diagnostics and qualification jobs stay
+on ARC. A hosted assignment failure reports the exact run/attempt and requires
+repairing the reported runner availability; it never attaches Docker to ARC or
+falls back to forwarding cloud credentials to a remote builder.
+
 The GitLab required PR check executes the real handler/helper unit contracts
 without live credentials. Deployed webhook-contract and fleet checks run on
 protected main with the checks identity. Configure their exact

@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -264,6 +265,47 @@ def test_security_qualification_is_gated_on_private_authority_and_pinned_install
     assert "ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON" not in steps[emission].get("env", {})
     assert qualify["env"]["ARCHIVE_DIGEST"] == "${{ needs.publish.outputs.archive_digest }}"
     assert "L5_FIXTURE_DIGEST=" in steps[preflight]["run"]
+
+
+def test_only_transform_publication_uses_isolated_hosted_docker():
+    jobs = workflow("l5-services-release")["jobs"]
+    publish = jobs["publish"]
+    assert publish["runs-on"] == "${{ inputs.service == 'transform' && 'ubuntu-24.04' || 'arc-runner-org' }}"
+    assert publish["environment"] == "adp-gateway-deploy-${{ inputs.environment }}"
+    assert publish["permissions"]["id-token"] == "write"
+    assert publish["timeout-minutes"] == "30"
+    for name in ("install", "qualify-security", "qualify-selected"):
+        assert jobs[name]["runs-on"] == "arc-runner-org"
+    steps = publish["steps"]
+    probe = next(index for index, step in enumerate(steps) if step.get("name") == "Verify isolated Transform Docker builder")
+    role = next(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    assert probe < role and steps[probe]["if"] == "inputs.service == 'transform'"
+    assert "docker info" in steps[probe]["run"] and "::error title=Transform image builder unavailable" in steps[probe]["run"]
+    assert "DOCKER_HOST" not in str(publish) and "ssh://" not in str(publish)
+
+
+@pytest.mark.parametrize("runner", ["", "GitHub Actions 1"])
+def test_failed_hosted_assignment_reports_actionable_capacity_repair(tmp_path, runner):
+    jobs = workflow("l5-services-release")["jobs"]
+    diagnostic = jobs["diagnose-transform-hosted-runner"]
+    assert diagnostic["needs"] == "publish"
+    assert "inputs.service == 'transform'" in diagnostic["if"]
+    assert "needs.publish.result == 'failure'" in diagnostic["if"]
+    assert diagnostic["permissions"] == {"actions": "read"}
+    run = diagnostic["steps"][0]["run"]
+    assert "attempts/$GITHUB_RUN_ATTEMPT/jobs" in run
+    script = run.split("python3 - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    (tmp_path / "transform-publication-jobs.json").write_text(json.dumps({"jobs": [{
+        "name": jobs["publish"]["name"], "runner_name": runner}]}))
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                            env={**os.environ, "RUNNER_TEMP": str(tmp_path)})
+    if runner:
+        assert result.returncode == 0 and "specific build or registry error" in result.stdout
+        assert "billing" not in result.stdout
+    else:
+        assert result.returncode == 1
+        assert "hosted-runner policy" in result.stdout and "billing status" in result.stdout
+        assert "original publication job" in result.stdout
 
 
 def test_sibling_qualification_requires_private_fixture_and_concrete_driver_before_resume():

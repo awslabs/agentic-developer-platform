@@ -73,6 +73,10 @@ def evaluate(cases, observations, context, integration=None, installed=None):
                 or len(installed.get("snapshot_sha256", [])) != 3):
             raise ValueError("installed artifact observations differ from the two selected native cases")
         available.update({"same-artifacts", "runtime-revisions"})
+        if any("portability" in item for item in observations):
+            from qualification_well_architected_portability import verify
+            verify(cases, observations, installed, context)
+            available.add("two-non-adp-projects")
     if all(item.get("runtime", {}).get("profile_claim_matches") is True for item in observations):
         available.add("native-profile-scope-claim")
     if (any(item.get("cleanup", {}).get("owned_absent") is True

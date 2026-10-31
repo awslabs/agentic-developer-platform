@@ -89,7 +89,7 @@ variable "l5_consumer_verification_keys" {
 
 variable "l5_authority_gateway_url" {
   type        = string
-  default     = "http://bedrockgateway.adp-gateway.svc.cluster.local:8080"
+  default     = "http://bedrockgateway.adp-gateway.svc.cluster.local:80"
   description = "Private Gateway authority callback; network policy permits only Gateway pods."
   validation {
     condition     = can(regex("^https?://[a-z0-9.-]+(:[0-9]+)?$", var.l5_authority_gateway_url))
