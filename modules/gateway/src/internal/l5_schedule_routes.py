@@ -14,10 +14,11 @@ from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_product_routes import service_actor
 from src.l5_integration import backend
 from src.l5_service_identity import worker_id
+from src.l5_transform_schedule import schedule_authority as transform_schedule_authority
 from src.l5_wa_schedule import schedule_authority
 from src.shared.database import get_db
 
-router = APIRouter(prefix="/internal/v1/l5/well-architected", tags=["internal-l5"], dependencies=[Depends(verify_internal_or_irsa)])
+router = APIRouter(prefix="/internal/v1/l5", tags=["internal-l5"], dependencies=[Depends(verify_internal_or_irsa)])
 
 
 class ScheduleReceiptKey(BaseModel):
@@ -29,22 +30,31 @@ class ScheduleReceiptKey(BaseModel):
     event_id: str = Field(min_length=1, max_length=255)
 
 
-@router.post("/schedule-admissions", operation_id="admitScheduledWellArchitectedReview")
+@router.post("/well-architected/schedule-admissions", operation_id="admitScheduledWellArchitectedReview")
 async def admit_schedule(body: ScheduleReceiptKey, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    return await _admit_schedule("well_architected", schedule_authority, body, request, response, db)
+
+
+@router.post("/transform/schedule-admissions", operation_id="admitScheduledTransform")
+async def admit_transform_schedule(body: ScheduleReceiptKey, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    return await _admit_schedule("transform", transform_schedule_authority, body, request, response, db)
+
+
+async def _admit_schedule(service_id, authority, body, request, response, db):
     actor = service_actor(request)
-    if schedule_worker_id(actor) != worker_id("well_architected"):
+    if schedule_worker_id(actor) != worker_id(service_id):
         raise HTTPException(403, detail={"code": "access_denied"})
     response.headers["Cache-Control"] = "no-store"
-    key = (body.tenant_id, body.product_id, body.project_id, "well_architected", body.trigger_id, body.event_id)
+    key = (body.tenant_id, body.product_id, body.project_id, service_id, body.trigger_id, body.event_id)
     receipt = await db.get(EventReceipt, key)
     if receipt is None or receipt.event_kind != "schedule":
         raise HTTPException(404, detail={"code": "not_found"})
-    selected = backend("well_architected", request=request, db=db, actor=actor, x_l5_delegation_id=None)
+    selected = backend(service_id, request=request, db=db, actor=actor, x_l5_delegation_id=None)
     if not callable(selected.publish):
         raise HTTPException(503, detail={"code": "work_queue_unavailable"})
 
     async def verify_target(current):
-        return await schedule_authority(selected, current)
+        return await authority(selected, current)
 
     now = datetime.now(UTC)
     try:

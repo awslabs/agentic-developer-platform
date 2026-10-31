@@ -39,3 +39,18 @@ run "distinct_contribution_only_repair_registry" {
     error_message = "Repair must retain a distinct exact role with no provider credential scope."
   }
 }
+
+run "transform_repair_has_schedule_admission_without_worker_credentials" {
+  command = plan
+  variables {
+    service_id = "transform"
+  }
+  assert {
+    condition = (
+      jsondecode(aws_dynamodb_table_item.repair.item).agent_id.S == "l5-transform-repair" &&
+      jsondecode(aws_dynamodb_table_item.repair.item).credential_scopes.SS == ["l5:contribution-repair", "l5:schedule-admission"] &&
+      jsondecode(aws_dynamodb_table_item.worker.item).credential_scopes.SS == ["l5:credential-session"]
+    )
+    error_message = "Only Transform repair may request schedule admission; provider credentials stay worker-only."
+  }
+}

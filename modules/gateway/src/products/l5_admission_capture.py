@@ -58,7 +58,7 @@ class GatewayAdmissionSourceClient:
                 populate_existing=True,
             )
             if (
-                self.service_id != "well_architected"
+                self.service_id not in {"well_architected", "transform"}
                 or self.verified.get("actor_type") != "service"
                 or receipt is None
                 or receipt.state not in {"pending", "admitted"}

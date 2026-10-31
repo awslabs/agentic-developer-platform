@@ -7,11 +7,12 @@ from src.shared.identity.product_scope import _service_product_scope
 def schedule_worker_id(actor):
     if actor.account_type != "service" or actor.auth_source != "iam" or actor.scope not in {"internal", "platform"}:
         return None
-    worker = worker_id("well_architected")
-    if actor.agent_registry_id == worker:
-        return worker
-    if actor.agent_registry_id == worker.removesuffix("-worker") + "-repair" and "l5:schedule-admission" in actor.credential_scopes:
-        return worker
+    for service in ("well_architected", "transform"):
+        worker = worker_id(service)
+        if actor.agent_registry_id == worker:
+            return worker
+        if actor.agent_registry_id == worker.removesuffix("-worker") + "-repair" and "l5:schedule-admission" in actor.credential_scopes:
+            return worker
     return None
 
 

@@ -38,6 +38,17 @@ def previous_closed_month_query(template, tick):
     return {**deepcopy(template), "start": report_start.isoformat(), "end": report_end.isoformat()}
 
 
+def schedule_window_reason(trigger, tick, now):
+    try:
+        if not cron_matches(trigger.get("schedule"), tick):
+            return "schedule_mismatch"
+    except ValueError:
+        return "schedule_invalid"
+    if now > tick + timedelta(minutes=5):
+        return "missed_tick"
+    return None
+
+
 async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, trigger_id,
                                 scheduled_at, now=None, service_id="security", resolve_branch=None, configuration_revision=None):
     if (not all(isinstance(value, str) and 0 < len(value) <= 255 for value in (
@@ -100,6 +111,8 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
         reason = "trigger_disabled"
     elif trigger.get("kind") != "schedule":
         reason = "trigger_mismatch"
+    elif service_id == "transform" and (window_reason := schedule_window_reason(trigger, tick, now)):
+        reason = window_reason
     elif service_id == "finops":
         template = trigger.get("query_template")
         received_at = now or datetime.now(UTC)
