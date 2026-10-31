@@ -20,7 +20,7 @@ from l5_services.models.base import Base
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.preparation import AdmissionPreparation
 from l5_services.models.receipt import RunReceipt
-from l5_services.models.run import Run
+from l5_services.models.run import Run, view_run
 from l5_services.models.work import Work
 from l5_services.run_access import RunStore
 
@@ -413,7 +413,9 @@ async def test_retry_requires_proof_and_creates_one_linked_admission(execution_s
     assert not list(Draft202012Validator({**SCHEMA, "$ref": "#/$defs/Run"}).iter_errors(retried))
     async with scenario["sessions"]() as independent:
         stored = await independent.get(Run, (fixture["tenant_id"], run_id))
-        assert stored.state == "failed" and stored.admission == original["admission"]
+        assert stored.state == "failed" and view_run(stored)["admission"] == original["admission"]
+        assert stored.configuration_id == original["admission"]["configuration_id"]
+        assert stored.configuration_revision == original["admission"]["configuration_revision"]
         linked = await independent.get(Run, (fixture["tenant_id"], retried["run_id"]))
         assert linked.retry_of == run_id
         work = (await independent.scalars(select(Work).where(Work.run_id == linked.run_id))).one()

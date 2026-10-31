@@ -1550,3 +1550,13 @@ def test_explicit_effect_challenge_reaches_installed_canonical_cli(tmp_path):
         "If-Match": '"etag"',
         "Idempotency-Key": "selected-key-0001",
     }
+
+
+def test_manual_evidence_registration_and_receipt_use_local_authenticated_routes():
+    client = FakeClient()
+    run(client, "evidence-register", "--request-id", "request-1")
+    assert client.calls[-1][:3] == ("POST", BASE + "/release-evidence/requests/request-1/credentials", {"slot": "cli"})
+    run(client, "evidence-receipt", "--receipt-id", "original_edit_receipt_1")
+    assert client.calls[-1][:3] == ("GET", BASE + "/release-evidence/edits/original_edit_receipt_1", None)
+    with pytest.raises(service.common.CliError, match="requires --service security"):
+        run(client, "evidence-register", "--request-id", "request-1", "--service", "devops")

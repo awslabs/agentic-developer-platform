@@ -2,13 +2,11 @@
 
 import os
 import sys
-from urllib.parse import urlsplit
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "live"))
-from clients_setup import LiveSetupDriver
 from fixtures import load_live_fixture
 from scenarios import clients_and_setup
 
@@ -20,32 +18,16 @@ def test_clients_and_setup():
     if os.environ.get("ADP_L5_SECURITY_LIVE_ENABLED") != "I_ACCEPT_PAID_TESTS":
         pytest.fail("explicit protected paid-test enablement is required before live setup")
     fixture = load_live_fixture(path)
-    from playwright.sync_api import sync_playwright
+    from security_manual_setup import ManualSetupDriver, preflight
 
-    for case in fixture["cases"]:
-        case = {**case, "deadline_seconds": fixture["limits"]["deadline_seconds"],
-                "max_attempts": fixture["limits"]["max_attempts"]}
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
-            context = browser.new_context()
-            import json
-            access = json.dumps(os.environ[case["ui_access_token_env"]])
-            identity = json.dumps(os.environ[case["ui_id_token_env"]])
-            ui_origin = urlsplit(case["ui_url"])
-            expected_origin = ui_origin.scheme + "://" + ui_origin.netloc
-            context.add_init_script(script=(
-                f"if (location.origin === {json.dumps(expected_origin)}) {{"
-                f"sessionStorage.setItem('cognito_access_token', {access});"
-                f"sessionStorage.setItem('cognito_id_token', {identity});"
-                "sessionStorage.setItem('cognito_token_expiry', String(Date.now() + 3600000));}"
-            ))
-            driver = LiveSetupDriver(case, context.new_page())
-            try:
-                clients_and_setup(case, fixture["limits"], driver)
-            finally:
-                driver.close()
-                context.close()
-                browser.close()
+    drivers = [ManualSetupDriver(case, fixture, path) for case in fixture["cases"]]
+    try:
+        preflight(drivers)
+        for driver in drivers:
+            driver.run_setup(fixture["limits"])
+    finally:
+        for driver in drivers:
+            driver.close()
 
 
 def test_real_security_assessments():

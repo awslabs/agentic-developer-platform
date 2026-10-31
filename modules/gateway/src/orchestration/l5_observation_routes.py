@@ -48,6 +48,9 @@ async def human_session(request, current_user, db):
     except BootstrapRefusedError:
         raise HTTPException(403, detail={"code": "l5_observation_human_required"}) from None
     await require_native_launch_session(request.headers.get("Authorization", ""))
+    from src.auth.security_fixture_credential import require_interactive_credential
+
+    await require_interactive_credential(request, current_user, db)
     return human
 
 

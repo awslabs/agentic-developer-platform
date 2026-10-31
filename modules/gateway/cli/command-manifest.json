@@ -12816,6 +12816,76 @@
       "tests": [
         "tests/cli/test_l5_security.py"
       ]
+    },
+    {
+      "command": "adp service evidence-receipt",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--receipt-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/release-evidence/edits/{receipt_id}"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
+      "command": "adp service evidence-register",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--request-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/security/release-evidence/requests/{request_id}/credentials"
+        ],
+        "schema": "Scoped L5 service v1; conditional headers and input JSON for mutations"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "Service response in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
     }
   ]
 }
