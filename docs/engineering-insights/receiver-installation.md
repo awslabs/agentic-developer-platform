@@ -8,10 +8,10 @@ New emitter and distiller Deployments retain zero replicas. Installation must
 not be used as evidence that native contributions were accepted.
 
 Follow the [agent deployment procedure](../adp-platform-deployment/deploy-with-agent.md)
-with the confirmed account, region and existing scoped roles. The build runs on
-a Docker-capable host; it does not use a browser, AWS console, CodeBuild project,
-new IAM role or remote container execution. Keep target values, receipts and
-plan evidence outside the checkout in a private directory.
+with the confirmed account, region and existing scoped roles. The build uses a
+local Docker engine or an explicitly selected, authenticated SSH Docker engine.
+Keep target values, receipts and plan evidence outside the checkout in a private
+directory.
 
 ## Installation order
 
@@ -55,6 +55,41 @@ the build context. Docker builds and loads one `linux/amd64` image. A temporary
 private Docker configuration keeps login credentials separate from the operator's
 normal configuration and is removed afterward.
 
+For an existing remote Docker engine, keep the AWS CLI and ECR credentials on
+the local publishing machine. Install the local Docker CLI, its Buildx plugin
+and Skopeo, verify the engine's existing SSH identity, then select the archive
+transport:
+
+```bash
+DOCKER_HOST="$REVIEWED_DOCKER_HOST" \
+python3 modules/insights/scripts/publish-emitter-image.py \
+  --environment "$ADP_ENVIRONMENT" --region "$AWS_REGION" \
+  --account "$ADP_ACCOUNT_ID" --role-arn "$INSIGHTS_PUBLISH_ROLE_ARN" \
+  --source-revision "$REVIEWED_SOURCE_REVISION" \
+  --push-transport archive \
+  --docker-cli-plugins-dir "$DOCKER_CLI_PLUGINS_DIR" \
+  --output "$PRIVATE_RELEASE_DIRECTORY/insights-emitter-image.json"
+```
+
+`REVIEWED_DOCKER_HOST` must be an SSH Docker endpoint such as `ssh://build-host.example`;
+unset `DOCKER_CONTEXT` so it cannot override the selected engine. The optional
+plugin directory must be an existing absolute local path. For Homebrew that is
+commonly `/opt/homebrew/lib/docker/cli-plugins`. Only this plugin setting is
+written into the fresh private Docker configuration; existing user configuration
+and registry credentials are never copied.
+
+Archive transport sends only the reviewed Git archive to the builder. Docker/SSH
+subprocesses receive a small environment containing the selected endpoint and
+local SSH authentication references, without AWS, registry or GitHub credentials.
+The inspected image ID is streamed through `docker image save` into a temporary
+local file with mode `0600`. Its single-image manifest and config digest must
+match before ECR authorization is requested. Local Skopeo receives the ECR
+password through stdin and writes a separate private auth file, then copies the
+archive into the selected ECR repository. Docker never receives that password
+or runs a registry login/push in this mode. Temporary archive and authentication
+files are removed afterward; the source image remains in the selected builder.
+The default Docker publication path accepts only a local engine.
+
 The source tag is immutable. After pushing, independent ECR readback must prove
 the manifest digest and the locally inspected image config digest. The new
 private receipt records the source/context/config digests, target and immutable
@@ -65,8 +100,10 @@ preexisting tag.
 A fsynced `.pending.json` is written before push. If the response is lost, rerun
 with the same arguments and output path: the script reconciles the remote image
 without rebuilding or pushing. A source tag without its original receipt or
-pending record is refused. If a pending image is still absent, preserve the
-journal and `.build.log`, investigate the failed push, and select a distinct
+pending record is refused. This reconciliation also covers lost Skopeo copy
+responses without another build, credential request or upload. If a pending
+image is still absent, preserve the journal and `.build.log`, investigate the
+failed push, and select a distinct
 receipt for an authorized rebuild. Existing records are never overwritten.
 
 ## Protected receiver parameters
