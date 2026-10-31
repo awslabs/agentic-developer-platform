@@ -455,6 +455,9 @@ async def admit_run(
         admission["service_id"] = "devops"
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]
+        if verified.get("event_id") is not None:
+            admission["event_source_ref"] = verified["event_source_ref"]
+            admission["event_kind"] = verified["event_kind"]
         if verification is not None:
             admission["verification"] = verification
         if run_input["capability"] == "release_readiness":

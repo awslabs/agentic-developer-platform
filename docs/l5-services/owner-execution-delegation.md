@@ -20,6 +20,9 @@ cannot choose a service principal, operations, sources or capabilities.
    `scope_digest` and an explicit timezone-qualified `expires_at`. Repeat
    `binding_id` and `for_control` from the preview when supplied. The expiry
    must be more than one minute and no more than 24 hours in the future.
+   A disabled configuration can be previewed, but issuance returns
+   `configuration_disabled` until its prerequisites and configuration are ready.
+   Enable it, review the new scope and then authorize; the API never enables it.
 3. Retain the returned delegation ID and revision. Repeating the same request
    and key returns the same active grant. `GET /delegations` reads the owner's
    retained grants. Existing setup/run APIs resolve the active parent; the
@@ -66,6 +69,13 @@ authority before delivering a short-lived provider session. Native installation,
 permissions and qualification remain separate prerequisites. Revocation cannot
 undo a provider action that already completed or retroactively revoke an STS
 session already issued; it denies subsequent admission and credential refresh.
+
+Signed DevOps incidents derive an idempotent run child from the current owner's
+grant. The run keeps the authenticated event source separately from its consent
+owner. The broker requires the matching durable admitted event, run, source and
+configuration before issuing a session. An event supplies no owner identity and
+cannot create a parent grant. Replaying an admitted event returns the existing
+run; it does not dispatch it again.
 
 ## Deployment and compatibility
 

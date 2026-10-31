@@ -53,7 +53,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
 from src.auth.dependencies import get_current_user
-from src.auth.l5_delegation import issue_l5_work_delegation
+from src.auth.l5_delegation import issue_l5_incident_delegation, issue_l5_work_delegation
 from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_owner_delegation import create_owner_delegation_router
 from src.auth.native_launch_revocation import require_native_launch_session
@@ -1256,9 +1256,23 @@ class GatewayConfigurationBackend:
         if len(sources) != 1 or len(triggers) != 1 or sources[0].get("environment_ref") != (receipt.causal_origin or {}).get("environment_ref"):
             raise HTTPException(404, detail={"code": "not_found"})
         require_new_work(version.settings, triggers[0], event=receipt.causal_origin)
-        return await self._devops_work_target(
+        verified, source_client = await self._devops_work_target(
             configuration, version, triggers[0], actor_id=receipt.source_ref["record_id"], actor_type="service", event_id=receipt.event_id
         )
+        parent = await self.db.get(CredentialServiceDelegation, verified["delegation_id"], populate_existing=True)
+        binding = await self.db.get(Binding, (receipt.tenant_id, verified["binding_id"]), populate_existing=True)
+        credential = await self.db.get(UserCredential, verified["connection_ref"]["record_id"], populate_existing=True)
+        child = await issue_l5_incident_delegation(
+            self.db, receipt, parent, credential, binding, verified["connection_ref"], verified["limits"]["deadline_seconds"]
+        )
+        verified.update(
+            actor_id=child.created_by,
+            delegation_id=child.id,
+            delegation_version=child.revision,
+            event_source_ref=receipt.source_ref,
+            event_kind=receipt.event_kind,
+        )
+        return verified, source_client
 
     async def _devops_work_target(self, configuration, version, trigger, *, actor_id, actor_type, event_id=None):
         product_id, project_id = configuration.product_id, configuration.project_id

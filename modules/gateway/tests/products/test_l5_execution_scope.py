@@ -27,7 +27,7 @@ async def _changed_version(db, config, old, settings):
     new = ConfigurationVersion(
         tenant_id=config.tenant_id,
         configuration_id=config.configuration_id,
-        revision=2,
+        revision=config.current_revision + 1,
         settings=settings,
         inherited_fields=[],
         gaps=[],
@@ -35,7 +35,7 @@ async def _changed_version(db, config, old, settings):
         hash="b" * 64,
     )
     db.add(new)
-    config.current_revision = 2
+    config.current_revision = new.revision
     await db.commit()
     return new
 
@@ -81,15 +81,14 @@ async def test_configuration_change_denies_setup_and_child_admission(test_client
 @pytest.mark.asyncio
 async def test_enabling_configuration_requires_new_consent(test_client, db_session, work_fixture, l5_owner):
     config, old = work_fixture["configurations"]["devops"]
-    old.settings = {**old.settings, "enabled": False}
-    await db_session.commit()
     _, parent = await cases._grant(test_client, db_session, work_fixture, "devops")
+    disabled = await _changed_version(db_session, config, old, {**old.settings, "enabled": False})
     assert not await current_l5_parent(db_session, parent)
-    await _changed_version(db_session, config, old, {**old.settings, "enabled": True})
+    await _changed_version(db_session, config, disabled, {**old.settings, "enabled": True})
     backend = cases._backend(db_session, l5_owner)
     with pytest.raises(HTTPException) as denied:
         await backend.start_binding(
-            work_fixture["product_id"], work_fixture["project_id"], "devops", {"action": "create", "configuration_revision": 2}, "enabled_setup_01"
+            work_fixture["product_id"], work_fixture["project_id"], "devops", {"action": "create", "configuration_revision": 3}, "enabled_setup_01"
         )
     assert denied.value.detail["code"] == "delegation_scope_changed"
     assert await db_session.scalar(select(SetupWork)) is None

@@ -207,7 +207,13 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
     )
     if configuration is None or configuration.current_revision != scope["configuration_revision"]:
         raise _error(412, "delegation_scope_changed", "The configuration changed. Read delegation-scope again.")
-    await _owner(backend, product_id, project_id, service_id)
+    _, version = await _owner(backend, product_id, project_id, service_id)
+    if version.settings.get("enabled") is not True:
+        raise _error(
+            409,
+            "configuration_disabled",
+            "Complete the service prerequisites and enable its configuration, then review delegation-scope again before authorizing execution.",
+        )
     credential = await owned_aws_connection(backend.db, scope["credential_id"], backend.actor.user_id, backend.actor.org_id, lock=True)
     verified_connection_evidence(credential)
     if credential.aws_verified_version_id != scope["sources"][0]["record_revision"]:

@@ -63,7 +63,7 @@ async def consent_fixture(test_client, test_engine, db_session, l5_owner, monkey
         selected = {"connection_ref": reference, "region": "us-east-1"}
         settings = {
             "service_id": service_id,
-            "enabled": False,
+            "enabled": True,
             "source_refs": [],
             "visibility": "only_me",
             "capabilities": [
@@ -100,7 +100,7 @@ async def consent_fixture(test_client, test_engine, db_session, l5_owner, monkey
             settings=settings,
             inherited_fields=[],
             gaps=[],
-            state="disabled",
+            state="ready",
             hash="a" * 64,
         )
         db_session.add_all((configuration, version))
@@ -128,6 +128,22 @@ async def request_grant(client, path, *, key="explicit_owner_consent_0001", **ch
     headers = {"If-Match": preview.headers["etag"], "Idempotency-Key": key}
     response = await client.post(path + "/delegations", json=body, headers=headers)
     return response, body, headers, preview
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service_id", list(WORKER_IDS))
+async def test_disabled_configuration_preview_does_not_issue_unusable_consent(test_client, db_session, consent_fixture, service_id):
+    _, version = consent_fixture["configurations"][service_id]
+    version.settings = {**version.settings, "enabled": False}
+    await db_session.commit()
+    response, _, _, preview = await request_grant(test_client, consent_fixture["path"] + "/" + service_id)
+    assert preview.status_code == 200
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "configuration_disabled"
+    assert "enable" in response.json()["detail"]["message"]
+    assert await db_session.scalar(select(func.count()).select_from(CredentialServiceDelegation)) == 0
+    assert await db_session.scalar(select(func.count()).select_from(SetupWork)) == 0
+    await db_session.refresh(version)
+    assert version.settings["enabled"] is False
 
 
 @pytest.mark.asyncio
@@ -161,7 +177,7 @@ async def test_exact_owner_consent_retry_revocation_and_renewal(test_client, db_
     assert await db_session.scalar(select(func.count()).select_from(SetupWork)) == 0
     _, version = fixture["configurations"][service_id]
     await db_session.refresh(version)
-    assert version.settings["enabled"] is False
+    assert version.settings["enabled"] is True
     grant = await db_session.get(CredentialServiceDelegation, result["delegation_id"], populate_existing=True)
     child = CredentialServiceDelegation(
         parent_delegation_id=grant.id,
@@ -178,8 +194,7 @@ async def test_exact_owner_consent_retry_revocation_and_renewal(test_client, db_
         binding_generation=grant.binding_generation,
         execution_scope=grant.execution_scope,
     )
-    # Recording consent does not activate a disabled configuration.
-    assert not await current_l5_parent(db_session, child)
+    assert await current_l5_parent(db_session, child)
     revoked = await test_client.delete(path + "/delegations/" + grant.id, headers={"If-Match": response.headers["etag"]})
     assert revoked.status_code == 200 and revoked.json()["active"] is False and revoked.json()["revision"] == 2
     assert not await current_l5_parent(db_session, child)

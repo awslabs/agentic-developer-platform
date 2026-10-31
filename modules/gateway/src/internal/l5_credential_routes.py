@@ -19,6 +19,7 @@ from l5_services.configuration_readiness import assess_readiness
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
+from l5_services.models.event import EventReceipt
 from l5_services.models.run import Run
 from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
 from l5_services.models.work import Work
@@ -603,6 +604,24 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     ):
         raise denied
     config = await db.get(Configuration, (grant.tenant_id, run.configuration_id), populate_existing=True)
+    if run.service_id == "devops" and run.admission.get("event_id") is not None:
+        event = await db.get(
+            EventReceipt,
+            (run.tenant_id, run.product_id, run.project_id, run.service_id, run.trigger_id, run.admission["event_id"]),
+            populate_existing=True,
+        )
+        if (
+            event is None
+            or event.state != "admitted"
+            or event.run_id != run.run_id
+            or event.event_kind != "native_event"
+            or run.admission.get("event_kind") != event.event_kind
+            or event.source_ref != run.admission.get("event_source_ref")
+            or event.configuration_id != run.configuration_id
+            or event.configuration_revision != run.configuration_revision
+            or event.run_input != run.input
+        ):
+            raise denied
     if not await current_execution_scope(db, grant, check_binding=True, binding_id=run.binding_id, binding_generation=run.binding_generation):
         raise denied
     if grant.execution_scope is not None and run.configuration_id != grant.execution_scope["configuration_id"]:

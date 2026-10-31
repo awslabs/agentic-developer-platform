@@ -1,9 +1,11 @@
 """Issue a work-scoped L5 grant from the owner's current Product and vault rights."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException
+from l5_services.models.event import EventReceipt, semantic_key
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
@@ -119,3 +121,46 @@ async def issue_l5_work_delegation(
 
 def _expired(value):
     return (value.replace(tzinfo=UTC) if value.tzinfo is None else value) <= datetime.now(UTC)
+
+
+async def issue_l5_incident_delegation(db, receipt, template, credential, binding, connection, deadline_seconds):
+    """Derive work from existing owner consent for a durable signed incident.
+
+    The principal below is a server-resolved authorization subject, not a login
+    token or a claim that the human submitted this event. The event source stays
+    on the run; source-supplied identity never supplies execution authority.
+    """
+    stored = await db.get(
+        EventReceipt,
+        (receipt.tenant_id, receipt.product_id, receipt.project_id, receipt.service_id, receipt.trigger_id, receipt.event_id),
+        populate_existing=True,
+    )
+    if (
+        stored is None
+        or template is None
+        or binding is None
+        or credential is None
+        or stored.state not in {"pending", "admitted"}
+        or stored.event_kind != "native_event"
+        or stored.service_id != "devops"
+        or stored.configuration_id != binding.configuration_id
+        or (stored.run_input or {}).get("binding_id") != binding.binding_id
+        or (stored.run_input or {}).get("capability") != "investigation"
+        or (stored.tenant_id, stored.product_id, stored.project_id) != (template.tenant_id, template.product_id, template.project_id)
+        or template.service_id != worker_id("devops")
+    ):
+        raise HTTPException(403, detail={"code": "delegation_denied"})
+    owner_subject = SimpleNamespace(org_id=template.tenant_id, user_id=template.created_by, team_id="", is_admin=False)
+    return await issue_l5_work_delegation(
+        db,
+        owner_subject,
+        template,
+        credential,
+        binding,
+        connection,
+        [],
+        "investigation",
+        deadline_seconds,
+        "submit",
+        "devops-incident:" + semantic_key(stored),
+    )
