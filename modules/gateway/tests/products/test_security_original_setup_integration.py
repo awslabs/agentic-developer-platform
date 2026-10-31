@@ -436,6 +436,9 @@ async def test_real_owner_consent_and_provider_admission(original_setup, externa
         assert response.json()["provider_identity"] == case.identity
 
 
+# Real selector/CLI processes have a 180-second deadline; independent readback
+# has a separate 60-second deadline, in addition to authenticated fixture setup.
+@pytest.mark.timeout(300)
 async def test_original_selector_readback_and_partial_receipts(
     original_setup,
     external_security_providers,
@@ -687,8 +690,8 @@ async def test_original_selector_readback_and_partial_receipts(
             selector_task = asyncio.create_task(
                 asyncio.to_thread(run_security_live.run, "setup", job.source_revision, str(fixture_path), str(tmp_path), json.dumps(credentials))
             )
-            done, _ = await asyncio.wait((actor_task, selector_task), return_when=asyncio.FIRST_COMPLETED, timeout=190)
             try:
+                done, _ = await asyncio.wait((actor_task, selector_task), return_when=asyncio.FIRST_COMPLETED, timeout=190)
                 assert done, "original selector exceeded the offline test deadline"
                 if actor_task in done:
                     await actor_task
