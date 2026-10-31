@@ -33,6 +33,7 @@ def selected(environment):  # noqa: F811
             "release": {
                 **{key: release[key] for key in ("source_revision", "definition_revision", "run_id", "run_attempt", "correlation", "contract_digest")},
                 "repo": environment["GITHUB_REPOSITORY"], "provider_repository_id": release["repository_id"],
+                "definition_revision": "c" * 40,
                 "dispatch_revision": release["definition_revision"], "workflow": ".github/workflows/l5-services-release.yml",
                 "provenance": "oidc-authorized-delivery-dispatch-and-provider-run",
             },
@@ -61,12 +62,13 @@ def test_collector_uses_current_oidc_and_records_partial_response_in_bound_journ
     assert result[0].facts["native_qualified"] is result[0].facts["release_check_completed"] is False
 
 
-@pytest.mark.parametrize("change", ["run", "source", "contract", "selection", "pass", "provenance", "receipt", "observed_pass"])
+@pytest.mark.parametrize("change", ["run", "source", "dispatch", "invalid_definition", "contract", "selection", "pass", "provenance", "receipt", "observed_pass"])
 def test_collector_rejects_cross_scope_or_fabricated_evidence(selected, change):
     c = selected
     response = copy.deepcopy(c.response)
-    if change in {"run", "source", "contract"}:
-        key = {"run": "run_id", "source": "source_revision", "contract": "contract_digest"}[change]
+    if change in {"run", "source", "dispatch", "invalid_definition", "contract"}:
+        key = {"run": "run_id", "source": "source_revision", "dispatch": "dispatch_revision",
+               "invalid_definition": "definition_revision", "contract": "contract_digest"}[change]
         response["observation"]["release"][key] = "foreign"
     elif change == "selection":
         response["observation"]["selection"]["configuration_revision"] = 2

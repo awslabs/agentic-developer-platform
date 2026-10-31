@@ -181,3 +181,12 @@ archival verifier must use its own current purpose and storage authority to
 validate the existing immutable OIDC publisher records and exact export hashes;
 it cannot mint a fresh OIDC token for a completed historical run or reuse its
 acceptance in another run. No new signing service or key is introduced here.
+
+
+The export retains both the original accepted `release.definition_revision` and
+its actual `release.dispatch_revision`. A repaired main dispatch can have a
+newer SHA while the accepted workflow definition remains unchanged. The Gateway
+verifies the original definition against the accepted contract; the driver
+compares `dispatch_revision` with its actual `GITHUB_WORKFLOW_SHA`. The existing
+release journal calls that actual dispatch pin `definition_revision`; it must
+not overwrite or be equated to the original accepted pin in the exported facts.

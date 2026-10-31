@@ -29,9 +29,6 @@ from tests.orchestration.test_policy_admission import APPROVER, ORG_A, TEAM_A
 @pytest.fixture
 async def export_case(scope_case, db_session_factory, monkeypatch, request):  # noqa: F811
     c = scope_case
-    c.action.detail = {**c.action.detail, "dispatch_revision": "b" * 40}
-    c.provider_run["head_sha"] = "b" * 40
-    await c.db.commit()
     owner = APPROVER
     if getattr(request, "param", None) == "cross_owner":
         owner = "separate-owner"
@@ -77,7 +74,7 @@ async def export_case(scope_case, db_session_factory, monkeypatch, request):  # 
             "job": {
                 "correlation": c.action.detail["correlation"],
                 "source_revision": "d" * 40,
-                "dispatch_revision": "b" * 40,
+                "dispatch_revision": "e" * 40,
                 "workflow": "l5-services-release.yml",
                 "role_arn": "arn:aws:iam::123456789012:role/release",
                 "mutation_role_arn": "arn:aws:iam::123456789012:role/mutation",
@@ -160,13 +157,13 @@ async def test_real_gateway_export_is_consumed_by_release_journal_adapter(export
         "GITHUB_WORKFLOW_REF": c.report.repo + "/.github/workflows/l5-services-release.yml@refs/heads/main",
         "GITHUB_RUN_ID": "72",
         "GITHUB_RUN_ATTEMPT": "1",
-        "GITHUB_WORKFLOW_SHA": "b" * 40,
-        "GITHUB_SHA": "b" * 40,
+        "GITHUB_WORKFLOW_SHA": "e" * 40,
+        "GITHUB_SHA": "e" * 40,
         "L5_CHECKOUT_REVISION": "d" * 40,
         "L5_SERVICE": "devops",
         "L5_ENVIRONMENT": "dev",
         "ADP_SOURCE_REVISION": "d" * 40,
-        "ADP_DEFINITION_REVISION": "b" * 40,
+        "ADP_DEFINITION_REVISION": "e" * 40,
         "ADP_CONTRACT_DIGEST": c.body.job.contract_digest,
         "ADP_CORRELATION": c.body.job.correlation,
         "L5_RELEASE_ROLE_ARN": c.body.job.role_arn,
@@ -187,6 +184,10 @@ async def test_real_gateway_export_is_consumed_by_release_journal_adapter(export
     journal = SimpleNamespace(binding={"context": consumer.release_identity(environment)}, append=lambda kind, value: records.append((kind, value)))
     values = consumer.collect_into(journal, [c.body.model_dump(exclude={"job"})], environment=environment, opener=SimpleNamespace(open=open_request))
     assert values[0].facts == result and records[0][0] == "human-observation-export"
+    assert result["observation"]["release"]["source_revision"] == "d" * 40
+    assert result["observation"]["release"]["definition_revision"] == "b" * 40
+    assert result["observation"]["release"]["dispatch_revision"] == "e" * 40
+    assert journal.binding["context"]["definition_revision"] == "e" * 40
     assert records[0][1]["response"]["release_check_completed"] is False
 
 
