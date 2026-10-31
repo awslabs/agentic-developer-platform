@@ -169,9 +169,11 @@ def create_runs_router(backend_dependency):
     @router.get("/runs/{run_id}/recovery-state", operation_id="readSecurityRecoveryState")
     async def recovery_state(product_id: str, project_id: str, service_id: str, run_id: str,
                              response: Response, backend=Depends(backend_dependency)):
-        if service_id != "security":
+        if service_id not in {"security", "devops"}:
             raise HTTPException(404, detail={"code": "not_found"})
         response.headers["Cache-Control"] = "no-store"
+        if service_id == "devops":
+            return await backend.devops_recovery_state(product_id, project_id, run_id)
         return await backend.security_recovery_state(product_id, project_id, run_id)
 
     @router.get("/runs/{run_id}/publications/{publication_id}", operation_id="readSecurityPublicationEvidence")
