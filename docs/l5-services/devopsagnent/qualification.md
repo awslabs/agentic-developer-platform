@@ -119,6 +119,67 @@ that accepted setup remains queued without provider calls until a worker runs.
 These checks do not establish a live installation. The remaining runtime callbacks
 and custom qualification channels identified above remain required work.
 
+### Expired consent before setup starts
+
+An accepted DevOps create request can outlive its setup consent while consumers
+are paused. Fresh consent alone does not authorize that retained request. The
+current Product owner must explicitly continue its authority through:
+
+`POST /v1/products/{product_id}/projects/{project_id}/services/devops/binding-operations/{operation_id}/authority-continuations`
+
+First read the original operation, its continuation history and current `delegation-scope` with
+`for_control=true&control_action=devops_setup`. Grant fresh setup consent through
+the existing owner `delegations` API. Its complete scope must equal the expired
+consent, including owner, configuration, credential revision and selected sources.
+Keep at least one minute of consent lifetime available for the continuation.
+Submit a new stable `Idempotency-Key` and the original operation revision in
+`If-Match`, with this body:
+
+```json
+{
+  "action": "continue_unstarted_setup",
+  "intent_hash": "<original intent hash>",
+  "delegation_id": "<fresh owner setup consent>",
+  "delegation_revision": 1,
+  "scope_digest": "<current exact setup scope digest>",
+  "reason": "Setup consent expired while consumers were paused."
+}
+```
+
+The endpoint accepts only an unchanged create intent whose operation is still
+accepted, with zero execution/reconciliation attempts, no binding or native
+evidence, and exactly one original work item that has never been claimed. Even
+an expired historical lease or an incremented fence requires reconciliation
+instead. Revoked prior consent, changed ownership, scope or configuration cannot
+be repaired through continuation. The endpoint returns a named error and an
+action to take; it never resets work, enables a consumer or contacts a provider.
+
+Success appends a hash-linked receipt and preserves the original request,
+idempotency key, authorization record, intent hash, operation, work and native
+identity. Replaying the exact continuation key and payload returns that receipt;
+changing its payload conflicts. The unchanged original create key and body may
+then replay under the continued authority, while a changed body still conflicts.
+Use the existing work item for eventual execution. Do not submit a replacement
+create operation. If consent expires again before any claim, another explicit
+continuation can append to the same history.
+
+`GET` on the same route returns owner-scoped receipt history, the original intent
+hash, request and idempotency key needed for safe continuation. `active_until` is
+the recorded expiry, not a claim that consent remains unrevoked. The field
+`continuation_provider_effects: 0` describes the continuation action only; read
+the setup operation for its eventual provider outcome. Workers and the broker
+resolve current authority separately from immutable native identity and recheck
+expiry, revocation, ownership, scope and credential state before provider calls.
+
+Issuance locks the configuration, original work, operation, sorted grants and
+credential in that order. Worker claims share the work-row lock, so competing
+continuations and worker starts serialize in PostgreSQL. The shared L5 package
+owns the receipt model and migration; Gateway bridge `175_l5_setup_authority`
+installs it on the platform migration lineage. Co-deploy the matching Gateway
+and worker package before using this API. Preserve receipt history on rollback;
+the Gateway downgrade refuses to discard it. Offline API, worker and PostgreSQL
+race tests verify these boundaries without proving live native completion.
+
 ### Source eligibility without invented indexing evidence
 
 Product GitHub access does not establish an AWS native registration. The service

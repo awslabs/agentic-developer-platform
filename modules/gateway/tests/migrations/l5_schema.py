@@ -35,6 +35,7 @@ def upgrade_l5_gateway_schema(connection, *, through_revision=None):
             "167_l5_wa_results",
             "168_merge_security_wa",
             "174_l5_wa_owner_records",
+            "175_l5_setup_authority",
         ):
             scripts.get_revision(revision).module.upgrade()
             if revision == through_revision:
