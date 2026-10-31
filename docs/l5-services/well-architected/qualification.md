@@ -362,3 +362,54 @@ The acceptance report lists the remaining evidence under each unresolved
 original check and keeps all original story, scenario and epic criteria. Manual
 UI, installed fault recovery, retention, schedule and two-project provenance
 remain due until their actual observations are collected at the selected release.
+
+## Owner-selected durable observations
+
+The optional Gateway capability
+`L5_WA_QUALIFICATION_OBSERVATIONS_ENABLED=true` exposes existing durable WA
+records for a finite owner-selected scope. It is disabled by default. Install
+the `l5_wa_qualification` migration before enabling it. The migration retains
+selection records and refuses downgrade while any remain.
+
+All routes are under
+`/v1/products/{product_id}/projects/{project_id}/services/well_architected/qualification-experiments`:
+
+| Method and suffix | Purpose |
+|---|---|
+| `POST /preview` | Preview an exact existing binding and run or schedule-event selection. |
+| `POST` | Record the preview using its selection digest, configuration `If-Match` ETag, a unique `Idempotency-Key`, and an explicit expiry. |
+| `GET /{experiment_id}` | Read the stored selection and its management ETag. |
+| `GET /{experiment_id}/observations` | Read current durable run, source-hold and selected schedule-event records. |
+| `DELETE /{experiment_id}` | Revoke the observation selection using its management ETag in `If-Match`. |
+
+Preview takes `binding_id`, optional `run_id`, and optional `events`, each with
+an exact `trigger_id` and `event_id`. Select a run or at least one schedule
+event. Creation takes `selection` with that same request, `selection_digest`
+from preview, and an aware ISO `expires_at` more than one minute and at most
+24 hours ahead. At most ten distinct event identities and 200 retention holds
+are returned; an oversized hold set fails without partial evidence. Rejected
+schedule events with no admitted run remain observable. All responses use
+`Cache-Control: no-store`.
+
+The caller must remain the current human configuration owner and a member of
+the Product team; platform-admin visibility is insufficient. Current source
+access, selected connection, credential version, configuration, exact binding
+generation and original ADP creation receipt must still match. The run's input
+and admission digests are frozen by the selection. Authorization and selection
+activity are rechecked before returning observations. A revoked source denies
+readback. Management and revocation remain available when the capability is
+disabled; replay cannot resurrect an expired or revoked selection.
+
+The only supported mode is `observations`, and responses state
+`execution_authorized: false`. Recording or revoking a selection creates no
+execution grant, setup work or run; it does not revoke source holds, contact
+providers, inject failures or terminate workers. A stored `provider_state` is
+the runtime's durable value, not a fresh native read.
+
+These records support investigation of WA03/AC03 retention and WA06/AC02
+periodic admission. They do not complete those acceptance checks. The response
+always lists the missing fault history, provider send count, native state,
+source object presence and historical-transition proof. A transport send count,
+if added by a separately reviewed collector, would still not establish billed
+executions or native generation count. Keep the original acceptance criteria
+open until their independent live observations exist.

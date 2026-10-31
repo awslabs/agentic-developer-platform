@@ -224,6 +224,7 @@ def published(tmp_path, environment, fault):
                          "adapters/well_architected/results.py",
                          "migrations/versions/l5_wa_usage.py", "migrations/retained_downgrade.py",
                          "migrations/versions/l5_wa_reuse_authorization.py", "models/wa_reuse_authorization.py",
+                         "migrations/versions/l5_wa_qualification.py", "models/wa_qualification.py",
                          "workers/relay.py", "run_input.py"):
                 if fault != "missing-wa-wheel" or name != "adapters/well_architected/generation.py":
                     package.writestr(f"l5_services/{name}", "# shared WA\n")
