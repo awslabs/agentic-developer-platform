@@ -3,6 +3,7 @@
 import base64
 import copy
 import hashlib
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -11,7 +12,7 @@ from sqlalchemy import select
 
 import tests.orchestration.test_operations_release_resolution as fixtures
 from src.orchestration.accepted_node import accepted_node_contract
-from src.orchestration.compile import ApprovalContext, plan_hash
+from src.orchestration.compile import HASH_EXCLUDED_FIELDS, HASH_OMITTED_WHEN_ABSENT, ApprovalContext, plan_hash
 from src.orchestration.maintenance_adoption import MaintenanceAdoptionRequest, adopt_maintenance
 from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationNode
 from src.orchestration.proposal import LoopProposal, validate_proposal
@@ -174,6 +175,79 @@ async def arrange(session, monkeypatch):
 
 async def preview(session, b):
     return await adopt_maintenance(session, flow_id=b.node.flow_id, actor=b.actor, request=b.request, provider=b.provider)
+
+
+@pytest.mark.parametrize("explicit_null", [False, True])
+def test_legacy_release_binding_keeps_literal_plan_hash(explicit_null):
+    from src.orchestration.shared_budget import accepted_document_hash as budget_hash
+    from src.orchestration.shared_window import accepted_document_hash as window_hash
+    from tests.orchestration.test_proposal import address, make_proposal
+
+    document = make_proposal().model_dump(mode="json")
+    binding = {
+        "predecessors": [{"address": address("build"), "receipt_kind": "verified_merge"}],
+        "build_prerequisites": [address("build")],
+        "repository": "demo/repo",
+        "target": "stage",
+        "component": "security",
+        "workflows": ["security-deploy.yml"],
+        "definition_predecessor": None,
+        "default_branch": "main",
+    }
+    if explicit_null:
+        binding["maintenance_adoption_id"] = None
+    document["nodes"][0]["operational_release_binding"] = binding
+    proposal = LoopProposal.model_validate(document)
+    # Preserve pre-field plans and plans accepted while the shadowed serializer
+    # emitted null. Pydantic uses only the last model serializer on a class.
+    legacy_hash = (
+        "d9c69c06eecd88c6b0a675f9407e9325569dd6bda554de8e3de93fc8fc0958d4"
+        if explicit_null
+        else "baf824832c3b51c9337faa939c998a18853bd219ae449efb221ad38ceb0496c9"
+    )
+    assert plan_hash(proposal) == legacy_hash
+    assert budget_hash(document) == window_hash(SimpleNamespace(plan_document=document)) == legacy_hash
+    for mode in ("python", "json"):
+        assert proposal.model_dump(mode=mode)["nodes"][0]["operational_release_binding"] == binding
+    assert plan_hash(LoopProposal.model_validate(proposal.model_dump(mode="json"))) == legacy_hash
+    binding["maintenance_adoption_id"] = "12345678-1234-1234-1234-123456789012"
+    adopted = LoopProposal.model_validate(document)
+    assert adopted.model_dump(mode="json")["nodes"][0]["operational_release_binding"] == binding
+    assert plan_hash(adopted) != legacy_hash
+    binding["maintenance_adoption_id"] = "12345678-1234-1234-1234-123456789013"
+    assert plan_hash(LoopProposal.model_validate(document)) != plan_hash(adopted)
+
+
+async def test_legacy_plan_preview_preserves_original_document_and_refuses_real_change(session, monkeypatch, governed_work_ownership):
+    b = await arrange(session, monkeypatch)
+    document = copy.deepcopy(b.f.plan.plan_document)
+    for node in document["nodes"]:
+        if node.get("operational_release_binding") is not None:
+            node["operational_release_binding"].pop("maintenance_adoption_id", None)
+    # Reconstruct the stored pre-maintenance representation, without passing it
+    # through the new schema that caused the regression.
+    executable = {key: value for key, value in copy.deepcopy(document).items() if key not in HASH_EXCLUDED_FIELDS}
+    for key in HASH_OMITTED_WHEN_ABSENT:
+        if executable.get(key) is None:
+            executable.pop(key, None)
+    for node in executable["nodes"]:
+        if node.get("evaluation") is None:
+            node.pop("evaluation", None)
+    digest = hashlib.sha256(json.dumps(executable, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    b.f.plan.plan_document, b.f.plan.plan_hash = document, digest
+    b.request = b.request.model_copy(update={"expected_plan_hash": digest})
+    await session.flush()
+    result = await preview(session, b)
+    assert not result["accepted"]
+    assert b.f.plan.plan_document == document and b.f.plan.plan_hash == digest
+    assert len(list(await session.scalars(select(OrchestrationAcceptedPlan)))) == 1
+    changed = copy.deepcopy(document)
+    changed_binding = next(node["operational_release_binding"] for node in changed["nodes"] if node.get("operational_release_binding"))
+    changed_binding["component"] = "changed-component"
+    b.f.plan.plan_document = changed
+    await session.flush()
+    with pytest.raises(CycleBlockedError, match="maintenance_accepted_document_changed"):
+        await preview(session, b)
 
 
 async def test_adoption_creates_versioned_receipt_and_preserves_failures(session, monkeypatch, governed_work_ownership):
