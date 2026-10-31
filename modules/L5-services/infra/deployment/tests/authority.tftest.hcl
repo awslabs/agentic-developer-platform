@@ -29,7 +29,7 @@ run "bounded_release_authority" {
   assert {
     condition = one([for grant in jsondecode(aws_iam_policy.grants["services"].policy).Statement : grant if grant.Sid == "Registry"]) == {
       Sid      = "Registry", Effect = "Allow",
-      Action   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"],
+      Action   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"],
       Resource = ["arn:aws:dynamodb:us-east-1:000000000000:table/example-registry"],
       Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = [
         "l5-worker", "l5-devops-worker", "l5-transform-worker", "l5-well-architected-worker", "l5-finops-worker",
@@ -38,6 +38,16 @@ run "bounded_release_authority" {
       ] } }
     }
     error_message = "Release registration must admit exactly the five worker and repair identities and the two DevOps event identities in the selected table, without wildcard keys."
+  }
+
+  assert {
+    condition = contains(local.api_actions, "dynamodb:UpdateItem") && anytrue([
+      for statement in jsondecode(aws_iam_policy.deployment.policy).Statement :
+      statement.Effect == "Allow" && contains(statement.Action, "dynamodb:UpdateItem")
+      ]) && alltrue([
+      for statement in local.worker_grants : !contains(statement.Action, "dynamodb:UpdateItem")
+    ])
+    error_message = "Terraform must be able to update retained registry rows through the deployment boundary without granting registry writes to workers."
   }
 
   assert {
