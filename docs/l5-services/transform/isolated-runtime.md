@@ -149,10 +149,23 @@ limits each Pod to 128 PIDs. The pool admits only on-demand Linux/AMD64
 The pool starts with zero nodes. An operator probe Pod selecting the candidate
 label and tolerating its taint can provision capacity. The four-vCPU pool limit
 targets one node, but Auto Mode limits are eventually consistent: verify actual
-node count and cost exposure before continuing. The node expires after 24 hours
-and empty capacity consolidates after 60 seconds. Probe, pin and qualify the exact
-new node UID before using it in `executor`; replacements must be independently
-qualified. Candidate capacity creates no worker EKS access, artifact permissions,
+node count and cost exposure before continuing. The optional
+`isolated_node_pool.capacity_mode` defaults to `candidate`, which consolidates
+empty nodes after 60 seconds. Select `warm` explicitly in the reviewed bootstrap
+inputs to disable idle consolidation (`consolidateAfter = "Never"`) for an
+installed service. Warm mode retains idle capacity and its compute/storage costs;
+it does not create a fixed replica count or extend the 24-hour node lifetime.
+Both modes retain the same instance, capacity limit, taint and security controls.
+Neither requires an indefinite hold Pod or permanent `do-not-disrupt` annotation.
+
+Probe, pin and qualify the exact new node UID before using it in `executor`.
+Node expiry, failure or other replacement still requires the executor operator
+to independently qualify the new node, apply its reviewed `executor` inputs to
+update node-observer RBAC, and reinstall the protected worker node name/UID before
+resuming work. Replacement nodes never inherit qualification. Automatic
+replacement qualification is not implemented; warm mode prevents the current
+node from disappearing solely because the service is idle. Capacity preparation
+creates no worker EKS access, artifact permissions,
 provider namespace or runtime environment. Keep the same non-null pool input in
 the later executor plan so Terraform retains that capacity owner.
 

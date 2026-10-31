@@ -1,10 +1,11 @@
 variable "isolated_node_pool" {
-  description = "Optional operator-owned candidate capacity. This does not qualify a node or enable runtime work."
+  description = "Optional operator-owned isolated capacity. Candidate mode consolidates empty nodes; warm mode retains idle nodes until normal expiry. Neither mode qualifies a node or enables runtime work."
   type = object({
     cluster_name       = string
     node_role_name     = string
     subnet_ids         = list(string)
     security_group_ids = list(string)
+    capacity_mode      = optional(string, "candidate")
   })
   default  = null
   nullable = true
@@ -12,9 +13,10 @@ variable "isolated_node_pool" {
     condition = var.isolated_node_pool == null ? true : (
       length(var.isolated_node_pool.subnet_ids) > 0 &&
       length(var.isolated_node_pool.security_group_ids) > 0 &&
+      contains(["candidate", "warm"], var.isolated_node_pool.capacity_mode) &&
       (var.executor == null ? true : var.executor.cluster_name == var.isolated_node_pool.cluster_name)
     )
-    error_message = "Select the same EKS cluster as the executor, with explicit private subnets and node security groups."
+    error_message = "Select the same EKS cluster as the executor, explicit private subnets and node security groups, and candidate or warm capacity mode."
   }
 }
 
@@ -66,7 +68,10 @@ resource "kubernetes_manifest" "isolated_node_pool" {
           ]
         }
       }
-      disruption = { consolidationPolicy = "WhenEmpty", consolidateAfter = "60s" }
+      disruption = {
+        consolidationPolicy = "WhenEmpty"
+        consolidateAfter    = each.value.capacity_mode == "warm" ? "Never" : "60s"
+      }
     }
   }
   depends_on = [kubernetes_manifest.isolated_node_class]
