@@ -28,7 +28,7 @@ run "bounded_release_authority" {
 
   assert {
     condition = one([for grant in jsondecode(aws_iam_policy.grants["services"].policy).Statement : grant if grant.Sid == "Registry"]) == {
-      Sid = "Registry", Effect = "Allow",
+      Sid      = "Registry", Effect = "Allow",
       Action   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"],
       Resource = ["arn:aws:dynamodb:us-east-1:000000000000:table/example-registry"],
       Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = [
