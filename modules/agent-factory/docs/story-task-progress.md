@@ -34,6 +34,38 @@ The snapshot write uses the existing run reporting capability and requires an
 active, started assignment. Out-of-order updates cannot roll the board back;
 terminal assignments reject further snapshots.
 
+## Operations story restoration
+
+Claude and Codex operations workers read `repair_tasks` before model work. Its
+`story_board` field loads `.adp/tasks/<issue>.json` only from the currently
+authorized `agent/issue-<issue>` workspace, through the protected source reader.
+Versions 1 and 2 retain task IDs, status, parents and evidence notes. The source
+records the exact file SHA-256, repository identity and confirmed provider base;
+a newer remote branch revision is never attributed to older local bytes.
+
+The full restored board is published automatically to the existing assignment
+plan feed. Progress claims never authorize work or establish release acceptance.
+Claude TodoWrite uses `ID [open|in_progress|done|blocked] title` and keeps blocked
+tasks pending with their explicit marker. Codex uses the operations-only
+`story_task_progress` host tool with `expected_sha256` and explicit ID/status
+updates. It runs through the existing control and receipt journal under the
+already admitted artifact capability. No native Codex tool admission is widened.
+
+Updates merge by ID, retain omitted tasks and original evidence, and permit
+explicit changes from blocked to another status. New tasks require a kind and
+title and are marked as additions from the current run. These updates are
+run-local progress snapshots; they do not write `.adp` files or change the saved
+branch board. The existing reporter persists the latest display snapshot.
+
+Missing, malformed or unavailable imports do not discard the independent
+operations repair-cycle history. A later successful `repair_tasks` read can
+restore the board without restarting. An absent board is distinguished from an
+unreadable one. Automatic model context is limited to 48 KiB of compact JSON;
+larger valid boards return task counts, source metadata and the digest with
+instructions for complete `repair_read` pagination. Files above the protected
+256 KiB read bound require owner-side metadata reduction. A display above the
+shared feed's text bound is reported explicitly and is never partially counted.
+
 ## Rollout and limits
 
 Apply migration `172_story_task_board` and deploy Gateway before deploying the

@@ -151,3 +151,33 @@ test('repair tools require operations identity and capabilities; reject unsafe e
     if (previous === undefined) delete process.env.ADP_ENGINE_OPERATIONS_EXECUTOR; else process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = previous;
   }
 });
+
+test('story progress is bound to the operations controller and existing artifact capability', async () => {
+  const previous = process.env.ADP_ENGINE_OPERATIONS_STORY;
+  const calls: unknown[] = [];
+  const journal: string[] = [];
+  const execute = async (name: string, _args: object, work: () => Promise<string>) => { journal.push(name); return work(); };
+  const input = { persona: 'agent-codex-operations', repository: 'owner/repo', revision: 'a'.repeat(40),
+    capabilities: ['artifacts.publish'] as const, storyProgress: (digest: string, updates: unknown[]) => { calls.push({ digest, updates }); return { updated: true, progress_only: true }; } };
+  try {
+    process.env.ADP_ENGINE_OPERATIONS_STORY = 'true';
+    const host = githubTools(input, execute);
+    assert.deepEqual(host.definitions.map(tool => tool.name), ['story_task_progress']);
+    const args = { expected_sha256: 'b'.repeat(64), updates: [{ id: 'AC-t1', status: 'done' }] };
+    assert.equal(JSON.parse((await host.execute('story_task_progress', args, AbortSignal.timeout(1000))).content).progress_only, true);
+    assert.deepEqual(calls, [{ digest: args.expected_sha256, updates: args.updates }]);
+    assert.deepEqual(journal, ['story_task_progress']);
+    for (const bad of [ { ...args, expected_sha256: 'bad' }, { ...args, updates: [{ id: 'AC-t1', status: 'accepted' }] },
+      { ...args, updates: [{ id: 'new', status: 'open', kind: 'test', title: 'bad\nrow' }] }, { ...args, authority: 'release' } ]) {
+      await assert.rejects(host.execute('story_task_progress', bad, AbortSignal.timeout(1000)));
+    }
+    assert.equal(calls.length, 1);
+    for (const candidate of [{ ...input, persona: 'agent-codex-product' }, { ...input, capabilities: [] }, { ...input, storyProgress: undefined }]) {
+      assert.equal(githubTools(candidate, execute).definitions.length, 0);
+    }
+    process.env.ADP_ENGINE_OPERATIONS_STORY = 'false';
+    assert.equal(githubTools(input, execute).definitions.length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.ADP_ENGINE_OPERATIONS_STORY; else process.env.ADP_ENGINE_OPERATIONS_STORY = previous;
+  }
+});
