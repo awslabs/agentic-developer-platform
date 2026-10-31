@@ -11,15 +11,53 @@ from .maintenance_adoption_provider import require
 from .models import OrchestrationAcceptedPlan, OrchestrationDecision
 from .plan_lineage import ancestor_plan
 
+MAX_CHECKPOINTS = 100
 
-async def verified_adoption(session, node, contract):
+
+def _before_contract(current, data):
+    from .proposal import ProposedNode
+
+    document = current.node.model_dump(mode="json")
+    document["operational_release_binding"] = data["before_binding"]
+    return replace(current, plan_version=data["plan_version"], node=ProposedNode.model_validate(document))
+
+
+async def verified_adoption(session, node, contract, *, appending=False):
+    chain = await _verified_chain(session, node, contract)
+    # A valid chain at the limit remains readable, but cannot accept a receipt
+    # that would make its very next dispatch unverifiable.
+    require(not appending or len(chain) < MAX_CHECKPOINTS, "receipt_chain_limit")
+    return chain[0][1] if chain else None
+
+
+async def _verified_chain(session, node, contract):
+    """Verify every immutable checkpoint, including ones without a later run."""
     try:
-        return await _verified_adoption(session, node, contract)
-    except (KeyError, ValueError, TypeError):
+        chain, seen = [], set()
+        if contract.node.operational_release_binding is None:
+            return chain
+        while contract.node.operational_release_binding.maintenance_adoption_id is not None:
+            identity = contract.node.operational_release_binding.maintenance_adoption_id
+            require(identity not in seen, "receipt_chain_changed")
+            require(len(chain) < MAX_CHECKPOINTS, "receipt_chain_limit")
+            seen.add(identity)
+            data = await _verified_adoption(session, node, contract)
+            if chain:
+                newer = chain[-1][1]
+                require(
+                    newer.get("prior_adoption_digest") == digest(data) and data["checkpoint_cycle"] <= newer["checkpoint_cycle"],
+                    "receipt_chain_changed",
+                )
+            chain.append((contract, data))
+            contract = _before_contract(contract, data)
+        return chain
+    except (AttributeError, KeyError, ValueError, TypeError):
         require(False, "receipt_unverified")
 
 
 async def _verified_adoption(session, node, contract):
+    from .shared_window import accepted_document_hash
+
     release = contract.node.operational_release_binding
     identity = release.maintenance_adoption_id if release else None
     if identity is None:
@@ -62,6 +100,8 @@ async def _verified_adoption(session, node, contract):
         and previous is not None
         and accepted.plan_hash == data.get("resulting_plan_hash")
         and previous.plan_hash == data.get("plan_hash")
+        and accepted.plan_hash == accepted_document_hash(accepted)
+        and previous.plan_hash == accepted_document_hash(previous)
         and accepted.version == previous.version + 1,
         "receipt_plan_changed",
     )
@@ -69,6 +109,11 @@ async def _verified_adoption(session, node, contract):
     require(amendment is not None and amendment.actor_id == receipt.actor_id and amendment.actor_kind == "human", "receipt_approver_changed")
     before = [n for n in previous.plan_document["nodes"] if n.get("address") == contract.node.address]
     require(len(before) == 1 and before[0].get("operational_release_binding") == data.get("before_binding"), "receipt_original_changed")
+    accepted_nodes = [n for n in accepted.plan_document["nodes"] if n.get("address") == contract.node.address]
+    require(
+        len(accepted_nodes) == 1 and accepted_nodes[0].get("operational_release_binding") == data["after_binding"],
+        "receipt_contract_changed",
+    )
     after = release.model_dump(mode="json")
     original = data["before_binding"]
     allowed = {"baseline_revision", "definition_revision", "job_mutation_role_arn"}
@@ -103,15 +148,18 @@ async def _verified_adoption(session, node, contract):
 
 async def prior_contract_for_adoption(session, node, current, previous_plan):
     from .operations_release_retry_contract import settled_retry_contract
-    from .proposal import ProposedNode
 
-    data = await verified_adoption(session, node, current)
-    if data is None or previous_plan is None or previous_plan.version > data["plan_version"] or node.attempts != data["checkpoint_cycle"]:
+    if previous_plan is None:
         return None
-    document = current.node.model_dump(mode="json")
-    document["operational_release_binding"] = data["before_binding"]
-    before = replace(current, plan_version=data["plan_version"], node=ProposedNode.model_validate(document))
-    return settled_retry_contract(before, previous_plan)
+    # Check the complete chain even when an intermediate checkpoint is enough
+    # to identify the last attempt. Never reinterpret an intervening run.
+    for contract, data in await _verified_chain(session, node, current):
+        if previous_plan.version > data["plan_version"] or node.attempts != data["checkpoint_cycle"]:
+            return None
+        previous = settled_retry_contract(_before_contract(contract, data), previous_plan)
+        if previous is not None:
+            return previous
+    return None
 
 
 async def resolve_adopted_release(session, node, contract, plan, *, installation_id, repository_id, provider):
