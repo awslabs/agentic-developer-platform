@@ -13,13 +13,16 @@ from l5_services.api.router import create_router
 from jsonschema import Draft202012Validator
 import pytest
 from fastapi import HTTPException
-from botocore.exceptions import ClientError, ReadTimeoutError
+from botocore.exceptions import ReadTimeoutError
 
 from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from l5_services.adapters.devops.release_readiness import ReleaseReadinessAdapter
+from l5_services.adapters.devops.release_readiness import (
+    QUALIFICATION_CODE, QUALIFICATION_MESSAGE, ReleaseReadinessAdapter,
+    _description, _outcome, _reference, _selection,
+)
 from l5_services.devops.release_prerequisites import INDEXING_UNAVAILABLE, release_association_matches, release_eligible
 from l5_services.admission import admit_run
 from l5_services.admission import reconcile_and_dispatch, submit_and_dispatch
@@ -34,6 +37,25 @@ from l5_services.workers.relay import repair_once
 
 NOW = datetime(2026, 10, 26, 9, tzinfo=UTC)
 SCHEMA = json.loads((Path(__file__).resolve().parents[4] / "docs/l5-services/contracts/v1/schemas.json").read_text())
+
+
+class HistoricalSubmission(ReleaseReadinessAdapter):
+    """Offline fixture for effects accepted before the new-write gate existed.
+
+    This deliberately uses the old description/token without enabling the
+    production adapter to submit. All post-upgrade recovery uses the real adapter.
+    """
+
+    async def submit(self, run, manifest, attempt, provider_session):
+        space_id, client, eligibility = _selection(run, manifest, provider_session)
+        description = _description(run, manifest, attempt)
+        reference = _reference(eligibility)
+        created = client.create_backlog_task(
+            agentSpaceId=space_id, taskType="RELEASE_READINESS_REVIEW",
+            title=f"Release readiness: {manifest['head_revision']}", description=description,
+            reference=reference, clientToken=attempt.idempotency_token)
+        task = client.get_backlog_task(agentSpaceId=space_id, taskId=created["task"]["taskId"])["task"]
+        return _outcome(run, space_id, task, description, reference)
 
 
 def artifact(content):
@@ -312,7 +334,9 @@ async def test_release_review(tmp_path, malformed_citations, indexing_available)
         persisted = await independent.get(Run, ("tenant-one", run.run_id))
         assert persisted.manifest["changed_paths"] == ["service/handler.py"]
         assert persisted.manifest["changed_lines"]["service/handler.py"]["2"] == sha256(b"    return 2").hexdigest()
+    worker.adapter = HistoricalSubmission(clock=lambda: current["value"])
     assert await worker.execute(messages[-1]) is True
+    worker.adapter = ReleaseReadinessAdapter(clock=lambda: current["value"])
     async with sessions() as independent:
         persisted = await independent.get(Run, ("tenant-one", run.run_id))
         assert persisted.native_job_ref["record_revision"] == "native-task-one"
@@ -329,6 +353,10 @@ async def test_release_review(tmp_path, malformed_citations, indexing_available)
         published = results.json()["items"][0]
         assert published["native_job_ref"]["record_revision"] == "native-task-one"
         assert published["finding_count"] == len(recommendation_ids)
+        assert published["coverage"] == "unknown"
+        assert published["coverage_mode"] == "native_observation"
+        assert run_readback.json()["state"] == "partial"
+        assert run_readback.json()["monitoring"]["last_poll_error"]["code"] == QUALIFICATION_CODE
         cited = await client.get(path + "/results/" + published["result_id"] + "/findings")
         assert cited.status_code == 200 and len(cited.json()["items"]) == len(recommendation_ids)
         findings = {finding["native_id"]: finding for finding in cited.json()["items"]}
@@ -345,7 +373,7 @@ async def test_release_review(tmp_path, malformed_citations, indexing_available)
             assert malformed["source_refs"] == malformed["evidence"] == malformed["locations"] == []
 
     async with sessions() as independent:
-        assert (await independent.get(Run, ("tenant-one", run.run_id))).state == "succeeded"
+        assert (await independent.get(Run, ("tenant-one", run.run_id))).state == "partial"
         result = (await independent.scalars(select(AssessmentResult))).one()
         findings = {finding.native_id: finding for finding in (await independent.scalars(select(Finding))).all()}
         assert set(findings) == set(recommendation_ids)
@@ -359,40 +387,26 @@ async def test_release_review(tmp_path, malformed_citations, indexing_available)
 
     await engine.dispose()
 
-@pytest.mark.parametrize("association_revoked", [False, True])
-async def test_native_permission_revoked_after_check(tmp_path, association_revoked):
+@pytest.mark.parametrize("indexing_available", [True, False], ids=["legacy-indexed", "native-association"])
+async def test_new_native_readiness_is_blocked_with_actionable_reason(tmp_path, indexing_available):
     engine, sessions, _, _, eligibility, request, verified, source_client, archive_store, budget_guard = (
         await _scenario(tmp_path))
-    if association_revoked:
+    if not indexing_available:
         use_native_association(eligibility)
     async with sessions() as session:
-        run = await admit_run(session, source_client, request, verified, "qualified-before-denial-00001",
+        run = await admit_run(session, source_client, request, verified, "unqualified-readiness-00001",
                               now=NOW, budget_guard=budget_guard)
     messages = []
 
     async def publish(envelope, delay):
         messages.append(envelope)
 
-    class RevokedProvider:
-        calls = 0
-
-        def get_association(self, *, agentSpaceId, associationId):
-            assert (agentSpaceId, associationId) == ("space-one", "association-one")
-            return {"association": {**eligibility["native_association"], "status": "invalid"}}
-
-        def get_agent_space(self, *, agentSpaceId):
-            return {"agentSpace": {"agentSpaceId": agentSpaceId}}
-
-        def create_backlog_task(self, **kwargs):
-            self.calls += 1
-            raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "denied"}},
-                              "CreateBacklogTask")
-
-    provider = RevokedProvider()
+    class NoNativeCalls:
+        def __getattr__(self, name):
+            raise AssertionError(f"unqualified new submission called provider: {name}")
 
     async def authorize(run, claim, operation):
-        return SimpleNamespace(**verified["provider_identity"],
-                               client=lambda name: provider if name == "devops-agent" else None)
+        return SimpleNamespace(**verified["provider_identity"], client=lambda name: NoNativeCalls())
 
     worker = ExecutionService(sessions, source_client, ReleaseReadinessAdapter(clock=lambda: NOW),
                               publish, authorize, archive_store=archive_store, clock=lambda: NOW)
@@ -401,9 +415,15 @@ async def test_native_permission_revoked_after_check(tmp_path, association_revok
     assert await worker.execute(messages[-1]) is True
     async with sessions() as independent:
         stored = await independent.get(Run, ("tenant-one", run.run_id))
+        attempt = (await independent.scalars(select(WorkerAttempt))).one()
         assert stored.state == "blocked" and stored.native_job_ref is None
+        assert attempt.status == "definitive_failure" and attempt.native_job_ref is None
+        assert stored.monitoring["last_poll_error"] == {
+            "code": QUALIFICATION_CODE, "message": QUALIFICATION_MESSAGE}
+        assert not list(Draft202012Validator({**SCHEMA, "$ref": "#/$defs/RunMonitoring"}).iter_errors(stored.monitoring))
         assert (await independent.scalars(select(AssessmentResult))).all() == []
-        assert provider.calls == (0 if association_revoked else 1) and len(messages) == 1
+        assert len(messages) == 1
+    assert await worker.execute(messages[-1]) is False
     await engine.dispose()
 
 
@@ -610,7 +630,7 @@ async def test_release_review_recovery(tmp_path, failure):
     submit_message = sent[-1]
 
     if failure == "crash":
-        class InterruptedAdapter(ReleaseReadinessAdapter):
+        class InterruptedAdapter(HistoricalSubmission):
             async def submit(self, *args):
                 await super().submit(*args)
                 raise RuntimeError("offline worker crash after native acceptance")
@@ -627,7 +647,7 @@ async def test_release_review_recovery(tmp_path, failure):
         assert await worker().execute(submit_message) is True
     elif failure in {"lost_ack", "manual_reconcile"}:
         fail_publication["next"] = True
-        assert await worker().execute(submit_message) is True
+        assert await worker(HistoricalSubmission()).execute(submit_message) is True
         async with sessions() as independent:
             attempt = (await independent.scalars(select(WorkerAttempt))).one()
             owed = (await independent.scalars(select(Work).where(Work.completed_at.is_(None)))).one()
@@ -661,7 +681,7 @@ async def test_release_review_recovery(tmp_path, failure):
             if failure == "manual_reconcile":
                 assert (await independent.get(Work, ("tenant-one", owed.work_id))).completed_at is not None
     else:
-        assert await worker().execute(submit_message) is True
+        assert await worker(HistoricalSubmission()).execute(submit_message) is True
 
     async with sessions() as independent:
         stored = await independent.get(Run, ("tenant-one", run.run_id))
@@ -722,7 +742,7 @@ async def test_release_review_recovery(tmp_path, failure):
         result = (await independent.scalars(select(AssessmentResult))).one()
         detail = (await independent.scalars(select(ResultDetail))).one()
         attempt = (await independent.scalars(select(WorkerAttempt))).one()
-        assert stored.state == "succeeded" and result.payload["native_task_id"] == "native-task-one"
+        assert stored.state == "partial" and result.payload["native_task_id"] == "native-task-one"
         assert result.payload["cleanup"] == {"action": "retain_native_task", "outcome": "not_required"}
 
         assert detail.payload["finding_count"] == 1 and attempt.status == "accepted"
@@ -730,7 +750,7 @@ async def test_release_review_recovery(tmp_path, failure):
         assert provider.calls == 1 and provider.update_calls == 0
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         run_readback = await client.get(path + "/runs/" + run_id)
-        assert run_readback.status_code == 200 and run_readback.json()["state"] == "succeeded"
+        assert run_readback.status_code == 200 and run_readback.json()["state"] == "partial"
         assert run_readback.json()["native_job_ref"]["record_revision"] == "native-task-one"
         results = await client.get(path + "/results")
         assert results.status_code == 200 and len(results.json()["items"]) == 1
@@ -807,3 +827,178 @@ async def test_release_review_rejects_snapshot_drift_before_paid_effect(tmp_path
             sort_keys=True, separators=(",", ":")).encode()).hexdigest())
     assert provider.calls == 0 and source_client.pins == 2 and len(messages) == 1
     await engine.dispose()
+
+
+@pytest.fixture
+async def historical_readiness(tmp_path):
+    engine, sessions, _, _, _, request, verified, sources, archive, budget_guard = await _scenario(tmp_path)
+    sent, authority = [], []
+    current = {"value": NOW, "revoked": False}
+
+    async def publish(envelope, delay):
+        sent.append(envelope)
+
+    class Provider:
+        creates = 0
+        reads = 0
+        cancels = 0
+        result_reads = 0
+        crash_cancel = False
+
+        def create_backlog_task(self, **request):
+            self.creates += 1
+            self.task = {key: request[key] for key in ("agentSpaceId", "taskType", "description", "reference")}
+            self.task.update(taskId="native-task-one", executionId="native-execution-one", status="IN_PROGRESS")
+            return {"task": self.task}
+
+        def get_backlog_task(self, *, agentSpaceId, taskId):
+            assert (agentSpaceId, taskId) == ("space-one", "native-task-one")
+            self.reads += 1
+            return {"task": self.task}
+
+        def list_backlog_tasks(self, **request):
+            return {"tasks": [self.task]}
+
+        def list_recommendations(self, **request):
+            self.result_reads += 1
+            return {"recommendations": []}
+
+        def update_backlog_task(self, *, agentSpaceId, taskId, taskStatus):
+            assert (agentSpaceId, taskId, taskStatus) == ("space-one", "native-task-one", "CANCELED")
+            self.cancels += 1
+            self.task["status"] = "CANCELED"
+            if self.crash_cancel:
+                self.crash_cancel = False
+                raise RuntimeError("offline cancellation acknowledgement lost")
+            return {"task": self.task}
+
+    provider = Provider()
+
+    async def authorize(run, claim, operation):
+        from l5_services.workers.execution import AuthorityRevoked
+        from l5_services.work_store import WorkClaim
+
+        assert isinstance(claim, WorkClaim)
+        assert claim.tenant_id == run.tenant_id and claim.run_id == run.run_id and claim.fence > 0
+        authority.append((claim.work_id, claim.fence, operation))
+        if current["revoked"]:
+            raise AuthorityRevoked("offline current delegation revoked")
+        return SimpleNamespace(**verified["provider_identity"], client=lambda name: provider)
+
+    worker = ExecutionService(sessions, sources, HistoricalSubmission(), publish, authorize,
+                              archive_store=archive, clock=lambda: current["value"])
+    async with sessions() as session:
+        run = await admit_run(session, sources, request, verified, "historical-readiness-fixture-00001",
+                              now=NOW, budget_guard=budget_guard)
+    first = await _first_work(sessions)
+    assert await worker.execute({"schema_version": "1.0", "work_id": first.work_id, "generation": 1}) is True
+    assert await worker.execute(sent[-1]) is True
+    worker.adapter = ReleaseReadinessAdapter(clock=lambda: current["value"])
+    async with sessions() as session:
+        original = (await session.scalars(select(WorkerAttempt))).one()
+        assert original.status == "accepted"
+        original_id, original_token = original.attempt_id, original.idempotency_token
+    fixture = SimpleNamespace(sessions=sessions, provider=provider, worker=worker, sent=sent,
+                              current=current, authority=authority, run_id=run.run_id,
+                              original_id=original_id, original_token=original_token,
+                              original_description=provider.task["description"])
+    try:
+        yield fixture
+    finally:
+        await engine.dispose()
+
+
+async def request_historical_cancel(fixture):
+    from l5_services.admission import cancel_and_dispatch
+
+    async with fixture.sessions() as session:
+        store = RunStore(session, "tenant-one", "product-one", "project-one", "devops", "owner-one", "1")
+        await cancel_and_dispatch(store, fixture.sessions, fixture.worker.publish, fixture.run_id,
+                                  "Stop existing native task", "historical-cancel-00001", now=fixture.current["value"])
+
+
+@pytest.mark.parametrize("phase", ["poll", "collect", "cancel"])
+@pytest.mark.parametrize("mismatch", ["attempt_id", "taskId", "executionId", "missing_attempt", "attempt_native"])
+async def test_recovery_rejects_changed_original_identity(historical_readiness, phase, mismatch):
+    fixture = historical_readiness
+    fixture.current["value"] += timedelta(minutes=10)
+    if phase == "collect":
+        fixture.provider.task["status"] = "COMPLETED"
+        assert await fixture.worker.execute(fixture.sent[-1]) is True
+    elif phase == "cancel":
+        await request_historical_cancel(fixture)
+    if mismatch == "attempt_id":
+        description = json.loads(fixture.provider.task["description"])
+        description["attempt_id"] = "another-attempt"
+        fixture.provider.task["description"] = json.dumps(description, sort_keys=True, separators=(",", ":"))
+    elif mismatch in {"taskId", "executionId"}:
+        fixture.provider.task[mismatch] = "foreign-native-identity"
+    else:
+        async with fixture.sessions() as session:
+            original = (await session.scalars(select(WorkerAttempt))).one()
+            if mismatch == "missing_attempt":
+                await session.delete(original)
+            else:
+                original.native_job_ref = {**original.native_job_ref, "record_id": "foreign-execution"}
+            await session.commit()
+    with pytest.raises(ValueError, match="original accepted attempt|native task readback differs"):
+        await fixture.worker.execute(fixture.sent[-1])
+    async with fixture.sessions() as session:
+        assert (await session.scalars(select(AssessmentResult))).all() == []
+        stored = await session.get(Run, ("tenant-one", fixture.run_id))
+        assert stored.state != "succeeded"
+    assert fixture.provider.creates == 1 and fixture.provider.cancels == fixture.provider.result_reads == 0
+
+
+async def test_cancellation_retry_observes_original_attempt_without_second_write(historical_readiness):
+    fixture = historical_readiness
+    await request_historical_cancel(fixture)
+    fixture.provider.crash_cancel = True
+    cancellation = fixture.sent[-1]
+    with pytest.raises(RuntimeError, match="cancellation acknowledgement lost"):
+        await fixture.worker.execute(cancellation)
+    fixture.current["value"] += timedelta(seconds=61)
+    assert await fixture.worker.execute(cancellation) is True
+    async with fixture.sessions() as session:
+        stored = await session.get(Run, ("tenant-one", fixture.run_id))
+        original = (await session.scalars(select(WorkerAttempt))).one()
+        assert stored.state == "cancelled" and stored.provider_state == "stopped"
+        assert (original.attempt_id, original.idempotency_token) == (fixture.original_id, fixture.original_token)
+        assert original.native_job_ref == stored.native_job_ref
+    assert fixture.provider.task["description"] == fixture.original_description
+    assert fixture.provider.creates == fixture.provider.cancels == 1
+    assert fixture.authority[-1] == (cancellation["work_id"], 2, "observe")
+
+
+@pytest.mark.parametrize("phase", ["poll", "collect", "cancel"])
+async def test_historical_recovery_requires_current_authority(historical_readiness, phase):
+    fixture = historical_readiness
+    fixture.current["value"] += timedelta(minutes=10)
+    if phase == "collect":
+        fixture.provider.task["status"] = "COMPLETED"
+        assert await fixture.worker.execute(fixture.sent[-1]) is True
+    elif phase == "cancel":
+        await request_historical_cancel(fixture)
+    fixture.current["revoked"] = True
+    previous_reads = fixture.provider.reads
+    assert await fixture.worker.execute(fixture.sent[-1]) is True
+    assert fixture.provider.reads == previous_reads
+    assert fixture.provider.creates == 1 and fixture.provider.cancels == fixture.provider.result_reads == 0
+    async with fixture.sessions() as session:
+        assert (await session.scalars(select(AssessmentResult))).all() == []
+        stored = await session.get(Run, ("tenant-one", fixture.run_id))
+        assert stored.state == "outcome_unknown"
+
+
+async def test_reconcile_rejects_task_identity_changed_between_list_and_read(historical_readiness):
+    fixture = historical_readiness
+    listed = dict(fixture.provider.task)
+    fixture.provider.list_backlog_tasks = lambda **kwargs: {"tasks": [listed]}
+    fixture.provider.task["taskId"] = "another-native-task"
+    async with fixture.sessions() as session:
+        run = await session.get(Run, ("tenant-one", fixture.run_id))
+        attempt = (await session.scalars(select(WorkerAttempt))).one()
+    identity = SimpleNamespace(**run.admission["provider_identity"], client=lambda name: fixture.provider)
+    outcome = await fixture.worker.adapter.reconcile_submit(run, attempt, identity)
+    assert outcome.classification == "unknown" and outcome.native_job_ref is None
+    assert fixture.provider.creates == 1
