@@ -91,9 +91,8 @@ def test_owner_records_upgrade_preserves_history_and_never_backfills_consent(req
             upgrade(url)
             upgrade(url)
         else:
-            with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
-                bridge.module.upgrade()
-                scripts.get_revision("175_l5_setup_authority").module.upgrade()
+            with engine.begin() as connection:
+                upgrade_l5_gateway_schema(connection, after_revision="168_merge_security_wa")
 
         with engine.begin() as connection:
             inspector = inspect(connection)
