@@ -367,3 +367,34 @@ run "reject_fallback_not_starting_with_preferred_size" {
   }
   expect_failures = [aws_launch_template.guest]
 }
+
+run "private_sts_accepts_only_guest_https" {
+  command = apply
+  variables {
+    sts_endpoint_security_group_ids = ["sg-33333333333333333"]
+    gateway_execute_arn             = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+    crew_profile_revision           = "example-crew"
+    crew_model_id                   = "example-model"
+  }
+  assert {
+    condition = length(aws_vpc_security_group_ingress_rule.sts_from_guest) == 1 && alltrue([
+      for rule in aws_vpc_security_group_ingress_rule.sts_from_guest :
+      rule.security_group_id == "sg-33333333333333333" && rule.referenced_security_group_id == aws_security_group.guest.id &&
+      rule.ip_protocol == "tcp" && rule.from_port == 443 && rule.to_port == 443 && rule.cidr_ipv4 == null && rule.cidr_ipv6 == null
+    ])
+    error_message = "Private STS must accept only HTTPS from the exact guest security group, never a CIDR."
+  }
+}
+
+run "no_private_sts_adds_no_ingress" {
+  command = apply
+  variables {
+    gateway_execute_arn   = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+    crew_profile_revision = "example-crew"
+    crew_model_id         = "example-model"
+  }
+  assert {
+    condition     = length(aws_vpc_security_group_ingress_rule.sts_from_guest) == 0
+    error_message = "VPCs without private STS must need no endpoint rule or manual input."
+  }
+}
