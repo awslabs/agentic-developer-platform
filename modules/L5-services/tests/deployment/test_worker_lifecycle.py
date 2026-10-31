@@ -69,6 +69,7 @@ class FakeAWS:
         self.foreign_mapping = False
         self.tamper = False
         self.expand_policy = False
+        self.repair_policy_fault = None
         self.bad_redrive = False
         self.extra_policy = False
         self.bad_trust = False
@@ -213,6 +214,33 @@ class FakeAWS:
                 if name in self.auxiliary:
                     document["Statement"].insert(3, {"Effect": "Allow", "Action": ["execute-api:Invoke"],
                         "Resource": f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/*/internal/*"})
+                if name.endswith("-repair") and self.repair_policy_fault != "missing":
+                    suffix = {
+                        "security": "l5-contributions", "devops": "l5-devops-contributions",
+                        "transform": "l5-transform-contributions", "well_architected": "l5-wa-contributions",
+                        "finops": "l5-cost-contributions",
+                    }[self.service]
+                    consumers = ["context"] if self.service == "security" else ["context", "insights"]
+                    if self.repair_policy_fault == "extra_consumer":
+                        consumers.append("insights" if self.service == "security" else "credentials")
+                    if self.repair_policy_fault == "wrong_service":
+                        suffix = "l5-devops-contributions" if self.service == "security" else "l5-contributions"
+                    resources = []
+                    for consumer in consumers:
+                        base = f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi"
+                        path = f"internal/v1/{consumer}/{suffix}"
+                        resources.extend([
+                            f"{base}/*/POST/{path}",
+                            f"{base}/*/POST/{path}/*/invalidate",
+                            f"{base}/*/GET/{path}/*",
+                        ])
+                    if self.repair_policy_fault == "wide_path":
+                        resources[0] = f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/*/internal/*"
+                    if self.repair_policy_fault == "wrong_method":
+                        resources[0] = resources[0].replace("/POST/", "/DELETE/")
+                    document["Statement"].append({
+                        "Effect": "Allow", "Action": ["execute-api:Invoke"], "Resource": resources,
+                    })
                 return {"PolicyDocument": document}
         if service == "sqs" and action == "get-queue-url":
             return {"QueueUrl": f"https://sqs.us-east-1.amazonaws.com/{ACCOUNT}/{args[args.index('--queue-name') + 1]}"}
@@ -321,6 +349,20 @@ def test_unbounded_policy_or_missing_retention_prevents_resume(monkeypatch, tmp_
     assert "scope" not in receipt
     assert fake.mapping == "Enabled"
     assert not any(args[:2] == ("events", "enable-rule") for args in fake.calls)
+
+
+@pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
+@pytest.mark.parametrize("fault", ["missing", "wrong_service", "wide_path", "wrong_method", "extra_consumer"])
+def test_repair_contribution_scope_must_match_installed_service(monkeypatch, tmp_path, service, fault):
+    fake = FakeAWS(service)
+    fake.repair_policy_fault = fault
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "rollout", service=service)
+    assert result == 1 and receipt["failure"] == "ValueError"
+    assert "scope" not in receipt
+    assert not any(args[:2] in {
+        ("lambda", "update-function-code"), ("lambda", "update-event-source-mapping"),
+        ("events", "enable-rule"), ("events", "disable-rule"),
+    } for args in fake.calls)
 
 
 def test_teardown_readback_failure_keeps_private_retention_record(monkeypatch, tmp_path):
