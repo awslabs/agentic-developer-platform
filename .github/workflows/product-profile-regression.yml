@@ -45,6 +45,7 @@ env:
 concurrency:
   group: cli-live-eval-dev
   cancel-in-progress: false
+  queue: max
 
 jobs:
   regression:
@@ -79,6 +80,18 @@ jobs:
       PRODUCT_MUTATION_ROLE_ARN: ${{ vars.PRODUCT_PROFILE_MUTATION_ROLE_ARN }}
       PRODUCT_ACCEPTED_CONTRACT_JSON: ${{ vars.PRODUCT_PROFILE_DELIVERY_CONTRACT }}
     steps:
+      - name: Require explicit live browser authorization
+        id: live-browser-policy
+        shell: bash
+        env:
+          LIVE_BROWSER_AUTHORIZED: ${{ vars.ADP_LIVE_BROWSER_AUTOMATION_ENABLED }}
+        run: |
+          if [ "$LIVE_BROWSER_AUTHORIZED" != true ]; then
+            echo "::error::live_browser_not_authorized: browser checks were not run. The target owner must explicitly authorize live browser automation in the selected protected GitHub environment."
+            echo 'BLOCKED: live browser automation is not authorized for this target. No browser acceptance evidence was produced. After target-owner authorization, set ADP_LIVE_BROWSER_AUTOMATION_ENABLED=true in the selected protected GitHub environment and rerun. Keep it false when automation is prohibited.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.adp_source_revision }}
@@ -165,7 +178,7 @@ jobs:
       - name: Retain verified version-2 delivery artifact
         run: python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence "$RUNNER_TEMP/product-profile-regression/delivery.json"
       - name: Retain private attempt diagnostics
-        if: always()
+        if: always() && steps.live-browser-policy.outcome == 'success'
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: product-profile-regression-attempt

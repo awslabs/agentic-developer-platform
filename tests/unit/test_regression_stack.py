@@ -35,12 +35,20 @@ def triggers(doc):
     return doc.get("on", doc.get(True, {}))
 
 
-@pytest.mark.parametrize("filename", ["e2e-chat-playwright.yml", "e2e-new-ui-playwright.yml"])
+@pytest.mark.parametrize("filename", [
+    "e2e-chat-playwright.yml",
+    "e2e-new-ui-playwright.yml",
+    "product-profile-regression.yml",
+    "product-profile-regression-standalone.yml",
+])
 @pytest.mark.parametrize("authorization", ["", "false", "TRUE", "1", "true"])
 def test_live_browser_requires_explicit_target_authorization(filename, authorization, tmp_path):
-    steps = next(iter(workflow(filename)["jobs"].values()))["steps"]
+    job = next(iter(workflow(filename)["jobs"].values()))
+    steps = job["steps"]
     guard = steps[0]
     assert guard["id"] == "live-browser-policy"
+    assert "if" not in guard
+    assert not guard.get("continue-on-error") and not job.get("continue-on-error")
     assert guard["env"]["LIVE_BROWSER_AUTHORIZED"] == "${{ vars.ADP_LIVE_BROWSER_AUTOMATION_ENABLED }}"
     summary = tmp_path / "summary.md"
     result = subprocess.run(

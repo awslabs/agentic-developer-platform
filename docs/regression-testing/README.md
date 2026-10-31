@@ -20,15 +20,18 @@ The proposed [Engineering Insights capability](../engineering-insights/README.md
 
 ## Choose a workflow
 
-The Chat and New UI Playwright workflows require explicit target-owner
+The Chat, New UI and Product regression workflows require explicit target-owner
 authorization before checkout, credentials, browser execution or fixture cleanup.
-Set `ADP_LIVE_BROWSER_AUTOMATION_ENABLED=true` in the selected protected
-`adp-browser-checks-<target>` environment only when that target permits live browser
-automation. Keep an explicit `false` there when automation is prohibited; this
-also overrides a broader repository or organization value. Missing or other
+Set `ADP_LIVE_BROWSER_AUTOMATION_ENABLED=true` in the job's protected GitHub
+environment only when that target permits live browser automation. Chat and New
+UI use `adp-browser-checks-<target>`; both the engine-dispatched and scheduled
+standalone Product regression workflows use `adp-gateway-deploy-dev`. Keep an
+explicit `false` in each applicable environment when automation is prohibited;
+this also overrides a broader repository or organization value. Missing or other
 values block the job with `live_browser_not_authorized`. Deployment and scheduled
 coordinators retain the failed required browser result; they cannot claim full
-acceptance from checks that did not run. Mocked PR browser tests are unaffected.
+acceptance from checks that did not run. Product regression likewise produces no
+passing delivery artifact after denial. Mocked PR browser tests are unaffected.
 
 | Workflow | Purpose | Target and execution |
 | --- | --- | --- |
