@@ -209,6 +209,8 @@ def emit_native_case(observation):
     return {
         "project_kind": selected["project_kind"], "architecture": sources[0], "goal": goals[0],
         "run_id": selected["run_id"], "result_revision": selected["result_revision"],
+        "binding_id": product["binding"]["binding_id"], "provider_identity": product["binding"]["provider_identity"],
+        "sources": sources,
         "run_input": product["run"]["input"],
         "source_manifest": source_manifest,
         "settings": product["configuration"]["settings"]["well_architected"],

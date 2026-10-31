@@ -152,6 +152,8 @@ def stable_evaluations(evaluations):
     """Compare durable facts while retaining fresh read timestamps separately."""
     result = deepcopy(evaluations)
     for item in result:
+        for interval in item.get("periodic", {}).get("intervals", []):
+            interval["document"].get("native_audit", {}).pop("observed_at", None)
         for observation in item.get("qualification_observations", {}).get("items", []):
             observation.get("observation", {}).pop("observed_at", None)
             observation.pop("observation_sha256", None)

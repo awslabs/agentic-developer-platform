@@ -150,9 +150,12 @@ def test_native_checkpoint_chain_survives_restart_without_retrospective_rebaseli
              for i in (1, 2)]
     for index, case in enumerate(cases, 1):
         series.checkpoint("after-native-case-" + str(index), completed_case=artifacts.case_identity(case))
+    snapshot["observed_at"] = artifacts.datetime.now(artifacts.UTC).isoformat()
     proof = series.verify(cases)
     assert len(proof["snapshot_sha256"]) == 3
     assert proof["case_identities"] == [artifacts.case_identity(case) for case in cases]
+    assert proof["observation_interval"] == {"start": first["observation"]["observed_at"], "end": snapshot["observed_at"]}
+    assert proof["observation_interval"]["start"] != proof["observation_interval"]["end"]
     snapshot["functions"][functions("dev", "well_architected")[0]]["revision_id"] = "changed"
     with pytest.raises(ValueError, match="changed after"):
         series.verify(cases)

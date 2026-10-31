@@ -370,6 +370,9 @@ def create_router(backend_dependency):
     router = APIRouter(
         prefix="/v1/products/{product_id}/projects/{project_id}/services/{service_id}/qualification-experiments", tags=["l5-qualification"]
     )
+    from src.l5_wa_periodic_observations import add_routes
+
+    add_routes(router, backend_dependency)
 
     @router.post("/preview")
     async def preview_route(

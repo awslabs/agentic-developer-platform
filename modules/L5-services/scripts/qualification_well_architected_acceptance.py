@@ -87,6 +87,17 @@ def evaluate(cases, observations, context, integration=None, installed=None):
     # Even WA04/AC-01 requires dispatch timing and one native Start. A terminal
     # result and a durable attempt are useful progress, not that whole proof.
     passed_stories = set()
+    periodic_progress = []
+    for case, observed in zip(cases, observations, strict=True):
+        if "periodic" in observed:
+            from qualification_well_architected_periodic import evaluate as evaluate_periodic
+            selected = {"scope": case["result"]["scope"], "binding_id": case["binding_id"],
+                        "provider_identity": case["provider_identity"], "sources": case["sources"]}
+            progress = evaluate_periodic(observed["periodic"], selected, context, installed)
+            periodic_progress.append(progress)
+            if progress["outcome"] == "passed":
+                available.add("periodic-admission")
+                passed_stories.add("WA06/AC-02")
     if integration is not None:
         from qualification_well_architected_integrations import SELECTORS, selector_digest
 
@@ -95,8 +106,8 @@ def evaluate(cases, observations, context, integration=None, installed=None):
                 or len(integration.get("criteria", [])) != len(SELECTORS)
                 or {row.get("id") for row in integration.get("criteria", [])} != set(SELECTORS)):
             raise ValueError("integration evidence differs from the original selected source criteria")
-        passed_stories = {row["id"] for row in integration["criteria"]
-                          if row.get("outcome") == "passed" and row.get("evidence_verified") is True}
+        passed_stories.update(row["id"] for row in integration["criteria"]
+                              if row.get("outcome") == "passed" and row.get("evidence_verified") is True)
     stories, revision = catalog()
     unresolved = []
 
@@ -112,7 +123,7 @@ def evaluate(cases, observations, context, integration=None, installed=None):
     story_rows = [row(identifier, identifier in passed_stories) for identifier, _ in stories]
     scenario_rows = [row(identifier.replace("/AC-", "/SCN-"), identifier in passed_stories) for identifier, _ in stories]
     for record in [*story_rows, *scenario_rows]:
-        if record["id"].replace("/SCN-", "/AC-") in passed_stories:
+        if record["id"].replace("/SCN-", "/AC-") in passed_stories - {"WA06/AC-02"}:
             record.update(observation="executed-integration", verification_layer="source-integration", evidence_ref="integration-results.xml")
     epic_rows = []
     for number in range(1, 9):
@@ -161,6 +172,7 @@ def evaluate(cases, observations, context, integration=None, installed=None):
         "live_checks": checks, "cleanup": {"outcome": "passed" if "owned-cleanup" in available else "incomplete"},
         "unresolved": unresolved, "client_progress": progress, "runtime_progress": runtime_progress,
         "installed_progress": installed,
+        "periodic_progress": periodic_progress,
     }
 
 
