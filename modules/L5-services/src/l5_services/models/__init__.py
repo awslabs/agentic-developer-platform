@@ -9,6 +9,7 @@ from .devops_event import NativeEventReceipt
 from .devops_observation import NativeRunIdentity
 from .devops_space import DevopsSpaceIntent
 from .event import EventReceipt
+from .schedule import EventObservation, ScheduleState
 from .evidence import AssessmentResult, ProviderObservation
 from .finding import Finding
 from .generation_collection import GenerationCollection
@@ -27,4 +28,4 @@ from .wa_usage import WellArchitectedUsage
 from .wa_reuse_authorization import WellArchitectedReuseAuthorization
 from .wa_qualification import WellArchitectedQualification
 
-__all__ = ("AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "CostCollection", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "GenerationCollection", "Publication", "PublicationRetryReceipt", "ProfileClaim", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupIntent", "SetupResourceReceipt", "SetupWork", "SourceRetention", "Triage", "WellArchitectedUsage", "WellArchitectedReuseAuthorization", "WellArchitectedQualification", "Work", "WorkerAttempt")
+__all__ = ("EventObservation", "ScheduleState", "NativeEventReceipt", "NativeRunIdentity", "AdmissionPreparation", "AssessmentResult", "ProviderObservation", "Binding", "BindingOperation", "Configuration", "ConfigurationReceipt", "ConfigurationVersion", "CostCollection", "DevopsSpaceIntent", "DevopsKnowledgePublication", "EventReceipt", "Finding", "GenerationCollection", "Publication", "PublicationRetryReceipt", "ProfileClaim", "ResultDetail", "Run", "RunReceipt", "RetainedAgentScope", "SetupIntent", "SetupResourceReceipt", "SetupWork", "SourceRetention", "Triage", "WellArchitectedUsage", "WellArchitectedReuseAuthorization", "WellArchitectedQualification", "Work", "WorkerAttempt")

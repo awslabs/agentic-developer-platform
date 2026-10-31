@@ -88,6 +88,11 @@ async def current_l5_parent(db: AsyncSession, grant: CredentialServiceDelegation
 async def service_product_scope(
     db: AsyncSession, actor: TokenContext, delegation_id: str | None, product_id: str, project_id: str, operation: str
 ) -> CredentialServiceDelegation | None:
+    return await _service_product_scope(db, actor, delegation_id, product_id, project_id, operation, getattr(actor, "agent_registry_id", ""))
+
+
+async def _service_product_scope(db, actor, delegation_id, product_id, project_id, operation, delegated_service_id):
+    """Shared current-owner checks; callers own any narrow service mediation."""
     from src.auth.vault_service import _visible_credential_filter
 
     if actor.account_type != "service" or actor.auth_source != "iam" or not actor.agent_registry_id or not delegation_id:
@@ -105,7 +110,7 @@ async def service_product_scope(
         credential_expiry = credential_expiry.replace(tzinfo=UTC)
     if (
         grant is None
-        or grant.service_id != actor.agent_registry_id
+        or grant.service_id != delegated_service_id
         or (credential is None and grant.installation_id is None)
         or (credential is not None and credential.org_id != grant.tenant_id)
         or (credential_expiry is not None and credential_expiry <= utcnow())

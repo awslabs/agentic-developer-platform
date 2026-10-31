@@ -86,6 +86,12 @@ def assess_readiness(
     if service_id == "devops":
         return ("needs_input" if settings.get("enabled") else "disabled"), readiness_gaps(settings), policy
     if service_id == "well_architected":
+        from datetime import UTC, datetime
+        from l5_services.events.cron import next_tick
+
+        for trigger in settings.get("triggers") or []:
+            if trigger.get("kind") == "schedule":
+                next_tick(trigger.get("schedule"), datetime.now(UTC))
         gaps = ["catalog_mapping_unresolved", "provider_unqualified"]
         if settings.get("enabled"):
             for field in ("source_refs", "connection_ref", "region"):

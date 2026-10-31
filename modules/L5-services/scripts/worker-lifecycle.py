@@ -252,6 +252,8 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
         for consumer in (["context"] if service == "security" else ["context", "insights"])
         for method, suffix in (("POST", ""), ("POST", "/*/invalidate"), ("GET", "/*"))
     ]
+    if service == "well_architected":
+        repair_contributions.append(f"{gateway_api}/*/POST/internal/v1/l5/well-architected/schedule-admissions")
     archive_arn = f"arn:aws:s3:::{bucket}/l5/{service}/work/*"
     network_actions = [
         "ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces",

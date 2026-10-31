@@ -551,3 +551,52 @@ This proves the selected source-access transition. Independent provider invocati
 counts, source object presence during uncertainty, policy-safe hold release and
 the other original acceptance checks remain required. A source-revocation receipt
 alone cannot complete Context reuse or the delivery flow.
+
+## Installed periodic admission
+
+The existing Well-Architected minute repair invocation produces configured UTC
+schedule ticks. There is no additional scheduler or public submission API.
+Gateway migration `176_l5_schedule_dispatch` retains per-configuration-revision
+cursors and append-only receipt observations. The WA service root gives its
+distinct repair identity the `l5:schedule-admission` registry scope and one exact
+IAM POST path for admitting a stored schedule receipt. Apply that service root
+and roll out Gateway and worker code through the existing release/lifecycle path
+before qualifying periodic work. Other services retain their existing permissions.
+
+Each invocation initializes at most 50 previously unseen configuration revisions
+and produces at most 50 due trigger events across all configurations. Unprocessed
+trigger cursors remain due for the next invocation. Due work is ordered by its retained
+next tick, so disabled configurations cannot occupy the head of the queue forever.
+Schedules use five numeric UTC cron fields, including lists, ranges and steps;
+restricted day-of-month/day-of-week fields have standard cron OR semantics.
+Unsupported or impossible expressions fail configuration validation. A new
+revision starts at the first matching minute at or after actual initialization;
+enabling partway through a minute never creates an earlier tick. A delayed tick older than five minutes is
+retained as `missed_tick` and never starts historical paid work. Restarting repair
+reuses the exact event identity, which includes the configuration revision.
+
+The internal request supplies only an existing event key. Gateway resolves the
+current exact owner grant, rechecks Product membership, relationship, selected
+sources, binding generation, connection, source-only role and native Profile, and
+then uses common source capture, admission, budget and queue dispatch. Legacy
+grants without configuration scope cannot authorize this new path. The request
+actor remains the registered service; the run retains service/schedule attribution
+and the original consent owner for broker accountability. Repair cannot retrieve
+credentials from ordinary credential-session routes. Native resource discovery
+is never enabled by schedule admission.
+
+`l5_service_event_observations` records actual receipt arrivals, duplicate arrivals,
+admission decisions and repair/reconciliation outcomes. It does not backfill old
+history or count provider invocations. Read these retained rows with the exact
+event receipt when qualifying disabled/enabled/replayed/revoked cases. Original
+native acceptance, independent provider counts and live Profile/settings readback
+remain required; offline tests and migration success do not complete delivery.
+
+| Retained reason | Next action |
+| --- | --- |
+| `schedule_invalid`, `schedule_mismatch` | Save a supported UTC expression and inspect the tick against it. |
+| `missed_tick` | Check repair invocation health; subsequent due ticks continue without catch-up generation. |
+| `delegation_denied`, `delegation_scope_changed` | Review the current owner selection and explicitly authorize its exact configuration scope. |
+| `budget_exhausted` | Review the selected hard budget and existing reservations before scheduling more work. |
+| `native_unqualified` | Check the selected Profile's scheduled eligibility, source-only settings and pinned identity. |
+| `native_readback_unavailable` | Verify native API support and selected connection permissions; dependency failures remain retryable within the tick window. |

@@ -245,6 +245,8 @@ class FakeAWS:
                             f"{base}/*/POST/{path}/*/invalidate",
                             f"{base}/*/GET/{path}/*",
                         ])
+                    if self.service == "well_architected":
+                        resources.append(f"{base}/*/POST/internal/v1/l5/well-architected/schedule-admissions")
                     if self.repair_policy_fault == "wide_path":
                         resources[0] = f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/*/internal/*"
                     if self.repair_policy_fault == "wrong_method":

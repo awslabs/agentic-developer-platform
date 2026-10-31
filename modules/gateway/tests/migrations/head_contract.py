@@ -3,5 +3,5 @@
 Keep explicit historical parent/revision assertions in their owning tests.
 """
 
-GATEWAY_HEAD = "175_l5_setup_authority"
+GATEWAY_HEAD = "176_l5_schedule_dispatch"
 HEAD_DOWNGRADE_REFUSAL = "The L5 release retains owner authorization and qualification history and cannot safely be reversed"

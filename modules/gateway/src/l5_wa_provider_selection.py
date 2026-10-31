@@ -97,19 +97,30 @@ def read_resources(provider, selection, account):
     }
 
 
-async def provider_selection(backend, project_id, selection):
+async def provider_selection(backend, project_id, selection, *, service_grant=None):
+    tenant_id, owner_id = backend.actor.org_id, backend.actor.user_id
+    if service_grant is not None:
+        from src.auth.l5_schedule_scope import schedule_product_scope
+        from src.l5_service_identity import worker_id
+
+        current = await schedule_product_scope(
+            backend.db, backend.actor, service_grant.id, service_grant.product_id, project_id, "credential:session"
+        )
+        if current is None or current.service_id != worker_id("well_architected"):
+            raise HTTPException(404, detail={"code": "not_found"})
+        tenant_id, owner_id = current.tenant_id, current.created_by
     connection = selection.connection_ref.model_dump()
-    if backend.actor.account_type != "human" or connection.get("record_type") != "connection":
+    if (backend.actor.account_type != "human" and service_grant is None) or connection.get("record_type") != "connection":
         raise HTTPException(404, detail={"code": "not_found"})
-    if connection["tenant_id"] != backend.actor.org_id or connection["project_id"] != project_id:
+    if connection["tenant_id"] != tenant_id or connection["project_id"] != project_id:
         raise HTTPException(404, detail={"code": "not_found"})
     if selection.source_bucket != os.environ.get("L5_ARCHIVE_BUCKET"):
         raise _unavailable("source_store_unavailable", "Select the private archive bucket configured for this installed L5 runtime.")
     credential = await backend.db.get(UserCredential, connection["record_id"], populate_existing=True)
     if (
         credential is None
-        or credential.user_id != backend.actor.user_id
-        or credential.org_id != backend.actor.org_id
+        or credential.user_id != owner_id
+        or credential.org_id != tenant_id
         or credential.service != "aws"
         or credential.credential_type != "aws_role"
         or credential.id != connection["source_connection_id"]
@@ -128,7 +139,7 @@ async def provider_selection(backend, project_id, selection):
     bindings = (
         await backend.db.scalars(
             select(ProductSourceBinding).where(
-                ProductSourceBinding.tenant_id == backend.actor.org_id,
+                ProductSourceBinding.tenant_id == tenant_id,
                 ProductSourceBinding.project_id == project_id,
                 ProductSourceBinding.credential_id == credential.id,
                 ProductSourceBinding.kind == "environment",
@@ -157,6 +168,7 @@ async def provider_selection(backend, project_id, selection):
         credential,
         {"connection_ref": connection, "region": selection.region},
         session_policy=policy,
+        **({"service_grant": service_grant} if service_grant is not None else {}),
     )
     try:
         observations = await run_in_threadpool(read_resources, provider, selection, account)
@@ -167,12 +179,18 @@ async def provider_selection(backend, project_id, selection):
         ) from error
     if identity["account_id"] != account or identity["region"] != selection.region:
         raise HTTPException(404, detail={"code": "not_found"})
+    if (
+        service_grant is not None
+        and await schedule_product_scope(backend.db, backend.actor, service_grant.id, service_grant.product_id, project_id, "credential:session")
+        is None
+    ):
+        raise HTTPException(404, detail={"code": "not_found"})
     await backend.db.refresh(credential)
     for binding in bindings:
         await backend.db.refresh(binding)
     if (
-        credential.user_id != backend.actor.user_id
-        or credential.org_id != backend.actor.org_id
+        credential.user_id != owner_id
+        or credential.org_id != tenant_id
         or credential.aws_verified_version_id != connection["record_revision"]
         or verified_connection_evidence(credential) != connection_evidence
         or not any(
@@ -201,7 +219,7 @@ async def provider_selection(backend, project_id, selection):
     return result
 
 
-async def verify_provider_references(backend, project_id, settings):
+async def verify_provider_references(backend, project_id, settings, *, service_grant=None):
     references = stored_provider_references(settings)
     if not references:
         return []
@@ -214,7 +232,7 @@ async def verify_provider_references(backend, project_id, settings):
             "source_bucket": review["source_store_ref"]["record_id"],
         }
     )
-    observed = await provider_selection(backend, project_id, selection)
+    observed = await provider_selection(backend, project_id, selection, **({"service_grant": service_grant} if service_grant is not None else {}))
     fields = ("execution_role_ref", "source_store_ref")
     if any(review[field] != observed[field] for field in fields):
         raise _unavailable("provider_selection_stale", "Validate the selected provider resources again and explicitly save their current references.")

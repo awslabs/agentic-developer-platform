@@ -1,4 +1,4 @@
-"""Bounded one-minute repair sweep; it never invokes a provider."""
+"""Bounded one-minute repair sweep; provider generation stays with run workers."""
 
 from fastapi import HTTPException
 
@@ -7,6 +7,7 @@ from l5_services.dispatcher import repair_owed_work
 from l5_services.events.recovery import repair_committed_events, repair_pending_events
 from l5_services.events.schedules import receive_schedule_tick
 from l5_services.events.sources import admit_source_receipt
+from l5_services.events.periodic import produce_due_schedules
 from l5_services.models.setup import SetupWork
 from l5_services.publication.recovery import (
     activate_wa_publications,
@@ -25,6 +26,12 @@ async def receive_schedule_event(service, *, tenant_id, product_id, project_id, 
         )
         if receipt.state == "rejected":
             return receipt
+        if callable(getattr(service, "admit_event", None)):
+            await service.admit_event(receipt)
+            await session.refresh(receipt)
+            if receipt.state != "admitted" or not receipt.run_id:
+                raise HTTPException(503, detail={"code": "schedule_admission_unverified"})
+            return receipt
         if not callable(getattr(service, "verify_event_target", None)):
             raise HTTPException(503, detail={"code": "work_authority_unavailable"})
         await admit_source_receipt(
@@ -38,6 +45,8 @@ async def repair_once(service, *, now=None, limit=50):
     now = now or service.clock()
     service_id = getattr(service, "service_id", None)
     await repair_committed_events(service.sessions, limit=limit, service_id=service_id)
+    if callable(getattr(service, "admit_event", None)):
+        await produce_due_schedules(service, now=now, limit=limit)
     await repair_pending_events(service, now=now, limit=limit)
     comparisons = (await repair_wa_comparisons(service, now=now, limit=limit)
                    if service_id in {None, "well_architected"} else 0)

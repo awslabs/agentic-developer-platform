@@ -3,6 +3,9 @@
 import json
 import os
 
+import httpx
+from fastapi import HTTPException
+
 from l5_services import runtime_support as resources
 from l5_services.adapters.well_architected.binding import (
     ProfileBindingProvider,
@@ -30,6 +33,26 @@ def factory():
     sources = resources.ScopedSources(transport)
     archive = resources.archive_store("well_architected")
     publish = resources.queue_publisher("well_architected")
+
+    async def admit_event(receipt):
+        if receipt.service_id != "well_architected" or receipt.event_kind != "schedule":
+            raise ValueError("Well-Architected scheduler received unrelated work")
+        try:
+            response = await transport.post("/internal/v1/l5/well-architected/schedule-admissions", json={
+                field: getattr(receipt, field) for field in ("tenant_id", "product_id", "project_id", "trigger_id", "event_id")
+            })
+        except httpx.HTTPError as error:
+            raise HTTPException(503, detail={"code": "schedule_gateway_unavailable"}) from error
+        if response.status_code != 200:
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = None
+            raise HTTPException(response.status_code, detail=detail if isinstance(detail, dict) else {"code": "schedule_admission_unavailable"})
+        result = response.json()
+        if result.get("event_id") != receipt.event_id or result.get("state") != "admitted" or not result.get("run_id"):
+            raise HTTPException(503, detail={"code": "schedule_admission_unverified"})
+        return result
 
     async def authorize(run, claim, operation):
         return await resources.run_provider_session(
@@ -107,6 +130,7 @@ def factory():
         authorize,
         authorize_setup,
         compare_source_statement,
+        admit_event=admit_event,
         context_client=PublicationClient(
             sessions, transport, "product-context", contracts
         )
