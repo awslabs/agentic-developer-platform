@@ -48,7 +48,7 @@ if [[ "$stage" == bootstrap-ci ]]; then
     {"Effect":"Allow","Action":["kms:CreateKey","kms:ListAliases"],"Resource":"*","Condition":{"StringEquals":{"aws:RequestedRegion":"${region}"}}},
     {"Effect":"Allow","Action":["kms:DescribeKey","kms:EnableKeyRotation","kms:GetKeyRotationStatus","kms:PutKeyPolicy","kms:GetKeyPolicy","kms:TagResource","kms:ListResourceTags"],"Resource":"arn:aws:kms:${region}:${bootstrap_account}:key/*"},
     {"Effect":"Allow","Action":["kms:CreateAlias","kms:DeleteAlias"],"Resource":"arn:aws:kms:${region}:${bootstrap_account}:alias/adp-${environment}-insights-*"},
-    {"Effect":"Allow","Action":"ssm:GetParameter","Resource":"arn:aws:ssm:${region}:${bootstrap_account}:parameter/adp/${environment}/platform/account-id"},
+    {"Effect":"Allow","Action":"ssm:GetParameter","Resource":["arn:aws:ssm:${region}:${bootstrap_account}:parameter/adp/${environment}/platform/account-id","arn:aws:ssm:${region}:${bootstrap_account}:parameter/adp/${environment}/insights/l5-consumer-verification-keys","arn:aws:ssm:${region}:${bootstrap_account}:parameter/adp/${environment}/insights/l5-authority-gateway-url"]},
     {"Effect":"Allow","Action":"eks:DescribeCluster","Resource":"arn:aws:eks:${region}:${bootstrap_account}:cluster/adp-${environment}-eks-cluster"},
     {"Effect":"Allow","Action":["ec2:DescribePrefixLists","ec2:DescribeVpcEndpoints","ec2:DescribeNetworkInterfaces"],"Resource":"*","Condition":{"StringEquals":{"aws:RequestedRegion":"${region}"}}},
     {"Effect":"Allow","Action":"sts:GetCallerIdentity","Resource":"*"}
@@ -109,11 +109,19 @@ if [[ "$stage" == emitter ]]; then emitter_image="$image"; fi
 if [[ "$stage" == distiller ]]; then distiller_image="$image"; fi
 vars=("-var=environment=${environment}" "-var=aws_region=${region}" "-var=aws_account_id=${account}"
       "-var=emitter_image=${emitter_image}" "-var=distiller_image=${distiller_image}")
+plan_directory=$(mktemp -d)
+trap 'rm -rf "$plan_directory"' EXIT
+# An installed emitter must retain operator-owned receiver configuration on
+# every stage. Never turn an unreadable parameter into an empty key map/default.
+if [[ -n "$emitter_image" ]]; then
+  python3 "$module_dir/scripts/read-receiver-config.py" --environment "$environment" --region "$region" \
+    --account "$account" --output "$plan_directory/receiver.tfvars.json"
+  vars+=("-var-file=$plan_directory/receiver.tfvars.json")
+fi
 if [[ "$plan" == true ]]; then
   terraform -chdir="$module_dir/platform" plan -input=false "${vars[@]}"
 else
-  plan_file=$(mktemp)
-  trap 'rm -f "$plan_file"' EXIT
+  plan_file="$plan_directory/deploy.tfplan"
   terraform -chdir="$module_dir/platform" plan -input=false "${vars[@]}" -out="$plan_file"
   terraform -chdir="$module_dir/platform" apply -input=false "$plan_file"
 fi
