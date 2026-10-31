@@ -48,6 +48,10 @@ def failure(stage, error):
     return 1
 
 
+def stable_cleanup(document):
+    return {**document, "evaluations": revocation.stable_evaluations(document["evaluations"])}
+
+
 def arguments(argv, *, emitter=False):
     parser = argparse.ArgumentParser(description=__doc__)
     if not emitter:
@@ -155,7 +159,7 @@ def main(argv=None):
             cleanup_document = {"schema_version": 1, "context": context,
                 "native_observation_sha256": sha256(destination.read_bytes()).hexdigest(), "evaluations": fresh}
             if cleanup_path.exists():
-                if driver.private_json(cleanup_path) != cleanup_document:
+                if stable_cleanup(driver.private_json(cleanup_path)) != stable_cleanup(cleanup_document):
                     raise ValueError("cleanup observations changed since the retained readback")
             else:
                 driver.write_private(cleanup_path, cleanup_document)
@@ -253,8 +257,8 @@ def emit(argv=None):
             current_cases = observation["cases"]
             evaluations = cleanup.observe(selected["cases"], current_cases, observation["evaluations"], driver)
             retained = driver.private_json(directory / "cleanup-observations.json")
-            if retained != {"schema_version": 1, "context": context,
-                    "native_observation_sha256": sha256(observation_path.read_bytes()).hexdigest(), "evaluations": evaluations}:
+            if stable_cleanup(retained) != stable_cleanup({"schema_version": 1, "context": context,
+                    "native_observation_sha256": sha256(observation_path.read_bytes()).hexdigest(), "evaluations": evaluations}):
                 raise ValueError("cleanup readback changed or belongs to another release")
         else:
             current_cases, evaluations = driver.observe_release(selected, fixture, read_only=True)

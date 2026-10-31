@@ -174,8 +174,9 @@ def cancel_generation():
 class GenerationAdapter:
     """Run a verified, SQL-prepared generation with delegated provider credentials."""
 
-    def __init__(self, source_reader):
+    def __init__(self, source_reader, *, observation_sessions=None):
         self.source_reader = source_reader
+        self.observation_sessions = observation_sessions
 
     async def read_source_receipt(self, reference):
         if not callable(getattr(self.source_reader, "read_source_receipt", None)):
@@ -195,7 +196,11 @@ class GenerationAdapter:
         if manifest.get("provider_coverage") != "provider_coverage_unverified" or not attempt.prepared_request:
             raise ValueError("qualified provider source and prepared request required")
         prepared = PreparedGeneration.from_record(attempt.prepared_request)
-        outcome = await asyncio.to_thread(start_generation, self._client(session, mutation=True), prepared)
+        client = self._client(session, mutation=True)
+        if self.observation_sessions is not None:
+            from l5_services.adapters.well_architected.transport_observations import StartObserver
+            StartObserver(self.observation_sessions, run, attempt, prepared).install(client)
+        outcome = await asyncio.to_thread(start_generation, client, prepared)
         return self._with_name(outcome, prepared)
 
     async def reconcile_submit(self, run, attempt, session):

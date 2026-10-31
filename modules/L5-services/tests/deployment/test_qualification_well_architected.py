@@ -88,6 +88,9 @@ def test_export_calls_emitter_and_native_evaluator_with_two_distinct_selected_pr
         selections.append(chosen)
         observed[chosen["scope"]["project_id"]] = {
             "selection": chosen, "product": {
+                "binding": {"binding_id": "binding-" + project["run_id"],
+                            "provider_identity": {"account_id": "000000000000", "region": "us-east-1",
+                                                  "role_arn": "arn:aws:iam::000000000000:role/qualification"}},
                 "run": {"input": project["run_input"], "native_job_ref": project["native_job_ref"],
                         "source_manifest": project["source_manifest"]},
                 "configuration": {"settings": {"well_architected": {
@@ -116,6 +119,9 @@ def test_export_calls_emitter_and_native_evaluator_with_two_distinct_selected_pr
         case["native_job_ref"]["profile_arn"] for case in projects}
     assert all(case["source_receipt"]["provider_coverage"] == "provider_coverage_unverified"
                for case in result)
+    assert [(case["binding_id"], case["provider_identity"]) for case in result] == [
+        (value["product"]["binding"]["binding_id"], value["product"]["binding"]["provider_identity"])
+        for value in observed.values()]
     with pytest.raises(ValueError, match="share a native Profile"):
         DRIVER.qualify_cases([selections[0], selections[0]], fixture(),
                              product_factory=lambda selection: nullcontext(None),

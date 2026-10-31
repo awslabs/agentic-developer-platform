@@ -275,6 +275,7 @@ class SnapshotSeries:
                 "digests": current["digests"], "snapshot_sha256": [canonical(record) for record in records],
                 "case_identities": [record["completed_case"] for record in records[1:]],
                 "migration_head": current["gateway"]["migration_head"],
+                "observation_interval": {"start": records[0]["observation"]["observed_at"], "end": current["observed_at"]},
                 "limitations": current["limitations"]}
 
 

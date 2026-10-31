@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from botocore.credentials import Credentials
+from botocore.hooks import HierarchicalEmitter
 from sqlalchemy import select
 
 from l5_services import runtime_support, runtime_well_architected
@@ -113,7 +114,7 @@ async def installed(monkeypatch, tmp_path, request):
 
         def client(self, service, *, region_name, config=None):
             assert service == "wellarchitected" and region_name == identity["region"]
-            provider.meta = SimpleNamespace(config=config)
+            provider.meta = SimpleNamespace(config=config, events=HierarchicalEmitter())
             state.configs.append(config)
             return provider
 

@@ -82,5 +82,6 @@ async def current_resource_environment(db, *, tenant_id, project_id, settings):
     )
     return (
         binding is not None
-        and allowed_source_ref(SimpleNamespace(tenant_id=tenant_id, project_id=project_id, sources=sources), binding) == sources[0]
+        and allowed_source_ref(SimpleNamespace(tenant_id=tenant_id, project_id=project_id, sources=sources, execution_scope=None), binding)
+        == sources[0]
     )
