@@ -531,6 +531,12 @@ def test_workflow_and_terraform_keep_publication_explicit_and_durable():
         Loader=yaml.BaseLoader,
     )
     assert list(lifecycle_workflow["on"]) == ["workflow_dispatch"]
+    lifecycle_job = lifecycle_workflow["jobs"]["lifecycle"]
+    assert lifecycle_job["if"] == "github.ref == 'refs/heads/main'"
+    assert (
+        lifecycle_job["environment"]
+        == artifact_workflow["jobs"]["install"]["environment"]
+    )
     assert (
         lifecycle_workflow["concurrency"]["group"]
         == artifact_workflow["concurrency"]["group"]
