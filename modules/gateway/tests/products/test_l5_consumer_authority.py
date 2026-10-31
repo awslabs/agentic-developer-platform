@@ -116,3 +116,67 @@ async def test_revoked_producer_can_only_apply_exact_durable_tombstone(contribut
                 await current(db, actor, **{**arguments, **changes})
         with pytest.raises(HTTPException):
             await current(db, actor.model_copy(update={"agent_registry_id": "foreign"}), **arguments)
+
+
+@pytest.mark.parametrize("archive", ["product", "project"])
+async def test_archived_product_or_project_revokes_consumer_authority_but_allows_invalidation(contribution, archive):
+    from src.products.models import Product, Project
+
+    selected = contribution
+    repair = selected.actor.model_copy(
+        update={
+            "account_type": "service",
+            "auth_source": "iam",
+            "scope": "internal",
+            "agent_registry_id": selected.grant.service_id.removesuffix("-worker") + "-repair",
+            "credential_scopes": ["l5:contribution-repair"],
+        }
+    )
+    async with selected.sessions() as db:
+        db.add(
+            UserCredential(
+                id="fixture-connection",
+                user_id=selected.actor.user_id,
+                org_id=selected.actor.org_id,
+                service="aws",
+                credential_type="api_key",
+                label="fixture",
+                secret_arn="fixture-secret",
+            )
+        )
+        await db.execute(update(CredentialServiceDelegation).values(operations=["credential:session", "product:read", "source:read"]))
+        await db.commit()
+    arguments = dict(
+        tenant_id=selected.run.tenant_id, contribution_id=selected.publication.publication_id, destination="product-context", action="read"
+    )
+    human_claims = claims_for(selected.actor, selected.run, selected.publication, action="read")
+    repair_claims = claims_for(repair, selected.run, selected.publication, action="read", delegation_id=selected.grant.id)
+    assert await authorize_assertion(human_claims, selected.sessions)
+    assert await authorize_assertion(repair_claims, selected.sessions)
+    # Keep a loaded parent cached while its lifecycle changes in another session.
+    model, identity = (Product, selected.run.product_id) if archive == "product" else (Project, selected.run.project_id)
+    async with selected.sessions() as stale_db:
+        cached = await stale_db.get(model, (selected.run.tenant_id, identity))
+        assert cached.archived_at is None
+        async with selected.sessions() as db:
+            await db.execute(
+                update(model).where(model.tenant_id == selected.run.tenant_id, model.id == identity).values(archived_at=datetime.now(UTC))
+            )
+            await db.commit()
+        assert await authorize_assertion(human_claims, selected.sessions) is False
+        assert await authorize_assertion(repair_claims, selected.sessions) is False
+        for actor, actions, delegation in ((selected.actor, ("read", "use"), None), (repair, ("read", "admit"), selected.grant.id)):
+            for action in actions:
+                with pytest.raises(HTTPException) as denied:
+                    await current(stale_db, actor, **{**arguments, "action": action}, delegation_id=delegation)
+                assert denied.value.status_code == 404
+    async with selected.sessions() as db:
+        await db.execute(
+            update(Publication).values(
+                state="invalidation_pending", invalidation_watermark=1, invalidation={"reason": "product_archived", "source_refs": []}
+            )
+        )
+        await db.commit()
+        _, publication = await current(db, repair, **{**arguments, "action": "invalidate"}, delegation_id=selected.grant.id)
+        cleanup = claims_for(repair, selected.run, publication, action="invalidate", delegation_id=selected.grant.id)
+    assert await authorize_assertion(cleanup, selected.sessions)

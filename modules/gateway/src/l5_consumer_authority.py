@@ -13,6 +13,7 @@ from l5_services.models.binding import Binding
 from l5_services.models.publication import Publication
 from l5_services.models.run import Run
 
+from src.products.models import Product, Project
 from src.shared.identity.product_scope import current_l5_parent, service_product_scope
 from src.shared.models.vault import CredentialServiceDelegation
 from src.shared.schemas.auth import TokenContext
@@ -144,6 +145,13 @@ async def current(db, actor, *, tenant_id, contribution_id, destination, action,
         ):
             raise denied()
         return run, publication
+    # Product profile/read history intentionally includes archived parents. Those
+    # readers cannot authorize releasing copied results or recording new reuse.
+    # Invalidation above remains available so archive/revocation cannot strand a copy.
+    product = await db.get(Product, (tenant_id, run.product_id), populate_existing=True)
+    project = await db.get(Project, (tenant_id, run.project_id), populate_existing=True)
+    if product is None or project is None or product.archived_at is not None or project.archived_at is not None:
+        raise denied()
     if publication.state not in {"pending", "publishing", "retry_wait", "published"} or publication.invalidation_watermark:
         raise denied()
     sources = (
