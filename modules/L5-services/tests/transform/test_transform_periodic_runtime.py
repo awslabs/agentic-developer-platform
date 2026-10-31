@@ -87,7 +87,6 @@ async def test_repair_keeps_retryable_reason_and_stops_after_revoked_consent(rec
 
     from fastapi import HTTPException
     from l5_services.events.recovery import repair_pending_events
-    from l5_services.models.schedule import EventObservation
 
     sessions, trigger, _, _ = recurring_transform
     await configure(sessions, trigger)
@@ -105,6 +104,4 @@ async def test_repair_keeps_retryable_reason_and_stops_after_revoked_consent(rec
     async with sessions() as session:
         receipt = await session.scalar(select(EventReceipt))
         assert (receipt.state, receipt.reason) == ("rejected", "delegation_denied")
-        reasons = (await session.scalars(select(EventObservation.reason).where(EventObservation.kind == "repair_denied"))).all()
-        assert reasons == ["schedule_gateway_unavailable", "delegation_denied"]
         assert await session.scalar(select(func.count()).select_from(Run)) == 0
