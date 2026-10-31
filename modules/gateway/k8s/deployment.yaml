@@ -507,6 +507,8 @@ spec:
               value: "__L5_WORK_QUEUE_URL__"
             - name: L5_FINOPS_ADMISSION_ENABLED
               value: "__L5_FINOPS_ADMISSION_ENABLED__"
+            - name: L5_CONSUMER_TARGETS
+              value: '__L5_CONSUMER_TARGETS__'
             - name: BG_PRODUCT_PROFILE_ENABLED
               value: "__BG_PRODUCT_PROFILE_ENABLED__"
             - name: BG_INSIGHTS_RESULTS_BUCKET

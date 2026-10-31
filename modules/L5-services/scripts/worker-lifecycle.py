@@ -13,6 +13,10 @@ import tempfile
 import time
 from pathlib import Path
 
+# Rollout runs before package installation. Resolve only this reviewed checkout.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from l5_services.runtime_names import functions
+
 
 def aws(*arguments):
     result = subprocess.run(
@@ -106,15 +110,6 @@ def manifest_for(bucket, source, wheel_digest, version):
     )
 
 
-def functions(environment, service="security"):
-    if environment not in {"dev", "test", "prod"}:
-        raise ValueError("Unsupported protected environment")
-    if service not in {"security", "devops", "transform", "well_architected", "finops"}:
-        raise ValueError("Unsupported L5 service")
-    suffix = "" if service == "security" else "-" + service.replace("_", "-")
-    return (f"adp-{environment}-l5{suffix}-worker", f"adp-{environment}-l5{suffix}-repair")
-
-
 def mapping(worker, environment, account, service="security"):
     mappings = aws(
         "lambda", "list-event-source-mappings", "--function-name", worker
@@ -147,6 +142,14 @@ FACTORIES = {
     "transform": "l5_services.runtime_transform:factory",
     "well_architected": "l5_services.runtime_well_architected:factory",
     "finops": "l5_services.runtime_finops:factory",
+}
+
+CONTRIBUTION_SUFFIXES = {
+    "security": "l5-contributions",
+    "devops": "l5-devops-contributions",
+    "transform": "l5-transform-contributions",
+    "well_architected": "l5-wa-contributions",
+    "finops": "l5-cost-contributions",
 }
 
 
@@ -206,6 +209,12 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
                 "L5_RDS_HOST", "L5_RDS_PORT", "L5_RDS_DATABASE", "L5_RDS_USER"))):
         raise ValueError("Installed worker scope or dependency configuration changed")
     gateway_arn = f"arn:aws:execute-api:{region}:{account}:{gateway.group(1)}/*/*/internal/*"
+    gateway_api = f"arn:aws:execute-api:{region}:{account}:{gateway.group(1)}"
+    repair_contributions = [
+        f"{gateway_api}/*/{method}/internal/v1/{consumer}/{CONTRIBUTION_SUFFIXES[service]}{suffix}"
+        for consumer in (["context"] if service == "security" else ["context", "insights"])
+        for method, suffix in (("POST", ""), ("POST", "/*/invalidate"), ("GET", "/*"))
+    ]
     archive_arn = f"arn:aws:s3:::{bucket}/l5/{service}/work/*"
     network_actions = [
         "ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces",
@@ -254,6 +263,8 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
                 {"Effect": "Allow", "Action": network_actions, "Resource": "*"},
                 {"Effect": "Deny", "Action": network_actions, "Resource": "*",
                  "Condition": {"ArnEquals": {"lambda:SourceFunctionArn": function_arn}}},
+                *([{"Effect": "Allow", "Action": ["execute-api:Invoke"],
+                    "Resource": repair_contributions}] if label == "repair" else []),
             ],
         }
         policy = aws("iam", "get-role-policy", "--role-name", function, "--policy-name", function)

@@ -51,6 +51,8 @@ UNIT_MODULES = [
     "src.internal.controller_execution_routes",
     "src.internal.assume_role_routes",  # Issue #481: aws_role STS assume delivery path
     "src.internal.l5_product_routes",
+    "src.internal.l5_consumer_routes",
+    "src.products.l5_consumer_routes",
     "src.internal.connector_context_routes",
     "src.internal.connector_source_broker",
     "src.products.collection_jobs",

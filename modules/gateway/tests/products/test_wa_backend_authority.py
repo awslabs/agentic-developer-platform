@@ -208,6 +208,8 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
 
         def get_agent_profile(self, **kwargs):
             state.calls.append("profile")
+            if getattr(state, "profile_error", None):
+                raise ClientError({"Error": {"Code": state.profile_error}}, "GetAgentProfile")
             return state.native
 
         def list_agent_contexts(self, **kwargs):
@@ -546,6 +548,85 @@ async def test_native_observations_use_current_product_authority_and_exact_read_
     assert len(state.queue) == 1
 
 
+@pytest.mark.parametrize("claimed_project", ["selected", "foreign"])
+async def test_runtime_observation_projects_only_authorized_durable_facts(completed_wa, test_client, db_session, claimed_project):
+    from l5_services.api.bindings import _digest
+    from l5_services.models.attempt import WorkerAttempt
+    from l5_services.models.generation_collection import GenerationCollection
+    from l5_services.models.profile_claim import ProfileClaim
+
+    state, now = completed_wa, datetime.now(UTC)
+    identity = state.binding.provider_identity
+    claim_key = _digest((identity["account_id"], identity["region"], state.native["arn"]))
+    db_session.add_all(
+        [
+            ProfileClaim(
+                service_id="well_architected",
+                native_identity_key=claim_key,
+                tenant_id=state.run.tenant_id,
+                product_id=state.product_id,
+                project_id=state.project_id if claimed_project == "selected" else "foreign-project",
+            ),
+            WorkerAttempt(
+                tenant_id=state.run.tenant_id,
+                attempt_id="observed-attempt",
+                run_id=state.run.run_id,
+                operation="start",
+                first_work_id="observed-work",
+                first_fence=3,
+                idempotency_token="PRIVATE-TOKEN",
+                input_hash="a" * 64,
+                started_at=now,
+                status="completed",
+                native_job_ref=state.run.native_job_ref,
+                prepared_request={"private": "PRIVATE-SOURCE"},
+            ),
+            GenerationCollection(
+                tenant_id=state.run.tenant_id,
+                run_id=state.run.run_id,
+                native_job_ref=state.run.native_job_ref,
+                page_count=2,
+                recommendations=[],
+                pending_recommendations=[],
+                result_id="result-example",
+            ),
+        ]
+    )
+    await db_session.commit()
+    response = await test_client.get(state.observation_path, headers=HEADERS)
+    assert response.status_code == 200, response.text
+    runtime = response.json()["runtime"]
+    assert runtime["scope"] == {field: state.scope[field] for field in ("tenant_id", "product_id", "project_id")}
+    assert runtime["run_id"] == state.run.run_id
+    assert runtime["profile_claim_matches"] is (claimed_project == "selected")
+    assert [attempt["attempt_id"] for attempt in runtime["attempts"]] == ["observed-attempt"]
+    assert runtime["collection"] == {"native_job_ref": state.run.native_job_ref, "page_count": 2, "complete": True, "result_id": "result-example"}
+    assert runtime["limitations"] == ["fault_history_not_recorded", "provider_start_call_count_not_observed"]
+    assert "PRIVATE-" not in response.text and "foreign-project" not in response.text
+
+
+async def test_runtime_projection_drift_after_native_read_is_rejected(completed_wa, test_client, db_session, monkeypatch):
+    from l5_services.models.work import Work
+
+    from src import l5_wa_observations
+
+    state = completed_wa
+    original = l5_wa_observations.run_in_threadpool
+
+    async def changed_work(function, *args, **kwargs):
+        result = await original(function, *args, **kwargs)
+        work = await db_session.scalar(select(Work).where(Work.run_id == state.run.run_id))
+        work.attempts += 1
+        await db_session.commit()
+        return result
+
+    monkeypatch.setattr(l5_wa_observations, "run_in_threadpool", changed_work)
+    response = await test_client.get(state.observation_path, headers=HEADERS)
+    assert response.status_code == 409, response.text
+    assert response.json() == {"detail": {"code": "native_observation_scope_changed"}}
+    assert "runtime" not in response.text and "source_archive_base64" not in response.text
+
+
 @pytest.mark.parametrize(
     "failure", ["grant", "expiry", "consent", "credential", "source", "binding", "configuration", "foreign_run", "foreign_product"]
 )
@@ -684,7 +765,7 @@ def test_gateway_export_is_complete_and_has_no_startup_io(monkeypatch):
         assert dependency.bind_backend(second).__self__.backend is second
 
 
-async def test_exported_consumer_resolver_requires_delegation_and_scoped_peer_contracts(installed_wa, monkeypatch):
+async def test_exported_consumer_resolver_preserves_human_and_scoped_peer_contracts(installed_wa, monkeypatch):
     state = installed_wa
     resolver = state.backend.wa_consumer_resolver
     scope = {field: state.scope[field] for field in ("tenant_id", "product_id", "project_id")}
@@ -701,11 +782,12 @@ async def test_exported_consumer_resolver_requires_delegation_and_scoped_peer_co
         for destination, prefix, field in (("product-context", "context", "query_path"), ("engineering-insights", "insights", "usage_path"))
     }
     monkeypatch.setenv("L5_WA_PEER_CONTRACTS", json.dumps(contracts))
-    assert resolver(scope) == {}
-    state.backend.delegation_id = state.template.id
     consumers = resolver(scope)
     assert set(consumers) == set(contracts)
-    assert all(client.scope == scope and client.delegation_id == state.template.id and client.reuse_path for client in consumers.values())
+    assert all(client.scope == scope and client.actor is state.backend.actor and client.reuse_path for client in consumers.values())
+    # An execution delegation must not replace the human performing the read.
+    state.backend.delegation_id = state.template.id
+    assert all(client.actor is state.backend.actor for client in resolver(scope).values())
     monkeypatch.setenv("L5_WA_PEER_CONTRACTS", json.dumps({"product-context": contracts["product-context"]}))
     assert set(resolver(scope)) == {"product-context"}
     with pytest.raises(HTTPException):

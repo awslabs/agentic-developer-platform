@@ -1644,6 +1644,12 @@ class GatewayConfigurationBackend:
 
         return await read_prerequisites(self, product_id, project_id)
 
+    async def wa_cleanup_observations(self, product_id, project_id, run_id):
+        from src.l5_backend_well_architected import WellArchitectedService
+        from src.l5_wa_cleanup_observations import read_cleanup_observations
+
+        return await read_cleanup_observations(WellArchitectedService(self), product_id, project_id, run_id)
+
     async def source_manifest(self, product_id, project_id, service_id, run_id):
         from src.products.l5_retained_sources import manifest_response
 
@@ -1664,6 +1670,11 @@ class GatewayConfigurationBackend:
 
         return await read_recovery_state(self, product_id, project_id, run_id)
 
+    async def security_publication(self, product_id, project_id, run_id, publication_id):
+        from src.products.l5_security_readback import read_publication
+
+        return await read_publication(self, product_id, project_id, run_id, publication_id)
+
     async def security_submission_receipt(self, product_id, project_id, receipt_id):
         from src.products.l5_security_readback import read_submission_receipt
 
@@ -1679,7 +1690,7 @@ class GatewayConfigurationBackend:
         This authorizes only the existing human metadata reader. It grants no
         consumer admission, service-account access or later-task qualification.
         """
-        if self.actor.account_type != "human" or run.service_id not in {"finops", "transform"} or run.tenant_id != self.actor.org_id:
+        if self.actor.account_type != "human" or run.service_id not in {"devops", "finops", "transform"} or run.tenant_id != self.actor.org_id:
             return False
         async with self.sessions() as current:
             backend = GatewayConfigurationBackend(current, self.actor)
@@ -1748,17 +1759,26 @@ class GatewayConfigurationBackend:
         async def wa_source_authority(run):
             return run in await self.run_source_rights(project_id, [run])
 
+        async def task_authority(run, task_id, actor_id):
+            from src.l5_consumer_authority import task_authorized
+
+            if actor_id != self.actor.user_id or self.actor.account_type != "human":
+                return False
+            async with self.sessions() as current:
+                return await task_authorized(current, self.actor, run, task_id)
+
         return ResultStore(
             self.db,
             runs,
             actor_id=self.actor.user_id if self.actor.account_type == "human" else None,
             transform_artifact_store=self.transform_artifact_store if service_id == "transform" else None,
             finops_answer_reader=self.finops_answer_reader if service_id == "finops" else None,
-            contribution_authority=self.contribution_authority if service_id in {"finops", "transform"} else None,
+            contribution_authority=self.contribution_authority if service_id in {"devops", "finops", "transform"} else None,
             service_id=service_id,
             wa_source_authority=wa_source_authority if service_id == "well_architected" else None,
             wa_context_client=consumers.get("product-context"),
             wa_insights_client=consumers.get("engineering-insights"),
+            task_authority=task_authority if service_id == "well_architected" else None,
             artifact_authority={"tenant_id": self.actor.org_id, "actor_id": self.actor.user_id, "product_id": product_id, "project_id": project_id}
             if service_id == "transform"
             else None,
@@ -1827,13 +1847,18 @@ class GatewayConfigurationBackend:
             )
         )
 
-    async def current(self, product_id, project_id, service_id):
+    async def current(self, product_id, project_id, service_id, *, repair_access_policy=False):
         await self.profile(product_id, project_id)
         configuration, version = await self.store.current(product_id, project_id, service_id)
         relationship = await self.relationship(product_id, project_id)
         if relationship is None or configuration.relationship_revision != str(relationship.relationship_revision):
             raise HTTPException(404, detail={"code": "not_found"})
-        await self.authorize_sources(version, project_id)
+        if repair_access_policy and service_id == "devops":
+            from src.l5_devops_access_policy import without_policy
+
+            await self.authorize_settings(without_policy(version.settings), project_id, service_id)
+        else:
+            await self.authorize_sources(version, project_id)
         return configuration, version
 
     async def source_rights(self, project_id):
@@ -1951,7 +1976,13 @@ class GatewayConfigurationBackend:
                 ],
             }
             connection_refs = authorized_connection_refs(available, self.store.tenant_id, project_id)
-            for reference in _record_refs(devops if devops is not None else well_architected):
+            selected = devops if devops is not None else well_architected
+            if devops is not None and devops.get("access_policy_ref") is not None:
+                from src.l5_devops_access_policy import resolve_access_policy
+
+                await resolve_access_policy(self, project_id=project_id, reference=devops["access_policy_ref"], settings=settings)
+                selected = {key: value for key, value in devops.items() if key != "access_policy_ref"}
+            for reference in _record_refs(selected):
                 if reference.get("tenant_id") != self.store.tenant_id or reference.get("project_id") != project_id:
                     raise HTTPException(404, detail={"code": "not_found"})
                 if reference.get("record_type") == "connection":
@@ -1965,6 +1996,11 @@ class GatewayConfigurationBackend:
                     permitted = (reference.get("source_connection_id"), reference.get("record_id")) in allowed
                 if not permitted:
                     raise HTTPException(404, detail={"code": "not_found"})
+
+    async def devops_access_policy(self, product_id, project_id, binding_id):
+        from src.l5_devops_access_policy import resolve_access_policy
+
+        return await resolve_access_policy(self, product_id=product_id, project_id=project_id, binding_id=binding_id)
 
     async def get(self, product_id, project_id, service_id):
         return view(*await self.current(product_id, project_id, service_id))
@@ -2254,7 +2290,7 @@ class GatewayConfigurationBackend:
     async def refresh(self, product_id, project_id, service_id, profile_ref, idempotency_key, if_match, *, choices=None):
         if self.actor.account_type != "human":
             raise HTTPException(404, detail={"code": "not_found"})
-        configuration, previous = await self.current(product_id, project_id, service_id)
+        configuration, previous = await self.current(product_id, project_id, service_id, repair_access_policy=True)
         profile = await self.profile(product_id, project_id)
         _, current_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
         if profile_ref != current_ref:
@@ -2305,7 +2341,7 @@ class GatewayConfigurationBackend:
                 request_settings=settings,
             )
         else:
-            configuration, previous = await self.current(product_id, project_id, service_id)
+            configuration, previous = await self.current(product_id, project_id, service_id, repair_access_policy=True)
             pinned_revision = int(previous.settings["profile_ref"]["record_revision"])
             profile = await _product_call(
                 product_routes.get_revision(

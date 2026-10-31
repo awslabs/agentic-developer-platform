@@ -13,7 +13,6 @@ from fastapi import HTTPException
 from l5_services import runtime_support
 from l5_services.adapters.well_architected.runtime_callbacks import PublicationClient
 from l5_services.models.binding import Binding
-from l5_services.publication.client import WellArchitectedConsumerClient
 from starlette.concurrency import run_in_threadpool
 
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
@@ -265,13 +264,15 @@ class WellArchitectedService:
         ):
             raise HTTPException(404, detail={"code": "not_found"})
         configured = os.environ.get("L5_WA_PEER_CONTRACTS")
-        if not configured or not self.backend.delegation_id:
+        if not configured:
             return {}
         contracts = json.loads(configured)
         PublicationClient.validate_contracts(contracts)
+        from src.l5_consumer_clients import HumanWAConsumer
+
         return {
-            destination: WellArchitectedConsumerClient(
-                PeerTransport(), self.backend.delegation_id, scope=scope, destination=destination, peer_admission={**contract, "scope": scope}
+            destination: HumanWAConsumer(
+                actor=self.backend.actor, sessions=self.backend.sessions, scope=scope, destination=destination, contract=contract
             )
             for destination, contract in contracts.items()
         }

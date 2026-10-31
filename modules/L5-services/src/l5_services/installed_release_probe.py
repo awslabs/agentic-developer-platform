@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+from l5_services.runtime_names import functions, queue_scope
+
 
 class ReleaseProofError(ValueError):
     """A bounded release observation cannot establish the pinned candidate."""
@@ -98,11 +100,11 @@ class InstalledFixture:
             ),
             "fixture_identity_invalid",
         )
-        require(
-            isinstance(fixture.queue_arn, str)
-            and re.fullmatch(rf"arn:aws:sqs:[a-z0-9-]+:{fixture.account_id}:adp-(dev|test|prod)-l5-work", fixture.queue_arn) is not None,
-            "fixture_queue_invalid",
-        )
+        try:
+            _, queue_account, _, _ = queue_scope(fixture.queue_arn)
+        except ValueError as error:
+            raise ReleaseProofError("fixture_queue_invalid") from error
+        require(queue_account == fixture.account_id, "fixture_queue_invalid")
         require(
             isinstance(fixture.max_spend_usd, str)
             and re.fullmatch(r"(?:0|[1-9][0-9]{0,3})\.[0-9]{2}", fixture.max_spend_usd) is not None
@@ -184,14 +186,14 @@ def verify_installed_release(fixture: InstalledFixture, observed: Mapping, *, no
         and schema.get("database_heads") == schema.get("image_heads") == [fixture.database_head],
         "release_schema_changed",
     )
-    environment = fixture.queue_arn.rsplit(":", 1)[-1].removeprefix("adp-").removesuffix("-l5-work")
-    region = fixture.queue_arn.split(":")[3]
-    for name in ("worker", "repair"):
+    region, account, environment, service = queue_scope(fixture.queue_arn)
+    require(account == fixture.account_id, "release_target_changed")
+    for name, function in zip(("worker", "repair"), functions(environment, service), strict=True):
         part = observed[name]
         require(
             part.get("code_sha256") == fixture.worker_code_sha256
-            and part.get("function_arn") == f"arn:aws:lambda:{region}:{fixture.account_id}:function:adp-{environment}-l5-{name}"
-            and part.get("role_arn") == f"arn:aws:iam::{fixture.account_id}:role/adp-{environment}-l5-{name}"
+            and part.get("function_arn") == f"arn:aws:lambda:{region}:{fixture.account_id}:function:{function}"
+            and part.get("role_arn") == f"arn:aws:iam::{fixture.account_id}:role/{function}"
             and part.get("state") == "Active"
             and part.get("last_update_status") == "Successful"
             and isinstance(part.get("revision_id"), str)

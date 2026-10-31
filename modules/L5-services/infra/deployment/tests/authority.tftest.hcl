@@ -27,6 +27,20 @@ run "bounded_release_authority" {
   command = apply
 
   assert {
+    condition = one([for grant in jsondecode(aws_iam_policy.grants["services"].policy).Statement : grant if grant.Sid == "Registry"]) == {
+      Sid      = "Registry", Effect = "Allow",
+      Action   = ["dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"],
+      Resource = ["arn:aws:dynamodb:us-east-1:000000000000:table/example-registry"],
+      Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = [
+        "l5-worker", "l5-devops-worker", "l5-transform-worker", "l5-well-architected-worker", "l5-finops-worker",
+        "l5-repair", "l5-devops-repair", "l5-transform-repair", "l5-well-architected-repair", "l5-finops-repair",
+        "adp-dev-l5-devops-native", "adp-dev-l5-devops-readback"
+      ] } }
+    }
+    error_message = "Release registration must admit exactly the five worker and repair identities and the two DevOps event identities in the selected table, without wildcard keys."
+  }
+
+  assert {
     condition = one([for g in local.deployment_grants : g if g.Sid == "DescribeQueueParameters"]) == {
       Sid       = "DescribeQueueParameters", Effect = "Allow", Action = ["ssm:DescribeParameters"], Resource = ["*"],
       Condition = { StringEquals = { "aws:RequestedRegion" = "us-east-1" } }

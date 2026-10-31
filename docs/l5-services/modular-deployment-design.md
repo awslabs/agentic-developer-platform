@@ -142,6 +142,16 @@ inline worker policy cannot override a missing boundary permission.
    flows retain responsibility for their native drivers and qualification jobs.
 
 The existing release entry point installs foundation plus its selected service.
+For the first installation, select workflow operation `install` with a reviewed
+main revision. This standalone operation publishes the actual package and installs
+the selected roots with consumers disabled, without requiring native live-test
+sessions or browser access. It still requires complete infrastructure inputs and,
+for Transform, the real executor image build inputs. It cannot accept engine
+delivery transport, run native qualification, enable consumers, or publish delivery
+evidence. After preparing the installed runtime and authorized fixtures, use the
+default `release` operation for full qualification. An installation run succeeding
+does not complete a service flow.
+
 For a grouped campaign, publish once and use the same immutable coordinates with:
 
 ```sh

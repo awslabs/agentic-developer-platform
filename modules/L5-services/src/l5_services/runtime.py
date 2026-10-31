@@ -5,6 +5,7 @@ import os
 from l5_services.adapters.security.binding import SecurityBindingAdapter
 from l5_services.adapters.security.code_review import CodeReviewAdapter
 from l5_services.adapters.security.threat_model import ThreatModelAdapter
+from l5_services.publication.installed import installed_publication_client
 from l5_services.runtime_support import run_provider_session, setup_provider_session, verify_source_receipts
 from l5_services.runtime_support import (
     ArchiveStore as _ArchiveStore,
@@ -71,4 +72,6 @@ def factory():
     sources = _ScopedSources(transport)
     return ExecutionService(sessions, sources, CodeReviewAdapter(archive),
                             publish, authorize, archive_store=archive, binding_authorize=authorize_setup,
-                            security_threat_adapter=ThreatModelAdapter(sources), service_id="security")
+                            security_threat_adapter=ThreatModelAdapter(sources), service_id="security",
+                            context_client=installed_publication_client(
+                                service_kind="security", destination="product-context", transport=transport, sessions=sessions))

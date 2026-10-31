@@ -240,15 +240,17 @@ def test_gateway_wheel_stage(tmp_path):
 def gateway_source_archive(tmp_path):
     source = tmp_path / "source"
     for relative in ("modules/L5-services/src", "modules/L5-services/scripts",
+                     "libs/python/adp-common",
                      "docs/l5-services/contracts/v1"):
         shutil.copytree(ROOT / relative, source / relative)
     for relative in ("modules/L5-services/pyproject.toml", "modules/gateway/Dockerfile",
-                     "codebuild/bs-gateway-smoke.yml"):
+                     "codebuild/bs-gateway-smoke.yml",
+                     "modules/gateway/scripts/stage-common-wheel.sh"):
         target = source / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / relative, target)
     contracts_stage = source / "modules/gateway/scripts/stage-contracts.sh"
-    contracts_stage.parent.mkdir()
+    contracts_stage.parent.mkdir(exist_ok=True)
     contracts_stage.write_text("#!/usr/bin/env bash\nexit 0\n")
     contracts_stage.chmod(0o755)
     (source / "docs/unrelated.txt").write_text("Not a runtime build input")
@@ -360,7 +362,10 @@ def test_exact_case_host_filters():
 
 
 def invoke_gateway_filter(workspace, filename, script):
-    repo = workspace / filename.replace("/", "-").replace(".", "-")
+    # Preserve distinct casing on case-insensitive development filesystems.
+    import hashlib
+
+    repo = workspace / hashlib.sha256(filename.encode()).hexdigest()
     repo.mkdir()
 
     def git(*arguments):

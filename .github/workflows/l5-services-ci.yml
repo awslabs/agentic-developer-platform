@@ -48,7 +48,7 @@ jobs:
         shell: bash
         run: |
           if [[ -f modules/L5-services/pyproject.toml ]]; then
-            python -m pip install -e 'modules/L5-services[dev]' -e 'modules/gateway[dev]'
+            python -m pip install -e 'modules/L5-services[dev]' -e 'modules/gateway[dev]' -e 'libs/python/adp-common[l5-consumers]'
           fi
       # These explicitly selected unit tests use fakes only. Keep the broader
       # live directory excluded below; no live runner or browser is invoked.

@@ -45,16 +45,21 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
 
     def policy_document(policy_arn):
         version = iam.get_policy(PolicyArn=policy_arn)["Policy"]["DefaultVersionId"]
-        return iam.get_policy_version(PolicyArn=policy_arn, VersionId=version)["PolicyVersion"]["Document"]
+        document = iam.get_policy_version(PolicyArn=policy_arn, VersionId=version)["PolicyVersion"]["Document"]
+        return {"arn": policy_arn, "version_id": version, "document": document}
 
-    policies = [policy_document(policy["PolicyArn"])
-                for policy in pages(iam.list_attached_role_policies, "AttachedPolicies")]
-    policies.extend(iam.get_role_policy(RoleName=role_name, PolicyName=name)["PolicyDocument"]
-                    for name in pages(iam.list_role_policies, "PolicyNames"))
+    managed = sorted((policy_document(policy["PolicyArn"])
+                      for policy in pages(iam.list_attached_role_policies, "AttachedPolicies")),
+                     key=lambda item: item["arn"])
+    inline = [{"name": name, "document": iam.get_role_policy(
+        RoleName=role_name, PolicyName=name)["PolicyDocument"]}
+        for name in sorted(pages(iam.list_role_policies, "PolicyNames"))]
+    policies = [item["document"] for item in [*managed, *inline]]
     if not policies:
         raise ScopeError("role_permissions_unknown")
     boundary = role.get("PermissionsBoundary")
-    boundary_policy = policy_document(boundary["PermissionsBoundaryArn"]) if boundary else None
+    boundary_snapshot = policy_document(boundary["PermissionsBoundaryArn"]) if boundary else None
+    boundary_policy = boundary_snapshot["document"] if boundary_snapshot else None
     granted = set()
     boundary_granted = set()
     for policy in [*policies, *([boundary_policy] if boundary_policy else [])]:
@@ -100,8 +105,19 @@ def evaluate_role_scope(iam, role_arn: str, space_arn: str, host_account: str,
             evaluations = result.get("EvaluationResults") or []
             if len(evaluations) != 1 or evaluations[0].get("EvalDecision") != "allowed":
                 raise ScopeError("effective_permission_not_allowed")
+    snapshot = {"version": 1, "role_arn": role_arn, "trust_document": trust,
+                "managed_policies": managed, "inline_policies": inline,
+                "permissions_boundary": boundary_snapshot,
+                "selected_resources": {action: sorted(resources)
+                                       for action, resources in sorted(allowed_actions.items())}}
     return {"trust": "selected_space", "policy_documents": len(policies) + bool(boundary_policy),
-            "selected_actions": sorted(granted)}
+            "selected_actions": sorted(granted), "policy_snapshot": snapshot,
+            "policy_sha256": policy_digest(snapshot)}
+
+
+def policy_digest(document: dict) -> str:
+    """Content address an exact provider policy observation, without aliases."""
+    return hashlib.sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 @dataclass(frozen=True)

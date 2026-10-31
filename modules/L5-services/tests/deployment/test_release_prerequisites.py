@@ -100,3 +100,34 @@ def test_cli_fails_before_any_provider_work_and_never_prints_private_input(tmp_p
     assert "before artifact publication" in result.stdout
     assert "private-secret-value" not in result.stdout + result.stderr
     assert result.stderr == "" and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("service", ["security", "devops", "well_architected"])
+def test_standalone_install_needs_infrastructure_but_no_native_sessions(service):
+    selected = environment(service)
+    selected.pop("PRIVATE_FIXTURE_JSON")
+    report = prerequisites.check(service, SOURCE, selected, operation="install")
+    assert report["outcome"] == "configured" and report["live_acceptance"] == "not_evaluated"
+    assert prerequisites.check(service, SOURCE, {}, operation="install")["outcome"] == "blocked"
+
+
+def test_install_still_requires_real_transform_image_inputs():
+    report = prerequisites.check("transform", SOURCE, environment("transform"), operation="install")
+    assert [item["input"] for item in report["blockers"]] == ["ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON"]
+
+
+@pytest.mark.parametrize("key", ["ADP_CORRELATION", "ADP_SOURCE_REVISION", "ADP_DEFINITION_REVISION", "ADP_CONTRACT_DIGEST"])
+def test_install_cannot_be_used_as_engine_delivery(key):
+    report = prerequisites.check("devops", SOURCE, {**environment(), key: "supplied"}, operation="install")
+    assert [item["code"] for item in report["blockers"]] == ["installation_cannot_complete_delivery"]
+
+
+def test_install_cli_accepts_operation_without_native_fixture(tmp_path):
+    selected = {**os.environ, **environment("security")}
+    selected.pop("PRIVATE_FIXTURE_JSON")
+    for key in ("ADP_CORRELATION", "ADP_SOURCE_REVISION", "ADP_DEFINITION_REVISION", "ADP_CONTRACT_DIGEST"):
+        selected.pop(key, None)
+    result = subprocess.run([sys.executable, str(SCRIPT), "security", SOURCE, "--operation", "install"],
+        cwd=tmp_path, env=selected, capture_output=True, text=True, check=False)
+    assert result.returncode == 0 and "remain to be verified" in result.stdout
+    assert list(tmp_path.iterdir()) == []

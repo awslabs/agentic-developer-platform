@@ -3,13 +3,13 @@
 import asyncio
 import base64
 import json
-import re
 import time
 from hashlib import sha256
 
 from l5_services.adapters.transform.cleanup import cleanup_resources, snapshot_resources
 from l5_services.adapters.transform.provenance import compare_source_trees
 from l5_services.adapters.transform.provider_runner import MAX_PAYLOAD_BYTES
+from l5_services.adapters.transform.test_output import completed_test_count
 from l5_services.adapters.transform.verification import DetachedCheckPending
 from l5_services.workers.execution import AuthorityRevoked
 
@@ -173,12 +173,12 @@ class TransformCheckControl:
         terminated, output, pod = await asyncio.wait_for(asyncio.to_thread(action), timeout=5)
         reference = await self.artifacts.put(tenant_id=scope["tenant_id"], project_id=scope["project_id"], run_id=run_id,
             name=name + "-output", contents=output, media_type="text/plain", authority=authority)
-        counts = re.findall(rb"(?:^|[\s=,])(\d+) passed(?:[\s,=]|$)", output)
         receipt = {key: payload[key] for key in ("stage", "source_tree", "image_digest", "bundle_sha256",
                                                  "lock_sha256", "oracle_version")}
         receipt.update({key: request["command"][key] for key in ("argv", "cwd", "environment")})
         result = {**receipt, "started_at": terminated.get("startedAt"), "ended_at": terminated.get("finishedAt"),
-                "exit_code": terminated.get("exitCode"), "test_count": int(counts[-1]) if counts else None,
+                "exit_code": terminated.get("exitCode"),
+                "test_count": completed_test_count(request["command"]["argv"], output),
                 "timed_out": terminated.get("reason") == "DeadlineExceeded", "executor_uid": pod["metadata"]["uid"],
                 "stream_layout": "kubernetes_combined",
                 "stdout": {key: reference[key] for key in ("artifact_id", "version", "sha256", "bytes")},

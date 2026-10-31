@@ -49,6 +49,7 @@ class ExecutionService:
     def __init__(self, sessions, source_client, adapter, publish, authorize,
                  *, archive_store=None, clock=None, binding_authorize=None, verify_event_target=None,
                  context_client=None, verify_source_revocation=None, finops_adapter=None,
+                 devops_context_client=None, devops_insights_client=None,
                  finops_context_client=None, finops_insights_client=None, budget_guard=None,
                  transform_adapter=None, transform_context_client=None, transform_insights_client=None,
                  well_architected_adapter=None, well_architected_verifier=None,
@@ -66,6 +67,8 @@ class ExecutionService:
         self.binding_authorize = binding_authorize
         self.verify_event_target = verify_event_target
         self.context_client = context_client
+        self.devops_context_client = devops_context_client
+        self.devops_insights_client = devops_insights_client
         self.finops_context_client = finops_context_client
         self.finops_insights_client = finops_insights_client
         self.transform_context_client = transform_context_client

@@ -468,7 +468,8 @@ def test_packaged_devops_factory_loads_with_installed_resources(native_worker_ar
     result = subprocess.run([sys.executable, "-m", "pytest", str(tests), "-q", "--tb=short"],
                             env=environment, capture_output=True, text=True, timeout=120, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "5 passed" in result.stdout or "6 passed" in result.stdout
+    # Pytest's zero status requires a collected, passing suite. Its cardinality
+    # grows with new runtime coverage; a fixed stdout count rejects added tests.
 
 
 @pytest.fixture

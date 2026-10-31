@@ -369,6 +369,9 @@ class SpaceLifecycle:
                 host_client=self.adapter.client, space_id=receipt.native_space_id,
                 reconcile_only=(receipt.resource_observation or {}).get("reason") == "association_outcome_unknown",
             )
+            observation = {**observation, "resource_selection": asdict(resource_selection),
+                           "native_space_id": receipt.native_space_id,
+                           "space_fingerprint": selection.fingerprint()}
         except AccessDenied as exc:
             observation = {"status": "blocked", "reason": str(exc),
                            "scope_fingerprint": scope_fingerprint, "checked_at": self.clock().isoformat()}

@@ -590,7 +590,11 @@ async def test_native_profile_claim_survives_unlink_and_connection_alias():
             assert client.create_agent_profile.call_count == 1
             retry_version = await original.binding(latest.binding_id)
             retry = await original.control(request, "owned-cleanup-retry", f'"{retry_version.revision}"', verified)
-            assert (await original.finish_control(retry.operation_id, verified, provider)).state == "succeeded"
+            finished = await original.finish_control(retry.operation_id, verified, provider)
+            assert finished.state == "succeeded"
+            assert finished.cleanup_receipt["absent"] is True
+            assert finished.cleanup_receipt["operation_id"] == retry.operation_id
+            assert finished.cleanup_receipt["native_resource_ref"]["record_id"] == owned_arn
             assert (await original.binding(latest.binding_id)).state == "cleaned"
             assert client.delete_agent_profile.call_count == 2
             assert [call.kwargs["profileArn"] for call in client.delete_agent_profile.call_args_list] == [owned_arn, owned_arn]

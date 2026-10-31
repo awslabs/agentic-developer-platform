@@ -39,6 +39,7 @@ from .acl import (
 )
 from .browse_backend import browse, _safe_name_index
 from .config import config
+from .l5_contributions import router as l5_contribution_router
 from .metrics import record_query, setup_door_metrics
 from .project_filter import (
     ProjectFilterError,
@@ -398,6 +399,8 @@ class _NoOpBackend:
 
 app = FastAPI(title="Context MCP Server", lifespan=lifespan)
 
+app.include_router(l5_contribution_router(state))
+
 
 # ---------------------------------------------------------------------------
 # Identity-enrichment middleware (stamps caller identity onto current OTel span)
@@ -446,6 +449,25 @@ async def enrich_span_with_identity(request: Request, call_next):
 async def authenticate_request(request: Request, call_next):
     """Require verified request-bound identity for REST and mounted MCP."""
     from .auth import check_request_auth
+
+    from adp_platform_common.l5_contributions.http import authenticate, is_receiver_path
+    from fastapi import HTTPException
+    from starlette.responses import JSONResponse
+
+    if is_receiver_path(request.url.path, "context"):
+        try:
+            await authenticate(request, destination="product-context",
+                               keys=json.loads(config.door_verification_keys))
+        except HTTPException as error:
+            return JSONResponse(error.detail, status_code=error.status_code)
+        # L5 routes read only verified L5 assertions and never Door identity
+        # headers. Strip those headers before identity tracing middleware runs.
+        from .auth import IDENTITY_HEADERS
+        request.scope["headers"] = [(key, value) for key, value in request.scope["headers"]
+                                    if key.decode().lower() not in IDENTITY_HEADERS]
+        if hasattr(request, "_headers"):
+            del request._headers
+        return await call_next(request)
 
     denial = await check_request_auth(request)
     if denial is not None:

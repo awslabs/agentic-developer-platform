@@ -1654,6 +1654,7 @@ print(json.dumps(v, separators=(",", ":")))')
   AGENT_TASK_SOURCE_EKS_CLUSTER=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-task-source-eks-cluster" "")
   AGENT_TASK_SOURCE_ISOLATION_CONFIRMED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-task-source-isolation-confirmed" "false")
 
+  PLATFORM_OPERATOR_ROLE_ARNS=$(python3 "${ROOT_DIR}/modules/gateway/scripts/platform-operator-roles.py" "$ENVIRONMENT" "$AWS_REGION" "$EFFECTIVE_ACCOUNT")
   CONFIGMAP_APPLY_RESULT=$(sed -e "s|__AWS_REGION__|${AWS_REGION}|g" \
       -e "s|__ENVIRONMENT__|${ENVIRONMENT}|g" \
       -e "s|__ATLASSIAN_CONFIG_REF__|${ATLASSIAN_CONFIG_REF}|g" \
@@ -1692,6 +1693,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__COGNITO_CLI_CLIENT_ID__|${COGNITO_CLI_CLIENT_ID}|g" \
       -e "s|__BEDROCK_ROUTING_SHADOW_MODE__|${BEDROCK_ROUTING_SHADOW_MODE}|g" \
       -e "s|__PLATFORM_BEDROCK_ACCOUNT_ID__|${EFFECTIVE_ACCOUNT}|g" \
+      -e "s|__PLATFORM_OPERATOR_ROLE_ARNS__|${PLATFORM_OPERATOR_ROLE_ARNS}|g" \
       -e "s|__PERSONA_MODEL_MAPPING_ENABLED__|${PERSONA_MODEL_MAPPING_ENABLED}|g" \
       -e "s|__MODEL_ALLOWED_MODELS_CONFIG__|${MODEL_ALLOWED_MODELS_CONFIG_SED}|g" \
       -e "s|__MODEL_PROBE_ENABLED__|${MODEL_PROBE_ENABLED}|g" \
@@ -1805,6 +1807,8 @@ print(json.dumps(v, separators=(",", ":")))')
   fi
   L5_WORK_QUEUE_URL=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-work-queue-url" "")
   [[ "$L5_WORK_QUEUE_URL" =~ ^https://sqs\.[a-z0-9-]+\.amazonaws\.com/[0-9]{12}/adp-${ENVIRONMENT}-l5-work$ ]] || L5_WORK_QUEUE_URL=""
+  L5_CONSUMER_TARGETS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-consumer-targets" "{}")
+  L5_CONSUMER_TARGETS=$(printf '%s' "$L5_CONSUMER_TARGETS" | python3 "$ROOT_DIR/modules/gateway/src/l5_consumer_config.py")
   L5_FINOPS_ADMISSION_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/l5-finops-admission-enabled" "false")
   [[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"
   BG_PRODUCT_PROFILE_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" "false")
@@ -1847,6 +1851,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__L5_DEPLOYMENT_ENV__|${ENVIRONMENT}|g" \
               -e "s|__L5_WORK_QUEUE_URL__|${L5_WORK_QUEUE_URL}|g" \
       -e "s|__L5_FINOPS_ADMISSION_ENABLED__|${L5_FINOPS_ADMISSION_ENABLED}|g" \
+      -e "s|__L5_CONSUMER_TARGETS__|${L5_CONSUMER_TARGETS}|g" \
       -e "s|__BG_PRODUCT_PROFILE_ENABLED__|${BG_PRODUCT_PROFILE_ENABLED}|g" \
       -e "s|__BG_INSIGHTS_RESULTS_BUCKET__|${BG_INSIGHTS_RESULTS_BUCKET}|g" \
       -e "s|__BG_PRODUCT_ONBOARDING_ENABLED__|${BG_PRODUCT_ONBOARDING_ENABLED}|g" \

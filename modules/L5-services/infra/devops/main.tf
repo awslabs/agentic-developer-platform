@@ -25,6 +25,8 @@ module "registration" {
   agent_registry_table_name = var.agent_registry_table_name
   worker_role_arn           = module.runtime.worker_role_arn
   worker_role_id            = module.runtime.worker_role_id
+  repair_role_arn           = module.runtime.repair_role_arn
+  repair_role_id            = module.runtime.repair_role_id
   work_queue_url            = module.runtime.work_queue_url
 }
 

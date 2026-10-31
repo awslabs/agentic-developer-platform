@@ -898,3 +898,25 @@ owned cleanup, real provider state and live SSO denial must still be observed
 on the selected release. The coordinator supplies authorized private Product
 references and a second real session; none are inferred from these offline
 examples. Publication of a PR or package is not installation or acceptance.
+
+### Durable result delivery prerequisites
+
+The worker commits a `devops_result` contribution for Context and Insights with
+its normalized result. A contribution retains the selected findings, pinned
+sources, original native reference, evidence references, immutable digest and
+stable result revision. A source-free or ungrounded observation remains
+`unavailable` with `source_evidence_unavailable`; it cannot satisfy Context reuse.
+
+The installed worker loads each destination only from an exact qualified
+`L5_CONSUMER_CONTRACTS` entry. Missing configuration disables publication without
+disabling native work. The repair worker reconciles durable receipts before
+sending a contribution, verifies the consumer projection, and preserves the
+original result and publication identities on restart. Configure the contract
+only after the actual consumer's access fencing and durable state are verified.
+
+An authorized human can read a published producer contribution through
+`GET /v1/products/{product_id}/projects/{project_id}/services/devops/results/{result_id}/devops-contributions/{destination}`.
+This endpoint verifies the original result and digest, current Product/source
+access and delegation, and the retained consumer receipt. The producer readback
+alone does not prove a later agent used the contribution or that native UI SSO
+passed. Those remain separate live acceptance observations.

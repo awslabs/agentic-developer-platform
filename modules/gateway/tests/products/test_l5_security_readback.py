@@ -632,3 +632,146 @@ def _async_value(value):
         return value
 
     return resolve()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "accepted",
+        "wrong_service",
+        "foreign_owner",
+        "foreign_result",
+        "foreign_payload",
+        "missing",
+        "invalidated",
+        "bad_digest",
+        "empty_result_receipt",
+        "revoked_during_read",
+        "changed_publication",
+        "changed_run",
+        "expired_access",
+    ],
+)
+async def test_security_publication_evidence_is_pinned_and_reauthorized(selected, fault):
+    from copy import deepcopy
+    from hashlib import sha256
+
+    from l5_services.models.evidence import AssessmentResult
+    from l5_services.models.publication import Publication
+    from l5_services.models.result import ResultDetail
+
+    backend, run, _, grant, _, calls = selected
+    source = {
+        "tenant_id": run.tenant_id,
+        "project_id": run.project_id,
+        "source_connection_id": "repository-example",
+        "record_type": "repository",
+        "record_id": "repository-example",
+        "record_revision": "a" * 40,
+    }
+    run.input["sources"] = [source]
+    result_ref = {
+        "tenant_id": run.tenant_id,
+        "project_id": run.project_id,
+        "source_connection_id": "l5-security",
+        "record_type": "security_result",
+        "record_id": "result-example",
+        "record_revision": "1",
+    }
+    payload = {
+        "schema_version": "1.0",
+        "contribution_id": "publication-example",
+        "scope": deepcopy(run.scope),
+        "result_ref": result_ref,
+        "run_id": run.run_id,
+        "native_job_ref": deepcopy(run.native_job_ref),
+        "source_refs": [source],
+        "manifest_ref": {"artifact_id": "retained-manifest-example"},
+        "claims": [],
+        "evidence": [],
+    }
+    publication = SimpleNamespace(
+        publication_id="publication-example",
+        result_id="result-example",
+        result_version=1,
+        destination="product-context",
+        schema_version="1.0",
+        payload=payload,
+        state="published",
+        receipt={
+            "receipt_id": "receipt-example",
+            "contribution_id": "publication-example",
+            "admitted_schema": "1.0",
+            "consumer_revision": "1",
+            "record_refs": [result_ref],
+        },
+        invalidation_watermark=0,
+        revision=1,
+        attempts=1,
+        contribution_hash=sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+    )
+    result = SimpleNamespace(result_id="result-example", run_id=run.run_id, version=1)
+    detail = SimpleNamespace(
+        payload={"run_id": run.run_id, "revision": 1, "scope": deepcopy(run.scope), "native_job_ref": deepcopy(run.native_job_ref)}
+    )
+    if fault == "foreign_owner":
+        backend.actor.user_id = "another-owner"
+    elif fault == "foreign_result":
+        result.run_id = "another-run"
+    elif fault == "foreign_payload":
+        payload["scope"]["product_id"] = "another-product"
+    elif fault == "invalidated":
+        publication.invalidation_watermark = 1
+    elif fault == "bad_digest":
+        publication.contribution_hash = "f" * 64
+    elif fault == "empty_result_receipt":
+        publication.receipt["record_refs"] = []
+    original_get = backend.db.get
+    publication_reads = []
+
+    async def get(model, key, **kwargs):
+        if model is Publication:
+            assert key == (run.tenant_id, publication.publication_id)
+            publication_reads.append(True)
+            if fault == "missing":
+                return None
+            if fault == "changed_publication" and len(publication_reads) == 2:
+                publication.revision += 1
+            if fault == "expired_access" and len(publication_reads) == 2:
+                backend.actor.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+            return publication
+        if model is AssessmentResult:
+            return result
+        if model is ResultDetail:
+            if fault == "revoked_during_read":
+                grant.revoked_at = datetime.now(UTC)
+            if fault == "changed_run":
+                run.revision += 1
+            return detail
+        return await original_get(model, key, **kwargs)
+
+    async def rows(statement):
+        entity = statement.column_descriptions[0]["entity"]
+        return SimpleNamespace(all=lambda: [publication] if entity is Publication else [])
+
+    backend.db.get, backend.db.scalars = get, rows
+    backend.security_publication = lambda *args: readback.read_publication(backend, *args)
+    app = FastAPI()
+    app.include_router(create_runs_router(lambda: backend), prefix="/v1/products/{product_id}/projects/{project_id}/services/{service_id}")
+    service = "devops" if fault == "wrong_service" else "security"
+    path = f"/v1/products/product-example/projects/project-example/services/{service}/runs/run-example/publications/publication-example"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.invalid") as client:
+        response = await client.get(path)
+    if fault == "accepted":
+        assert response.status_code == 200
+        packet = response.json()
+        assert packet["run_id"] == run.run_id
+        assert packet["publication"]["payload"] == payload
+        assert packet["publication"]["receipt"]["record_refs"] == [result_ref]
+        assert response.headers["Cache-Control"] == "no-store"
+        assert len(publication_reads) == 2
+    else:
+        assert response.status_code == 404
+        assert response.json() == {"detail": {"code": "not_found"}}
+    assert not calls

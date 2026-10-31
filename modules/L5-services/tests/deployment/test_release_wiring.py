@@ -43,6 +43,8 @@ def selected(patterns, path):
         "modules/L5-services/scripts/build-package.sh",
         "modules/L5-services/scripts/stage-gateway.sh",
         "modules/gateway/scripts/stage-l5-wheel.sh",
+        "modules/gateway/scripts/stage-common-wheel.sh",
+        "libs/python/adp-common/src/adp_platform_common/l5_contributions/http.py",
         "docs/l5-services/contracts/v1/capabilities.tsv",
         "docs/l5-services/contracts/v1/schemas.json",
     ],
@@ -87,6 +89,26 @@ def test_console_policy_precedes_publication_credentials_and_browser_setup():
                     or any(action in step.get("run", "") for action in (
                         "publish-workers.sh", "playwright install", "worker-lifecycle.py resume"))):
                 assert check < i
+
+
+def test_standalone_install_cannot_reach_native_resume_or_delivery_emission():
+    release = workflow("l5-services-release")
+    operation = release["on"]["workflow_dispatch"]["inputs"]["operation"]
+    assert operation["default"] == "release" and operation["options"] == ["release", "install"]
+    native_jobs = set()
+    for name, job in release["jobs"].items():
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        if any(call in commands for call in ("worker-lifecycle.py resume", "publish-release-reports.py",
+                                             "emit-security-qualification.py")):
+            native_jobs.add(name)
+            assert "inputs.operation != 'install'" in job["if"]
+    assert native_jobs == {"qualify-security", "qualify-selected"}
+    install_commands = "\n".join(step.get("run", "") for step in release["jobs"]["install"]["steps"])
+    assert "deploy-infra.py apply" in install_commands and "worker-lifecycle.py rollout" in install_commands
+    preflight = next(step["run"] for step in release["jobs"]["publish"]["steps"]
+                     if "check-release-prerequisites.py" in step.get("run", ""))
+    assert '--operation "$L5_RELEASE_OPERATION"' in preflight
+    assert 'if [[ "$L5_RELEASE_OPERATION" == release ]]' in preflight
 
 
 def test_dev_box_migration_checks_install_l5_alongside_gateway():
@@ -308,6 +330,9 @@ def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):
     scripts.mkdir(parents=True)
     (gateway.parent / "L5-services").mkdir()
     shutil.copy2(ROOT / "modules/gateway/scripts/stage-l5-wheel.sh", scripts)
+    shutil.copy2(ROOT / "modules/gateway/scripts/stage-common-wheel.sh", scripts)
+    shutil.copytree(ROOT / "libs/python/adp-common", tmp_path / "libs/python/adp-common",
+                    ignore=shutil.ignore_patterns("__pycache__", "dist"))
     wheels = []
     for name in ("old.whl", "current.whl"):
         artifact = tmp_path / name
@@ -330,6 +355,9 @@ def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):
     assert sorted(path.name for path in staged.iterdir()) == ["current.whl", "wheel.sha256"]
     assert (staged / "current.whl").read_bytes() == wheels[1].read_bytes()
     assert (staged / "wheel.sha256").read_bytes() == wheels[1].with_suffix(".whl.sha256").read_bytes()
+    common = gateway / "common-wheel"
+    assert len(list(common.glob("adp_common-*.whl"))) == 1
+    subprocess.run(["sha256sum", "-c", "wheel.sha256"], cwd=common, check=True, capture_output=True)
     wheels[0].write_bytes(b"changed")
     rejected = subprocess.run(
         [str(scripts / "stage-l5-wheel.sh"), str(wheels[0])], capture_output=True

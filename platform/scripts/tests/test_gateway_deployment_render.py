@@ -19,13 +19,13 @@ class DeploymentRenderTests(unittest.TestCase):
         block += '\n  migrate_gateway_before_rollout "$RENDERED_DEPLOYMENT" "$GATEWAY_IMAGE"\n  kubectl apply -f "$RENDERED_DEPLOYMENT" -n adp-gateway\n'
         for enabled in ("false", "true"):
             with self.subTest(enabled=enabled):
-                env = dict(os.environ, ENVIRONMENT="test", REGISTRY="example.test",
+                env = dict(os.environ, ROOT_DIR=str(ROOT), ENVIRONMENT="test", REGISTRY="example.test",
                            IMAGE_TAG="release-sha", TEST_FLAG=enabled,
                            GATEWAY_IMAGE="example.test/adp-gateway:release-sha",
                            PERSONA_MODEL_MAPPING_ENABLED="false")
                 prefix = '''set -euo pipefail
 UPDATE_MODE=false
-_get_ssm() { echo "$TEST_FLAG"; }
+_get_ssm() { if [[ "$1" == */l5-consumer-targets ]]; then echo '{}'; else echo "$TEST_FLAG"; fi; }
 fail() { echo "$*" >&2; exit 1; }
 gateway_deployment_replicas() { echo 2; }
 kubectl() { shift; shift; cat "$1"; }
@@ -80,7 +80,7 @@ class CrewKeepaliveDeploymentRenderTests(unittest.TestCase):
         return run[start:end].split('python3 "$RUNNER_TEMP/adp-gateway-control/render-capacity.py"', 1)[0]
 
     def _render(self, renderer, keepalive):
-        env = dict(os.environ, ENVIRONMENT="test", REGISTRY="example.test", IMAGE_TAG="release-sha",
+        env = dict(os.environ, ROOT_DIR=str(ROOT), ENVIRONMENT="test", REGISTRY="example.test", IMAGE_TAG="release-sha",
                    KEEPALIVE=keepalive, GATEWAY_IMAGE="example.test/adp-gateway:release-sha",
                    PERSONA_MODEL_MAPPING_ENABLED="false", RELEASE_IMAGE="example.test/adp-gateway@sha256:0",
                    NAMESPACE="adp-gateway", GITHUB_OUTPUT=os.devnull)
@@ -140,7 +140,7 @@ get_ssm() { ''' + stub
 
 class InsightsResultsDeploymentRenderTests(unittest.TestCase):
     def _render(self, renderer, bucket):
-        env = dict(os.environ, ENVIRONMENT="test", REGISTRY="example.test", IMAGE_TAG="release-sha",
+        env = dict(os.environ, ROOT_DIR=str(ROOT), ENVIRONMENT="test", REGISTRY="example.test", IMAGE_TAG="release-sha",
                    GATEWAY_IMAGE="example.test/adp-gateway:release-sha", INSIGHTS_BUCKET=bucket,
                    PERSONA_MODEL_MAPPING_ENABLED="false", RELEASE_IMAGE="example.test/adp-gateway@sha256:0",
                    NAMESPACE="adp-gateway", GITHUB_OUTPUT=os.devnull)

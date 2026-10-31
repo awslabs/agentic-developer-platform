@@ -20,6 +20,7 @@ from l5_services.adapters.transform.qualification_driver import TransformQualifi
 from l5_services.adapters.transform.qualification_evaluator import TransformQualificationEvaluator
 from l5_services.adapters.transform.qualification_readback import RetainedTransformObserver
 from l5_services.adapters.transform.qualification_source import RetainedProductSource, TransformQualificationAuthority
+from l5_services.adapters.transform.qualification_bootstrap import BootstrapIncomplete, prepare, validate_bootstrap
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.run import Run
 from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION, AttemptContext
@@ -35,11 +36,16 @@ def load_fixture(source_sha, path):
             or not path.is_file() or path.stat().st_mode & 0o077 or path.stat().st_size > 262144):
         raise ValueError("Select a reviewed revision and private bounded fixture")
     fixture = json.loads(path.read_bytes())
-    if (set(fixture) not in ({"source_sha", "runs"}, {"source_sha", "runs", "runtime"}) or fixture["source_sha"] != source_sha
-            or not isinstance(fixture["runs"], list) or not 1 <= len(fixture["runs"]) <= 10):
+    if (not isinstance(fixture, dict) or set(fixture) - {"source_sha", "runs", "bootstrap", "runtime"}
+            or fixture.get("source_sha") != source_sha or ("runs" in fixture) == ("bootstrap" in fixture)):
         raise ValueError("Transform fixture belongs to another revision or has no selected runs")
     if not isinstance(fixture.get("runtime", {}), dict) or set(fixture.get("runtime", {})) - RUNTIME_KEYS:
         raise ValueError("Transform fixture contains unsupported runtime configuration")
+    if "bootstrap" in fixture:
+        validate_bootstrap(fixture["bootstrap"])
+        return fixture
+    if not isinstance(fixture["runs"], list) or not 1 <= len(fixture["runs"]) <= 10:
+        raise ValueError("Transform fixture requires one to ten selected runs")
     seen = set()
     for selected in fixture["runs"]:
         fields = {"tenant_id", "product_id", "project_id", "run_id", "result_id", "result_revision"}
@@ -144,6 +150,8 @@ async def run(source_sha, fixture_path, directory, *, phase):
     try:
         async with httpx.AsyncClient(base_url=gateway, headers={"Authorization": "Bearer " + token},
                                      timeout=10, follow_redirects=False) as client:
+            if "bootstrap" in fixture:
+                fixture = await prepare(fixture, client, output.parent, allow_submit=phase == "run")
             report = await asyncio.wait_for(qualify(fixture, sessions, client, artifacts), timeout=180)
     finally:
         await sessions.kw["bind"].dispose()
@@ -166,6 +174,18 @@ def main(*, emitter=False):
     try:
         asyncio.run(run(arguments.source_sha, arguments.fixture_path, arguments.evidence_dir,
                         phase="emit" if emitter else arguments.phase))
+    except BootstrapIncomplete as error:
+        raise SystemExit(str(error)) from None
+    except httpx.HTTPStatusError as error:
+        action = {401: "Refresh the dedicated qualification session.",
+                  403: "Restore current Product and source authorization for the qualification identity.",
+                  404: "Verify the selected Product, project, run and installed service routes.",
+                  409: "Reconcile the original request, binding and source revisions.",
+                  412: "Re-read the selected configuration and preserve the existing run identity.",
+                  422: "Validate the selected fixture against the installed request contract.",
+                  503: "Complete executor qualification and installation before native submission."}
+        raise SystemExit(f"Transform qualification HTTP {error.response.status_code}: " +
+                         action.get(error.response.status_code, "Inspect the protected Gateway logs for this request.")) from None
     except Exception:
         raise SystemExit("Transform qualification failed; no native acceptance was claimed") from None
     print("Transform configuration validated; no readbacks performed" if not emitter and arguments.phase == "preflight"

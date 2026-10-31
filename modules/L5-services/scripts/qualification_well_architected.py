@@ -58,6 +58,13 @@ class ProductNativeSession:
                        for field in ("tenant_id", "product_id", "project_id"))
                 or "provider_source_coverage_unverified" not in observed.get("limitations", [])):
             raise ValueError("native observations differ from selected Product scope")
+        runtime = observed.get("runtime")
+        if runtime is not None and (not isinstance(runtime, dict) or runtime.get("schema_version") != 1
+                or runtime.get("source") != "durable-runtime" or runtime.get("run_id") != selection["run_id"]
+                or runtime.get("run_revision") != selection["run_revision"]
+                or runtime.get("scope") != {field: selection["scope"][field]
+                                             for field in ("tenant_id", "product_id", "project_id")}):
+            raise ValueError("runtime observations differ from selected Product scope")
         identity = observed["provider_identity"]
         self.account_id, self.role_arn, self.region = (identity[field] for field in ("account_id", "role_arn", "region"))
         with product_connection(selection) as client:
@@ -259,6 +266,33 @@ def product_connection(case):
 def observe_selection(selected, fixture):
     return qualify_cases(selected["cases"], fixture, product_factory=product_connection,
                          session_factory=ProductNativeSession)
+
+
+def observe_release(selected, fixture, *, read_only=False, preflight=False):
+    """Collect real native/runtime readbacks and explicitly selected clients."""
+    import qualification_well_architected_clients as clients
+
+    native = {}
+
+    def session(case):
+        current = ProductNativeSession(case)
+        native[case["run_id"]] = current.observation
+        return current
+
+    cases = qualify_cases(selected["cases"], fixture, product_factory=product_connection, session_factory=session)
+    observations = []
+    for case, observed in zip(selected["cases"], cases, strict=True):
+        evidence = {"run_id": case["run_id"], "scope": observed["result"]["scope"],
+                    "result_revision": case["result_revision"],
+                    "runtime": native[case["run_id"]].get("runtime", {})}
+        if "qualification_clients" in case:
+            client_case = case
+            if preflight:
+                client_case = {**case, "qualification_clients": {key: value for key, value in case["qualification_clients"].items()
+                                                                if key != "design_task_id"}}
+            evidence["clients"] = clients.collect(client_case, product_connection, read_only=read_only)
+        observations.append(evidence)
+    return cases, observations
 
 
 def private_output(path):

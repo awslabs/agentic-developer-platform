@@ -4,7 +4,7 @@ import json
 import ssl
 import base64
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from l5_services.adapters.devops.aws_access import AWSAccessAdapter, AccessDenied, KubernetesReader
 from l5_services.adapters.devops.spaces import SpaceAdapter, SpaceSelection
 from l5_services.devops.lifecycle import SpaceLifecycle
-from l5_services.devops.resource_scope import ResourceSelection
+from l5_services.devops.resource_scope import ResourceSelection, policy_digest
 from l5_services.models import DevopsSpaceIntent
 from l5_services.models.base import Base
 from test_devops_recovery import NativeSpaces
@@ -259,8 +259,12 @@ async def test_resource_access(access_scenario):
     assert observation["status"] == "verifying"
     assert observation["account_id"] == resource.account_id
     assert observation["role_arn"] == resource.role_arn
-    assert observation["effective_scope"] == {"trust": "selected_space", "policy_documents": 1,
-                                               "selected_actions": ["eks:DescribeCluster"]}
+    effective = observation["effective_scope"]
+    assert {key: effective[key] for key in ("trust", "policy_documents", "selected_actions")} == {
+        "trust": "selected_space", "policy_documents": 1, "selected_actions": ["eks:DescribeCluster"]}
+    assert effective["policy_sha256"] == policy_digest(effective["policy_snapshot"])
+    assert effective["policy_snapshot"]["managed_policies"][0]["version_id"] == "v1"
+    assert observation["resource_selection"] == asdict(resource)
     assert observation["association_status"] == "valid"
     assert observation["account_type"] == "source"
     assert observation["scope_fingerprint"] == resource.fingerprint()
