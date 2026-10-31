@@ -117,6 +117,10 @@ def view_operation(operation):
         result["readback_ref"] = operation.readback_ref
     if operation.cleanup_receipt is not None:
         result["cleanup_receipt"] = operation.cleanup_receipt
+    if operation.action == "sync_knowledge" and "knowledge_worker_unqualified" in operation.gaps:
+        from l5_services.devops.knowledge_admission import WORKER_ACTION
+
+        result["next_action"] = WORKER_ACTION
     return result
 
 
@@ -358,6 +362,115 @@ class BindingStore:
         work = SetupWork(tenant_id=self.tenant_id, work_id=str(uuid4()), operation_id=operation_id,
                          generation=1, due_at=datetime.now(UTC), attempts=0)
         await self._persist_setup(intent, operation, work)
+        return operation
+
+    async def admit_knowledge(self, request, key, etag, verified, admission):
+        """Retain the admitted source set; keep unqualified work explicitly blocked."""
+        from l5_services.devops.knowledge_admission import WORKER_GAP, admitted_selection, publication_selection
+        from l5_services.models.preparation import AdmissionPreparation
+
+        expected = {"action", "configuration_revision", "binding_id", "binding_revision", "binding_generation"}
+        if (self.service_id != "devops" or set(request) != expected or request.get("action") != "sync_knowledge"
+                or any(type(request.get(field)) is not int or request[field] < 1
+                       for field in ("configuration_revision", "binding_revision", "binding_generation"))):
+            raise HTTPException(422, detail={"code": "knowledge_selection_invalid"})
+        if etag is None:
+            raise HTTPException(428, detail={"code": "precondition_required"})
+        authorization = verified.get("authorization") or {}
+        if authorization.get("purpose") != "devops_knowledge_publication":
+            raise HTTPException(403, detail={"code": "knowledge_publication_consent_required"})
+        try:
+            expiry = datetime.fromisoformat(authorization["expires_at"])
+            if expiry.tzinfo is None or expiry <= datetime.now(UTC):
+                raise ValueError("expired")
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(403, detail={"code": "knowledge_publication_consent_required"}) from None
+        async def replay():
+            original = await self.session.scalar(select(SetupIntent).where(
+                SetupIntent.tenant_id == self.tenant_id, SetupIntent.product_id == self.product_id,
+                SetupIntent.project_id == self.project_id, SetupIntent.service_id == self.service_id,
+                SetupIntent.actor_id == authorization["actor_id"], SetupIntent.idempotency_key == key
+            ).execution_options(populate_existing=True))
+            if original is None:
+                return None
+            if (original.request != request or original.configuration_id != verified["configuration_id"]
+                    or original.authorization.get("selection") != verified
+                    or original.authorization.get("delegation_id") != authorization["delegation_id"]
+                    or original.authorization.get("delegation_revision") != authorization["delegation_revision"]):
+                raise _request_key_conflict(original.operation_id)
+            return await self.operation(original.operation_id)
+
+        original = await replay()
+        if original is not None:
+            return original
+        config = await self.session.scalar(select(Configuration).where(
+            Configuration.tenant_id == self.tenant_id, Configuration.configuration_id == verified["configuration_id"]
+        ).with_for_update().execution_options(populate_existing=True))
+        original = await replay()
+        if original is not None:
+            return original
+        binding = await self.binding(request["binding_id"])
+        version = await self.session.get(ConfigurationVersion, (self.tenant_id, verified["configuration_id"], request["configuration_revision"]), populate_existing=True)
+        if (config is None or version is None or config.current_revision != request["configuration_revision"]
+                or version.hash != verified["configuration_hash"] or binding.configuration_id != config.configuration_id
+                or binding.scope != verified["scope"] or binding.connection_ref != verified["connection_ref"]
+                or binding.provider_identity != verified["provider_identity"] or binding.native_resource_ref != verified["native_space_ref"]
+                or binding.state != "ready" or config.owner_id != authorization["actor_id"]):
+            raise HTTPException(409, detail={"code": "knowledge_selection_changed"})
+        if (etag != f'"{binding.revision}"' or request["binding_revision"] != binding.revision
+                or request["binding_generation"] != binding.generation):
+            raise HTTPException(412, detail={"code": "precondition_failed"})
+        preparation = await self.session.get(AdmissionPreparation, (
+            self.tenant_id, self.product_id, self.project_id, self.service_id,
+            authorization["actor_id"], "sync_knowledge", key), populate_existing=True)
+        now = datetime.now(UTC)
+        if (preparation is None or preparation.request_hash != _digest(request) or preparation.verified != verified
+                or preparation.deadline_at.replace(tzinfo=preparation.deadline_at.tzinfo or UTC) <= now):
+            raise HTTPException(409, detail={"code": "knowledge_source_admission_missing"})
+        try:
+            selection = publication_selection(version.settings["devops"]["knowledge_policy"], self.tenant_id, self.project_id)
+            if admission != admitted_selection(selection, admission.get("source_snapshots"), preparation.deadline_at.replace(tzinfo=preparation.deadline_at.tzinfo or UTC)):
+                raise ValueError("knowledge_source_admission_changed")
+        except (ValueError, KeyError, TypeError) as error:
+            raise HTTPException(409, detail={"code": str(error)}) from None
+        pending = await self.session.scalar(select(BindingOperation.operation_id).where(
+            BindingOperation.tenant_id == self.tenant_id, BindingOperation.binding_id == binding.binding_id,
+            BindingOperation.state.in_(("accepted", "running", "waiting", "outcome_unknown", "blocked")),
+            BindingOperation.action == "sync_knowledge").limit(1))
+        if pending is not None:
+            raise HTTPException(409, detail={"code": "knowledge_operation_retained", "operation_id": pending,
+                                "message": "Read and resume the original knowledge operation; do not submit a duplicate."})
+        generation = binding.generation + 1
+        changed = await self.session.execute(update(Binding).where(
+            Binding.tenant_id == self.tenant_id, Binding.binding_id == binding.binding_id,
+            Binding.revision == binding.revision, Binding.generation == binding.generation,
+        ).values(revision=Binding.revision + 1, generation=generation), execution_options={"synchronize_session": False})
+        if changed.rowcount != 1:
+            await self.session.rollback()
+            original = await replay()
+            if original is not None:
+                return original
+            raise HTTPException(412, detail={"code": "precondition_failed"})
+        operation_id = str(uuid4())
+        intent = SetupIntent(tenant_id=self.tenant_id, operation_id=operation_id, product_id=self.product_id,
+                             project_id=self.project_id, service_id=self.service_id, actor_id=authorization["actor_id"],
+                             idempotency_key=key, configuration_id=config.configuration_id, scope=verified["scope"],
+                             request=request, binding_generation=generation,
+                             authorization={**authorization, "knowledge_admission": admission, "selection": verified}, intent_hash="")
+        intent.intent_hash = _intent_hash(intent)
+        operation = BindingOperation(tenant_id=self.tenant_id, operation_id=operation_id, binding_id=binding.binding_id,
+                                     action="sync_knowledge", state="blocked", revision=1, gaps=[WORKER_GAP], attempts=0)
+        work = SetupWork(tenant_id=self.tenant_id, work_id=str(uuid4()), operation_id=operation_id,
+                         generation=generation, due_at=now, blocked_at=now, last_error=WORKER_GAP, attempts=0)
+        try:
+            await self._persist_setup(intent, operation, work)
+        except HTTPException as error:
+            if error.status_code != 409:
+                raise
+            original = await replay()
+            if original is None:
+                raise
+            return original
         return operation
 
     async def control(self, request, key, etag, verified):

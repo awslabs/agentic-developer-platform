@@ -68,6 +68,16 @@ async def execute_setup_work(sessions, envelope, authorize, *, now=None, clock=N
         intent = await session.get(SetupIntent, (work.tenant_id, work.operation_id))
         store = BindingStore(session, intent.tenant_id, intent.product_id, intent.project_id, intent.service_id)
         await store.operation(intent.operation_id)
+        if intent.service_id == "devops" and intent.request.get("action") == "sync_knowledge":
+            # An envelope or repair cannot activate an uninstalled publication
+            # worker. This guard precedes authorization/provider construction.
+            from l5_services.devops.knowledge_admission import WORKER_GAP
+
+            operation = await store.operation(intent.operation_id)
+            operation.state = "blocked"
+            operation.gaps = [WORKER_GAP]
+            await block_claim(session, claim, WORKER_GAP, clock())
+            return False
         if intent.service_id == "finops" and intent.request.get("action") != "link":
             operation = await store.operation(intent.operation_id)
             operation.state = "blocked"
