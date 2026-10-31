@@ -9,6 +9,7 @@ from hashlib import sha256
 from datetime import UTC, datetime
 
 from l5_services.work_store import claim_work, finish_work
+from l5_services.workers.diagnostics import log_record_failure
 
 
 LOGGER = logging.getLogger(__name__)
@@ -1268,16 +1269,20 @@ class ExecutionService:
                 "provider_state": "unknown", "observation": outcome.observation}
 
 
-async def process_batch(event, service):
+async def process_batch(event, service, *, request_id=None):
     """Report only failed SQS records; never retry a committed batch neighbor."""
     import json
 
     failures = []
     for record in event["Records"]:
+        envelope = None
         try:
-            await service.execute(json.loads(record["body"]))
-        except Exception:
+            envelope = json.loads(record["body"])
+            await service.execute(envelope)
+        except Exception as error:
             failures.append({"itemIdentifier": record["messageId"]})
+            log_record_failure(LOGGER, error, record=record, envelope=envelope,
+                               service=service, request_id=request_id)
     return {"batchItemFailures": failures}
 
 
@@ -1307,4 +1312,4 @@ def lambda_handler(event, context, *, service=None):
         if selected.service_id != "transform" or not callable(probe):
             raise ValueError("Transform connectivity probe is unavailable in the selected worker")
         return {"service_id": selected.service_id, "connectivity": probe()}
-    return asyncio.run(process_batch(event, selected))
+    return asyncio.run(process_batch(event, selected, request_id=getattr(context, "aws_request_id", None)))
