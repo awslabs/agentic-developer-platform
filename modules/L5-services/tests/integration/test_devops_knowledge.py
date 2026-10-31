@@ -29,6 +29,9 @@ class Product:
         self.pins = []
         self.contents = {}
         self.scopes = []
+        self.required_claim = None
+        self.read_requests = []
+        self.stream_requests = []
 
     async def list_sources(self, product_id, project_id):
         self.scopes.append((product_id, project_id))
@@ -42,12 +45,18 @@ class Product:
                 "content": {"bytes": len(content), "sha256": sha256(content).hexdigest()}}
 
     async def read_source(self, product_id, project_id, snapshot_id, request):
+        self.read_requests.append(deepcopy(request))
+        if self.required_claim is not None and request != self.required_claim:
+            raise KnowledgeAccessDenied("stale work claim")
         pin = self.pins[-1]
         content = self.contents.get(pin["source_ref"]["record_revision"], pin["source_ref"]["record_id"]).encode()
         return {"snapshot_id": snapshot_id, "source_ref": pin["source_ref"],
                 "content": {"bytes": len(content), "sha256": sha256(content).hexdigest()}}
 
     async def stream_source(self, product_id, project_id, snapshot_id, request):
+        self.stream_requests.append(deepcopy(request))
+        if self.required_claim is not None and request != self.required_claim:
+            raise KnowledgeAccessDenied("stale work claim")
         reference = self.pins[-1]["source_ref"]
         yield self.contents.get(reference["record_revision"], reference["record_id"]).encode()
 
@@ -109,7 +118,7 @@ async def resolved(product, policy, publications, project="one"):
     return await resolve_knowledge(product, "example-tenant", "example-product", project,
                                    policy, publications, delegation_id="delegation",
                                    delegation_revision=1, operation_id="operation",
-                                   attempt_id="attempt", lease_fence=1,
+                                   attempt_id="attempt", lease_owner="worker-one", lease_fence=1,
                                    retain_until="2026-11-01T00:00:00Z")
 
 
@@ -125,7 +134,7 @@ async def test_knowledge_publish(tmp_path):
             product, synchronizer, scope, "binding-operation", policy,
             [selection(first), selection(second, kind="instruction")],
             delegation_id="delegation", delegation_revision=1, operation_id="publication",
-            attempt_id="attempt", lease_fence=1, retain_until="2026-11-01T00:00:00Z")
+            attempt_id="attempt", lease_owner="worker-one", lease_fence=1, retain_until="2026-11-01T00:00:00Z")
         assert [receipt["source_ref"] for receipt in receipts] == [first, second]
         assert product.scopes == [("example-product", "one")] * 3
         assert len(native.assets) == len(product.pins) == 2
@@ -269,7 +278,7 @@ async def test_knowledge_refresh(tmp_path):
             product, synchronizer, scope, "binding-operation", policy,
             [selection(reference) for reference in selected],
             delegation_id="delegation", delegation_revision=1, operation_id=operation,
-            attempt_id="attempt", lease_fence=1, retain_until="2026-11-01T00:00:00Z")
+            attempt_id="attempt", lease_owner="worker-one", lease_fence=1, retain_until="2026-11-01T00:00:00Z")
 
     try:
         before = await publish([first, sibling], "first")
@@ -317,7 +326,7 @@ async def test_knowledge_rejects_revision_rotated_before_refresh(tmp_path):
                 product, KnowledgeSynchronizer(sessions, NativeKnowledgeAssets(native)),
                 scope, "binding-operation", {"source_refs": [source], "visibility": "product_team"},
                 [selection(source)], delegation_id="delegation", delegation_revision=1,
-                operation_id="publication", attempt_id="attempt", lease_fence=1,
+                operation_id="publication", attempt_id="attempt", lease_owner="worker-one", lease_fence=1,
                 retain_until="2026-11-01T00:00:00Z")
         assert native.creates == 0
     finally:
@@ -473,11 +482,16 @@ async def test_knowledge_recovery(tmp_path):
     product = Product([source, restricted])
     policy = {"source_refs": [source], "visibility": "product_team"}
 
-    async def sync(synchronizer, operation):
+    async def sync(synchronizer, operation, *, attempt="attempt", owner="worker-one", fence=1):
+        product.required_claim = {
+            "delegation_id": "delegation", "delegation_revision": 1,
+            "operation_id": operation, "attempt_id": attempt,
+            "lease_owner": owner, "lease_fence": fence,
+        }
         return await synchronize_selected_knowledge(
             product, synchronizer, scope, "binding-operation", policy,
             [selection(source)], delegation_id="delegation", delegation_revision=1,
-            operation_id=operation, attempt_id="attempt", lease_fence=1,
+            operation_id=operation, attempt_id=attempt, lease_owner=owner, lease_fence=fence,
             retain_until="2026-11-01T00:00:00Z")
 
     synchronizer = KnowledgeSynchronizer(sessions, NativeKnowledgeAssets(native))
@@ -490,9 +504,14 @@ async def test_knowledge_recovery(tmp_path):
         assert native.creates == 1
         assert await synchronizer.accessible(scope, "binding-operation", product, policy) == []
         restarted = KnowledgeSynchronizer(sessions, NativeKnowledgeAssets(native))
-        receipt = await sync(restarted, "publication")
+        receipt = await sync(restarted, "publication", attempt="recovery-attempt", owner="worker-two", fence=2)
         assert len(receipt) == 1 and receipt[0]["asset_id"] == "1"
         assert native.creates == 1 and native.updates == 0
+        assert product.read_requests == product.stream_requests
+        assert [request["lease_owner"] for request in product.read_requests] == ["worker-one", "worker-two"]
+        assert [request["attempt_id"] for request in product.read_requests] == ["attempt", "recovery-attempt"]
+        assert [request["lease_fence"] for request in product.read_requests] == [1, 2]
+        assert {request["operation_id"] for request in product.read_requests} == {"publication"}
         product.references = [restricted]
         native.delete_fails = True
         assert await sync(restarted, "revocation") == []
@@ -509,6 +528,32 @@ async def test_knowledge_recovery(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("lease_owner", [None, "", 42, "x" * 256])
+@pytest.mark.parametrize("entry_point", ["resolve", "synchronize"])
+async def test_knowledge_requires_current_lease_owner_before_source_access(tmp_path, lease_owner, entry_point):
+    source = ref("one", "runbook")
+    product = Product([source])
+    policy = {"source_refs": [source], "visibility": "product_team"}
+    claim = {"delegation_id": "delegation", "delegation_revision": 1,
+             "operation_id": "publication", "attempt_id": "attempt",
+             "lease_owner": lease_owner, "lease_fence": 1, "retain_until": "2026-11-01T00:00:00Z"}
+    engine, sessions, scope, native = await sync_fixture(tmp_path)
+    try:
+        with pytest.raises(KnowledgeAccessDenied):
+            if entry_point == "resolve":
+                await resolve_knowledge(product, "example-tenant", "example-product", "one",
+                                        policy, [selection(source)], **claim)
+            else:
+                await synchronize_selected_knowledge(
+                    product, KnowledgeSynchronizer(sessions, NativeKnowledgeAssets(native)),
+                    scope, "binding-operation", policy, [selection(source)], **claim)
+        assert product.scopes == product.pins == product.read_requests == product.stream_requests == []
+        assert native.creates == native.updates == 0
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_knowledge_rejects_never_authorized_entry_point_source(tmp_path):
     source = ref("one", "secret")
     product = Product([])
@@ -519,7 +564,7 @@ async def test_knowledge_rejects_never_authorized_entry_point_source(tmp_path):
                 product, KnowledgeSynchronizer(sessions, NativeKnowledgeAssets(native)),
                 scope, "binding-operation", {"source_refs": [source], "visibility": "product_team"},
                 [selection(source)], delegation_id="delegation", delegation_revision=1,
-                operation_id="publication", attempt_id="attempt", lease_fence=1,
+                operation_id="publication", attempt_id="attempt", lease_owner="worker-one", lease_fence=1,
                 retain_until="2026-11-01T00:00:00Z")
         assert native.creates == 0 and not product.pins
     finally:
