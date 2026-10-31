@@ -3,7 +3,6 @@
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
-
 from tests.migrations.conftest_postgres import GATEWAY_ROOT
 
 
