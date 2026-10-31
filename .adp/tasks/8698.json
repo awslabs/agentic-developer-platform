@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8698,
-  "updated_at": "2026-10-31T08:11:42.743565+00:00",
+  "updated_at": "2026-10-31T08:48:41.700511+00:00",
   "node_address": "l5-security-8682/epic-8682/w04-release-qualification/security-working-release",
   "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
   "plan": [
@@ -978,8 +978,22 @@
       "title": "Finish Product setup and automatic admission for nightly Security assessments",
       "status": "open",
       "covers": [],
-      "files": [],
-      "note": "Connect Security schedule production and configuration to the existing run path for threat_model and code_review. Make timezone and selected source revision policy explicit; use existing owner delegation, limits and duplicate protection.",
+      "files": [
+        "modules/L5-services/src/l5_services/events/schedules.py",
+        "modules/L5-services/src/l5_services/events/sources.py",
+        "modules/L5-services/src/l5_services/events/periodic.py",
+        "modules/L5-services/src/l5_services/events/recovery.py",
+        "modules/L5-services/src/l5_services/runtime.py",
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/gateway/src/internal/l5_schedule_routes.py",
+        "modules/gateway/src/auth/l5_schedule_scope.py",
+        "modules/gateway/src/products/l5_admission_capture.py",
+        "modules/L5-services/infra/modules/worker-runtime/iam.tf",
+        "modules/L5-services/infra/modules/service-registration/main.tf",
+        "modules/L5-services/scripts/worker-lifecycle.py",
+        "modules/gateway/frontend/src/pages/products/services/SecurityConfiguration.tsx"
+      ],
+      "note": "Read-only audit at Security PR9391 head 57d21e64c proves these implementation gaps. Reuse existing cron/cursors/events/admission/queues; do not replace the Security event identity.\n1. events/schedules.py: validate UTC cron, due/missed tick and pinned capability/source/binding generation. Normal saves persist needs_input even after consent; do not require a forged stored ready state. Structural receipt creation and current authorization are separate checks.\n2. Add Security schedule authority using the l5_wa_schedule.py pattern: resolve retained receipt, current config/binding/native registration/model/source rights and explicit active owner consent; issue only a scoped child grant. The worker remains a service actor. The manual human-only _security_work_target is not a scheduled-work authority.\n3. Add /internal/v1/l5/security/schedule-admissions and narrow Security mediation in auth/l5_schedule_scope.py and products/l5_admission_capture.py. Revalidate replay; persist actor_type and event_kind/lineage for both capabilities.\n4. Supply runtime.factory admit_event/verify_event_target, include Security in events/periodic.py, and grant only the specific endpoint IAM plus l5:schedule-admission registration scope in worker-runtime/service-registration/worker-lifecycle. Reuse existing one-minute repair invocation.\n5. In events/recovery.py retain actionable disabled/stale/revoked/expired/binding-change/missed-tick refusals. Retry transport failures; do not loop forever on permanent 403 authorization denials.\n6. Add two explicit schedule rows to SecurityConfiguration.tsx: stable trigger ID, capability, binding, pinned sources, UTC time and enable/disable. Preserve manual triggers. Display consent expiry and rejection status.\nPreserve original trigger+scheduled UTC instant receipt identity, including replay after policy edits; do not copy revision-suffixed WA/Transform identities. Current explicit owner consent expires within 24h. Show that limit and require legitimate renewal for continued nightly operation; never silently extend consent. No browser/console automation.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -988,7 +1002,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Connect Security schedule production and configuration to the existing run path for threat_model and code_review. Make timezone and selected source revision policy explicit; use existing owner delegation, limits and duplicate protection."
+      "checkpoint_note": "Implement Security schedule authority and installed producer/callback/route/source mediation; fix saved-readiness and finite-denial handling; add narrow IAM/registry and UI schedule rows. Preserve trigger+UTC tick identity and pinned sources. Display 24h consent expiry; no silent renewal. SEC-t5 verifies the actual installed path."
     },
     {
       "id": "SEC-t5",
@@ -1001,7 +1015,7 @@
         "SEC-c1"
       ],
       "files": [],
-      "note": "Depends on SEC-c2 and live readiness. Verify enabled and disabled schedules, duplicate occurrence, revoked authority and budget limits; retain scheduled instant, selected source revision and Product results. Verify explicit behavior if earlier work remains active.",
+      "note": "Verify zero-argument installed Security factory -> repair -> protected Gateway schedule-admissions -> common admission for threat_model and code_review. Create configurations and consent through normal APIs; never seed a persisted ready state. Two enabled triggers at one tick must create exactly two distinct runs; duplicate delivery/restart creates none; the next authorized tick creates exactly two more. Verify pinned source/binding identities, preserved original receipt after edits, no historical catch-up, wrong-time and missed-tick refusal, disablement, expired/revoked consent, stale config and binding changes, plus recoverable queue/transport failures. Verify the repair principal cannot submit arbitrary owner/delegation/sources/foreign-service receipts or native execution. Extend UI tests for schedule editing and manual-trigger preservation. Retain actual occurrence, work/run and native-job readbacks; direct handler unit tests or seeded runs alone do not establish installed scheduling. Multi-day scheduling requires current explicit owner consent; do not fabricate renewal.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -1010,7 +1024,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Depends on SEC-c2 and live readiness. Verify enabled and disabled schedules, duplicate occurrence, revoked authority and budget limits; retain scheduled instant, selected source revision and Product results. Verify explicit behavior if earlier work remains active."
+      "checkpoint_note": "Prove installed factory/repair -> protected route -> admission for both capabilities using normally saved config and real consent. Assert two runs per tick, no duplicate/catch-up, pinned source/binding, precise permanent refusals and recoverable transport. Retain actual occurrence/run/native evidence; no seeded-ready shortcut or fabricated consent."
     },
     {
       "id": "SEC-t6",
