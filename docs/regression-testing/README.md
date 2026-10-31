@@ -20,6 +20,16 @@ The proposed [Engineering Insights capability](../engineering-insights/README.md
 
 ## Choose a workflow
 
+The Chat and New UI Playwright workflows require explicit target-owner
+authorization before checkout, credentials, browser execution or fixture cleanup.
+Set `ADP_LIVE_BROWSER_AUTOMATION_ENABLED=true` in the selected protected
+`adp-browser-checks-<target>` environment only when that target permits live browser
+automation. Keep an explicit `false` there when automation is prohibited; this
+also overrides a broader repository or organization value. Missing or other
+values block the job with `live_browser_not_authorized`. Deployment and scheduled
+coordinators retain the failed required browser result; they cannot claim full
+acceptance from checks that did not run. Mocked PR browser tests are unaffected.
+
 | Workflow | Purpose | Target and execution |
 | --- | --- | --- |
 | [CLI Uplift](../../.github/workflows/eval-cli-uplift.yml) | Run a selected CLI suite against an already-deployed revision. | Select a configured, protected GitHub environment. Product commands run on disposable EC2. |
