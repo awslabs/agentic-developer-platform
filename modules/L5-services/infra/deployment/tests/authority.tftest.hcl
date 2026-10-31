@@ -57,6 +57,24 @@ run "bounded_release_authority" {
   }
 
   assert {
+    condition = one([for g in local.deployment_grants : g if g.Sid == "ServiceGroupEgress"]) == {
+      Sid      = "ServiceGroupEgress", Effect = "Allow", Action = ["ec2:AuthorizeSecurityGroupEgress"],
+      Resource = ["arn:aws:ec2:us-east-1:000000000000:security-group/*"],
+      Condition = {
+        ArnEquals    = { "ec2:Vpc" = "arn:aws:ec2:us-east-1:000000000000:vpc/vpc-example" }
+        StringEquals = { "ec2:ResourceTag/adp:module" = "L5-services", "ec2:ResourceTag/adp:environment" = "dev" }
+      }
+    } && one([for g in local.deployment_grants : g if g.Sid == "CreateServiceEgressRules"]) == {
+      Sid      = "CreateServiceEgressRules", Effect = "Allow", Action = ["ec2:AuthorizeSecurityGroupEgress"],
+      Resource = ["arn:aws:ec2:us-east-1:000000000000:security-group-rule/*"],
+      Condition = { StringEquals = { "aws:RequestTag/adp:module" = "L5-services", "aws:RequestTag/adp:environment" = "dev" } }
+    } && alltrue([
+      for g in local.deployment_grants : !contains(g.Action, "ec2:AuthorizeSecurityGroupEgress") || contains(["ServiceGroupEgress", "CreateServiceEgressRules"], g.Sid)
+    ])
+    error_message = "Tagged egress creation must authorize both resources, requiring the selected VPC/environment on the existing group and matching request tags on the new rule, with no broader egress grant."
+  }
+
+  assert {
     condition = alltrue([
       for policy in concat([aws_iam_policy.deployment.policy, aws_iam_policy.worker_boundary.policy], [for p in aws_iam_policy.grants : p.policy]) : length(policy) <= 6144
     ])

@@ -117,6 +117,16 @@ role and worker boundary through the existing protected identity process before
 installation, then bind that exact job role in the flow's delivery contract.
 This refactor does not broaden the gateway deployment role or its ceiling.
 
+Tagged worker egress creation requires `ec2:AuthorizeSecurityGroupEgress` on
+both the existing `security-group` and the new `security-group-rule`. The
+operator-owned deployment policy checks the parent's L5 module/environment
+resource tags and selected VPC separately from the new rule's matching request
+tags. Request tags do not authorize an unrelated parent group. The existing
+rule metadata grant covers the dependent `ec2:CreateTags` authorization for
+tag-on-create. A rule-resource permission failure must be repaired in this
+deployment policy; it does not require changing the network rules or worker
+permissions boundary.
+
 Selecting `transform_cluster_name` also admits the Transform worker's separate
 executor archive in the operator-owned worker ceiling. The bucket is
 `adp-<environment>-l5-transform-<account>`; only the exact Transform worker role

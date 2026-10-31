@@ -92,7 +92,16 @@ locals {
     { Sid = "CreateGroupsInSelectedVpc", Effect = "Allow", Action = ["ec2:CreateSecurityGroup"], Resource = [local.vpc] },
     { Sid = "CreateServiceGroups", Effect = "Allow", Action = ["ec2:CreateSecurityGroup"], Resource = ["${local.arn}:ec2:${local.regional}:security-group/*"], Condition = { StringEquals = { "aws:RequestTag/adp:module" = "L5-services" } } },
     { Sid = "TagNewServiceGroups", Effect = "Allow", Action = ["ec2:CreateTags"], Resource = ["${local.arn}:ec2:${local.regional}:security-group/*"], Condition = { StringEquals = { "ec2:CreateAction" = "CreateSecurityGroup", "aws:RequestTag/adp:module" = "L5-services" } } },
-    { Sid = "ServiceGroupRules", Effect = "Allow", Action = ["ec2:AuthorizeSecurityGroupIngress", "ec2:AuthorizeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress", "ec2:RevokeSecurityGroupEgress", "ec2:DeleteSecurityGroup", "ec2:CreateTags", "ec2:DeleteTags"], Resource = ["${local.arn}:ec2:${local.regional}:security-group/*"], Condition = { StringEquals = { "ec2:ResourceTag/adp:module" = "L5-services" } } },
+    { Sid = "ServiceGroupRules", Effect = "Allow", Action = ["ec2:AuthorizeSecurityGroupIngress", "ec2:RevokeSecurityGroupIngress", "ec2:RevokeSecurityGroupEgress", "ec2:DeleteSecurityGroup", "ec2:CreateTags", "ec2:DeleteTags"], Resource = ["${local.arn}:ec2:${local.regional}:security-group/*"], Condition = { StringEquals = { "ec2:ResourceTag/adp:module" = "L5-services" } } },
+    # Tag-on-create authorizes both the existing parent group and the new rule.
+    # The parent has resource tags/VPC context; only the rule has request tags.
+    { Sid = "ServiceGroupEgress", Effect = "Allow", Action = ["ec2:AuthorizeSecurityGroupEgress"], Resource = ["${local.arn}:ec2:${local.regional}:security-group/*"], Condition = {
+      ArnEquals    = { "ec2:Vpc" = local.vpc }
+      StringEquals = { "ec2:ResourceTag/adp:module" = "L5-services", "ec2:ResourceTag/adp:environment" = var.environment }
+    } },
+    { Sid = "CreateServiceEgressRules", Effect = "Allow", Action = ["ec2:AuthorizeSecurityGroupEgress"], Resource = ["${local.arn}:ec2:${local.regional}:security-group-rule/*"], Condition = {
+      StringEquals = { "aws:RequestTag/adp:module" = "L5-services", "aws:RequestTag/adp:environment" = var.environment }
+    } },
     { Sid = "PlatformIngress", Effect = "Allow", Action = ["ec2:AuthorizeSecurityGroupIngress", "ec2:RevokeSecurityGroupIngress"], Resource = local.groups },
     { Sid = "RuleMetadata", Effect = "Allow", Action = ["ec2:CreateTags", "ec2:DeleteTags"], Resource = ["${local.arn}:ec2:${local.regional}:security-group-rule/*"] },
     { Sid = "StateBucket", Effect = "Allow", Action = ["s3:ListBucket"], Resource = ["${local.arn}:s3:::${var.state_bucket}"], Condition = { StringLike = { "s3:prefix" = ["l5-services/${var.environment}/*", "env:/"] } } },
