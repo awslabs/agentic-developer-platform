@@ -73,6 +73,10 @@ REVIEWED_WRAPPERS: frozenset[object] = frozenset(
 # prefix is /internal/v1 and sub-routers add further prefixes.
 REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
     {
+        # Ed25519 audience/expiry/semantic-key proof plus fresh Product, grant,
+        # publication and task authority. Returns only a non-cacheable boolean.
+        # Mounted crypto rejection tests: test_l5_contribution_callback.py.
+        (frozenset({"POST"}), "/internal/v1/l5/contribution-authority"),
         (frozenset({"POST"}), "/internal/v1/tools/knowledge/mcp"),
         (frozenset({"POST"}), "/internal/v1/tools/github/mcp"),
         (frozenset({"POST"}), "/internal/v1/tools/slack/mcp"),
@@ -290,8 +294,8 @@ class TestReviewedExceptionsAreStable:
         Mounted rejection tests cover missing and forged transport proof.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 38, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 36. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 39, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 39. If a new exception was reviewed and added, update this count."
         )
 
     @pytest.mark.parametrize("namespace", ["slack", "jira"])
