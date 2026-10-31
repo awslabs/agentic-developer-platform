@@ -72,6 +72,21 @@ release cannot change this grant or read its bootstrap state.
 
 ## Verification
 
+Before lifecycle resume enables consumers, every selected worker, repair and
+DevOps event/readback entrypoint must pass a versioned, read-only database
+privilege probe using its own configured `adp_l5_worker` identity. This checks
+existing public L5 table grants and rejects elevated role attributes, unexpected
+memberships, protected-table access or database/schema creation rights. It does
+not grant privileges, load providers or admit work. Factory loading remains a
+separate check, and a missing or malformed probe leaves consumers paused.
+
+A `worker_database_grants_missing` receipt lists bounded table/permission names.
+After confirming the reviewed migrations, the database owner reruns
+`modules/L5-services/scripts/bootstrap-worker-db.sql`, verifies protected-table
+denial, and retries resume. Broader access failures require restoring worker
+isolation; connection failures require checking database/IAM connectivity. The
+probe does not establish native service qualification.
+
 The offline Terraform tests check exact OIDC scope, mandatory worker boundaries,
 policy-size limits, bootstrap-state isolation, and absence of self-modification
 or Gateway-policy mutation authority. Validate the rendered policies with IAM

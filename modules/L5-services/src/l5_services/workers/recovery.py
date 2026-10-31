@@ -8,6 +8,10 @@ from l5_services.workers.relay import repair_once
 
 
 def lambda_handler(event, context, *, service=None):
+    from l5_services.workers.database_probe import REQUEST_KEY, run_probe
+
+    if isinstance(event, dict) and REQUEST_KEY in event:
+        return asyncio.run(run_probe(event))
     service = service or load_service()
     if event == {"l5_runtime_probe": 1}:
         result = {"service_id": service.service_id}
