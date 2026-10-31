@@ -74,7 +74,7 @@ case "$1 $2" in
   "ssm get-parameters") echo '{"Parameters":[],"InvalidParameters":[]}' ;;
   "ssm get-parameter")
     case "$*" in
-      *gateway/tool-adapter-config*|*gateway/platform-operator-role-arns*)
+      *gateway/tool-adapter-config*|*gateway/platform-operator-role-arns*|*gateway/l5-consumer-targets*)
         echo "An error occurred (ParameterNotFound) when calling GetParameter" >&2
         exit 254
         ;;
