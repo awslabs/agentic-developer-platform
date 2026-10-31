@@ -15,6 +15,7 @@ from pathlib import Path
 from l5_services.adapters.transform.ndjson import TransformConversation, TransformProtocolError, source_path
 from l5_services.adapters.transform.provider_job import NDJSON_BINARY_SHA256
 from l5_services.adapters.transform.provider_endpoint import TransformProviderEndpoint
+from l5_services.adapters.transform.continuation import continuation_request
 
 
 MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
@@ -93,6 +94,74 @@ def emit(intent, readback, **extra):
     print(encoded, flush=True)
 
 
+def run_session(intent, conversation, *, interpreter, executable, workspace, home,
+                environment, allowed_writes, baseline_commit):
+    """Use one allowance/deadline for the initial child and one continuation."""
+    job = intent["provider_job"]
+    request = job["session_request"]
+    deadline = time.monotonic() + job["active_deadline_seconds"]
+    observed = None
+    while True:
+        if time.monotonic() >= deadline:
+            raise TransformProtocolError("Transform original provider deadline elapsed")
+        process = subprocess.Popen([interpreter, executable, "json"], cwd=workspace, env=environment,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+            preexec_fn=lambda: restrict_provider(interpreter, workspace, home, allowed_writes))
+        selector = selectors.DefaultSelector()
+        selector.register(process.stdout, selectors.EVENT_READ)
+
+        def send(frame):
+            process.stdin.write((json.dumps(frame) + "\n").encode())
+            process.stdin.flush()
+
+        try:
+            send(request)
+            while time.monotonic() < deadline and not conversation.finished:
+                if not selector.select(timeout=min(0.1, max(0, deadline - time.monotonic()))):
+                    if process.poll() is not None:
+                        break
+                    continue
+                chunk = os.read(process.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                for reply in conversation.feed(chunk):
+                    send(reply)
+                readback = conversation.readback()
+                if readback is not None and readback != observed and readback["state"] == "running":
+                    emit(intent, readback)
+                    observed = readback
+            # Never turn a deadline, protocol exception or live-child silence
+            # into another provider request. An exited child is required.
+            if conversation.finished:
+                return
+            if time.monotonic() >= deadline:
+                raise TransformProtocolError("Transform original provider deadline elapsed")
+            process.wait(timeout=min(2, max(0.01, deadline - time.monotonic())))
+        finally:
+            # Reap/terminate the original process group before any continuation.
+            # This is local termination, never a claim of remote cancellation.
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=2)
+            selector.close()
+            process.stdin.close()
+            process.stdout.close()
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise TransformProtocolError("Transform original process group remains active")
+        request = continuation_request(request, conversation, home=home, workspace=workspace,
+                                       baseline_commit=baseline_commit, region=environment["AWS_REGION"])
+
+
 def run_provider(payload):
     intent, manifest, encoded_files = payload["intent"], payload["manifest"], payload["files"]
     job = intent["provider_job"]
@@ -153,47 +222,12 @@ def run_provider(payload):
     environment = provider_environment(home, credentials)
     minutes = int(job["session_request"]["params"]["agentMinutesLimit"])
     conversation = TransformConversation(intent, workspace=workspace, agent_minutes=minutes)
-    process = subprocess.Popen([interpreter, executable, "json"], cwd=workspace, env=environment, stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
-                               preexec_fn=lambda: restrict_provider(interpreter, workspace, home, allowed_writes))
-    selector = selectors.DefaultSelector()
-    selector.register(process.stdout, selectors.EVENT_READ)
-
-    def send(frame):
-        process.stdin.write((json.dumps(frame) + "\n").encode())
-        process.stdin.flush()
-
-    observed = None
-    try:
-        send(job["session_request"])
-        deadline = time.monotonic() + job["active_deadline_seconds"]
-        while time.monotonic() < deadline and not conversation.finished:
-            if not selector.select(timeout=0.1):
-                if process.poll() is not None:
-                    break
-                continue
-            chunk = os.read(process.stdout.fileno(), 65536)
-            if not chunk:
-                break
-            for reply in conversation.feed(chunk):
-                send(reply)
-            readback = conversation.readback()
-            if readback is not None and readback != observed and readback["state"] == "running":
-                emit(intent, readback)
-                observed = readback
-        if conversation.buffer or not conversation.finished:
-            raise TransformProtocolError("Transform ended without a complete bounded conversation")
-    finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGTERM)
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait(timeout=2)
-        selector.close()
+    run_session(intent, conversation, interpreter=interpreter, executable=executable, workspace=workspace,
+                home=home, environment=environment, allowed_writes=allowed_writes, baseline_commit=baseline_commit)
+    if conversation.buffer or not conversation.finished:
+        raise TransformProtocolError("Transform ended without a complete bounded conversation")
     if conversation.state != "completed":
-        emit(intent, conversation.readback())
+        emit(intent, conversation.readback(), capability_trace=conversation.capability_trace())
         return
     candidate = {}
     candidate_modes = {}
@@ -225,7 +259,7 @@ def run_provider(payload):
     git("add", "--intent-to-add", "--all", "--", ".")
     patch = git("diff", "--binary", "--no-ext-diff", "--no-textconv", baseline_commit, "--")
     emit(intent, conversation.readback(), patch=base64.b64encode(patch).decode(),
-         candidate_files=candidate, candidate_modes=candidate_modes)
+         candidate_files=candidate, candidate_modes=candidate_modes, capability_trace=conversation.capability_trace())
 
 
 def main():

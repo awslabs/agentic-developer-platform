@@ -273,6 +273,38 @@ runner stops locally without publishing a completed patch; only a native
 `complete` frame with `status: completed`, session identity and usage can establish
 successful completion.
 
+## Original-session continuation
+
+The pinned `atx` 3.19.0 NDJSON interface continues an existing session using
+`start_session` with `conversation_id` and its original local metadata. The
+provider runner can continue one exited CLI child within the same Pod. It never
+selects a latest session, creates replacement metadata or launches another Pod.
+
+Continuation requires the original native ID, last observed checkpoint, source
+directory, baseline commit, region and a retained cumulative minute count at
+least as large as the last observed count. The original absolute deadline,
+credential session and total minute allowance remain unchanged. The runner
+reaps the first process group before continuing; a second exit, missing or
+changed metadata, partial frame, explicit provider failure, clarification or
+expired deadline cannot start another child. It requires an exact
+`resume_status` acknowledgement and fresh monotonic usage before completion.
+Stored vendor configuration cannot import another tool or identity setting.
+
+Completed provider checkpoints retain a bounded `transform-provider-trace/v1`
+record: original session/checkpoint transitions, cumulative usage, one
+continuation metadata digest, and actual tool-mediation decisions. The record
+omits provider text, file contents, arbitrary command strings and credentials.
+The independent retained-result reader checks this trace when present. Older
+checkpoints remain readable but provide no new capability proof.
+
+These are implementation and evidence-production paths, not installed provider
+qualification. A run with no continuation or missing negative tool controls
+cannot prove those capabilities. Local process termination does not establish
+remote cancellation. Lost Pod/node recovery, independent native-effect counts,
+installed isolation and the complete original release criteria remain separate
+qualification requirements. Offline continuation tests use synthetic local
+children and never execute the vendor CLI or submit native work.
+
 ## Verification and remaining integration
 
 After executor bootstrap and worker installation, invoke the deployed Transform
