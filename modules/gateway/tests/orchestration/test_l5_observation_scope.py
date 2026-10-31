@@ -15,12 +15,15 @@ from sqlalchemy import delete
 
 from src.admin.membership_revocation import revoke_membership
 from src.orchestration import l5_observation_scope as scope_module
+from src.orchestration import l5_observation_workflow as workflow_module
+from src.orchestration import operations_release_job as job_module
 from src.orchestration.compile import plan_hash
+from src.orchestration.dispatch_pass import attempt_run_id
 from src.orchestration.l5_observation_contract import PrepareObservation
 from src.orchestration.l5_observation_scope import ObservationError, product_scope, scope
 from src.orchestration.models import OrchestrationAction, OrchestrationExecution, OrchestrationWorkClaim
-from src.orchestration.operations_workflow_evidence import CorrelatedWorkflowReceipt, context_receipt_ref
 from src.orchestration.proposal import LoopProposal
+from src.orchestration.run_reports import OrchestrationRunReport
 from src.products.models import Product, ProductProjectBinding, Project
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import TeamMembership, User
@@ -107,6 +110,7 @@ async def product_case(db_session, test_engine):
     db.add_all([version, binding])
     await db.commit()
     request = PrepareObservation(
+        request_key="observation_fixture_0001",
         node_id="node",
         expected_plan_version=1,
         expected_plan_hash="a" * 64,
@@ -256,7 +260,8 @@ async def scope_case(product_case, monkeypatch):
         owner_ref=flow.id,
         generation=1,
         state="held",
-        active_run_id="current-run",
+        active_run_id=attempt_run_id(node.id, node.attempts),
+        lease_expires_at=c.now + timedelta(hours=1),
     )
     c.db.add(claim)
     await c.db.flush()
@@ -266,52 +271,104 @@ async def scope_case(product_case, monkeypatch):
         node_id=node.id,
         cycle=1,
         phase="delivering",
-        status="waiting",
+        status="awaiting_external",
         accepted_plan_version=1,
         claim_id=claim.id,
         claim_generation=1,
     )
     c.db.add(execution)
     await c.db.flush()
-    receipt = CorrelatedWorkflowReceipt(
+    correlation = attempt_run_id(node.id, node.attempts)
+    report = OrchestrationRunReport(
+        run_id=correlation,
+        credential_hash="a" * 64,
         org_id=ORG_A,
         flow_id=flow.id,
         node_id=node.id,
-        execution_id=execution.id,
-        cycle=1,
-        accepted_plan_version=1,
-        claim_id=claim.id,
-        claim_generation=1,
-        operation_key="correlated-workflow:72:1",
+        attempt=1,
+        persona="operations",
         repo=REPO,
-        component="l5-devops",
-        workflow="l5-services-release.yml",
-        run_id=72,
-        run_attempt=1,
-        source_revision="d" * 40,
-        definition_revision="b" * 40,
-        context_artifact_id=55,
-        context_digest="e" * 64,
-        observed_at=c.now,
-        valid_until=c.now + timedelta(hours=1),
+        installation_id=456,
+        provider_repository_id=123,
+        dispatch_metadata={
+            "handoff_expect": {
+                "execution_id": execution.id,
+                "accepted_plan_version": 1,
+                "claim_id": claim.id,
+                "claim_generation": 1,
+            }
+        },
+        expires_at=c.now + timedelta(days=15),
     )
+    from src.orchestration.accepted_node import contract_from_plan
+
+    delivery = contract_from_plan(flow, node, plan).node.operational_release_binding.delivery_contract
     action = OrchestrationAction(
         org_id=ORG_A,
         execution_id=execution.id,
-        operation_key=receipt.operation_key,
-        kind="correlated_workflow_observation",
+        operation_key=f"delivery-dispatch:{'d' * 40}:initial",
+        kind="delivery_workflow_dispatch",
         status="succeeded",
         attempt=1,
-        receipt_ref=context_receipt_ref(72, 55, None),
-        detail={"correlated_workflow_receipt": receipt.model_dump(mode="json")},
+        detail={
+            "correlation": correlation,
+            "contract_digest": delivery.digest,
+            "workflow": ".github/workflows/l5-services-release.yml",
+            "source_revision": "d" * 40,
+            "definition_revision": "b" * 40,
+            "dispatch_revision": "e" * 40,
+            "branch": "main",
+            "run_id": None,
+            "run_attempt": None,
+            "repo": REPO,
+            "provider_repository_id": 123,
+            "claim_id": claim.id,
+            "claim_generation": 1,
+            "release_job": {"run_id": "72", "run_attempt": "1"},
+        },
     )
-    c.db.add(action)
+    c.db.add_all([report, action])
     await c.db.commit()
     pins = {"source_revision": "d" * 40, "definition_revision": "b" * 40, "default_branch": "main"}
     monkeypatch.setattr(scope_module, "operational_execution_pins", AsyncMock(return_value=pins))
     monkeypatch.setattr(scope_module, "repair_revisions", AsyncMock(side_effect=lambda *args, **kwargs: kwargs["pins"]))
     monkeypatch.setattr(scope_module, "release_identity", Mock(return_value={"l5_wheel_sha256": "f" * 64}))
+    # Exercise NativeReleaseJob's real provider verification; fake only transport
+    # and tenant App credentials. No successful workflow/context receipt exists.
+    c.provider_run = {
+        "id": 72,
+        "run_attempt": 1,
+        "status": "in_progress",
+        "conclusion": None,
+        "repository": {"id": 123},
+        "head_sha": "e" * 40,
+        "event": "workflow_dispatch",
+        "path": ".github/workflows/l5-services-release.yml",
+        "display_title": "ADP deployment " + correlation,
+        "actor": {"id": 789},
+        "triggering_actor": {"id": 789},
+        "created_at": (c.now - timedelta(minutes=2)).isoformat(),
+        "run_started_at": (c.now - timedelta(minutes=1)).isoformat(),
+    }
+
+    async def provider_request(binding, method, path, **kwargs):
+        assert (binding.org_id, binding.repo, binding.installation_id, binding.provider_repository_id) == (ORG_A, REPO, 456, 123)
+        assert method == "GET"
+        if path == "/app":
+            data = {"slug": "adp-test"}
+        elif path == "/users/adp-test[bot]":
+            data = {"id": 789, "type": "Bot"}
+        else:
+            assert path == f"/repos/{REPO}/actions/runs/{c.action.detail['release_job']['run_id']}"
+            data = c.provider_run
+        return Mock(json=lambda: copy.deepcopy(data))
+
+    c.provider = SimpleNamespace(request=AsyncMock(side_effect=provider_request))
+    monkeypatch.setattr(job_module, "resolve_tenant_app_credentials", AsyncMock(return_value=(1, "test-key")))
+    monkeypatch.setattr(job_module, "_mint_app_jwt", Mock(return_value="test-app-token"))
+    monkeypatch.setattr(workflow_module, "NativeReleaseJob", lambda factory: job_module.NativeReleaseJob(factory, provider=c.provider))
     c.flow, c.node, c.plan, c.claim, c.execution, c.action = flow, node, plan, claim, execution, action
+    c.report = report
     c.request = c.request.model_copy(update={"node_id": node.id, "expected_plan_hash": plan.plan_hash, "workflow_action_id": action.id})
     return c
 
@@ -322,6 +379,104 @@ async def test_actual_plan_workflow_and_product_scope_are_bound(scope_case):
     assert node.id == c.node.id and snapshot["plan_hash"] == c.plan.plan_hash
     assert snapshot["release"]["run_id"] == 72 and snapshot["selection"]["configuration_revision"] == 1
     assert expiry == c.now + timedelta(hours=1)
+    assert snapshot["release"]["provenance"] == "oidc-authorized-delivery-dispatch-and-provider-run"
+    assert snapshot["release"]["dispatch_action_id"] == c.action.id
+    assert c.provider_run["status"] == "in_progress" and c.provider_run["conclusion"] is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id": 73},
+        {"run_attempt": 2},
+        {"actor": {"id": 790}},
+        {"triggering_actor": {"id": 790}},
+        {"repository": {"id": 124}},
+        {"head_sha": "0" * 40},
+        {"display_title": "ADP deployment another-run"},
+        {"event": "push"},
+        {"path": ".github/workflows/another.yml"},
+    ],
+)
+async def test_provider_must_confirm_exact_oidc_dispatch_identity(scope_case, change):
+    c = scope_case
+    c.provider_run.update(change)
+    with pytest.raises(ObservationError, match="workflow_changed"):
+        await scope(c.db, flow_id=c.flow.id, tenant_id=ORG_A, owner_id=APPROVER, request=c.request, now=c.now)
+
+
+@pytest.mark.parametrize("status,conclusion", [("queued", None), ("completed", "success"), ("completed", "failure")])
+async def test_only_running_workflow_can_collect_live_observations(scope_case, status, conclusion):
+    c = scope_case
+    c.provider_run.update(status=status, conclusion=conclusion)
+    with pytest.raises(ObservationError, match="workflow_not_running"):
+        await scope(c.db, flow_id=c.flow.id, tenant_id=ORG_A, owner_id=APPROVER, request=c.request, now=c.now)
+
+
+@pytest.mark.parametrize(
+    "change,code",
+    [
+        ({"release_job": None}, "workflow_unverified"),
+        ({"release_job": {"run_id": "72", "run_attempt": "2"}}, "workflow_changed"),
+        ({"contract_digest": "0" * 64}, "workflow_changed"),
+        ({"correlation": "another-run"}, "workflow_changed"),
+        ({"claim_generation": 2}, "workflow_changed"),
+        ({"terminal_run": {"run_id": 72, "run_attempt": 1}}, "workflow_changed"),
+    ],
+)
+async def test_dispatch_requires_persisted_oidc_pin_and_current_contract(scope_case, change, code):
+    c = scope_case
+    c.action.detail = {**c.action.detail, **change}
+    await c.db.commit()
+    with pytest.raises(ObservationError, match=code):
+        await scope(c.db, flow_id=c.flow.id, tenant_id=ORG_A, owner_id=APPROVER, request=c.request, now=c.now)
+    c.provider.request.assert_not_awaited()
+
+
+async def test_rerun_requires_next_attempt_of_the_same_authorized_workflow(scope_case):
+    c = scope_case
+    c.action.operation_key = f"delivery-dispatch:{'d' * 40}:rerun:72:1"
+    c.action.detail = {**c.action.detail, "run_id": 72, "run_attempt": 1, "release_job": {"run_id": "72", "run_attempt": "2"}}
+    c.provider_run["run_attempt"] = 2
+    await c.db.commit()
+    _, snapshot, _ = await scope(c.db, flow_id=c.flow.id, tenant_id=ORG_A, owner_id=APPROVER, request=c.request, now=c.now)
+    assert snapshot["release"]["run_attempt"] == 2
+    c.provider_run["run_attempt"] = 3
+    with pytest.raises(ObservationError, match="workflow_changed"):
+        await scope(c.db, flow_id=c.flow.id, tenant_id=ORG_A, owner_id=APPROVER, request=c.request, now=c.now)
+
+
+async def test_dispatch_attempt_is_not_confused_with_restarted_node_cycle(scope_case):
+    c = scope_case
+    c.node.attempts = c.execution.cycle = c.report.attempt = 2
+    correlation = attempt_run_id(c.node.id, 2)
+    c.report.run_id = c.claim.active_run_id = correlation
+    c.action.detail = {**c.action.detail, "correlation": correlation}
+    c.provider_run["display_title"] = "ADP deployment " + correlation
+    c.request = c.request.model_copy(update={"expected_attempt": 2})
+    await c.db.commit()
+    _, snapshot, _ = await scope(c.db, flow_id=c.flow.id, tenant_id=ORG_A, owner_id=APPROVER, request=c.request, now=c.now)
+    assert c.action.attempt == 1 and snapshot["release"]["cycle"] == 2
+
+
+async def test_provider_failure_is_bounded_and_actionable(scope_case):
+    c = scope_case
+    c.provider.request.side_effect = RuntimeError("sensitive provider context")
+    with pytest.raises(ObservationError, match="workflow_provider_unavailable") as error:
+        await scope(c.db, flow_id=c.flow.id, tenant_id=ORG_A, owner_id=APPROVER, request=c.request, now=c.now)
+    assert error.value.status == 503 and "sensitive" not in str(error.value)
+
+
+async def test_current_report_assignment_and_claim_lease_bound_challenge(scope_case):
+    c = scope_case
+    c.claim.lease_expires_at = c.now + timedelta(minutes=5)
+    await c.db.commit()
+    _, _, expiry = await scope(c.db, flow_id=c.flow.id, tenant_id=ORG_A, owner_id=APPROVER, request=c.request, now=c.now)
+    assert expiry == c.now + timedelta(minutes=5)
+    c.report.dispatch_metadata = {"handoff_expect": {"execution_id": "another-execution"}}
+    await c.db.commit()
+    with pytest.raises(ObservationError, match="assignment_changed"):
+        await scope(c.db, flow_id=c.flow.id, tenant_id=ORG_A, owner_id=APPROVER, request=c.request, now=c.now)
 
 
 @pytest.mark.parametrize(
@@ -334,6 +489,10 @@ async def test_actual_plan_workflow_and_product_scope_are_bound(scope_case):
         ("execution", "execution_changed"),
         ("claim", "claim_changed"),
         ("claim_released", "claim_changed"),
+        ("claim_expired", "claim_changed"),
+        ("claim_other_run", "claim_changed"),
+        ("flow_paused", "execution_changed"),
+        ("flow_completed", "execution_changed"),
         ("source", "source_changed"),
         ("missing_pins", "source_unverified"),
         ("runtime", "runtime_unavailable"),
@@ -354,7 +513,7 @@ async def test_current_server_authority_cannot_be_replaced_by_observer_claims(sc
             c.request = c.request.model_copy(update={"expected_plan_hash": c.plan.plan_hash})
     elif change == "workflow_tamper":
         detail = copy.deepcopy(c.action.detail)
-        detail["correlated_workflow_receipt"]["run_id"] = 73
+        detail["release_job"]["run_id"] = "73"
         c.action.detail = detail
     elif change == "attempt":
         c.node.attempts += 1
@@ -364,6 +523,14 @@ async def test_current_server_authority_cannot_be_replaced_by_observer_claims(sc
         c.claim.generation += 1
     elif change == "claim_released":
         c.claim.state = "released"
+    elif change == "claim_expired":
+        c.claim.lease_expires_at = c.now - timedelta(seconds=1)
+    elif change == "claim_other_run":
+        c.claim.active_run_id = "another-worker"
+    elif change == "flow_paused":
+        c.flow.execution_paused = True
+    elif change == "flow_completed":
+        c.flow.state = "completed"
     elif change == "source":
         monkeypatch.setattr(scope_module, "repair_revisions", AsyncMock(return_value={"source_revision": "1" * 40, "definition_revision": "b" * 40}))
     elif change == "missing_pins":

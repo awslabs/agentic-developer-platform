@@ -19,6 +19,7 @@ from src.shared.identity.workflow_access import is_workflow_member
 from .accepted_node import contract_from_plan
 from .dispatch_pass import attempt_run_id
 from .l5_observation_contract import CHECKS
+from .l5_observation_workflow import running_workflow
 from .models import (
     OrchestrationAcceptedPlan,
     OrchestrationAction,
@@ -29,7 +30,6 @@ from .models import (
 )
 from .operations_release_resolution import operational_execution_pins
 from .operations_repair import repair_revisions
-from .operations_workflow_evidence import CorrelatedWorkflowReceipt, context_receipt_ref
 from .policy_admission import load_in_force_policy
 from .shared_window import accepted_document_hash, policy_owner_matches
 
@@ -63,6 +63,7 @@ async def scope(db, *, flow_id, tenant_id, owner_id, request, now=None):
         .execution_options(populate_existing=True)
     )
     require(flow is not None and flow.archived_at is None, "not_found", 404)
+    require(flow.state in {"pending", "running"} and not flow.execution_paused, "l5_observation_execution_changed")
     plan = await db.scalar(
         select(OrchestrationAcceptedPlan)
         .where(
@@ -113,16 +114,12 @@ async def scope(db, *, flow_id, tenant_id, owner_id, request, now=None):
     )
     require(
         action is not None
-        and action.kind == "correlated_workflow_observation"
+        and action.kind == "delivery_workflow_dispatch"
         and action.status == "succeeded"
-        and action.attempt == node.attempts
+        and action.attempt == 1
         and isinstance(action.detail, dict),
         "l5_observation_workflow_unverified",
     )
-    try:
-        receipt = CorrelatedWorkflowReceipt.model_validate((action.detail or {}).get("correlated_workflow_receipt"))
-    except ValueError:
-        raise ObservationError("l5_observation_workflow_unverified") from None
     execution = await db.get(OrchestrationExecution, action.execution_id, populate_existing=True)
     require(
         execution is not None
@@ -130,8 +127,9 @@ async def scope(db, *, flow_id, tenant_id, owner_id, request, now=None):
         and execution.flow_id == flow_id
         and execution.node_id == node.id
         and execution.cycle == node.attempts
-        and execution.status not in {"concluded", "superseded"}
-        and execution.accepted_plan_version == plan.version,
+        and execution.status in {"runnable", "awaiting_external"}
+        and execution.accepted_plan_version == plan.version
+        and node.state == "running",
         "l5_observation_execution_changed",
     )
     claim = await db.get(OrchestrationWorkClaim, execution.claim_id, populate_existing=True)
@@ -142,38 +140,16 @@ async def scope(db, *, flow_id, tenant_id, owner_id, request, now=None):
         and claim.generation == execution.claim_generation
         and claim.owner_kind == "engine_flow"
         and claim.owner_ref == flow_id
-        and claim.active_run_id is not None,
+        and claim.active_run_id is not None
+        and claim.lease_expires_at is not None
+        and aware(claim.lease_expires_at) > now,
         "l5_observation_claim_changed",
-    )
-    expected = dict(
-        org_id=tenant_id,
-        flow_id=flow_id,
-        node_id=node.id,
-        execution_id=execution.id,
-        cycle=node.attempts,
-        accepted_plan_version=plan.version,
-        claim_id=execution.claim_id,
-        claim_generation=execution.claim_generation,
-        repo=release.repository,
-        component=release.component,
-        workflow="l5-services-release.yml",
-        event="workflow_dispatch",
-    )
-    require(
-        all(getattr(receipt, key) == value for key, value in expected.items())
-        and action.operation_key == receipt.operation_key == f"correlated-workflow:{receipt.run_id}:{receipt.run_attempt}"
-        and action.receipt_ref == context_receipt_ref(receipt.run_id, receipt.context_artifact_id, receipt.context_reference)
-        and aware(receipt.observed_at) <= now < aware(receipt.valid_until),
-        "l5_observation_workflow_changed",
     )
     pins = await operational_execution_pins(db, node=node, execution=execution, contract=contract, run_id=attempt_run_id(node.id, node.attempts))
     require(pins is not None, "l5_observation_source_unverified")
     pins = await repair_revisions(db, node_id=node.id, org_id=tenant_id, plan_version=plan.version, cycle=node.attempts, pins=pins, contract=contract)
     require(pins is not None, "l5_observation_source_unverified")
-    require(
-        (receipt.source_revision, receipt.definition_revision) == (pins["source_revision"], pins["definition_revision"]),
-        "l5_observation_source_changed",
-    )
+    workflow = await running_workflow(db, action=action, execution=execution, node=node, claim=claim, contract=contract, pins=pins)
     selected = await product_scope(db, tenant_id=tenant_id, owner_id=owner_id, request=request)
     try:
         installed = await run_in_threadpool(release_identity)
@@ -182,7 +158,7 @@ async def scope(db, *, flow_id, tenant_id, owner_id, request, now=None):
     # Full Gateway/frontend/worker digest and native verification remain the
     # release driver's responsibility. This snapshot is only the local package.
     snapshot = {
-        "release": receipt.model_dump(mode="json"),
+        "release": workflow,
         "plan_hash": plan.plan_hash,
         "delivery_contract_digest": delivery.digest,
         "correlation": attempt_run_id(node.id, node.attempts),
@@ -191,7 +167,7 @@ async def scope(db, *, flow_id, tenant_id, owner_id, request, now=None):
         "selection": selected,
         "local_package": installed,
     }
-    return node, snapshot, min(policy.expires_at, aware(receipt.valid_until))
+    return node, snapshot, min(policy.expires_at, aware(claim.lease_expires_at))
 
 
 async def product_scope(db, *, tenant_id, owner_id, request):
@@ -226,7 +202,7 @@ async def product_scope(db, *, tenant_id, owner_id, request):
         and project is not None
         and relationship is not None
         and config is not None
-        and product.owner_user_id == owner_id == config.owner_id
+        and product.owner_user_id == config.owner_id
         and product.archived_at is None
         and project.archived_at is None
         and config.handoff_state == "linked"
@@ -239,6 +215,14 @@ async def product_scope(db, *, tenant_id, owner_id, request):
     )
     version = await db.get(ConfigurationVersion, (tenant_id, config.configuration_id, config.current_revision), populate_existing=True)
     require(version is not None, "not_found", 404)
+    actual_owner = await product_member(db, user_id=product.owner_user_id, org_id=tenant_id)
+    require(
+        actual_owner is not None
+        and await is_workflow_member(db, user_id=actual_owner.id, org_id=tenant_id)
+        and await db.scalar(select(Product.id).where(Product.id == product.id, product_visibility_scope(actual_owner, tenant_id))) is not None,
+        "l5_observation_product_owner_revoked",
+        403,
+    )
     observer = await product_member(db, user_id=request.observer_id, org_id=tenant_id)
     require(
         observer is not None and observer.id == request.observer_id and await is_workflow_member(db, user_id=observer.id, org_id=tenant_id),
@@ -255,6 +239,7 @@ async def product_scope(db, *, tenant_id, owner_id, request):
         "product_id": product.id,
         "project_id": project.id,
         "service_id": request.service_id,
+        "owner_id": actual_owner.id,
         "configuration_id": config.configuration_id,
         "configuration_revision": config.current_revision,
         "configuration_sha256": version.hash,

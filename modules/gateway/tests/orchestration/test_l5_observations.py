@@ -39,6 +39,7 @@ async def observation_case(db_session, monkeypatch):
     owner = SimpleNamespace(tenant_id="tenant", user_id="owner", expires_at=now + timedelta(hours=1))
     observer = SimpleNamespace(tenant_id="tenant", user_id="observer", expires_at=now + timedelta(hours=1))
     request = PrepareObservation(
+        request_key="observation_fixture_0001",
         node_id=node.id,
         expected_plan_version=3,
         expected_plan_hash="a" * 64,
@@ -56,6 +57,7 @@ async def observation_case(db_session, monkeypatch):
     snapshot = {
         "release": {"source_revision": "b" * 40, "run_id": 72, "run_attempt": 1},
         "selection": {
+            "owner_id": "owner",
             "configuration_revision": 8,
             "binding_id": "binding",
             "binding_generation": 2,
@@ -227,7 +229,9 @@ async def test_receipt_cannot_be_reused_by_another_challenge(observation_case):
     first = await prepared(case, subject="native_ui")
     launch = await launch_chain(case, first, phase="issued", started=True)
     await case.db.commit()
-    second = await prepared(case, subject="native_ui", reason="A different bounded observation of this release")
+    second = await prepared(
+        case, subject="native_ui", request_key="observation_fixture_0002", reason="A different bounded observation of this release"
+    )
     with pytest.raises(ObservationError, match="launch_unverified"):
         await observations.record(
             case.db,
@@ -264,3 +268,30 @@ async def test_read_reverifies_native_receipt_chain(observation_case):
     await case.db.commit()
     with pytest.raises(ObservationError, match="launch_unverified"):
         await observations.read(case.db, flow_id=case.flow.id, challenge_id=challenge["challenge_id"], human=case.observer, now=case.now)
+
+
+async def test_request_key_replays_exact_preparation_and_new_key_recovers_expiry(observation_case):
+    case = observation_case
+    challenge = await prepared(case)
+    same = await observations.prepare(case.db, flow_id=case.flow.id, human=case.owner, request=case.request, now=case.now)
+    assert same["challenge_id"] == challenge["challenge_id"]
+    with pytest.raises(ObservationError, match="request_key_reused"):
+        await observations.prepare(
+            case.db,
+            flow_id=case.flow.id,
+            human=case.owner,
+            request=case.request.model_copy(update={"reason": "Different request cannot silently reuse this key"}),
+            now=case.now,
+        )
+    later = case.now + timedelta(minutes=31)
+    with pytest.raises(ObservationError, match="expired"):
+        await observations.prepare(case.db, flow_id=case.flow.id, human=case.owner, request=case.request, now=later)
+    fresh = await observations.prepare(
+        case.db,
+        flow_id=case.flow.id,
+        human=case.owner,
+        request=case.request.model_copy(update={"request_key": "observation_fixture_0002"}),
+        now=later,
+    )
+    assert fresh["challenge_id"] != challenge["challenge_id"]
+    assert datetime.fromisoformat(fresh["expires_at"]) > later

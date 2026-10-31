@@ -10,7 +10,7 @@ from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.human_control import authorize_human_session
 from src.orchestration.l5_observation_contract import CONTRACT, LAUNCH, PREPARED
 from src.orchestration.l5_observation_scope import ObservationError, require
-from src.orchestration.l5_observations import append, current
+from src.orchestration.l5_observations import append, current, owner_endorsement
 from src.orchestration.models import OrchestrationDecision
 from src.shared.database import get_session_factory
 
@@ -28,7 +28,8 @@ class LaunchObservation:
         # zero provider calls or silently repeating an uncertain federation.
         async with self.factory() as db:
             if revalidate:
-                await current(db, flow_id=self.identity.flow_id, challenge_id=self.identity.id, human=self.human)
+                row, data, _ = await current(db, flow_id=self.identity.flow_id, challenge_id=self.identity.id, human=self.human)
+                await owner_endorsement(db, row=row, data=data, now=datetime.now(UTC))
                 self.provider_started = True
             parent = await db.get(OrchestrationDecision, self.identity.id)
             require(parent is not None and parent.kind == PREPARED, "l5_observation_unverifiable")
@@ -73,6 +74,7 @@ async def start(backend, request, product_id, project_id, binding_id, configurat
             parent = await db.get(OrchestrationDecision, selected)
             require(parent is not None and parent.org_id == human.tenant_id and parent.kind == PREPARED, "not_found", 404)
             row, data, selection = await current(db, flow_id=parent.flow_id, challenge_id=selected, human=human, lock=True)
+            await owner_endorsement(db, row=row, data=data, now=datetime.now(UTC))
             require(
                 selection.observer_id == human.user_id
                 and selection.subject in {"native_ui", "native_denial"}

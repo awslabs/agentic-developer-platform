@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 CONTRACT = "l5-human-observation/v1"
 PREPARED = "l5_observation_prepared"
 OBSERVED = "l5_observation_recorded"
+ENDORSED = "l5_observation_owner_endorsed"
 LAUNCH = "l5_observation_launch"
 SERVICES = Literal["security", "devops", "finops", "well_architected", "transform"]
 CHECKS = {"ui-cli-mcp-parity", "two-user-sso", "sso-gateway-only-ingress", "sso-denial-before-federation"}
@@ -15,6 +16,7 @@ CHECKS = {"ui-cli-mcp-parity", "two-user-sso", "sso-gateway-only-ingress", "sso-
 class PrepareObservation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    request_key: str = Field(pattern=r"^[A-Za-z0-9_-]{16,128}$")
     node_id: str = Field(min_length=1, max_length=36)
     expected_plan_version: int = Field(gt=0)
     expected_plan_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -55,3 +57,9 @@ class RecordObservation(BaseModel):
     displayed_result_revision: int | None = Field(default=None, gt=0)
     displayed_native_hostname: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{3,128}\.aidevops\.global\.app\.aws$")
     launch_receipt_id: str | None = Field(default=None, min_length=1, max_length=36)
+
+
+class EndorseObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    snapshot_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")

@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import select
 
-from .l5_observation_contract import CONTRACT, OBSERVED, PREPARED, PrepareObservation, RecordObservation
+from .l5_observation_contract import CONTRACT, ENDORSED, OBSERVED, PREPARED, PrepareObservation, RecordObservation
 from .l5_observation_receipts import launch_history, verify_launch
 from .l5_observation_scope import ObservationError, aware, digest, require, scope
 from .models import OrchestrationDecision
@@ -33,10 +33,11 @@ async def prepare(db, *, flow_id, human, request, now=None):
     now = now or datetime.now(UTC)
     node, snapshot, expiry = await scope(db, flow_id=flow_id, tenant_id=human.tenant_id, owner_id=human.user_id, request=request, now=now)
     payload = request.model_dump(mode="json")
-    row_id = str(uuid5(NAMESPACE_URL, f"{CONTRACT}:{human.tenant_id}:{flow_id}:{human.user_id}:{digest(payload)}"))
+    row_id = str(uuid5(NAMESPACE_URL, f"{CONTRACT}:{human.tenant_id}:{flow_id}:{human.user_id}:{request.request_key}"))
     previous = await db.get(OrchestrationDecision, row_id)
     if previous is not None:
         require(previous.kind == PREPARED and previous.org_id == human.tenant_id)
+        require(json.loads(previous.reason).get("request") == payload, "l5_observation_request_key_reused")
         return await read(db, flow_id=flow_id, challenge_id=row_id, human=human, now=now)
     existing = list(
         await db.scalars(
@@ -83,7 +84,8 @@ async def current(db, *, flow_id, challenge_id, human, now=None, lock=False):
         expiry = datetime.fromisoformat(data["expires_at"])
     except (ValueError, TypeError, KeyError):
         raise ObservationError("l5_observation_unverifiable") from None
-    require(data.get("contract") == CONTRACT and human.user_id in {row.actor_id, request.observer_id}, "not_found", 404)
+    product_owner = data.get("snapshot", {}).get("selection", {}).get("owner_id")
+    require(data.get("contract") == CONTRACT and human.user_id in {row.actor_id, request.observer_id, product_owner}, "not_found", 404)
     require(expiry.tzinfo is not None and now < expiry and aware(human.expires_at) > now, "l5_observation_expired")
     node, snapshot, _ = await scope(db, flow_id=flow_id, tenant_id=human.tenant_id, owner_id=row.actor_id, request=request, now=now)
     if lock:
@@ -95,10 +97,10 @@ async def current(db, *, flow_id, challenge_id, human, now=None, lock=False):
     return row, data, request
 
 
-def response(row, data, user_id, observed=None, launches=None):
+def response(row, data, user_id, observed=None, launches=None, endorsement=None):
     request = data["request"]
     # Negative-scope observers may see their challenge, never the foreign Product facts.
-    private = request["subject"] == "native_denial" and user_id != row.actor_id
+    private = request["subject"] == "native_denial" and user_id not in {row.actor_id, data["snapshot"]["selection"]["owner_id"]}
     return {
         "contract": CONTRACT,
         "challenge_id": row.id,
@@ -111,18 +113,77 @@ def response(row, data, user_id, observed=None, launches=None):
         "snapshot": None if private else data["snapshot"],
         "observation_receipt": observed,
         "launch_attempt": launches,
+        "owner_endorsement_required": data["snapshot"]["selection"]["owner_id"] != row.actor_id,
+        "owner_endorsement": None if private else endorsement,
         "qualification_scope": "human-observation-only",
         "native_qualified": False,
         "release_check_completed": False,
     }
 
 
+async def owner_endorsement(db, *, row, data, now, required=True):
+    owner_id = data["snapshot"]["selection"]["owner_id"]
+    if owner_id == row.actor_id:
+        return None  # The current Product owner prepared this exact challenge.
+    identity = str(uuid5(NAMESPACE_URL, CONTRACT + ":owner-endorsement:" + row.id))
+    saved = await db.get(OrchestrationDecision, identity, populate_existing=True)
+    if saved is None and not required:
+        return None
+    require(saved is not None, "l5_observation_owner_endorsement_required", 403)
+    try:
+        payload = json.loads(saved.reason)
+        observed_at, expires_at = (datetime.fromisoformat(payload[key]) for key in ("endorsed_at", "expires_at"))
+        valid = (
+            saved.org_id == row.org_id
+            and saved.flow_id == row.flow_id
+            and saved.node_id == row.node_id
+            and saved.kind == ENDORSED
+            and saved.actor_kind == "human"
+            and saved.actor_id == owner_id
+            and payload["contract"] == CONTRACT
+            and payload["challenge_id"] == row.id
+            and payload["snapshot_sha256"] == data["snapshot_sha256"]
+            and datetime.fromisoformat(data["created_at"]) <= observed_at <= now < expires_at <= datetime.fromisoformat(data["expires_at"])
+        )
+    except (TypeError, ValueError, KeyError):
+        raise ObservationError("l5_observation_owner_endorsement_unverified") from None
+    require(valid, "l5_observation_owner_endorsement_unverified")
+    return {"receipt_id": saved.id, "actor_id": saved.actor_id, **payload}
+
+
+async def endorse(db, *, flow_id, challenge_id, human, body, now=None):
+    now = now or datetime.now(UTC)
+    row, data, _ = await current(db, flow_id=flow_id, challenge_id=challenge_id, human=human, now=now, lock=True)
+    require(human.user_id == data["snapshot"]["selection"]["owner_id"], "l5_observation_product_owner_required", 403)
+    require(body.snapshot_sha256 == data["snapshot_sha256"], "l5_observation_snapshot_changed")
+    if human.user_id != row.actor_id and await owner_endorsement(db, row=row, data=data, now=now, required=False) is None:
+        append(
+            db,
+            identity=row,
+            kind=ENDORSED,
+            actor_id=human.user_id,
+            actor_kind="human",
+            row_id=str(uuid5(NAMESPACE_URL, CONTRACT + ":owner-endorsement:" + row.id)),
+            data={
+                "contract": CONTRACT,
+                "challenge_id": row.id,
+                "snapshot_sha256": data["snapshot_sha256"],
+                "endorsed_at": now.isoformat(),
+                "expires_at": min(datetime.fromisoformat(data["expires_at"]), aware(human.expires_at)).isoformat(),
+            },
+        )
+        await db.flush()
+    return await read(db, flow_id=flow_id, challenge_id=challenge_id, human=human, now=now)
+
+
 async def read(db, *, flow_id, challenge_id, human, now=None):
     row, data, _ = await current(db, flow_id=flow_id, challenge_id=challenge_id, human=human, now=now)
+    endorsement = await owner_endorsement(db, row=row, data=data, now=now or datetime.now(UTC), required=False)
     observation_id = str(uuid5(NAMESPACE_URL, CONTRACT + ":observation:" + row.id))
     observed = await db.get(OrchestrationDecision, observation_id)
     receipt = None
     if observed is not None:
+        await owner_endorsement(db, row=row, data=data, now=now or datetime.now(UTC))
         require(
             observed.org_id == row.org_id
             and observed.flow_id == flow_id
@@ -155,7 +216,7 @@ async def read(db, *, flow_id, challenge_id, human, now=None):
     launches = (
         await launch_history(db, parent=row, data=data, now=now or datetime.now(UTC)) if data["request"]["subject"].startswith("native_") else None
     )
-    return response(row, data, human.user_id, receipt, launches)
+    return response(row, data, human.user_id, receipt, launches, endorsement)
 
 
 async def record(db, *, flow_id, challenge_id, human, body, now=None):
@@ -163,6 +224,7 @@ async def record(db, *, flow_id, challenge_id, human, body, now=None):
     row, data, request = await current(db, flow_id=flow_id, challenge_id=challenge_id, human=human, now=now, lock=True)
     require(human.user_id == request.observer_id, "l5_observation_selected_human_required", 403)
     require(body.snapshot_sha256 == data["snapshot_sha256"], "l5_observation_snapshot_changed")
+    await owner_endorsement(db, row=row, data=data, now=now)
     observation_id = str(uuid5(NAMESPACE_URL, CONTRACT + ":observation:" + row.id))
     existing = await db.get(OrchestrationDecision, observation_id)
     if existing is not None:
