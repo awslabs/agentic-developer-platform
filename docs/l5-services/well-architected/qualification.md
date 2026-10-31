@@ -233,6 +233,42 @@ To adopt an existing source-only profile, use `action=link` and the selected
 `native_resource_ref` accepted by the existing binding-operations API. No other
 setup action is permitted. Both cases must use bootstrap; do not mix modes.
 
+Before saving the first source-only configuration, the Product owner can validate
+explicit provider resources with
+`POST /v1/products/{product_id}/projects/{project_id}/services/well_architected/configuration/provider-selection`.
+The request names the current `connection_ref`, `region`, `execution_role_arn`
+and `source_bucket`. The connection must belong to that owner and have a verified
+environment binding on this Product. The execution role must be separate from
+the broker role. The source bucket must be the private archive store configured
+for the installed L5 runtime; this endpoint does not provision another store.
+
+This operation reads only the selected role and bucket. It checks constrained
+Well-Architected service trust, versioned source-read permission, same-Region
+bucket ownership, versioning and public-access blocking. The broker needs
+`iam:GetRole` and `iam:SimulatePrincipalPolicy` on the selected role, plus
+`s3:GetBucketLocation`, `s3:GetBucketVersioning` and
+`s3:GetBucketPublicAccessBlock` on the exact bucket. No native Profile operation,
+source upload, permission change or Support subscription change occurs.
+The response returns hash-pinned `execution_role_ref` and `source_store_ref`
+values for the normal configuration save, with `native_qualified: false`.
+Create, edit, refresh and setup admission revalidate those selections. A stale
+selection must be validated and explicitly saved again. Reading saved
+configuration remains available while the provider needs repair.
+
+Repository and document references still require authorized Product source
+bindings and immutable revisions. Provider-resource validation does not grant
+source access, delegate execution or qualify the native service. A GitHub-backed
+document uses the same installed App repository selection as its repository;
+it cannot bypass a missing repository grant.
+
+The [AWS Agent availability documentation](https://docs.aws.amazon.com/wellarchitected/latest/userguide/agent.html#agent-intro-availability)
+requires Business+ Support or higher and lists US East (N. Virginia), US East
+(Ohio) and US West (Oregon) as Profile hosting Regions. A successful Support API
+call alone does not prove Agent eligibility. Retain a failed Agent API response
+separately from a Support API failure; do not assume an `Unknown Operation`
+response establishes the account's subscription tier or its cause. Native
+qualification still requires the exact Agent Profile and generation readbacks.
+
 Preflight calls the read-only Product `qualification-prerequisites` route. This
 uses existing binding authority and selected-provider eligibility checks without
 creating setup work, submitting a run or requiring a completed native generation.
