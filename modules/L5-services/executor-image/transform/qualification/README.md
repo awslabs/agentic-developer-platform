@@ -10,6 +10,8 @@ Git) and Node 22.23.4. It copies only Node's executable and checks the toolchain
 There is no package-manager update or mutable base tag. Its published digest
 must come from an actual reviewed build and independently verified ECR receipt.
 The existing unproven base tag is not interchangeable with this recipe.
+Both bases default to numeric user `10000:10000`. Derived executor recipes
+explicitly use root only for installation, then restore that non-root user.
 
 For `Dockerfile.check-base`, prepare a private build directory containing that
 Dockerfile, `requirements.lock`, `wheelhouse.sha256`, the dependency selector,
@@ -49,3 +51,12 @@ role remain required. A failed hosted assignment produces an ARC diagnostic for
 organization runner policy, Actions usage limits and billing; repair the reported
 cause and rerun the original publication job. No automatic remote-daemon fallback
 is configured.
+
+The hosted job retains its publication context, artifact coordinates and image
+receipts using the existing protected release role and versioned
+`l5/security/<source>/<wheel>/publication/<repository>/<run>/<attempt>/` prefix.
+Each conditional write is read back by its exact version before reporting the
+receipt coordinates in job outputs. Image-build failures retain the completed
+artifact receipts with an explicit unsuccessful outcome. Installation and
+qualification continue selecting the original immutable artifact manifest.
+Ordinary CI receipt upload remains restricted to ARC's IRSA identity.

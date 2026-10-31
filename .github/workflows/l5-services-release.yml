@@ -88,6 +88,9 @@ jobs:
       wheel_digest: ${{ steps.pinned.outputs.wheel_digest }}
       archive_digest: ${{ steps.pinned.outputs.archive_digest }}
       manifest_version: ${{ steps.pinned.outputs.manifest_version }}
+      publication_receipt_key: ${{ steps.transform_receipts.outputs.publication_receipt_key }}
+      publication_receipt_version: ${{ steps.transform_receipts.outputs.publication_receipt_version_id }}
+      publication_receipt_sha256: ${{ steps.transform_receipts.outputs.publication_receipt_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -143,6 +146,7 @@ jobs:
           role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Build and publish one pinned release
+        id: shared_artifacts
         env:
           SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
         run: |
@@ -174,6 +178,7 @@ jobs:
             jq -er '"manifest_version=\(.manifest.version_id)"' "$RUNNER_TEMP/l5-services-release/release-artifacts.json"
           } >> "$GITHUB_OUTPUT"
       - name: Publish Transform executor images through the selected release role
+        id: transform_images
         if: inputs.service == 'transform'
         env:
           ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON: ${{ secrets.ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON }}
@@ -186,7 +191,17 @@ jobs:
             "$RUNNER_TEMP/l5-services-release/release-artifacts.json" \
             "$L5_RELEASE_WHEEL" \
             "$RUNNER_TEMP/l5-services-release/validation-images.json"
+      - name: Retain Transform publication receipts with protected release authority
+        id: transform_receipts
+        if: always() && inputs.service == 'transform' && steps.shared_artifacts.outcome == 'success'
+        env:
+          PUBLICATION_OUTCOME: ${{ steps.transform_images.outcome }}
+        run: |
+          set -euo pipefail
+          python3 modules/L5-services/scripts/release-publication-receipts.py \
+            "$RUNNER_TEMP/l5-services-release" "$PUBLICATION_OUTCOME"
       - name: Retain private artifact handoff for runtime qualification
+        if: inputs.service != 'transform'
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: l5-release-artifacts

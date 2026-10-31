@@ -1,6 +1,6 @@
 {
   "image_files": {
-    "Dockerfile.check-base": "0214fab4aad3af8b4d866ec6c7a9ce706488bc587cfcbaeb1c64c50f5241c6a7",
+    "Dockerfile.check-base": "bc3a06775b03654a034949e7f286961f85808efe89d3c7c034c925616ab83a23",
     "requirements.lock": "91426e7e337e3a6368c50adceea2165b374421619eb0c5ebe045599797d341ef",
     "transform_fixture_dependencies.py": "f31178ad055150f82ee25742103828a63b7c0b95ec7aed6e508ea58c117506d3",
     "wheelhouse-lock.json": "91a231da9d7442713ab9984b0802b90e39b8e0460dfefdf48d70d6cc6cdb5466",

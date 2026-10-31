@@ -11,3 +11,4 @@ RUN cd /tmp/wheelhouse \
     && python -m pip install --no-cache-dir --no-index --no-deps --target /opt/transform-check-dependencies/packaging-24.2 /tmp/wheelhouse/packaging-24.2-py3-none-any.whl \
     && python -m pip install --no-cache-dir --no-index --no-deps --target /opt/transform-check-dependencies/packaging-25.0 /tmp/wheelhouse/packaging-25.0-py3-none-any.whl \
     && rm -rf /tmp/wheelhouse /tmp/wheelhouse.sha256 /tmp/requirements.lock
+USER 10000:10000

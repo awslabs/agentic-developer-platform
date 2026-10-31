@@ -281,7 +281,13 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
                 if uses.endswith('/upload-ci-evidence-s3'):
                     deploy_pool = path.name in DEPLOY_POOL_WORKFLOWS or job_name in DEPLOY_POOL_JOBS.get(path.name, [])
                     expected_pool = 'arc-runner-deploy' if deploy_pool else 'arc-runner-org'
-                    assert job['runs-on'] == expected_pool
+                    if path.name == 'l5-services-release.yml' and job_name == 'publish':
+                        assert job['runs-on'] == "${{ inputs.service == 'transform' && 'ubuntu-24.04' || 'arc-runner-org' }}"
+                        # The hosted branch has no IRSA. Its selected release
+                        # authority retains receipts through a separate step.
+                        assert step['if'] == "inputs.service != 'transform'"
+                    else:
+                        assert job['runs-on'] == expected_pool
                     assert str(step['with'].get('retention-days', 90)) in {'7', '14', '90'}
     assert actual == handoffs
     action = yaml.safe_load((ROOT / '.github/actions/upload-ci-evidence-s3/action.yml').read_text())

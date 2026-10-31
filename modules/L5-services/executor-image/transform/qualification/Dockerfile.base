@@ -4,3 +4,4 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 RUN python -c "import sys; assert sys.version_info[:2] == (3,12)" \
     && node -e "if (process.versions.node !== '22.23.4') process.exit(1)" \
     && git --version
+USER 10000:10000
