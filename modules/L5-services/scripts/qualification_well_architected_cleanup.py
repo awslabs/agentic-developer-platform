@@ -66,41 +66,44 @@ def observe(selections, cases, prior_evaluations, driver):
     artifact in this release. Its selected result must still equal the current
     Product result byte-for-byte in canonical JSON after cleanup.
     """
-    evaluations = []
     if len(selections) != 2 or len(cases) != 2 or len(prior_evaluations) != 2:
         raise ValueError("cleanup verification requires both original selected cases")
-    for selection, case, prior in zip(selections, cases, prior_evaluations, strict=True):
-        evidence = deepcopy(prior)
-        with driver.product_connection(selection) as client:
-            product = ProductReader(client, selection["scope"])
-            if "qualification_cleanup" in selection:
-                current = product.get("runs/" + quote(selection["run_id"], safe="") + "/cleanup-observations")
-                if (current.get("schema_version") != 1
-                        or any(current.get(field) != selection[field] for field in (
-                            "run_id", "run_revision", "configuration_revision", "binding_id", "result_id", "result_revision", "provider_identity"))
-                        or current.get("scope") != {field: selection["scope"][field] for field in ("tenant_id", "product_id", "project_id")}
-                        or type(current.get("binding_revision")) is not int or current["binding_revision"] <= selection["binding_revision"]
-                        or current.get("native_job_ref") != case["native_job_ref"]
-                        or current.get("source_manifest") != case["source_manifest"]
-                        or current.get("cleanup", {}).get("owned_absent") is not True
-                        or current["cleanup"].get("source") != "independent-native-read"
-                        or current["cleanup"].get("result_retained") is not True
-                        or current["cleanup"].get("native_profile_arn") != case["native_job_ref"]["profile_arn"]):
-                    raise ValueError("cleanup readback differs from selected native evidence")
-                result = product.get("results/" + quote(selection["result_id"], safe=""))
-                if clients.canonical(result) != clients.canonical(case["result"]):
-                    raise ValueError("cleanup did not retain the original result revision")
-                driver.verify_retained_sources(product, selection, case["source_manifest"])
-                evidence["runtime"] = current["runtime"]
-                evidence["cleanup"] = current["cleanup"]
-            else:
-                native = driver.ProductNativeSession(selection)
-                observed = read_selected_review(product, native, selection)
-                if clients.canonical(emit_native_case(observed)) != clients.canonical(case):
-                    raise ValueError("retained native project changed during owned cleanup")
-                evidence["runtime"] = native.observation.get("runtime", {})
-                evidence["adopted_profile_unchanged"] = observed["product"]["binding"].get("ownership") == "customer_linked"
-        if "qualification_clients" in selection:
-            evidence["clients"] = clients.collect(selection, driver.product_connection, read_only=True)
-        evaluations.append(evidence)
-    return evaluations
+    return [observe_case(selection, case, prior, driver)
+            for selection, case, prior in zip(selections, cases, prior_evaluations, strict=True)]
+
+
+def observe_case(selection, case, prior, driver):
+    """Read one original case, including exact owned cleanup when selected."""
+    evidence = deepcopy(prior)
+    with driver.product_connection(selection) as client:
+        product = ProductReader(client, selection["scope"])
+        if "qualification_cleanup" in selection:
+            current = product.get("runs/" + quote(selection["run_id"], safe="") + "/cleanup-observations")
+            if (current.get("schema_version") != 1
+                    or any(current.get(field) != selection[field] for field in (
+                        "run_id", "run_revision", "configuration_revision", "binding_id", "result_id", "result_revision", "provider_identity"))
+                    or current.get("scope") != {field: selection["scope"][field] for field in ("tenant_id", "product_id", "project_id")}
+                    or type(current.get("binding_revision")) is not int or current["binding_revision"] <= selection["binding_revision"]
+                    or current.get("native_job_ref") != case["native_job_ref"]
+                    or current.get("source_manifest") != case["source_manifest"]
+                    or current.get("cleanup", {}).get("owned_absent") is not True
+                    or current["cleanup"].get("source") != "independent-native-read"
+                    or current["cleanup"].get("result_retained") is not True
+                    or current["cleanup"].get("native_profile_arn") != case["native_job_ref"]["profile_arn"]):
+                raise ValueError("cleanup readback differs from selected native evidence")
+            result = product.get("results/" + quote(selection["result_id"], safe=""))
+            if clients.canonical(result) != clients.canonical(case["result"]):
+                raise ValueError("cleanup did not retain the original result revision")
+            driver.verify_retained_sources(product, selection, case["source_manifest"])
+            evidence["runtime"] = current["runtime"]
+            evidence["cleanup"] = current["cleanup"]
+        else:
+            native = driver.ProductNativeSession(selection)
+            observed = read_selected_review(product, native, selection)
+            if clients.canonical(emit_native_case(observed)) != clients.canonical(case):
+                raise ValueError("retained native project changed during owned cleanup")
+            evidence["runtime"] = native.observation.get("runtime", {})
+            evidence["adopted_profile_unchanged"] = observed["product"]["binding"].get("ownership") == "customer_linked"
+    if "qualification_clients" in selection:
+        evidence["clients"] = clients.collect(selection, driver.product_connection, read_only=True)
+    return evidence

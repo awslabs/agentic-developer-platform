@@ -65,17 +65,44 @@ def native_report(identity):
                "live_checks": list(wa.LIVE_CHECKS)}
         for section, identifiers in ids.items():
             report[section] = [{**report[section][0], "id": identifier} for identifier in identifiers]
+    if identity["service"] == "transform":
+        import qualification_transform_acceptance as transform
+        from qualification_transform_journal import digest
+
+        catalog, revision = transform.catalog()
+        receipts = {name: {"receipt_sha256": digest([name, "receipt"]), "facts_sha256": digest([name, "facts"])}
+                    for name in catalog["epic_criteria"]}
+        report.update(requirements_revision=revision, qualification_scope=transform.SCOPE,
+                      release_context=identity, repository_id=identity["repository_id"], fixture_sha256="f" * 64,
+                      observed_criteria=list(receipts), collector_receipts=receipts,
+                      binding_sha256=digest({"context": identity, "fixture_sha256": "f" * 64,
+                                             "requirements_revision": revision}))
+        sections = {
+            "epic_criteria": {name: [name] for name in catalog["epic_criteria"]},
+            "story_criteria": {item["id"]: item["epics"] for item in catalog["story_criteria"]},
+            "scenarios": {name: item["epics"] for item in catalog["story_criteria"] for name in item["scenarios"]},
+            "live_checks": {item["id"]: item["epics"] for item in catalog["live_checks"]},
+        }
+        for section, identifiers in sections.items():
+            report[section] = [{**report[section][0], "id": identifier,
+                                "collector_receipts": [receipts[name]["receipt_sha256"] for name in dependencies],
+                                "verification_layer": "installed-product-and-native",
+                                "evidence_ref": "sha256:" + digest([receipts[name]["receipt_sha256"] for name in dependencies])}
+                               for identifier, dependencies in identifiers.items()]
     return report
 
 
 @pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
 def test_published_metadata_passes_real_delivery_contract_and_record_predicates(environment, service):
     import qualification_well_architected_acceptance as wa
+    import qualification_transform_acceptance as transform
 
     contract = DeliveryContract(schema_version=2, connection_id=TARGET["connection_id"],
         resource_kind=TARGET["resource_kind"], resource_id=TARGET["resource_id"],
         definition_revision=DEFINITION, baseline_revision=SOURCE,
-        required_checks=list(wa.LIVE_CHECKS) if service == "well_architected" else ["native-result"], cleanup_required=True)
+        required_checks=list(wa.LIVE_CHECKS) if service == "well_architected" else
+            [item["id"] for item in transform.catalog()[0]["live_checks"]] if service == "transform" else ["native-result"],
+        cleanup_required=True)
     environment.update(L5_SERVICE=service, ADP_CONTRACT_DIGEST=contract.digest)
     identity = context.release_identity(environment)
     raw = native_report(identity)

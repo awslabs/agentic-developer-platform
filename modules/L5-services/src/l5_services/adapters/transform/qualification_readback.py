@@ -5,8 +5,31 @@ import json
 from hashlib import sha256
 
 from l5_services.adapters.transform.provenance import _file_tree
+from l5_services.adapters.transform.dependency_oracle import compare_dependency_upgrade
+from l5_services.adapters.transform.scope_oracle import check_write_scope
 from l5_services.adapters.transform.qualification_source import TransformQualificationAuthority
 from l5_services.workers.execution import AuthorityRevoked
+
+
+def verify_candidate_semantics(run, result, base_files, candidate, candidate_modes):
+    """Recompute original scope and dependency assertions from independent bytes."""
+    settings = run.admission["transform_settings"]
+    compared = check_write_scope(base_files, candidate,
+        base_modes={item["path"]: item["mode"] for item in run.manifest["files"]},
+        candidate_modes=candidate_modes, write_paths=settings["write_paths"],
+        excluded_paths=settings["excluded_paths"])
+    if (result.get("scope_status") != compared.pop("scope_status")
+            or result.get("source_trees") != compared):
+        raise ValueError("Retained candidate differs from independently evaluated write scope")
+    goal = run.input["transform_input"]["goal"]
+    expected = {"status": "not_applicable"}
+    if goal["kind"] == "dependency_upgrade":
+        expected = {"status": "passed", **compare_dependency_upgrade(
+            base_files, candidate, goal["target"], run.admission["transform_artifact_hashes"])}
+    elif goal["kind"] != "refactor":
+        raise ValueError("Retained Transform goal is outside original qualification")
+    if result.get("dependency_comparison") != expected:
+        raise ValueError("Retained dependency upgrade differs from independent source comparison")
 
 
 class RetainedTransformObserver:
@@ -67,9 +90,11 @@ class RetainedTransformObserver:
 
     async def verify_checks(self, *, intent, run, result, base_files, authority):
         checkpoint = await self._checkpoint(intent, authority)
+        checkpoints = [{"kind": "provider", "checkpoint": checkpoint}]
         observed = checkpoint["observation"]
         candidate = {name: base64.b64decode(content, validate=True)
                      for name, content in observed["candidate_files"].items()}
+        verify_candidate_semantics(run, result, base_files, candidate, observed["candidate_modes"])
         policy = run.admission["transform_test_policy"]
         owner = sha256(json.dumps([authority.scope, run.run_id], sort_keys=True).encode()).hexdigest()[:40]
         for stage, files, modes, tree_key in (
@@ -95,3 +120,6 @@ class RetainedTransformObserver:
                         or check["cleanup"].get("name") != name
                         or check["cleanup"].get("labels") != {"adp.dev/transform-check": owner}):
                     raise ValueError("Independent executor check receipt differs from published result")
+
+                checkpoints.append({"kind": "check", "stage": stage, "checkpoint": check})
+        return checkpoints
