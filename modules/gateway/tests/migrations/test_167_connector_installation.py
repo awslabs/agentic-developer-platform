@@ -8,11 +8,12 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_installation_delegation_preserves_one_migration_head():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["172_story_task_board"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("167_connector_installation").down_revision == "166_l5_wa_generation"
 
 

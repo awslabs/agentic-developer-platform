@@ -9,11 +9,12 @@ from sqlalchemy import MetaData, Table, create_engine, inspect, select, text
 
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_security_and_wa_histories_have_one_additive_gateway_head():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["172_story_task_board"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("168_merge_security_wa").down_revision == (
         "164_l5_work_delegation_parent",
         "167_l5_wa_results",
@@ -71,7 +72,7 @@ def test_join_preserves_pending_setup_from_either_parent(pg_url, initial_revisio
         upgrade(pg_url)
         upgrade(pg_url)
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert dict(connection.execute(select(SetupWork)).mappings().one()) == {
                 **before,
                 "lease_owner": None,

@@ -12,12 +12,13 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 from tests.migrations.l5_schema import upgrade_l5_gateway_schema
 
 
 def test_cost_collection_bridge_extends_gateway_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["172_story_task_board"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("158_l5_cost_collections").down_revision == "157_merge_transform_inquiry"
     assert all(len(revision.revision) <= 32 for revision in scripts.walk_revisions())
 
@@ -134,7 +135,7 @@ def test_gateway_upgrade_preserves_native_evidence_and_retains_collections(reque
             assert "ix_l5_cost_collection_run" in {index["name"] for index in inspector.get_indexes(CostCollection.__tablename__)}
             if backend == "postgresql":
                 assert isinstance(columns["checkpoint_ref"]["type"], JSONB)
-                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
+                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before
             assert dict(connection.execute(select(attempts)).mappings().one()) == attempt_before
             connection.execute(
@@ -158,7 +159,7 @@ def test_gateway_upgrade_preserves_native_evidence_and_retains_collections(reque
             upgrade(url)
             refused = run_alembic(url, "downgrade", "157_merge_transform_inquiry")
             assert refused.returncode != 0
-            assert "retains task history" in refused.stderr
+            assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         else:
             with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
                 with pytest.raises(RuntimeError, match="retains work history"):

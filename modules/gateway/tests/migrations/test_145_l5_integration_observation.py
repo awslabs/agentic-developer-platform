@@ -5,6 +5,7 @@ from sqlalchemy import MetaData, Table, create_engine, inspect, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from tests.migrations.conftest_postgres import run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def test_integration_receipt_upgrade_preserves_existing_and_new_observations(pg_url):
@@ -44,11 +45,11 @@ def test_integration_receipt_upgrade_preserves_existing_and_new_observations(pg_
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "144_merge_l5_flow_reads")
         assert refused.returncode != 0
-        assert "The delivery release retains task history and cannot safely be reversed" in refused.stderr
+        assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         with engine.connect() as connection:
             after = dict(connection.execute(select(DevopsSpaceIntent)).mappings().one())
             assert {key: after[key] for key in before} == before
             assert after["integration_observation"] == observation
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
     finally:
         engine.dispose()

@@ -5,11 +5,12 @@ from sqlalchemy import create_engine, inspect, text
 
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def test_collection_and_service_parents_are_preserved():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["172_story_task_board"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("169_merge_collection").down_revision == ("167_connector_installation", "168_merge_security_wa")
     assert scripts.get_revision("167_connector_installation").down_revision == "166_l5_wa_generation"
     assert scripts.get_revision("168_merge_security_wa").down_revision == ("164_l5_work_delegation_parent", "167_l5_wa_results")
@@ -20,7 +21,7 @@ def test_collection_and_service_parents_are_preserved():
 
 def test_current_head_preserves_existing_downgrade_refusal():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    with pytest.raises(RuntimeError, match="^The delivery release retains task history and cannot safely be reversed$"):
+    with pytest.raises(RuntimeError, match=f"^{HEAD_DOWNGRADE_REFUSAL}$"):
         scripts.get_revision("head").module.downgrade()
 
 
@@ -32,7 +33,7 @@ def test_upgrade_from_collection_or_service_head_installs_both_contracts(pg_url,
     engine = create_engine(pg_url)
     try:
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             inspector = inspect(connection)
             delegation = {column["name"]: column for column in inspector.get_columns("credential_service_delegations")}
             assert delegation["credential_id"]["nullable"]

@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import create_engine, inspect, text
 
 from tests.migrations.conftest_postgres import upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 from tests.migrations.test_146_project_budgets import seed
 
 
@@ -32,7 +33,7 @@ def test_upgrade_from_deployed_gitlab_or_l5_head_retains_product_home(pg_url, pr
         upgrade(pg_url)
         upgrade(pg_url)
         with engine.connect() as connection:
-            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == ["172_story_task_board"]
+            assert connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all() == [GATEWAY_HEAD]
             homes = connection.execute(text("SELECT * FROM product_gitlab_homes")).mappings().all()
             assert [dict(row) for row in homes] == ([before] if before is not None else [])
             inspector = inspect(connection)
