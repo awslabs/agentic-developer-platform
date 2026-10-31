@@ -404,7 +404,7 @@ With both consumer receipts, a distinct completed later task, the frozen source
 transition and unchanged installed artifacts, this composition can complete
 `WA05/AC-03` and `WA05/SCN-03`. Missing older snapshot evidence remains listed in
 `reuse_progress`; it cannot be inferred from a generic not-found response.
-This does not complete `context-reuse`, publication fault recovery or the full
+This alone does not complete `context-reuse`, publication fault recovery or the full
 client journeys: independent provider effects and their other evidence remain
 due. Collection observes existing source authority and does not unlink a source.
 
@@ -670,3 +670,67 @@ emission read the retained evidence again under current authority. Checkpoints
 must fall within the same release's independently observed installed-artifact
 interval. Only the complete five-case proof promotes original `WA06/AC-02`,
 `WA06/SCN-02`, and `periodic-admission`; other required criteria remain independent.
+
+## Publication replay and later-use intervals
+
+The owner-only `qualification-experiments/reuse-checkpoints` route records
+existing work and receipts for one original result. It does not invoke publication,
+task use, native Start, cleanup, or a browser. The existing immutable checkpoint
+table stores the separate `wa-reuse-checkpoint/v1` contract; periodic and reuse
+routes reject one another's checkpoint IDs. Both the original ready owned Profile
+and a verified terminal owned-cleanup receipt are supported. Adopted or unverifiable
+bindings remain outside this collector. Ready observations do not grant retained
+reuse consent; post-cleanup use still requires the separate existing owner consent.
+
+Before the separately authorized replay/use actions, submit a checkpoint with
+`result_id`, `result_revision`, a distinct later `task_id`, and the original
+`context_retry_key` and `insights_retry_key`. Supply the original configuration
+ETag in `If-Match` and an `Idempotency-Key` for this observation. The two replay
+keys select the canonical publication retry receipts; they do not execute them.
+Record a second checkpoint after both publication retries and the completed
+task's actual result use. Repeating a checkpoint key returns its original facts,
+so it cannot retrospectively create a baseline. A new checkpoint key creates
+another observation, not another native run.
+
+`GET reuse-checkpoints/{id}` and `POST reuse-intervals/read` recheck current owner,
+source, result, binding and publication identities. The interval must cover one
+unchanged result within 24 hours. Explicit `read_native_audit=true` uses the same
+bounded selected-role CloudTrail reader and existing audit feature flag described
+above. It can read the original Profile's audit records after owned cleanup without
+calling GetProfile or creating a replacement. Missing audit permission remains
+an actionable observation failure; this route installs no permissions.
+
+After these actions, keep the frozen release fixture unchanged. Create a private
+map from the original run ID to only `before_id` and `after_id`, then collect it
+through the same original release:
+
+```sh
+python3 modules/L5-services/scripts/qualify-well-architected-release.py \
+  observe-reuse-interval "$SOURCE_SHA" "$PRIVATE_FIXTURE" "$PRIVATE_EVIDENCE_DIR" \
+  --reuse-intervals /private/reuse-intervals.json
+```
+
+The stage writes `reuse-interval-observations.json`, bound to the original native
+and any cleanup artifacts, and reads actual canonical task/consumer receipts.
+It preserves earlier successful owner artifact reads and foreign denials. The
+emitter rechecks the interval; a later source-unlink stage retains its digest
+alongside the separately verified unlink proof. Collect before unlink because
+revoked source rights cannot be restored or bypassed for observation.
+
+For the original `context-reuse` check, the ready-binding interval can compose
+with the existing later-task and source-revocation proof. The existing prohibition
+on combining same-case native cleanup and source unlink remains: a post-cleanup
+interval is partial replay/use evidence until a compatible separate source proof
+exists. Neither collector manufactures that transition.
+
+Acceptance requires unchanged installed artifacts covering the whole interval,
+unchanged run/work records and append-only Start transport records across all
+revisions of the selected configuration, no unmatched prior send, both original
+publication retry receipts newly observed inside the interval, and the exact later
+task's linked retrieval/use receipts. Delayed empty CloudTrail results corroborate
+the mandatory transport journal; they never prove accountwide absence. The
+verified `adp_start_count` is scoped to this configuration and interval, while
+`provider_effect_count` remains unknown. Only composition with the complete
+original `WA05/AC-03` proof can advance `context-reuse`. Actual publication
+failure/lost-ack history for `WA05/AC-02`, full client parity, every other original
+check, and manual WA07 acceptance remain separately required.
