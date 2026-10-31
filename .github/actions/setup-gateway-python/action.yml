@@ -39,7 +39,7 @@ runs:
         if [ "$CACHE_HIT" != true ]; then
           rm -rf -- "$ADP_CI_VENV"
           python -m venv "$ADP_CI_VENV"
-          "$ADP_CI_VENV/bin/python" -m pip install 'setuptools>=75' wheel
+          "$ADP_CI_VENV/bin/python" -m pip install 'setuptools>=75' wheel hatchling
           "$ADP_CI_VENV/bin/python" -m pip install -e 'modules/gateway[dev]' -e 'modules/L5-services[dev]' -e 'libs/python/adp-common[l5-consumers]'
         else
           # Rebuild editable metadata for newly added modules at this revision.

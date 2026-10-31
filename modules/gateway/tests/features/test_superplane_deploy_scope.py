@@ -74,7 +74,7 @@ case "$1 $2" in
   "ssm get-parameters") echo '{"Parameters":[],"InvalidParameters":[]}' ;;
   "ssm get-parameter")
     case "$*" in
-      *gateway/tool-adapter-config*)
+      *gateway/tool-adapter-config*|*gateway/platform-operator-role-arns*)
         echo "An error occurred (ParameterNotFound) when calling GetParameter" >&2
         exit 254
         ;;
@@ -273,6 +273,11 @@ def harness(tmp_path):
     _write_exec(root / native_config_helper, (_REPO_ROOT / native_config_helper).read_text())
     adapter_config_helper = Path("modules/gateway/scripts/tool-adapter-config.py")
     _write_exec(root / adapter_config_helper, (_REPO_ROOT / adapter_config_helper).read_text())
+    for helper in (
+        Path("modules/gateway/scripts/platform-operator-roles.py"),
+        Path("modules/gateway/src/l5_consumer_config.py"),
+    ):
+        _write_exec(root / helper, (_REPO_ROOT / helper).read_text())
 
     # deploy-all invokes this validator with python3 before continuing the
     # gateway phase.  Keep the offline scope harness self-contained: the
