@@ -100,6 +100,12 @@ async def observe_binding(
     namespace = github_account_id(binding.namespace)
     if installation_id is None or repository_id is None or namespace is None:
         return denied()
+    desired = binding.desired if binding.desired is not None else {}
+    if not isinstance(desired, dict):
+        return unavailable("source_revision_invalid")
+    pinned_revision = desired.get("source_revision")
+    if pinned_revision is not None and (not isinstance(pinned_revision, str) or re.fullmatch(r"[a-f0-9]{40}", pinned_revision) is None):
+        return unavailable("source_revision_invalid")
     if github_client is None:
         from src.admin.connections.service import _get_github_app_credentials
 
@@ -126,26 +132,29 @@ async def observe_binding(
                 return denied()
             owner = repository.get("owner") or {}
             login, name, branch = owner.get("login"), repository.get("name"), repository.get("default_branch")
+            source_ref = pinned_revision if pinned_revision is not None else branch
             if (
                 not isinstance(login, str)
                 or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", login)
                 or not isinstance(name, str)
                 or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name)
                 or name in (".", "..")
-                or not isinstance(branch, str)
-                or not 0 < len(branch) <= 1024
-                or branch in (".", "..")
-                or any(ord(character) < 32 for character in branch)
+                or not isinstance(source_ref, str)
+                or not 0 < len(source_ref) <= 1024
+                or source_ref in (".", "..")
+                or any(ord(character) < 32 for character in source_ref)
             ):
                 return unavailable("source_revision_unavailable")
             commit = await github_client.installation_request(
                 int(installation_id),
                 "GET",
-                f"/repos/{quote(login, safe='')}/{quote(name, safe='')}/commits/{quote(branch, safe='')}",
+                f"/repos/{quote(login, safe='')}/{quote(name, safe='')}/commits/{quote(source_ref, safe='')}",
             )
             revision = commit.get("sha") if isinstance(commit, dict) else None
             if not isinstance(revision, str) or re.fullmatch(r"[a-f0-9]{40}", revision) is None:
                 return unavailable("source_revision_unavailable")
+            if pinned_revision is not None and revision != pinned_revision:
+                return unavailable("source_revision_mismatch")
             observed_at = now or datetime.now(UTC)
             return {
                 "coverage": "complete",
