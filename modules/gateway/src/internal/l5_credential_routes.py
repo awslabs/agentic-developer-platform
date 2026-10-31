@@ -352,6 +352,16 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         raise denied
     intent = await db.get(SetupIntent, (grant.tenant_id, work.operation_id), populate_existing=True)
     operation = await db.get(BindingOperation, (grant.tenant_id, work.operation_id), populate_existing=True)
+    from l5_services.setup_authority import continuation_rows, setup_authorization
+
+    authority = await setup_authorization(db, intent) if intent is not None else {}
+    if intent is not None and intent.service_id == "devops" and intent.authorization.get("purpose") == "devops_setup":
+        continuations = await continuation_rows(db, intent)
+        if continuations and (
+            continuations[-1].receipt["scope"] != grant.execution_scope
+            or continuations[-1].receipt["expires_at"] != _aware(grant.expires_at).isoformat()
+        ):
+            raise denied
     service_id = service_for_worker(grant.service_id)
     cleanup_only = is_cleanup_scope(grant)
     setup_only = is_devops_setup_scope(grant)
@@ -376,8 +386,8 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         or operation.action != intent.request.get("action")
         or (operation.action not in {"create", "link"} and operation.binding_id != intent.request.get("binding_id"))
         or (intent.product_id, intent.project_id, intent.actor_id) != (grant.product_id, grant.project_id, grant.created_by)
-        or intent.authorization.get("delegation_id") != grant.id
-        or intent.authorization.get("delegation_revision") != grant.revision
+        or authority.get("delegation_id") != grant.id
+        or authority.get("delegation_revision") != grant.revision
         or intent.intent_hash != _intent_hash(intent)
         or intent.request.get("action") not in {"create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup"}
         or grant.parent_delegation_id is not None
@@ -558,7 +568,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         "account_id": account_id,
         "role_arn": role_arn,
         "region": region,
-        "authorization": intent.authorization,
+        "authorization": authority,
     }
     if cleanup_only:
         if binding is None or intent.owned_resource_receipt != binding.creation_receipt:

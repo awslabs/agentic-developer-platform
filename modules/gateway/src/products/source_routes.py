@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,12 +57,23 @@ class BindingInput(BaseModel):
     repository_id: str | None = Field(default=None, max_length=20)
     source_revision: str | None = Field(default=None, max_length=512)
 
+    @field_validator("source_revision", mode="before")
+    @classmethod
+    def validate_raw_repository_pin(cls, value, info: ValidationInfo):
+        if info.data.get("kind") == "repository" and info.data.get("provider") == "github" and isinstance(value, str):
+            if value != value.strip():
+                raise ValueError("GitHub repository source_revision must be a full lowercase commit SHA without padding")
+        return value
+
     @model_validator(mode="after")
     def validate_selection(self):
         if self.kind == "environment" and self.environment is None:
             raise ValueError("environment selection requires environment metadata")
         if self.kind == "pipeline" and (not self.repository_id or not self.source_revision):
             raise ValueError("pipeline selection requires a discovered repository and revision")
+        if self.kind == "repository" and self.provider == "github" and self.source_revision is not None:
+            if re.fullmatch(r"[a-f0-9]{40}", self.source_revision) is None:
+                raise ValueError("GitHub repository source_revision must be a full lowercase commit SHA")
         if any(not value or value != value.strip() for value in (self.namespace, self.native_id)):
             raise ValueError("native identities cannot be blank or padded")
         return self

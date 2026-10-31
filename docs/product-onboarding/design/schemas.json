@@ -556,10 +556,12 @@
     },
     "BindingInput": {
       "type": "object", "additionalProperties": false, "required": ["kind", "provider", "connection_ref", "namespace", "native_id"],
+      "allOf": [{"if": {"properties": {"kind": {"const": "repository"}, "provider": {"const": "github"}}}, "then": {"properties": {"source_revision": {"type": ["string", "null"], "pattern": "^[a-f0-9]{40}$"}}}}],
       "properties": {
         "kind": {"enum": ["repository", "tracker", "document", "environment", "pipeline", "support", "communication", "finance"]},
         "provider": {"$ref": "#/$defs/Name"}, "connection_ref": {"$ref": "#/$defs/ConnectionRef"}, "namespace": {"$ref": "#/$defs/NativeId"}, "native_id": {"$ref": "#/$defs/NativeId"},
-        "environment": {"$ref": "#/$defs/EnvironmentSelection"}
+        "environment": {"$ref": "#/$defs/EnvironmentSelection"},
+        "source_revision": {"type": ["string", "null"], "maxLength": 512}
       }
     },
     "EnvironmentSelection": {

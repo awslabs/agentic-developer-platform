@@ -20,6 +20,7 @@ from l5_services.models.profile_claim import ProfileClaim
 from l5_services.models.run import Run
 from l5_services.models.setup import BindingOperation, SetupIntent, SetupResourceReceipt, SetupWork
 from l5_services.wa_fence import active_generation, uncertain_start
+from l5_services.setup_authority import setup_authorization
 
 logger = logging.getLogger(__name__)
 
@@ -325,10 +326,11 @@ class BindingStore:
             SetupIntent.actor_id == verified["authorization"]["actor_id"], SetupIntent.idempotency_key == key,
         ))
         if original is not None:
+            authority = await setup_authorization(self.session, original)
             if (original.request != request or original.configuration_id != verified["configuration_id"]
                     or original.scope != verified["scope"]
-                    or original.authorization["delegation_id"] != verified["authorization"]["delegation_id"]
-                    or original.authorization["delegation_revision"] != verified["authorization"]["delegation_revision"]):
+                    or authority["delegation_id"] != verified["authorization"]["delegation_id"]
+                    or authority["delegation_revision"] != verified["authorization"]["delegation_revision"]):
                 raise _request_key_conflict(original.operation_id)
             return await self.operation(original.operation_id)
 
@@ -472,11 +474,12 @@ class BindingStore:
     async def _pinned_intent(self, operation_id, verified):
         await self.operation(operation_id)
         intent = await self.session.get(SetupIntent, (self.tenant_id, operation_id))
+        authority = await setup_authorization(self.session, intent)
         if (intent.configuration_id != verified["configuration_id"]
                 or intent.scope != verified["scope"]
                 or intent.request["configuration_revision"] != verified["configuration_revision"]
-                or intent.authorization["delegation_id"] != verified["authorization"]["delegation_id"]
-                or intent.authorization["delegation_revision"] != verified["authorization"]["delegation_revision"]
+                or authority["delegation_id"] != verified["authorization"]["delegation_id"]
+                or authority["delegation_revision"] != verified["authorization"]["delegation_revision"]
                 or (intent.authorization.get("control_action") == "cleanup" and (
                     intent.request.get("action") != "cleanup" or intent.authorization.get("owned_cleanup_hash") != _digest(verified.get("owned_cleanup"))))
                 or (self.service_id == "well_architected" and intent.authorization.get("control_action") != "cleanup" and intent.authorization.get("role_qualification_hash")

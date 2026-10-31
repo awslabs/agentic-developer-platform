@@ -62,6 +62,25 @@ class BindingOperation(Base):
     reconcile_reason: Mapped[str | None] = mapped_column(String(1000))
 
 
+class SetupAuthorityContinuation(Base):
+    """Append-only owner consent; never rewrites the original setup identity."""
+
+    __tablename__ = "l5_service_setup_authority_continuations"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "operation_id"],
+                             ["l5_service_setup_intents.tenant_id", "l5_service_setup_intents.operation_id"]),
+        UniqueConstraint("tenant_id", "operation_id", "idempotency_key"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    operation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    receipt: Mapped[dict] = mapped_column(Payload, nullable=False)
+    receipt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class SetupWork(Base):
     __tablename__ = "l5_service_setup_work"
     __table_args__ = (
