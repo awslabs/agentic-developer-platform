@@ -296,26 +296,31 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
     return ScopedSession()
 
 
-async def setup_provider_session(intent, claim, transport, sessions, provider_factory, *, service_id, client_name):
+async def setup_provider_session(intent, claim, transport, sessions, provider_factory, *, service_id, client_name, allowed_clients=None):
     from fastapi import HTTPException
+    from l5_services.setup_authority import setup_authorization
 
     require_service(service_id, intent)
     if intent.operation_id != claim.operation_id:
         raise AuthorityRevoked("installed worker does not own this setup")
     async with sessions() as session:
+        authority = await setup_authorization(session, intent)
         version = await session.get(ConfigurationVersion, (
             intent.tenant_id, intent.configuration_id, intent.request["configuration_revision"]))
         if version is None:
             raise AuthorityRevoked("setup configuration unavailable")
         selected = version.settings.get("devops", {}) if service_id == "devops" else version.settings
         connection = selected.get("hosting_connection_ref" if service_id == "devops" else "connection_ref") or {}
-    request = {"delegation_id": intent.authorization["delegation_id"],
-               "delegation_revision": intent.authorization["delegation_revision"],
+    request = {"delegation_id": authority["delegation_id"],
+               "delegation_revision": authority["delegation_revision"],
                "operation_id": intent.operation_id, "attempt_id": claim.work_id,
                "lease_owner": claim.owner, "lease_fence": claim.fence,
                "connection_ref": {**connection, "record_type": "credential"}}
 
     async def verify():
+        async with sessions() as session:
+            if await setup_authorization(session, intent) != authority:
+                raise AuthorityRevoked("setup continuation changed")
         response = await transport.post("/internal/v1/l5/credential-session", json=request)
         if response.status_code in {401, 403, 404, 409, 410}:
             raise HTTPException(response.status_code, detail={"code": "setup_authority_denied"})
@@ -324,11 +329,11 @@ async def setup_provider_session(intent, claim, transport, sessions, provider_fa
         verified = result.get("setup_verified") or {}
         identity = result.get("provider_identity") or {}
         if (result.get("operation_id") != intent.operation_id or result.get("attempt_id") != claim.work_id
-                or result.get("delegation_revision") != intent.authorization["delegation_revision"]
+                or result.get("delegation_revision") != authority["delegation_revision"]
                 or verified.get("configuration_id") != intent.configuration_id
                 or verified.get("configuration_revision") != intent.request["configuration_revision"]
                 or verified.get("scope") != intent.scope or verified.get("connection_ref") != connection
-                or verified.get("authorization") != intent.authorization
+                or verified.get("authorization") != authority
                 or any(verified.get(field) != identity.get(field) or not identity.get(field)
                        for field in ("account_id", "role_arn", "region"))):
             raise AuthorityRevoked("setup broker returned another scope")
@@ -369,4 +374,12 @@ async def setup_provider_session(intent, claim, transport, sessions, provider_fa
 
             return guarded
 
+    class ScopedSession:
+        def client(self, name, **kwargs):
+            if name not in allowed_clients or kwargs:
+                raise AuthorityRevoked("setup provider client outside selection")
+            return ScopedClient(provider.client(name, region_name=identity["region"]))
+
+    if allowed_clients is not None:
+        return verified, identity, ScopedSession(), deadline
     return verified, identity, ScopedClient(provider.client(client_name, region_name=identity["region"]))

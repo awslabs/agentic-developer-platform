@@ -102,7 +102,7 @@ class AWSAccessAdapter:
             token = page.get("nextToken")
             if not token:
                 break
-            if token in visited:
+            if token in visited or len(visited) >= 20:
                 raise AccessDenied("association_discovery_incomplete")
             visited.add(token)
         if len(matches) > 1:
@@ -133,6 +133,7 @@ class AWSAccessAdapter:
         if association.get("status") != "valid":
             raise AccessDenied("association_not_active")
         return {"association_id": association_id, "association_status": "valid",
+                "association_readback": {key: association[key] for key in ("associationId", "agentSpaceId", "serviceId", "configuration", "status")},
                 "account_type": "monitor" if selection.account_id == host_account else "source"}
 
     @staticmethod
@@ -188,7 +189,7 @@ class AWSAccessAdapter:
 
     async def verify(self, selection, *, delegation_id, delegation_revision, operation_id, attempt_id,
                      host_account, space_arn, host_client, space_id, reconcile_only=False):
-        fingerprint = selection.fingerprint()
+        selection.fingerprint()
         request = {"delegation_id": delegation_id, "delegation_revision": delegation_revision,
                    "operation_id": operation_id, "attempt_id": attempt_id,
                    "connection_ref": selection.connection_ref}
@@ -219,6 +220,16 @@ class AWSAccessAdapter:
         if expiry.tzinfo is None or expiry <= self.clock():
             raise AccessDenied("selected resource session has expired")
         session = self.aws_session_factory(credentials, selection.region)
+        return await self.verify_session(selection, session=session, expiry=expiry, host_account=host_account,
+                                         space_arn=space_arn, host_client=host_client, space_id=space_id,
+                                         reconcile_only=reconcile_only)
+
+    async def verify_session(self, selection, *, session, expiry, host_account, space_arn,
+                             host_client, space_id, reconcile_only=False, inline_only=False):
+        """Use a lease-guarded installed session, never ambient provider credentials."""
+        fingerprint = selection.fingerprint()
+        if expiry.tzinfo is None or expiry <= self.clock():
+            raise AccessDenied("selected resource session has expired")
         if selection.workload_kind == "eks":
             expected_cluster_arn = (f"arn:aws:eks:{selection.region}:{selection.account_id}:"
                                     f"cluster/{selection.cluster_name}")
@@ -229,7 +240,7 @@ class AWSAccessAdapter:
                                "logs:FilterLogEvents": {selection.telemetry_arn}}
         try:
             policy = await asyncio.to_thread(evaluate_role_scope, session.client("iam"),
-                                             selection.role_arn, space_arn, host_account, allowed_actions)
+                                             selection.role_arn, space_arn, host_account, allowed_actions, inline_only=inline_only)
         except ScopeError as exc:
             raise AccessDenied(str(exc)) from exc
         except (ClientError, BotoCoreError, KeyError, TypeError) as exc:

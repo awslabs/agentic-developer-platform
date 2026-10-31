@@ -6,6 +6,7 @@ import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import HEAD_DOWNGRADE_REFUSAL
 
 
 @pytest.mark.parametrize(
@@ -13,7 +14,7 @@ from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrad
     [
         ("080_usage_request_index", "Settlement receipts must survive rollback"),
         ("119_metering_binding_fence", "Metering identity and membership fences must survive rollback"),
-        ("head", "The delivery release retains task history and cannot safely be reversed"),
+        ("head", HEAD_DOWNGRADE_REFUSAL),
     ],
 )
 def test_current_head_installs_and_preserves_settlement_receipts(pg_url, starting_revision, barrier):

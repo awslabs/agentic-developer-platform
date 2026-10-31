@@ -17,7 +17,7 @@ SPEC.loader.exec_module(dispatch)
 SOURCE = "a" * 40
 
 
-@pytest.mark.parametrize("service", ["devops", "finops"])
+@pytest.mark.parametrize("service", ["finops"])
 @pytest.mark.parametrize("policy", [None, "", "disabled", "true", "Allowed", "unknown"])
 def test_restricted_console_driver_stops_without_private_inputs(service, policy, tmp_path):
     environment = {**os.environ, "RUNNER_TEMP": str(tmp_path)}
@@ -33,7 +33,7 @@ def test_restricted_console_driver_stops_without_private_inputs(service, policy,
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("service", ["security", "transform", "well-architected", "well_architected"])
+@pytest.mark.parametrize("service", ["security", "devops", "transform", "well-architected", "well_architected"])
 def test_documented_api_drivers_do_not_require_console_permission(service):
     dispatch.check_console_policy(service, "disabled")
 
@@ -200,3 +200,23 @@ def test_existing_symlink_cannot_redirect_portable_session(tmp_path):
         dispatch.materialize("devops", SOURCE, json.dumps(bundle()), tmp_path, github_env)
     assert list(foreign.iterdir()) == []
     assert github_env.read_text() == ""
+
+
+@pytest.mark.parametrize("service", ["devops", "finops"])
+@pytest.mark.parametrize("policy", [None, "", "disabled", "true", "Allowed", "unknown"])
+def test_full_ui_acceptance_needs_separate_protected_browser_policy(service, policy):
+    with pytest.raises(ValueError, match="browser_automation_disabled"):
+        dispatch.check_browser_policy(service, policy)
+    dispatch.check_browser_policy(service, "allowed")
+
+
+@pytest.mark.parametrize("policy", [None, "", "disabled", "true", "Allowed", "unknown", "allowed"])
+def test_security_dispatch_selects_manual_readbacks_independent_of_browser_policy(policy):
+    dispatch.check_browser_policy("security", policy)
+    assert dispatch.check_driver("security") == ("qualify-security-readbacks.py", "emit-security-qualification.py")
+
+
+def test_devops_sso_is_not_classified_as_management_console_automation():
+    dispatch.check_console_policy("devops", "disabled")
+    with pytest.raises(ValueError, match="ADP login and SSO"):
+        dispatch.check_browser_policy("devops", "disabled")

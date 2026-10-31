@@ -305,9 +305,10 @@ def _validate_target(run_input, verified):
 async def admit_run(
     session: AsyncSession, source_client, run_input: dict, verified: dict, idempotency_key: str,
     *, now: datetime | None = None, retry_of: str | None = None, reason: str | None = None,
-    budget_guard=None, verification_reader=None,
+    budget_guard=None, verification_reader=None, replay_only=False,
 ) -> Run:
     """Admit a request after the caller has verified scope, binding and delegation."""
+    verification_clock = None if now is not None else lambda: datetime.now(UTC)
     now = now or datetime.now(UTC)
     validate_run_input(run_input)
     if run_input.get("service_id") == "finops":
@@ -365,6 +366,8 @@ async def admit_run(
         return run
 
     previous = await replay()
+    if replay_only and previous is None:
+        raise HTTPException(409, detail={"code": "l5_effect_existing_replay_required"})
     preparation = await session.get(AdmissionPreparation, receipt_key)
     if preparation is not None and preparation.request_hash != request_hash:
         raise HTTPException(409, detail={"code": "idempotency_conflict"})
@@ -389,6 +392,7 @@ async def admit_run(
         verification = await verify_target(
             run_input["devops_input"], scope, verification_reader, now=now,
             deadline=now + timedelta(seconds=verified["limits"]["deadline_seconds"]),
+            clock=verification_clock,
         )
         try:
             verification_description(scope, verification, run_input["devops_input"]["scenarios"],
@@ -455,11 +459,16 @@ async def admit_run(
         admission["service_id"] = "devops"
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]
+        if verified.get("event_id") is not None:
+            admission["event_source_ref"] = verified["event_source_ref"]
+            admission["event_kind"] = verified["event_kind"]
         if verification is not None:
             admission["verification"] = verification
         if run_input["capability"] == "release_readiness":
             admission["release_eligibility"] = verified["release_eligibility"]
     elif service_id == "well_architected":
+        if verified.get("event_kind") == "schedule":
+            admission.update(actor_type="service", event_kind="schedule")
         coverage_reader = getattr(source_client, "architecture_coverage", None)
         coverage = (await coverage_reader(snapshots) if callable(coverage_reader)
                     else verified["architecture_coverage"])
@@ -481,6 +490,10 @@ async def admit_run(
         admission["billing_scope"] = verified["billing_scope"]
     elif service_id == "transform":
         admission["service_id"] = "transform"
+        admission["actor_type"] = verified["actor_type"]
+        admission["qualified_executor_ref"] = verified["qualified_executor_ref"]
+        if verified.get("event_kind") == "schedule":
+            admission["event_kind"] = "schedule"
         admission["provider_identity"] = verified["provider_identity"]
         admission["transform_settings"] = verified["transform_settings"]
         admission["transform_qualification"] = verified["transform_qualification"]
@@ -532,7 +545,7 @@ async def admit_run(
 
 async def retry_and_dispatch(
     session, sessions, source_client, publish, verified, run_id, reason, idempotency_key, *, now=None,
-    budget_guard=None,
+    budget_guard=None, verification_reader=None,
 ):
     scope = verified["scope"]
     store = RunStore(session, scope["tenant_id"], scope["product_id"], scope["project_id"],
@@ -540,7 +553,7 @@ async def retry_and_dispatch(
     original = await store.owned(run_id)
     await submit_and_dispatch(session, sessions, source_client, publish, original.input, verified,
                               idempotency_key, now=now, retry_of=run_id, reason=reason,
-                              budget_guard=budget_guard)
+                              budget_guard=budget_guard, verification_reader=verification_reader)
     receipt = await session.get(RunReceipt, store.receipt_key("retry", idempotency_key))
     return receipt.response
 
@@ -581,11 +594,14 @@ async def submit_and_dispatch(
     session: AsyncSession, sessions, source_client, publish, run_input: dict, verified: dict,
     idempotency_key: str, *, now: datetime | None = None,
     retry_of: str | None = None, reason: str | None = None, budget_guard=None, verification_reader=None,
+    replay_only=False,
 ) -> Run:
     """Attempt immediate publication only after a durable admission or replay."""
     run = await admit_run(session, source_client, run_input, verified, idempotency_key, now=now,
                           retry_of=retry_of, reason=reason, budget_guard=budget_guard,
-                          verification_reader=verification_reader)
+                          verification_reader=verification_reader, replay_only=replay_only)
+    if replay_only:
+        return run
     try:
         async with sessions() as independent:
             work_id = await independent.scalar(select(Work.work_id).where(

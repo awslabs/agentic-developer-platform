@@ -361,14 +361,17 @@ class SpaceLifecycle:
             if space.get("agentSpaceId") != receipt.native_space_id:
                 raise AccessDenied("native_space_identity_unverified")
             space_arn = (f"arn:aws:aidevops:{selection.region}:{selection.account_id}:"
-                         f"agent-space/{receipt.native_space_id}")
+                         f"agentspace/{receipt.native_space_id}")
             observation = await access_adapter.verify(
                 resource_selection, delegation_id=delegation_id,
                 delegation_revision=delegation_revision, operation_id=operation_id, attempt_id=attempt_id,
                 host_account=selection.account_id, space_arn=space_arn,
                 host_client=self.adapter.client, space_id=receipt.native_space_id,
-                reconcile_only=(receipt.resource_observation or {}).get("reason") == "association_outcome_unknown",
+                reconcile_only=(receipt.resource_observation or {}).get("reason") in {"association_outcome_unknown", "rechecking_current_access"},
             )
+            observation = {**observation, "resource_selection": asdict(resource_selection),
+                           "native_space_id": receipt.native_space_id,
+                           "space_fingerprint": selection.fingerprint()}
         except AccessDenied as exc:
             observation = {"status": "blocked", "reason": str(exc),
                            "scope_fingerprint": scope_fingerprint, "checked_at": self.clock().isoformat()}

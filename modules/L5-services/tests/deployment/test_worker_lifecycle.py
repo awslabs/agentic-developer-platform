@@ -39,7 +39,18 @@ class FakeAWS:
             ]}}
         elif service == "transform":
             bucket = f"adp-dev-l5-transform-{ACCOUNT}"
-            self.extra_environment = {"L5_TRANSFORM_ARTIFACT_BUCKET": bucket}
+            self.extra_environment = {
+                "L5_TRANSFORM_ARTIFACT_BUCKET": bucket,
+                "L5_TRANSFORM_CLUSTER_ENDPOINT": "https://cluster.example.invalid",
+                "L5_TRANSFORM_CLUSTER_NAME": "isolated-cluster",
+                "L5_TRANSFORM_CLUSTER_CA": "certificate-reference",
+                "L5_TRANSFORM_NODE_NAME": "isolated-node",
+                "L5_TRANSFORM_NODE_UID": "node-uid",
+                "L5_TRANSFORM_PROVIDER_NAMESPACE": "transform-provider",
+                "L5_TRANSFORM_PROVIDER_IMAGE": "provider@sha256:" + "a" * 64,
+                "L5_TRANSFORM_CHECK_NAMESPACE": "transform-checks",
+                "L5_TRANSFORM_CHECK_IMAGE": "checks@sha256:" + "b" * 64,
+            }
             self.extra_policies = {"transform-artifacts": {"Version": "2012-10-17", "Statement": [
                 {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObjectVersion"],
                  "Resource": f"arn:aws:s3:::{bucket}/l5/transform/artifacts/*"},
@@ -69,6 +80,7 @@ class FakeAWS:
         self.foreign_mapping = False
         self.tamper = False
         self.expand_policy = False
+        self.repair_policy_fault = None
         self.bad_redrive = False
         self.extra_policy = False
         self.bad_trust = False
@@ -213,6 +225,35 @@ class FakeAWS:
                 if name in self.auxiliary:
                     document["Statement"].insert(3, {"Effect": "Allow", "Action": ["execute-api:Invoke"],
                         "Resource": f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/*/internal/*"})
+                if name.endswith("-repair") and self.repair_policy_fault != "missing":
+                    suffix = {
+                        "security": "l5-contributions", "devops": "l5-devops-contributions",
+                        "transform": "l5-transform-contributions", "well_architected": "l5-wa-contributions",
+                        "finops": "l5-cost-contributions",
+                    }[self.service]
+                    consumers = ["context"] if self.service == "security" else ["context", "insights"]
+                    if self.repair_policy_fault == "extra_consumer":
+                        consumers.append("insights" if self.service == "security" else "credentials")
+                    if self.repair_policy_fault == "wrong_service":
+                        suffix = "l5-devops-contributions" if self.service == "security" else "l5-contributions"
+                    resources = []
+                    for consumer in consumers:
+                        base = f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi"
+                        path = f"internal/v1/{consumer}/{suffix}"
+                        resources.extend([
+                            f"{base}/*/POST/{path}",
+                            f"{base}/*/POST/{path}/*/invalidate",
+                            f"{base}/*/GET/{path}/*",
+                        ])
+                    if self.service in {"well_architected", "transform"}:
+                        resources.append(f"{base}/*/POST/internal/v1/l5/{self.service.replace('_', '-')}/schedule-admissions")
+                    if self.repair_policy_fault == "wide_path":
+                        resources[0] = f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/*/internal/*"
+                    if self.repair_policy_fault == "wrong_method":
+                        resources[0] = resources[0].replace("/POST/", "/DELETE/")
+                    document["Statement"].append({
+                        "Effect": "Allow", "Action": ["execute-api:Invoke"], "Resource": resources,
+                    })
                 return {"PolicyDocument": document}
         if service == "sqs" and action == "get-queue-url":
             return {"QueueUrl": f"https://sqs.us-east-1.amazonaws.com/{ACCOUNT}/{args[args.index('--queue-name') + 1]}"}
@@ -279,6 +320,67 @@ def test_status_records_owned_roles_boundary_queue_depth_and_retention(monkeypat
     assert receipt["observed"]["finops_admissions"] == {"worker": False, "repair": False}
 
 
+@pytest.mark.parametrize("service", list(lifecycle.FACTORIES))
+def test_missing_database_reference_is_actionable_before_any_mutation(monkeypatch, tmp_path, capsys, service):
+    fake = FakeAWS(service)
+
+    def missing_reference(*args):
+        result = fake(*args)
+        if args[:2] == ("lambda", "get-function-configuration"):
+            result["Environment"]["Variables"].pop("L5_RDS_CONNECT_ARN")
+        return result
+
+    result, receipt = invoke(missing_reference, monkeypatch, tmp_path, "rollout", service=service)
+    assert result == 1 and receipt["failure_stage"] == "installed_scope"
+    assert receipt["diagnosis"]["category"] == "worker_configuration_invalid"
+    assert receipt["diagnosis"]["fields"] == ["L5_RDS_CONNECT_ARN"]
+    assert "apply its reviewed root" in receipt["diagnosis"]["next_action"]
+    assert "L5_RDS_CONNECT_ARN" in capsys.readouterr().err
+    assert not any(call[:2] in {("lambda", "update-function-code"), ("lambda", "invoke"),
+                               ("lambda", "update-event-source-mapping"), ("events", "enable-rule")}
+                   for call in fake.calls)
+
+
+def test_invalid_configuration_values_never_enter_lifecycle_diagnostics(monkeypatch, tmp_path, capsys):
+    fake = FakeAWS()
+    sensitive = "private-value-sentinel/credential"
+
+    def invalid_configuration(*args):
+        result = fake(*args)
+        if args[:2] == ("lambda", "get-function-configuration"):
+            result["Environment"]["Variables"]["L5_GATEWAY_URL"] = sensitive
+        return result
+
+    result, receipt = invoke(invalid_configuration, monkeypatch, tmp_path, "rollout")
+    assert result == 1 and receipt["diagnosis"]["fields"] == ["L5_GATEWAY_URL"]
+    assert sensitive not in json.dumps(receipt) + capsys.readouterr().err
+
+
+@pytest.mark.parametrize("service", ["transform", "finops"])
+@pytest.mark.parametrize("fault", ["missing", "foreign_resource"])
+def test_executor_configuration_failure_names_fields_without_private_values(monkeypatch, tmp_path, capsys, service, fault):
+    fake = FakeAWS(service)
+    fields = sorted(fake.extra_environment)
+    sensitive = "private-foreign-executor-reference"
+    if fault == "missing":
+        fake.extra_environment.clear()
+    else:
+        field = "L5_TRANSFORM_ARTIFACT_BUCKET" if service == "transform" else "L5_FINOPS_EXECUTOR_ARN"
+        fake.extra_environment[field] = sensitive
+        fields = [field]
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "rollout", service=service)
+    message = capsys.readouterr().err
+    assert result == 1 and receipt["failure_stage"] == "installed_scope"
+    assert receipt["diagnosis"]["fields"] == fields
+    assert all(field in message for field in fields)
+    assert sensitive not in message + json.dumps(receipt)
+    assert "L5_RDS_CONNECT_ARN must be injected" not in message
+    assert ("Transform artifact/executor bootstrap" if service == "transform" else "selected FinOps executor") in message
+    assert not any(call[:2] in {("lambda", "update-function-code"), ("lambda", "invoke"),
+                               ("lambda", "update-event-source-mapping"), ("events", "enable-rule")}
+                   for call in fake.calls)
+
+
 def test_worker_resume_refuses_mismatched_finops_gate_without_dropping_artifacts(monkeypatch, tmp_path):
     fake = FakeAWS()
     assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0
@@ -321,6 +423,20 @@ def test_unbounded_policy_or_missing_retention_prevents_resume(monkeypatch, tmp_
     assert "scope" not in receipt
     assert fake.mapping == "Enabled"
     assert not any(args[:2] == ("events", "enable-rule") for args in fake.calls)
+
+
+@pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
+@pytest.mark.parametrize("fault", ["missing", "wrong_service", "wide_path", "wrong_method", "extra_consumer"])
+def test_repair_contribution_scope_must_match_installed_service(monkeypatch, tmp_path, service, fault):
+    fake = FakeAWS(service)
+    fake.repair_policy_fault = fault
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "rollout", service=service)
+    assert result == 1 and receipt["failure"] == "ValueError"
+    assert "scope" not in receipt
+    assert not any(args[:2] in {
+        ("lambda", "update-function-code"), ("lambda", "update-event-source-mapping"),
+        ("events", "enable-rule"), ("events", "disable-rule"),
+    } for args in fake.calls)
 
 
 def test_teardown_readback_failure_keeps_private_retention_record(monkeypatch, tmp_path):

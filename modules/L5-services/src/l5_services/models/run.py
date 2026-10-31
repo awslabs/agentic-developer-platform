@@ -61,6 +61,11 @@ def view_run(run):
     if run.admission is not None:
         result["input"] = run.input
         result["admission"] = run.admission
+        if run.service_id == "security":
+            # These immutable pins are stored as FK-backed Run columns. Expose
+            # them for setup/readback parity, including already admitted runs.
+            result["admission"] = {**run.admission, "configuration_id": run.configuration_id,
+                                   "configuration_revision": run.configuration_revision}
     else:
         result["service_id"] = run.service_id
         result["attribution"] = "observed" if (run.monitoring or {}).get("attribution") else "unverified"

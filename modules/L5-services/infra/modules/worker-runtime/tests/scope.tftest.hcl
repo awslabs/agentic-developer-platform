@@ -72,7 +72,7 @@ run "narrow_runtime_policy" {
   assert {
     condition = (
       length(jsondecode(aws_iam_role_policy.worker.policy).Statement) == 7 &&
-      length(jsondecode(aws_iam_role_policy.repair.policy).Statement) == 5 &&
+      length(jsondecode(aws_iam_role_policy.repair.policy).Statement) == 6 &&
       sort(jsondecode(aws_iam_role_policy.worker.policy).Statement[1].Action) == sort(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility", "sqs:SendMessage"]) &&
       jsondecode(aws_iam_role_policy.worker.policy).Statement[1].Resource == aws_sqs_queue.work.arn &&
       jsondecode(aws_iam_role_policy.repair.policy).Statement[1].Action == ["sqs:SendMessage"] &&
@@ -95,6 +95,8 @@ run "narrow_runtime_policy" {
     condition = (
       jsondecode(aws_iam_role_policy.worker.policy).Statement[2].Resource == var.rds_connect_arn &&
       jsondecode(aws_iam_role_policy.repair.policy).Statement[2].Resource == var.rds_connect_arn &&
+      aws_lambda_function.worker.environment[0].variables.L5_RDS_CONNECT_ARN == var.rds_connect_arn &&
+      aws_lambda_function.repair.environment[0].variables.L5_RDS_CONNECT_ARN == var.rds_connect_arn &&
       jsondecode(aws_iam_role_policy.worker.policy).Statement[3].Resource == var.gateway_api_arn &&
       jsondecode(aws_iam_role_policy.worker.policy).Statement[4].Resource == "arn:aws:s3:::example-l5-artifacts/l5/security/work/*" &&
       aws_vpc_security_group_egress_rule.gateway_api.from_port == 443 &&
@@ -128,4 +130,53 @@ run "reject_missing_boundary" {
   command = plan
   variables { permissions_boundary_arn = "" }
   expect_failures = [var.permissions_boundary_arn]
+}
+
+run "repair_has_only_its_own_consumer_paths" {
+  command = apply
+  variables { service_id = "finops" }
+  assert {
+    condition = (
+      jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Action == ["execute-api:Invoke"] &&
+      toset(jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Resource) == toset([
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/context/l5-cost-contributions",
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/context/l5-cost-contributions/*/invalidate",
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/GET/internal/v1/context/l5-cost-contributions/*",
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/insights/l5-cost-contributions",
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/insights/l5-cost-contributions/*/invalidate",
+        "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/GET/internal/v1/insights/l5-cost-contributions/*"
+      ])
+    )
+    error_message = "Repair cannot call provider credentials, submissions, another service, or arbitrary internal routes."
+  }
+}
+
+run "wa_repair_adds_only_the_schedule_admission_path" {
+  command = plan
+  variables { service_id = "well_architected" }
+  assert {
+    condition = (
+      length(jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Resource) == 7 &&
+      contains(jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Resource,
+      "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/l5/well-architected/schedule-admissions") &&
+      !contains(jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Resource,
+      "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/*/internal/*")
+    )
+    error_message = "WA repair may request stored-event admission, without general credential or internal API access."
+  }
+}
+
+run "transform_repair_adds_only_the_schedule_admission_path" {
+  command = plan
+  variables { service_id = "transform" }
+  assert {
+    condition = (
+      length(jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Resource) == 7 &&
+      contains(jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Resource,
+      "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/l5/transform/schedule-admissions") &&
+      !contains(jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Resource,
+      "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/*/internal/*")
+    )
+    error_message = "Transform repair may request stored-event admission, without general credential or internal API access."
+  }
 }

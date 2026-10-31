@@ -118,7 +118,9 @@ def job(monkeypatch):
             }
         },
     )
-    release = SimpleNamespace(target="foundation", component="gateway-backend", repository="owner/repo", workflows=["deploy.yml"])
+    release = SimpleNamespace(
+        target="foundation", component="gateway-backend", repository="owner/repo", workflows=["deploy.yml"], maintenance_adoption_id=None
+    )
     contract = SimpleNamespace(
         environment_connection_ids=["connection"],
         plan_version=1,

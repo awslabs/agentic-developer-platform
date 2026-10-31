@@ -67,6 +67,7 @@ async def observations():
     run.input["sources"] = manifest["sources"]
     run.admission["scope"] = manifest["scope"]
     run.admission["transform_settings"]["region"] = "us-east-1"
+    run.admission["transform_settings"]["write_paths"] = ["src/example.py"]
     run.admission["source_snapshots"] = [{"snapshot_id": manifest["source_snapshot_ids"][0]}]
     run.manifest = manifest
     input_hash = sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

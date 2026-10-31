@@ -15,12 +15,13 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 from tests.migrations.l5_schema import upgrade_l5_gateway_schema
 
 
 def test_results_bridge_extends_generation_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["172_story_task_board"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("167_l5_wa_results").down_revision == "166_l5_wa_generation"
     assert all(len(revision.revision) <= 32 for revision in scripts.walk_revisions())
 
@@ -177,14 +178,14 @@ def test_gateway_upgrade_preserves_collection_and_publication_history(request, b
             upgrade(url)
             refused = run_alembic(url, "downgrade", "166_l5_wa_generation")
             assert refused.returncode != 0
-            assert "retains task history" in refused.stderr
+            assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         else:
             with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
                 with pytest.raises(RuntimeError, match="retains work history"):
                     bridge.downgrade()
         with engine.connect() as connection:
             if backend == "postgresql":
-                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
+                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert dict(connection.execute(select(GenerationCollection)).mappings().one()) == {**collection_before, "excluded": excluded}
             assert dict(connection.execute(select(AssessmentResult)).mappings().one()) == result_before
             assert dict(connection.execute(select(Publication)).mappings().one()) == publication_before

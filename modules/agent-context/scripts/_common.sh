@@ -28,12 +28,25 @@ template_file() {
 # Source configuration
 resolve_ingestion_authority_config() {
   if [[ -z "${INGESTION_RECEIVER_ROLE_ARN:-}" ]]; then
-    INGESTION_RECEIVER_ROLE_ARN=$(aws ssm get-parameter \
-      --name "/adp/${ENVIRONMENT:-dev}/agent-context/ingestion-receiver-role-arn" \
-      --region "${AWS_REGION:-us-east-1}" --query 'Parameter.Value' --output text) || {
-      echo "ERROR: Apply the ingestion isolation infrastructure before deploying workers." >&2
+    local parameter_name="/adp/${ENVIRONMENT:-dev}/agent-context/ingestion-receiver-role-arn"
+    local lookup_result
+    if lookup_result=$(aws ssm get-parameter --name "$parameter_name" \
+      --region "${AWS_REGION:-us-east-1}" --query 'Parameter.Value' --output text 2>&1); then
+      INGESTION_RECEIVER_ROLE_ARN="$lookup_result"
+    else
+      case "$lookup_result" in
+        *"(AccessDeniedException)"*|*"(AccessDenied)"*)
+          echo "ERROR: Access denied reading ${parameter_name}. Grant the deployment identity ssm:GetParameter for this exact parameter; infrastructure presence is unknown." >&2
+          ;;
+        *"(ParameterNotFound)"*)
+          echo "ERROR: Ingestion receiver parameter ${parameter_name} was not found. Apply the reviewed ingestion isolation infrastructure before deploying ingestion workers." >&2
+          ;;
+        *)
+          echo "ERROR: Cannot read ${parameter_name} in ${AWS_REGION:-us-east-1}. Check AWS credentials and SSM availability; infrastructure presence is unknown." >&2
+          ;;
+      esac
       return 1
-    }
+    fi
   fi
   if [[ ! "$INGESTION_RECEIVER_ROLE_ARN" =~ ^arn:aws[a-z-]*:iam::[0-9]{12}:role/ ]]; then
     echo "ERROR: Ingestion receiver role is missing or invalid." >&2

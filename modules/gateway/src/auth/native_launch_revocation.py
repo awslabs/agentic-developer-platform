@@ -58,8 +58,15 @@ async def revoke_native_launch(authorization: str, expires_at: datetime):
 
 
 async def require_native_launch_session(authorization: str):
+    await require_native_launch_session_digest(_key(authorization).removeprefix("l5:devops:logged_out:"))
+
+
+async def require_native_launch_session_digest(fingerprint: str):
+    """Recheck an already authenticated, server-retained session fingerprint."""
+    if len(fingerprint) != 64 or any(value not in "0123456789abcdef" for value in fingerprint):
+        raise HTTPException(401, detail={"code": "session_required"})
     try:
-        revoked = await _client().get(_key(authorization))
+        revoked = await _client().get("l5:devops:logged_out:" + fingerprint)
     except HTTPException:
         raise
     except Exception:

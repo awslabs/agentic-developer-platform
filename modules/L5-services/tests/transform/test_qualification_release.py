@@ -176,8 +176,11 @@ def test_executable_release_entry_points(monkeypatch, tmp_path, script, argument
 
     async def invoked(source_sha, fixture, evidence, *, phase):
         calls.append((source_sha, fixture, evidence, phase))
+        return {"status": "configured"}
 
-    monkeypatch.setattr(release, "run", invoked)
+    sys.path.insert(0, str(SCRIPTS))
+    import qualification_transform_release as acceptance_entrypoint
+    monkeypatch.setattr(acceptance_entrypoint, "run", invoked)
     monkeypatch.setattr(sys, "argv", [script, *arguments, "a" * 40, str(tmp_path / "fixture.json"), str(tmp_path)])
     path = SCRIPTS / script
     assert path.is_file() and not path.is_symlink() and path.stat().st_mode & 0o100

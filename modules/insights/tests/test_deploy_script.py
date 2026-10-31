@@ -1,5 +1,6 @@
 """Offline tests for the human/CI Insights deployment entrypoint."""
 
+import base64
 import fnmatch
 import json
 import os
@@ -14,6 +15,9 @@ import unittest
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "deploy.sh"
 IMAGE = "registry.example/insights@sha256:" + "a" * 64
 DISTILLER_IMAGE = "registry.example/distiller@sha256:" + "b" * 64
+PUBLIC_PEM = "-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(
+    bytes.fromhex("302a300506032b6570032100") + b"x" * 32).decode() + "\n-----END PUBLIC KEY-----\n"
+AUTHORITY = "http://bedrockgateway.adp-gateway.svc.cluster.local:80"
 STUB = r'''
 import json
 import os
@@ -23,6 +27,18 @@ import sys
 
 command = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
+if command == "aws" and args[:2] == ["ssm", "get-parameter"] and "/insights/" in args[args.index("--name") + 1]:
+    name = args[args.index("--name") + 1]
+    with pathlib.Path(os.environ["TEST_RECEIVER_READS"]).open("a") as log:
+        log.write(name + "\n")
+    if os.environ.get("TEST_RECEIVER_DENIED"):
+        sys.exit(45)
+    value = os.environ["TEST_RECEIVER_KEYS"] if name.endswith("verification-keys") else os.environ["TEST_RECEIVER_URL"]
+    print(os.environ.get("TEST_RECEIVER_RESPONSE", json.dumps({"Parameter": {
+        "Name": name, "Type": "String", "Version": 1, "Value": value,
+        "ARN": "arn:aws:ssm:us-east-1:000000000000:parameter" + name
+    }})))
+    sys.exit(0)
 if command == "aws" and args[0] in ("ssm", "sts"):
     print("000000000000" if args[0] == "ssm" else os.environ.get("TEST_ACTIVE_ACCOUNT", "000000000000"))
     sys.exit(0)
@@ -35,6 +51,12 @@ if command == "terraform":
         if os.environ.get("TEST_INIT_FAIL"):
             sys.exit(41)
         backend.write_text(next(value.removeprefix("-backend-config=key=") for value in args if value.startswith("-backend-config=key=")))
+    elif action == "plan":
+        for arg in args:
+            if arg.startswith("-var-file="):
+                source = pathlib.Path(arg.removeprefix("-var-file="))
+                assert source.stat().st_mode & 0o077 == 0
+                pathlib.Path(os.environ["TEST_VARIABLES"]).write_text(source.read_text())
     elif action == "output":
         if not backend.exists():
             sys.exit("Backend initialization required")
@@ -77,6 +99,10 @@ class DeployScriptTest(unittest.TestCase):
             "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
             "TEST_CALLS": str(self.log),
             "TEST_BACKEND": str(self.backend),
+            "TEST_RECEIVER_READS": str(bin_dir / "receiver-reads"),
+            "TEST_VARIABLES": str(bin_dir / "variables"),
+            "TEST_RECEIVER_KEYS": json.dumps({"test-key": PUBLIC_PEM}),
+            "TEST_RECEIVER_URL": AUTHORITY,
         }
 
     def invoke(self, *args, env=None):
@@ -94,6 +120,7 @@ class DeployScriptTest(unittest.TestCase):
         plan = next(shlex.split(call) for call in calls.splitlines() if " plan " in call)
         self.assertIn("-var=emitter_image=", plan)
         self.assertIn("-var=distiller_image=", plan)
+        self.assertFalse(pathlib.Path(self.env["TEST_RECEIVER_READS"]).exists())
         self.assertIn("output -json", calls)
         self.assertNotIn("output -raw", calls)
 
@@ -116,6 +143,12 @@ class DeployScriptTest(unittest.TestCase):
                             for action in identity_read["Action"]))
         self.assertIn("arn:aws:s3:::adp-terraform-state-000000000000/dev/platform/terraform.tfstate", str(policy))
         self.assertIn("ecr:DescribeImages", str(policy))
+        ssm_read = next(statement for statement in policy["Statement"] if statement["Action"] == "ssm:GetParameter")
+        self.assertEqual(set(ssm_read["Resource"]), {
+            "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/platform/account-id",
+            "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/l5-consumer-verification-keys",
+            "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/l5-authority-gateway-url",
+        })
         network_read = next(statement for statement in policy["Statement"]
                             if "ec2:DescribeVpcEndpoints" in statement["Action"])
         self.assertEqual(set(network_read["Action"]), {
@@ -208,6 +241,39 @@ class DeployScriptTest(unittest.TestCase):
                 plan = shlex.split(next(call for call in reversed(self.log.read_text().splitlines()) if " plan " in call))
                 self.assertIn("-var=emitter_image=" + expected_emitter, plan)
                 self.assertIn("-var=distiller_image=" + expected_distiller, plan)
+
+    def test_selected_or_preserved_emitter_reads_exact_private_configuration(self):
+        for stage, extra in (("emitter", ("--image", IMAGE)), ("infra", ()),
+                             ("distiller", ("--image", DISTILLER_IMAGE))):
+            with self.subTest(stage=stage):
+                reads = pathlib.Path(self.env["TEST_RECEIVER_READS"])
+                reads.unlink(missing_ok=True)
+                result = self.invoke("--" + stage, "--plan", *extra, "--env", "dev", "--region", "us-east-1",
+                                     env=self.env | {"TEST_EXISTING_IMAGE": IMAGE})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(reads.read_text().splitlines(), [
+                    "/adp/dev/insights/l5-consumer-verification-keys", "/adp/dev/insights/l5-authority-gateway-url"])
+                self.assertEqual(json.loads(pathlib.Path(self.env["TEST_VARIABLES"]).read_text()), {
+                    "l5_consumer_verification_keys": {"test-key": PUBLIC_PEM}, "l5_authority_gateway_url": AUTHORITY})
+                call = next(call for call in reversed(self.log.read_text().splitlines()) if " plan " in call)
+                var_file = next(arg.split("=", 1)[1] for arg in shlex.split(call) if arg.startswith("-var-file="))
+                self.assertFalse(pathlib.Path(var_file).exists())
+                self.assertNotIn(PUBLIC_PEM, self.log.read_text())
+
+    def test_unreadable_or_invalid_receiver_configuration_stops_before_plan(self):
+        for change in ({"TEST_RECEIVER_DENIED": "1"}, {"TEST_RECEIVER_RESPONSE": "{}"},
+                       {"TEST_RECEIVER_RESPONSE": "[]"}, {"TEST_RECEIVER_KEYS": "{}"},
+                       {"TEST_RECEIVER_KEYS": json.dumps({"key": "-----BEGIN PRIVATE KEY-----"})},
+                       {"TEST_RECEIVER_URL": AUTHORITY.replace(":80", ":8080")},
+                       {"TEST_RECEIVER_URL": "https://gateway.example/path"}):
+            with self.subTest(change=change):
+                self.log.unlink(missing_ok=True)
+                result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1",
+                                     env=self.env | {"TEST_EXISTING_IMAGE": IMAGE} | change)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("No defaults were applied", result.stderr)
+                self.assertNotIn(" plan ", self.log.read_text())
+                self.assertNotIn(" apply ", self.log.read_text())
 
     def test_state_read_failure_stops_before_plan(self):
         result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1", env=self.env | {"TEST_OUTPUT_FAIL": "1"})

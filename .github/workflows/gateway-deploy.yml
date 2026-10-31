@@ -19,6 +19,8 @@ on:
       - 'modules/insights/results.py'
       - 'modules/gateway/scripts/stage-contracts.sh'
       - 'modules/gateway/scripts/stage-l5-wheel.sh'
+      - 'modules/gateway/scripts/stage-common-wheel.sh'
+      - 'libs/python/adp-common/**'
       - 'modules/gateway/k8s/**'
       - 'modules/gateway/alembic/versions/**'
       - 'modules/gateway/lambda/budget-usage-tracker/**'
@@ -205,7 +207,7 @@ jobs:
           FRONTEND=false
           MIGRATIONS=false
           BUDGET_LAMBDAS=false
-          if echo "$CHANGED" | grep -qE '^(contracts/|modules/L5-services/(src/|pyproject\.toml$|requirements-security\.lock$|scripts/(build-package|stage-gateway)\.sh$)|docs/l5-services/contracts/v1/[^/]+\.(json|tsv)$|modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment|batch-ssm)\.py|modules/gateway/scripts/stage-(contracts|l5-wheel)\.sh$|platform/scripts/publish-shared-image\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
+          if echo "$CHANGED" | grep -qE '^(libs/python/adp-common/|contracts/|modules/L5-services/(src/|pyproject\.toml$|requirements-security\.lock$|scripts/(build-package|stage-gateway)\.sh$)|docs/l5-services/contracts/v1/[^/]+\.(json|tsv)$|modules/gateway/src/|modules/gateway/deployment_evidence/|modules/gateway/cli/|modules/gateway/Dockerfile|modules/gateway/k8s/|modules/gateway/scripts/(migrate-before-rollout|sync-gateway-engine|sync-gateway-writers|apply-gateway-deployment|batch-ssm)\.py|modules/gateway/scripts/stage-(contracts|l5-wheel|common-wheel)\.sh$|platform/scripts/publish-shared-image\.sh$|modules/insights/(projection|results)\.py$|modules/harness/jobs/harness_jobs/identity\.py$)'; then
             BACKEND=true
           fi
           if echo "$CHANGED" | grep -qE '^modules/gateway/frontend/'; then
@@ -708,6 +710,7 @@ jobs:
           get_authority_ssm() { printf '%s\n' "${ADP_SSM_VALUES[decrypted:$1]-${2:-}}"; }
           AGENT_AUTHORITY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-authority-enabled" "false")
           ADP_WORK_CLAIMS_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claims-enabled" "false")
+          ADP_PRODUCT_STORY_DISPATCH_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-story-dispatch-enabled" "false")
           ADP_WORK_CLAIM_PRODUCER_ROLES=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claim-producer-roles" "")
           AGENT_AUTHORITY_TABLE=$(get_authority_ssm "/adp/${ENVIRONMENT}/webhook-ingress/agent-authority-table" "adp-${ENVIRONMENT}-agent-authority")
           WEBHOOK_EVENTS_TABLE=$(get_ssm "/adp/${ENVIRONMENT}/webhook-ingress/webhook-events-table" "adp-${ENVIRONMENT}-webhook-events")
@@ -805,6 +808,7 @@ jobs:
           [ "$ADP_CHAT_SANDBOX_CA_CONFIGMAP" != "None" ] || ADP_CHAT_SANDBOX_CA_CONFIGMAP=""
           ADP_CHAT_DATA_URL=""
           [ -z "$ADP_CHAT_SANDBOX_CA_CONFIGMAP" ] || ADP_CHAT_DATA_URL="https://chat-sandbox-gateway.adp-gateway.svc:8443"
+          PLATFORM_OPERATOR_ROLE_ARNS=$(python3 modules/gateway/scripts/platform-operator-roles.py "$ENVIRONMENT" "$AWS_REGION" "$EFFECTIVE_ACCOUNT")
           # Crew proxy tuning and checkpoints (#7902): gateway-infra SSM parameters
           # (chief-of-staff-flags.tf, crew-checkpoints.tf); same parameters and defaults as
           # deploy-all.sh Step 4. Malformed numbers fall back to the code's defaults; the
@@ -896,6 +900,7 @@ jobs:
               -e "s|__VAULT_ENFORCE_CREDENTIAL_HOST_BINDING__|${VAULT_ENFORCE_CREDENTIAL_HOST_BINDING}|g" \
               -e "s|__BEDROCK_ROUTING_SHADOW_MODE__|${BEDROCK_ROUTING_SHADOW_MODE}|g" \
               -e "s|__PLATFORM_BEDROCK_ACCOUNT_ID__|${EFFECTIVE_ACCOUNT}|g" \
+              -e "s|__PLATFORM_OPERATOR_ROLE_ARNS__|${PLATFORM_OPERATOR_ROLE_ARNS}|g" \
               -e "s|__PERSONA_MODEL_MAPPING_ENABLED__|${PERSONA_MODEL_MAPPING_ENABLED}|g" \
               -e "s|__MODEL_ALLOWED_MODELS_CONFIG__|${MODEL_ALLOWED_MODELS_CONFIG_SED}|g" \
               -e "s|__MODEL_PROBE_ENABLED__|${MODEL_PROBE_ENABLED}|g" \
@@ -916,6 +921,7 @@ jobs:
               -e "s|__AGENT_CONTROL_CLUSTER_POD_CIDRS__|${AGENT_CONTROL_CLUSTER_POD_CIDRS}|g" \
               -e "s|__AGENT_AUTHORITY_ENABLED__|${AGENT_AUTHORITY_ENABLED}|g" \
               -e "s|__ADP_WORK_CLAIMS_ENABLED__|${ADP_WORK_CLAIMS_ENABLED}|g" \
+              -e "s|__ADP_PRODUCT_STORY_DISPATCH_ENABLED__|${ADP_PRODUCT_STORY_DISPATCH_ENABLED}|g" \
               -e "s|__ADP_WORK_CLAIM_PRODUCER_ROLES__|${ADP_WORK_CLAIM_PRODUCER_ROLES}|g" \
               -e "s|__AGENT_AUTHORITY_TABLE__|${AGENT_AUTHORITY_TABLE}|g" \
               -e "s|__WEBHOOK_EVENTS_TABLE__|${WEBHOOK_EVENTS_TABLE}|g" \
@@ -1122,6 +1128,8 @@ jobs:
           fi
           L5_WORK_QUEUE_URL=$(get_ssm "/adp/${ENVIRONMENT}/gateway/l5-work-queue-url" "")
           [[ "$L5_WORK_QUEUE_URL" =~ ^https://sqs\.[a-z0-9-]+\.amazonaws\.com/[0-9]{12}/adp-${ENVIRONMENT}-l5-work$ ]] || L5_WORK_QUEUE_URL=""
+          L5_CONSUMER_TARGETS=$(get_ssm "/adp/${ENVIRONMENT}/gateway/l5-consumer-targets" "{}")
+          L5_CONSUMER_TARGETS=$(printf '%s' "$L5_CONSUMER_TARGETS" | python3 "modules/gateway/src/l5_consumer_config.py")
           L5_FINOPS_ADMISSION_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/l5-finops-admission-enabled" "false")
           [[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"
           BG_PRODUCT_PROFILE_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-profile-enabled" "false")
@@ -1180,6 +1188,7 @@ jobs:
               -e "s|__L5_DEPLOYMENT_ENV__|${ENVIRONMENT}|g" \
               -e "s|__L5_WORK_QUEUE_URL__|${L5_WORK_QUEUE_URL}|g" \
               -e "s|__L5_FINOPS_ADMISSION_ENABLED__|${L5_FINOPS_ADMISSION_ENABLED}|g" \
+              -e "s|__L5_CONSUMER_TARGETS__|${L5_CONSUMER_TARGETS}|g" \
               -e "s|__BG_PRODUCT_PROFILE_ENABLED__|${BG_PRODUCT_PROFILE_ENABLED}|g" \
               -e "s|__BG_INSIGHTS_RESULTS_BUCKET__|${BG_INSIGHTS_RESULTS_BUCKET}|g" \
               -e "s|__BG_PRODUCT_ONBOARDING_ENABLED__|${BG_PRODUCT_ONBOARDING_ENABLED}|g" \
@@ -1858,25 +1867,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install generated-fixture test dependencies
-        run: |
-          python -m pip install pytest==9.0.3 pytest-asyncio==1.4.0 PyYAML==6.0.3 ruff==0.9.6
-          python -m pip install -e 'modules/gateway[dev]' -e modules/tools -e modules/tools/facade moto==5.0.27 'aiosqlite>=0.20.0'
+        run: bash tests/e2e/tools/atlassian_identity_ci.sh install
       - name: Exercise the three controlled procedures and safety regressions
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/atlassian-identity-proof"
-          python -m pytest -q -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/atlassian-identity-proof/junit.xml" \
-            tests/e2e/tools/test_atlassian_provider_setup.py \
-            tests/e2e/tools/test_atlassian_handoff_procedure.py \
-            tests/e2e/tools/test_atlassian_capability_procedure.py \
-            tests/e2e/tools/test_atlassian_lifecycle_procedure.py \
-            tests/e2e/tools/test_atlassian_catalogue.py \
-            tests/e2e/tools/test_atlassian_contract.py \
-            tests/e2e/tools/test_atlassian_handoff.py \
-            tests/e2e/tools/test_atlassian_oauth_probe.py \
-            tests/e2e/tools/test_atlassian_listener.py \
-            tests/e2e/tools/test_atlassian_probe_ledger.py
-          python -m tests.e2e.tools.atlassian_phase report --output "$RUNNER_TEMP/atlassian-identity-proof"
+        run: bash tests/e2e/tools/atlassian_identity_ci.sh run
       - name: Retain controlled proof report privately
         id: publish-proof
         if: always()

@@ -91,7 +91,7 @@ export function operationsStoryTools() {
     try {
       let text = await invokeOperationsStoryTool(operation, args);
       const result = JSON.parse(text);
-      const rejectedMerge = operation === 'repair_merge' && result.merge?.merged !== true;
+      const rejectedMerge = operation === 'repair_merge' && !result.error && result.merge?.merged !== true;
       if (rejectedMerge) text = JSON.stringify({ ...result,
         error: 'repair_merge_not_completed',
         next_action: 'The repair is still unmerged. Read its blockers with repair_status; fix failed checks or use repair_wait for pending checks, then retry repair_merge. Do not dispatch a deployment yet.',

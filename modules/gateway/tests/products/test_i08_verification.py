@@ -201,3 +201,94 @@ async def test_commit_read_failure_does_not_fall_back_to_metadata(status_code, c
 
     result = await observe_binding(binding, installation, github_client=FailingCommit())
     assert result["coverage"] == coverage and "observed" not in result
+
+
+@pytest.mark.asyncio
+async def test_explicit_pin_stays_fixed_when_default_branch_changes():
+    binding, installation = selection()
+    binding.desired = {"source_revision": "c" * 40}
+    client = FakeGitHub(revision="c" * 40)
+    first = await observe_binding(binding, installation, github_client=client)
+    client.branch = "new-default"
+    second = await observe_binding(binding, installation, github_client=client)
+    assert first["observed"]["source_revision"] == second["observed"]["source_revision"] == "c" * 40
+    assert [call[-1] for call in client.calls if call[0] == "commit"] == ["/repos/example/app/commits/" + "c" * 40] * 2
+    assert binding.observed is None
+
+
+@pytest.mark.asyncio
+async def test_pinned_commit_read_does_not_require_a_default_branch():
+    binding, installation = selection()
+    binding.desired = {"source_revision": "c" * 40}
+    result = await observe_binding(binding, installation, github_client=FakeGitHub(branch=None, revision="c" * 40))
+    assert result["observed"]["source_revision"] == "c" * 40
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("desired", [{"source_revision": value} for value in ("", "main", "c" * 39, "C" * 40, "2026-10-31", 42, [])] + [[], "bad"])
+async def test_invalid_stored_pin_never_calls_provider_or_falls_back(desired):
+    binding, installation = selection()
+    binding.desired = desired
+    client = FakeGitHub()
+    result = await observe_binding(binding, installation, github_client=client)
+    assert result == {"coverage": "unavailable", "reason": "source_revision_invalid", "status": "unverified"}
+    assert client.calls == []
+
+
+@pytest.mark.asyncio
+async def test_provider_cannot_replace_requested_commit_with_another_valid_sha():
+    binding, installation = selection()
+    binding.desired = {"source_revision": "c" * 40}
+    client = FakeGitHub(revision="d" * 40)
+    result = await observe_binding(binding, installation, github_client=client)
+    assert result == {"coverage": "unavailable", "reason": "source_revision_mismatch", "status": "unverified"}
+    assert client.calls[-1][-1] == "/repos/example/app/commits/" + "c" * 40
+    assert len(client.calls) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code,coverage", [(401, "denied"), (403, "denied"), (404, "denied"), (503, "unavailable")])
+async def test_unavailable_pin_is_not_replaced_by_default_branch(status_code, coverage):
+    binding, installation = selection()
+    binding.desired = {"source_revision": "c" * 40}
+
+    class MissingCommit(FakeGitHub):
+        async def installation_request(self, installation_id, method, path):
+            self.calls.append(("commit", installation_id, method, path))
+            response = httpx.Response(status_code, request=httpx.Request(method, "https://api.github.test" + path))
+            response.raise_for_status()
+
+    client = MissingCommit()
+    result = await observe_binding(binding, installation, github_client=client)
+    assert result["coverage"] == coverage and "observed" not in result
+    assert client.calls == [("installation", 17), ("repository", 17, 35), ("commit", 17, "GET", "/repos/example/app/commits/" + "c" * 40)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repository_id,owner_id", [(36, 27), (35, 28)])
+async def test_pin_never_bypasses_repository_and_owner_identity(repository_id, owner_id):
+    binding, installation = selection()
+    binding.desired = {"source_revision": "c" * 40}
+    client = FakeGitHub(repository_id=repository_id, owner_id=owner_id, revision="c" * 40)
+    assert (await observe_binding(binding, installation, github_client=client))["coverage"] == "denied"
+    assert not any(call[0] == "commit" for call in client.calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("attribute,value", [("id", "other"), ("org_id", "other"), ("provider", "other"), ("ownership_disputed", True)])
+async def test_pin_never_bypasses_current_installation_authority(attribute, value):
+    binding, installation = selection()
+    binding.desired = {"source_revision": "c" * 40}
+    setattr(installation, attribute, value)
+    client = FakeGitHub(revision="c" * 40)
+    assert (await observe_binding(binding, installation, github_client=client))["coverage"] == "denied"
+    assert client.calls == []
+
+
+@pytest.mark.asyncio
+async def test_explicit_null_pin_keeps_default_branch_tracking():
+    binding, installation = selection()
+    binding.desired = {"source_revision": None}
+    client = FakeGitHub()
+    assert (await observe_binding(binding, installation, github_client=client))["observed"]["source_revision"] == "a" * 40
+    assert client.calls[-1][-1] == "/repos/example/app/commits/main"

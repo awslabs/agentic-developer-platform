@@ -63,6 +63,19 @@ resource "kubernetes_deployment_v1" "service" {
           image             = each.value
           image_pull_policy = "Always"
           port { container_port = 8080 }
+          dynamic "env" {
+            for_each = each.key == "emitter" ? {
+              AWS_REGION                    = var.aws_region
+              L5_INSIGHTS_EVIDENCE_BUCKET   = aws_s3_bucket.evidence.id
+              L5_INSIGHTS_EVIDENCE_KMS_KEY  = aws_kms_key.evidence.arn
+              L5_CONSUMER_VERIFICATION_KEYS = jsonencode(var.l5_consumer_verification_keys)
+              L5_AUTHORITY_GATEWAY_URL      = var.l5_authority_gateway_url
+            } : {}
+            content {
+              name  = env.key
+              value = env.value
+            }
+          }
           resources {
             requests = { cpu = "100m", memory = "128Mi" }
             limits   = { cpu = "500m", memory = "512Mi" }
@@ -81,6 +94,43 @@ resource "kubernetes_deployment_v1" "service" {
     ignore_changes = [spec[0].replicas]
   }
   depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.allowed]
+}
+
+resource "kubernetes_service_v1" "l5_emitter" {
+  count = contains(keys(local.images), "emitter") ? 1 : 0
+  metadata {
+    name      = "insights-emitter"
+    namespace = kubernetes_namespace_v1.insights.metadata[0].name
+  }
+  spec {
+    type     = "ClusterIP"
+    selector = { app = "insights-emitter" }
+    port {
+      port        = 8080
+      target_port = 8080
+    }
+  }
+}
+
+resource "kubernetes_network_policy_v1" "l5_emitter_ingress" {
+  metadata {
+    name      = "l5-emitter-gateway-only"
+    namespace = kubernetes_namespace_v1.insights.metadata[0].name
+  }
+  spec {
+    pod_selector { match_labels = { app = "insights-emitter" } }
+    policy_types = ["Ingress"]
+    ingress {
+      ports {
+        port     = "8080"
+        protocol = "TCP"
+      }
+      from {
+        namespace_selector { match_labels = { "kubernetes.io/metadata.name" = "adp-gateway" } }
+        pod_selector { match_labels = { app = "bedrockgateway" } }
+      }
+    }
+  }
 }
 
 resource "kubernetes_network_policy_v1" "deny" {

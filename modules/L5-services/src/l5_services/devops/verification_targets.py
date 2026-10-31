@@ -97,7 +97,7 @@ def verify_observation(options, scope, observation, *, now, deadline):
     return observation
 
 
-async def verify_target(options, scope, reader, *, now, deadline):
+async def verify_target(options, scope, reader, *, now, deadline, clock=None):
     if (reader is None or not callable(getattr(reader, "read_deployment", None))
             or not callable(getattr(reader, "read_scenarios", None))):
         raise HTTPException(503, detail={"code": "deployment_evidence_adapter_unavailable"})
@@ -105,5 +105,7 @@ async def verify_target(options, scope, reader, *, now, deadline):
     if not isinstance(observation, dict):
         raise HTTPException(409, detail={"code": "verification_target_unverified"})
     specs = await reader.read_scenarios(options["scenarios"])
+    # A request-local producer observes after admission starts. Check freshness
+    # at read completion while retaining the original bounded run deadline.
     return verify_observation(options, scope, {**observation, "scenario_specs": specs},
-                              now=now, deadline=deadline)
+                              now=clock() if clock is not None else now, deadline=deadline)

@@ -11,6 +11,7 @@ from l5_services.adapters.finops.binding import FinOpsBindingProvider
 from l5_services.adapters.finops.inquiry import FinOpsInquiryAdapter
 from l5_services.adapters.finops.private_bridge import PrivateFinOpsBridge
 from l5_services.workers.execution import AuthorityRevoked, ExecutionService
+from l5_services.publication.installed import installed_publication_client
 
 
 def _private_executor():
@@ -132,4 +133,8 @@ def factory():
 
     return ExecutionService(sessions, resources.ScopedSources(transport), None, publish,
                             authorize, archive_store=archive, binding_authorize=authorize_setup,
+                            finops_context_client=installed_publication_client(service_kind="finops",
+                                destination="product-context", transport=transport, sessions=sessions),
+                            finops_insights_client=installed_publication_client(service_kind="finops",
+                                destination="engineering-insights", transport=transport, sessions=sessions),
                             finops_adapter=adapter, service_id="finops")

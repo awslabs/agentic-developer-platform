@@ -58,6 +58,11 @@ def owner_scope(member: User, tenant_id: str):
 
 
 async def current_l5_parent(db: AsyncSession, grant: CredentialServiceDelegation) -> bool:
+    from src.auth.l5_execution_scope import current_execution_scope
+    from src.auth.l5_transform_branch_scope import occurrence_source, parent_scope
+
+    if not await current_execution_scope(db, grant):
+        return False
     if grant.parent_delegation_id is None:
         return True
     parent = await db.get(CredentialServiceDelegation, grant.parent_delegation_id, populate_existing=True)
@@ -73,16 +78,22 @@ async def current_l5_parent(db: AsyncSession, grant: CredentialServiceDelegation
         and parent.product_id == grant.product_id
         and parent.project_id == grant.project_id
         and parent.created_by == grant.created_by
+        and parent.execution_scope == parent_scope(grant.execution_scope)
         and parent.binding_generation == grant.binding_generation
         and set(grant.operations).issubset(parent.operations)
         and set(grant.capabilities).issubset(parent.capabilities)
-        and all(source in parent.sources for source in grant.sources)
+        and all(source in parent.sources or source == occurrence_source(grant) for source in grant.sources)
     )
 
 
 async def service_product_scope(
     db: AsyncSession, actor: TokenContext, delegation_id: str | None, product_id: str, project_id: str, operation: str
 ) -> CredentialServiceDelegation | None:
+    return await _service_product_scope(db, actor, delegation_id, product_id, project_id, operation, getattr(actor, "agent_registry_id", ""))
+
+
+async def _service_product_scope(db, actor, delegation_id, product_id, project_id, operation, delegated_service_id):
+    """Shared current-owner checks; callers own any narrow service mediation."""
     from src.auth.vault_service import _visible_credential_filter
 
     if actor.account_type != "service" or actor.auth_source != "iam" or not actor.agent_registry_id or not delegation_id:
@@ -100,7 +111,7 @@ async def service_product_scope(
         credential_expiry = credential_expiry.replace(tzinfo=UTC)
     if (
         grant is None
-        or grant.service_id != actor.agent_registry_id
+        or grant.service_id != delegated_service_id
         or (credential is None and grant.installation_id is None)
         or (credential is not None and credential.org_id != grant.tenant_id)
         or (credential_expiry is not None and credential_expiry <= utcnow())

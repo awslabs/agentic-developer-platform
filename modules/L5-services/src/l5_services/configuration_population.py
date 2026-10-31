@@ -287,7 +287,7 @@ def populate_settings(
             raise ValueError("Transform connection_ref must be currently authorized")
     if service_id == "devops":
         validate_devops_selection(choices["devops"], tenant_id, project_id, selected_sources,
-                                  authorized_connection_refs(available_sources, tenant_id, project_id))
+                                  authorized_connection_refs(available_sources, tenant_id, project_id), enabled=choices.get("enabled") is True)
     elif service_id == "well_architected":
         if choices.get("capabilities") != ["architecture_review"] or not selected_sources:
             raise ValueError("architecture_review requires pinned sources")

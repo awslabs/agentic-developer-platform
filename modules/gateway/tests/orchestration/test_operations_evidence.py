@@ -109,6 +109,7 @@ async def test_refuses_invalid_receipts(session, monkeypatch, invalid, component
             repository_identity="aws-e/adp",
             required_inputs=[SimpleNamespace(source="deployment_workflow:deploy.yml")],
             operational_release_binding=SimpleNamespace(
+                maintenance_adoption_id=None,
                 repository="aws-e/adp",
                 component=component,
                 target="dev",
@@ -241,6 +242,7 @@ async def test_report_only_prose_holds_without_runtime_receipt(session, monkeypa
     report.operations_report_receipt = {"recorded": True, "run_id": run_id, "report": "Deployed tools-facade"}
     expected = SimpleNamespace(
         node=SimpleNamespace(
+            operational_release_binding=None,
             executor=SimpleNamespace(role="operate", persona="operations"),
             evidence_expectations=["runtime_verified:tools-facade"],
             repository_identity="aws-e/adp",
@@ -328,6 +330,7 @@ async def test_receipt_backed_result_records_ids_after_authenticated_report(sess
     )
     contract = SimpleNamespace(
         node=SimpleNamespace(
+            operational_release_binding=None,
             executor=SimpleNamespace(role="operate", persona="operations"),
             evidence_expectations=["runtime_verified:tools-facade"],
             repository_identity=repository_identity,
@@ -582,6 +585,7 @@ async def test_three_repair_merges_advance_pins_durably_without_changing_accepte
     accepted = SimpleNamespace(
         plan_version=1,
         node=SimpleNamespace(
+            operational_release_binding=None,
             repository_identity="example/service",
             required_inputs=[
                 SimpleNamespace(source=prefix + value)
@@ -731,6 +735,7 @@ async def test_bound_repair_preserves_source_definition_and_scope(session, monke
             evidence_expectations=["runtime_verified:gateway"],
             required_inputs=[SimpleNamespace(source="deployment_workflow:deploy.yml")],
             operational_release_binding=SimpleNamespace(
+                maintenance_adoption_id=None,
                 repository="aws-e/adp",
                 component="gateway",
                 target="dev",
@@ -968,6 +973,7 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(
                 repository="aws-e/adp",
                 component=component,
                 target=target_name,
+                maintenance_adoption_id=None,
                 default_branch="main",
                 workflows=[workflow_name],
                 product_cases=selected_cases if product_selected else "none",
@@ -1962,6 +1968,7 @@ async def _fenced_run_under_two_plans(session, *, node_changed_by_amendment):  #
     await session.flush()
     contract = SimpleNamespace(
         node=SimpleNamespace(
+            operational_release_binding=None,
             executor=SimpleNamespace(role="operate", persona="operations"),
             evidence_expectations=["runtime_verified:tools-facade"],
             repository_identity=None,

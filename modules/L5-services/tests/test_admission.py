@@ -156,6 +156,40 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
         }
         return run_input, verified
 
+    async def test_replay_only_never_captures_or_republishes_existing_work(self):
+        from hashlib import sha256
+        from unittest.mock import AsyncMock
+
+        inputs, verified = self.submission()
+        run, receipt, work = self.admission()
+        run.input = inputs
+        receipt.request_hash = sha256(json.dumps({"input": inputs, "event_id": None, "exclusions": verified["exclusions"]},
+                                               sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        async with self.sessions() as session:
+            await persist_admission(session, run, receipt, work)
+        source, publish = AsyncMock(), AsyncMock()
+        async with self.sessions() as session:
+            returned = await submit_and_dispatch(session, self.sessions, source, publish, inputs, verified,
+                                                 receipt.idempotency_key, now=self.now, replay_only=True)
+        self.assertEqual(returned.run_id, run.run_id)
+        source.pin_source.assert_not_awaited()
+        publish.assert_not_awaited()
+        self.assertEqual(await self.counts(), [1, 1, 1])
+
+    async def test_replay_only_missing_receipt_cannot_create_native_work(self):
+        from unittest.mock import AsyncMock
+
+        inputs, verified = self.submission()
+        source, publish = AsyncMock(), AsyncMock()
+        async with self.sessions() as session:
+            with self.assertRaises(HTTPException) as missing:
+                await submit_and_dispatch(session, self.sessions, source, publish, inputs, verified,
+                                          "missing-key-00001", now=self.now, replay_only=True)
+        self.assertEqual(missing.exception.detail["code"], "l5_effect_existing_replay_required")
+        source.pin_source.assert_not_awaited()
+        publish.assert_not_awaited()
+        self.assertEqual(await self.counts(), [0, 0, 0])
+
     async def test_finops_admitted_runs_match_mcp_output_schemas(self):
         catalogue = Path(__file__).resolve().parents[3] / "docs/l5-services/contracts/v1/mcp-tools.json"
         tools = {tool["x-http-operation"]: tool for tool in json.loads(catalogue.read_text())}

@@ -1,5 +1,7 @@
 """Offline, capability-specific DevOps configuration checks."""
 
+from decimal import Decimal, InvalidOperation
+
 from l5_services.devops.prevention import PreventionPolicy
 from l5_services.devops.source_readiness import qualify_source_readiness
 
@@ -14,6 +16,9 @@ REQUIRED_INPUTS = {
 
 def readiness_gaps(settings: dict) -> list[str]:
     """Report missing inputs without treating selected, unverified assets as ready."""
+    if settings.get("enabled") is True:
+        manual_investigation_selection(settings)
+        return ["investigation.setup_activation_required"]
     capabilities = settings.get("capabilities")
     devops = settings.get("devops")
     if (
@@ -85,6 +90,12 @@ def integration_readiness(settings: dict, observations: list[dict] | None = None
                             "reason": "integration_readback_missing",
                             "events": {"status": "verifying", "reason": "event_support_unverified"}})
         else:
+            if isinstance(matches[0].get("unavailable"), dict):
+                failure = matches[0]["unavailable"]
+                results.append({"version": 1, "kind": kind, "status": "blocked",
+                                "reason": failure.get("code", "integration_readback_missing"),
+                                "message": failure.get("message", "Recheck the selected integration's current provider access.")})
+                continue
             try:
                 results.append(qualify_source_readiness(selection, matches[0]["evidence"], matches[0]["native"]))
             except (ValueError, KeyError, TypeError, AttributeError):
@@ -121,7 +132,7 @@ def _references(value):
             yield from _references(child)
 
 
-def validate_devops_selection(devops, tenant_id, project_id, selected_sources, connections):
+def validate_devops_selection(devops, tenant_id, project_id, selected_sources, connections, *, enabled=False):
     """Reject foreign or inferred runtime selections before storing a draft."""
     if set(devops) - DEVOPS_FIELDS:
         raise ValueError("unsupported DevOps choice")
@@ -134,7 +145,7 @@ def validate_devops_selection(devops, tenant_id, project_id, selected_sources, c
         raise ValueError("unsupported DevOps authentication mode")
     if devops.get("browser_launch_policy") not in {None, "disabled", "scoped_session"}:
         raise ValueError("unsupported DevOps browser policy")
-    if devops.get("prevention_enabled") is True or any(
+    if devops.get("prevention_enabled") is True or not enabled and any(
         trigger.get("enabled") for trigger in devops.get("trigger_policies", [])
     ):
         raise ValueError("DevOps draft cannot enable native automation")
@@ -158,3 +169,61 @@ def validate_devops_selection(devops, tenant_id, project_id, selected_sources, c
             raise ValueError("DevOps reference must belong to selected project")
         if reference["record_type"] == "connection" and reference not in connections:
             raise ValueError("DevOps connection must be explicitly authorized")
+
+
+def manual_investigation_selection(settings):
+    """Initial activation supports a bounded manual task in a dedicated space.
+
+    A selected environment and nonempty authorized resource selection remain
+    mandatory. Saving this mode does not qualify workload diagnosis or release gates.
+    """
+    selected = settings.get("devops") or {}
+    triggers = selected.get("trigger_policies") or []
+    accounts = selected.get("accounts") or []
+    sources = settings.get("source_refs") or []
+    if (
+        settings.get("enabled") is not True
+        or settings.get("capabilities") != ["investigation"]
+        or not isinstance(settings.get("classification"), str) or not settings["classification"]
+        or settings.get("triggers")
+        or selected.get("space_mode") != "create"
+        or selected.get("existing_space_id")
+        or selected.get("integrations") or selected.get("incident_sources")
+        or selected.get("prevention_enabled")
+        or (selected.get("prevention_policy") or {}).get("enabled")
+        or selected.get("browser_launch_policy") not in {None, "disabled"}
+        or selected.get("permitted_native_actions")
+        or len(triggers) != 1 or not isinstance(triggers[0], dict)
+        or len(accounts) != 1 or not isinstance(accounts[0], dict)
+        or len(sources) != 1 or not isinstance(sources[0], dict)
+        or sources[0].get("record_type") != "environment"
+    ):
+        raise ValueError("Enable only a bounded manual investigation with one selected environment and native automation disabled")
+    trigger, environment = triggers[0], sources[0]
+    environments = accounts[0].get("environments") or []
+    if (
+        trigger.get("kind") != "manual" or trigger.get("capability") != "investigation"
+        or trigger.get("enabled") is not True or not isinstance(trigger.get("binding_id"), str)
+        or not trigger["binding_id"] or trigger.get("environment_ref") != environment
+        or not isinstance(trigger.get("resource_refs"), list) or not 1 <= len(trigger["resource_refs"]) <= 100
+        or not isinstance(trigger.get("telemetry_refs"), list) or len(trigger["telemetry_refs"]) > 100
+        or len(environments) != 1 or environments[0].get("environment_ref") != environment
+        or environments[0].get("resource_refs") != trigger["resource_refs"]
+        or environment.get("source_connection_id") != (selected.get("hosting_connection_ref") or {}).get("record_id")
+    ):
+        raise ValueError("Manual investigation requires the exact setup binding, selected environment and explicit authorized resources")
+    limits = settings.get("limits") or {}
+    try:
+        cost = Decimal(limits["max_cost"])
+    except (KeyError, InvalidOperation, TypeError, ValueError):
+        raise ValueError("Manual investigation requires a finite USD budget") from None
+    if (
+        not cost.is_finite() or cost <= 0 or limits.get("currency") != "USD"
+        or type(limits.get("deadline_seconds")) is not int or not 60 <= limits["deadline_seconds"] <= 3600
+        or limits.get("max_provider_attempts") != 1 or type(limits.get("max_provider_attempts")) is not int
+        or type(limits.get("max_polls")) is not int or not 1 <= limits["max_polls"] <= 60
+        or limits.get("concurrency") != 1 or type(limits.get("concurrency")) is not int
+        or not isinstance(limits.get("policy_ref"), dict)
+    ):
+        raise ValueError("Manual investigation requires one provider attempt, concurrency one, finite polling and a budget policy")
+    return trigger

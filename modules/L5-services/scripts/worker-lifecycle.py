@@ -13,6 +13,10 @@ import tempfile
 import time
 from pathlib import Path
 
+# Rollout runs before package installation. Resolve only this reviewed checkout.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from l5_services.runtime_names import functions
+
 
 def aws(*arguments):
     result = subprocess.run(
@@ -106,15 +110,6 @@ def manifest_for(bucket, source, wheel_digest, version):
     )
 
 
-def functions(environment, service="security"):
-    if environment not in {"dev", "test", "prod"}:
-        raise ValueError("Unsupported protected environment")
-    if service not in {"security", "devops", "transform", "well_architected", "finops"}:
-        raise ValueError("Unsupported L5 service")
-    suffix = "" if service == "security" else "-" + service.replace("_", "-")
-    return (f"adp-{environment}-l5{suffix}-worker", f"adp-{environment}-l5{suffix}-repair")
-
-
 def mapping(worker, environment, account, service="security"):
     mappings = aws(
         "lambda", "list-event-source-mappings", "--function-name", worker
@@ -149,6 +144,45 @@ FACTORIES = {
     "finops": "l5_services.runtime_finops:factory",
 }
 
+CONTRIBUTION_SUFFIXES = {
+    "security": "l5-contributions",
+    "devops": "l5-devops-contributions",
+    "transform": "l5-transform-contributions",
+    "well_architected": "l5-wa-contributions",
+    "finops": "l5-cost-contributions",
+}
+
+SERVICE_RUNTIME_FIELDS = {
+    "transform": (
+        "L5_TRANSFORM_ARTIFACT_BUCKET", "L5_TRANSFORM_CLUSTER_ENDPOINT",
+        "L5_TRANSFORM_CLUSTER_NAME", "L5_TRANSFORM_CLUSTER_CA",
+        "L5_TRANSFORM_NODE_NAME", "L5_TRANSFORM_NODE_UID",
+        "L5_TRANSFORM_PROVIDER_NAMESPACE", "L5_TRANSFORM_PROVIDER_IMAGE",
+        "L5_TRANSFORM_CHECK_NAMESPACE", "L5_TRANSFORM_CHECK_IMAGE",
+    ),
+    "finops": ("L5_FINOPS_EXECUTOR_ARN",),
+}
+
+
+class WorkerConfigurationError(ValueError):
+    """Public diagnosis contains known field names, never runtime values."""
+
+    def __init__(self, fields):
+        super().__init__("Installed worker configuration is missing or invalid")
+        action = "Correct the selected service's private infrastructure inputs and apply its reviewed root. "
+        if any(field.startswith("L5_TRANSFORM_") for field in fields):
+            action += "Complete the Transform artifact/executor bootstrap and use its verified cluster, isolated node, " \
+                      "namespaces and immutable image references for worker and repair configuration. "
+        if "L5_FINOPS_EXECUTOR_ARN" in fields:
+            action += "Install the selected FinOps executor and use its exact function reference. "
+        if "L5_RDS_CONNECT_ARN" in fields:
+            action += "L5_RDS_CONNECT_ARN must be injected from the same rds_connect_arn used by worker IAM. "
+        self.diagnosis = {
+            "category": "worker_configuration_invalid",
+            "fields": sorted(fields),
+            "next_action": action + "Verify worker and repair configuration before retrying rollout; do not enable consumers.",
+        }
+
 
 def additional_worker_policies(service, environment, account, region, configured):
     """Only reviewed service roots may extend the shared worker's IAM policy."""
@@ -156,7 +190,7 @@ def additional_worker_policies(service, environment, account, region, configured
         name = f"adp-{environment}-l5-finops-executor"
         arn = f"arn:aws:lambda:{region}:{account}:function:{name}"
         if configured.get("L5_FINOPS_EXECUTOR_ARN") != arn:
-            raise ValueError("FinOps executor does not belong to the installed service")
+            raise WorkerConfigurationError(["L5_FINOPS_EXECUTOR_ARN"])
         return {name + "-private": {"Version": "2012-10-17", "Statement": [
             {"Effect": "Allow", "Action": ["lambda:InvokeFunction"], "Resource": arn},
             {"Effect": "Allow", "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
@@ -165,7 +199,7 @@ def additional_worker_policies(service, environment, account, region, configured
     if service == "transform":
         bucket = f"adp-{environment}-l5-transform-{account}"
         if configured.get("L5_TRANSFORM_ARTIFACT_BUCKET") != bucket:
-            raise ValueError("Transform artifacts do not belong to the installed service")
+            raise WorkerConfigurationError(["L5_TRANSFORM_ARTIFACT_BUCKET"])
         arn = f"arn:aws:s3:::{bucket}"
         return {"transform-artifacts": {"Version": "2012-10-17", "Statement": [
             {"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObjectVersion"],
@@ -197,15 +231,29 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
     )
     database = configured.get("L5_RDS_CONNECT_ARN", "")
     bucket = configured.get("L5_ARCHIVE_BUCKET", "")
-    if (gateway is None or not re.fullmatch(
-            rf"arn:aws:rds-db:{region}:{account}:dbuser:[A-Za-z0-9-]+/[A-Za-z0-9_]+", database)
-            or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{2,62}", bucket)
-            or configured.get("L5_WORKER_FACTORY") != FACTORIES.get(service)
-            or configured.get("L5_SERVICE_ID") not in ({None, "security"} if service == "security" else {service})
-            or any(not configured.get(name) for name in (
-                "L5_RDS_HOST", "L5_RDS_PORT", "L5_RDS_DATABASE", "L5_RDS_USER"))):
-        raise ValueError("Installed worker scope or dependency configuration changed")
+    checks = {
+        "L5_GATEWAY_URL": gateway is not None,
+        "L5_RDS_CONNECT_ARN": bool(re.fullmatch(
+            rf"arn:aws:rds-db:{region}:{account}:dbuser:[A-Za-z0-9-]+/[A-Za-z0-9_]+", database)),
+        "L5_ARCHIVE_BUCKET": bool(re.fullmatch(r"[a-z0-9][a-z0-9.-]{2,62}", bucket)),
+        "L5_WORKER_FACTORY": configured.get("L5_WORKER_FACTORY") == FACTORIES.get(service),
+        "L5_SERVICE_ID": configured.get("L5_SERVICE_ID") in ({None, "security"} if service == "security" else {service}),
+        **{name: bool(configured.get(name)) for name in (
+            "L5_RDS_HOST", "L5_RDS_PORT", "L5_RDS_DATABASE", "L5_RDS_USER")},
+        **{name: isinstance(configured.get(name), str) and bool(configured[name].strip())
+           for name in SERVICE_RUNTIME_FIELDS.get(service, ())},
+    }
+    if not all(checks.values()):
+        raise WorkerConfigurationError([name for name, valid in checks.items() if not valid])
     gateway_arn = f"arn:aws:execute-api:{region}:{account}:{gateway.group(1)}/*/*/internal/*"
+    gateway_api = f"arn:aws:execute-api:{region}:{account}:{gateway.group(1)}"
+    repair_contributions = [
+        f"{gateway_api}/*/{method}/internal/v1/{consumer}/{CONTRIBUTION_SUFFIXES[service]}{suffix}"
+        for consumer in (["context"] if service == "security" else ["context", "insights"])
+        for method, suffix in (("POST", ""), ("POST", "/*/invalidate"), ("GET", "/*"))
+    ]
+    if service in {"well_architected", "transform"}:
+        repair_contributions.append(f"{gateway_api}/*/POST/internal/v1/l5/{service.replace('_', '-')}/schedule-admissions")
     archive_arn = f"arn:aws:s3:::{bucket}/l5/{service}/work/*"
     network_actions = [
         "ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces",
@@ -254,6 +302,8 @@ def scope_readback(environment, account, worker, repair, observed, service="secu
                 {"Effect": "Allow", "Action": network_actions, "Resource": "*"},
                 {"Effect": "Deny", "Action": network_actions, "Resource": "*",
                  "Condition": {"ArnEquals": {"lambda:SourceFunctionArn": function_arn}}},
+                *([{"Effect": "Allow", "Action": ["execute-api:Invoke"],
+                    "Resource": repair_contributions}] if label == "repair" else []),
             ],
         }
         policy = aws("iam", "get-role-policy", "--role-name", function, "--policy-name", function)
@@ -468,21 +518,26 @@ def main(argv=None):
         "result": "failed",
         "retained": "SQL history, queues and provider assets require reviewed drain and Terraform teardown",
     }
+    stage = "target_identity"
     try:
         identity(args.account, args.role_arn)
         worker, repair = functions(args.environment, args.service)
         auxiliary = auxiliary_names(args.environment, args.service)
+        stage = "installed_mapping"
         uuid = mapping(worker, args.environment, args.account, args.service)
+        stage = "installed_scope"
         initial = state(args.environment, worker, repair, uuid)
         scope_readback(args.environment, args.account, worker, repair, initial, args.service)
         auxiliary_state(auxiliary, initial, args.account)
         if args.action in {"rollout", "rollback", "resume"}:
+            stage = "immutable_artifact"
             key, version, digest = manifest_for(
                 args.bucket,
                 args.source_sha,
                 args.gateway_wheel_sha256,
                 args.manifest_version,
             )
+        stage = args.action
         if args.action in {"rollout", "rollback"}:
             rollout(worker, repair, uuid, args.bucket, key, version, digest, auxiliary)
         elif args.action == "resume":
@@ -516,6 +571,7 @@ def main(argv=None):
             resume(repair, uuid, auxiliary)
         elif args.action == "teardown":
             pause(repair, uuid, auxiliary)
+        stage = "final_readback"
         observed = state(args.environment, worker, repair, uuid)
         receipt["observed"] = receipt_state(observed)
         extras = auxiliary_state(auxiliary, observed, args.account)
@@ -536,6 +592,9 @@ def main(argv=None):
         json.JSONDecodeError,
     ) as error:
         receipt["failure"] = type(error).__name__
+        receipt["failure_stage"] = stage
+        if isinstance(error, WorkerConfigurationError):
+            receipt["diagnosis"] = error.diagnosis
         if "uuid" in locals():
             try:
                 observed = state(args.environment, worker, repair, uuid)
@@ -550,9 +609,11 @@ def main(argv=None):
                 OSError,
             ):
                 receipt["readback"] = "failed"
-        print(
-            f"L5 {args.service} worker lifecycle failed: {type(error).__name__}", file=sys.stderr
-        )
+        message = f"L5 {args.service} worker lifecycle failed at {stage}: {type(error).__name__}"
+        if isinstance(error, WorkerConfigurationError):
+            message += "; missing or invalid fields: " + ", ".join(error.diagnosis["fields"])
+            message += ". " + error.diagnosis["next_action"]
+        print(message, file=sys.stderr)
         return_code = 1
     else:
         return_code = 0

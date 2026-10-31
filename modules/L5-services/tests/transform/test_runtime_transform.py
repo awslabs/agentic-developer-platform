@@ -102,6 +102,10 @@ async def test_installed_factory_runs_durable_source_baseline_provider_candidate
     service.clock = lambda: clock[0]
     assert service.service_id == "transform"
     assert service.transform_adapter.require_original_patch is True
+    assert service.runtime_connectivity_probe.args == (api,)
+    assert service.runtime_connectivity_probe.keywords == {
+        "node_name": "isolated-example", "node_uid": NODE_UID,
+        "provider_namespace": "transform-provider", "check_namespace": "transform-checks"}
     monkeypatch.delenv("L5_TRANSFORM_PROVIDER_IMAGE")
     with pytest.raises(ValueError, match="L5_TRANSFORM_PROVIDER_IMAGE"):
         load_service()

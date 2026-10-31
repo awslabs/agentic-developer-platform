@@ -63,6 +63,8 @@ def read_artifacts(wheel, archive, context, environment, *, read=aws):
                 "l5_services/adapters/well_architected/generation.py",
                 "l5_services/adapters/well_architected/results.py",
                 "l5_services/migrations/versions/l5_wa_usage.py",
+                "l5_services/migrations/versions/l5_wa_reuse_authorization.py",
+                "l5_services/models/wa_reuse_authorization.py",
                 "l5_services/migrations/retained_downgrade.py",
                 "l5_services/workers/relay.py",
                 "l5_services/run_input.py",

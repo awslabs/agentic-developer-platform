@@ -14,6 +14,7 @@ from pathlib import Path
 
 from l5_services.adapters.transform.ndjson import TransformConversation, TransformProtocolError, source_path
 from l5_services.adapters.transform.provider_job import NDJSON_BINARY_SHA256
+from l5_services.adapters.transform.provider_endpoint import TransformProviderEndpoint
 
 
 MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
@@ -69,6 +70,16 @@ def clean_environment(home):
     return {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(home / "tmp"),
             "LANG": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_TERMINAL_PROMPT": "0"}
+
+
+def provider_environment(home, credentials):
+    environment = {**clean_environment(home), **credentials, "AWS_EC2_METADATA_DISABLED": "true"}
+    endpoint_ref = os.environ.pop("L5_TRANSFORM_PROVIDER_ENDPOINT_REF", None)
+    if endpoint_ref is not None:
+        endpoint = TransformProviderEndpoint.from_installed(endpoint_ref,
+            region=credentials["AWS_REGION"], provider_image=os.environ.pop("L5_TRANSFORM_PROVIDER_IMAGE", ""))
+        environment["ATXCT_FES_ENDPOINT"] = endpoint.url
+    return environment
 
 
 def emit(intent, readback, **extra):
@@ -139,7 +150,7 @@ def run_provider(payload):
         "trustedTools: []\ntrustedShellCommands: []\nalwaysPromptCommands: ['*']\n")
     credentials = {key: os.environ.pop(key) for key in (
         "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_REGION")}
-    environment = {**clean, **credentials, "AWS_EC2_METADATA_DISABLED": "true"}
+    environment = provider_environment(home, credentials)
     minutes = int(job["session_request"]["params"]["agentMinutesLimit"])
     conversation = TransformConversation(intent, workspace=workspace, agent_minutes=minutes)
     process = subprocess.Popen([interpreter, executable, "json"], cwd=workspace, env=environment, stdin=subprocess.PIPE,

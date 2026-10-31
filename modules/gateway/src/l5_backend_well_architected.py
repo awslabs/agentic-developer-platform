@@ -13,7 +13,6 @@ from fastapi import HTTPException
 from l5_services import runtime_support
 from l5_services.adapters.well_architected.runtime_callbacks import PublicationClient
 from l5_services.models.binding import Binding
-from l5_services.publication.client import WellArchitectedConsumerClient
 from starlette.concurrency import run_in_threadpool
 
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
@@ -65,6 +64,29 @@ def setup_policy(settings, account, expires_at):
         {"Effect": "Allow", "Action": "support:DescribeServices", "Resource": "*", "Condition": conditions},
     ]
     return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
+
+
+def cleanup_policy(reference, account, region, expires_at):
+    """Exact owned Profile deletion and identity/absence reads; no source role."""
+    arn = reference.get("record_id") if isinstance(reference, dict) else None
+    if not isinstance(arn, str) or not re.fullmatch(rf"arn:aws:wellarchitected:{re.escape(region)}:{account}:agent-profile/[A-Za-z0-9_-]+", arn):
+        raise HTTPException(409, detail={"code": "ownership_required"})
+    conditions = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}, "StringEquals": {"aws:RequestedRegion": region}}
+    return json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": ["wellarchitected:GetAgentProfile", "wellarchitected:ListAgentContexts", "wellarchitected:DeleteAgentProfile"],
+                    "Resource": arn,
+                    "Condition": conditions,
+                },
+                {"Effect": "Allow", "Action": ["wellarchitected:ListAgentProfiles"], "Resource": "*", "Condition": conditions},
+            ],
+        },
+        separators=(",", ":"),
+    )
 
 
 def qualify_source_role(provider, settings, identity):
@@ -140,12 +162,26 @@ class WellArchitectedService:
     def __init__(self, backend):
         self.backend = backend
 
-    async def selected_provider(self, credential, settings, *, session_policy=None, audit_run_id=None):
+    async def selected_provider(self, credential, settings, *, session_policy=None, audit_run_id=None, service_grant=None):
+        from src.auth.l5_schedule_scope import schedule_product_scope
+
+        actor = self.backend.actor
+        tenant_id, owner_id = actor.org_id, actor.user_id
+        if service_grant is not None:
+            current = await schedule_product_scope(
+                self.backend.db, actor, service_grant.id, service_grant.product_id, service_grant.project_id, "credential:session"
+            )
+            from src.l5_service_identity import worker_id
+
+            if current is None or current.service_id != worker_id("well_architected") or current.credential_id != credential.id:
+                raise HTTPException(404, detail={"code": "not_found"})
+            tenant_id, owner_id = current.tenant_id, current.created_by
         verified_connection_evidence(credential)
         connection = settings.get("connection_ref") or {}
         if (
-            self.backend.actor.account_type != "human"
-            or credential.org_id != self.backend.actor.org_id
+            (actor.account_type != "human" and service_grant is None)
+            or credential.org_id != tenant_id
+            or credential.user_id != owner_id
             or credential.id != connection.get("record_id")
             or credential.id != connection.get("source_connection_id")
             or credential.aws_verified_version_id != connection.get("record_revision")
@@ -185,7 +221,7 @@ class WellArchitectedService:
                 external_id=external_id,
                 session_duration_seconds=900,
                 default_region=settings["region"],
-                user_id=self.backend.actor.user_id,
+                user_id=owner_id,
                 agent_id="l5-well-architected-admission",
                 task_id=audit_run_id or self.backend.admission_key or "profile-readback",
                 label=credential.label,
@@ -206,6 +242,14 @@ class WellArchitectedService:
             await self.backend.db.refresh(credential)
             if verified_connection_evidence(credential) != evidence:
                 raise ValueError("selected connection changed")
+            if (
+                service_grant is not None
+                and await schedule_product_scope(
+                    self.backend.db, actor, service_grant.id, service_grant.product_id, service_grant.project_id, "credential:session"
+                )
+                is None
+            ):
+                raise ValueError("selected service consent changed")
             return provider, {"account_id": account, "region": settings["region"], "role_arn": role}
         except Exception as error:
             raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from error
@@ -265,13 +309,15 @@ class WellArchitectedService:
         ):
             raise HTTPException(404, detail={"code": "not_found"})
         configured = os.environ.get("L5_WA_PEER_CONTRACTS")
-        if not configured or not self.backend.delegation_id:
+        if not configured:
             return {}
         contracts = json.loads(configured)
         PublicationClient.validate_contracts(contracts)
+        from src.l5_consumer_clients import HumanWAConsumer
+
         return {
-            destination: WellArchitectedConsumerClient(
-                PeerTransport(), self.backend.delegation_id, scope=scope, destination=destination, peer_admission={**contract, "scope": scope}
+            destination: HumanWAConsumer(
+                actor=self.backend.actor, sessions=self.backend.sessions, scope=scope, destination=destination, contract=contract
             )
             for destination, contract in contracts.items()
         }

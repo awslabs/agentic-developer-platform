@@ -159,3 +159,25 @@ async def test_installed_operation_router_uses_real_native_lifecycle(lifecycle):
                       {"agentSpaceId": "space-one", "taskId": "task-one"})
     outcome = await adapter.observe(run, run.native_job_ref, attempt, provider)
     assert outcome.classification == "completed"
+
+
+async def test_installed_devops_factory_mounts_only_qualified_consumer_contracts(installed_runtime, monkeypatch):
+    from l5_services.publication.installed import InstalledPublicationClient
+    fixture = installed_runtime
+    assert fixture.service.devops_context_client is None and fixture.service.devops_insights_client is None
+    contract = {"kind": "devops_result", "schema_version": "1.0", "private_read_fencing": True,
+                "qualification_ref": "qualification-example"}
+    monkeypatch.setenv("L5_CONSUMER_CONTRACTS", json.dumps({"devops": {
+        "product-context": {**contract, "path": "/internal/v1/context/l5-devops-contributions"},
+        "engineering-insights": {**contract, "path": "/internal/v1/insights/l5-devops-contributions"},
+    }}))
+    mounted = load_service()
+    try:
+        for client in (mounted.devops_context_client, mounted.devops_insights_client):
+            assert isinstance(client, InstalledPublicationClient)
+            assert client.service_kind == "devops" and client.devops
+            assert client.sessions is mounted.sessions
+            assert client.transport is mounted.source_client.transport
+    finally:
+        await fixture.transport.aclose()
+        await mounted.source_client.transport.aclose()

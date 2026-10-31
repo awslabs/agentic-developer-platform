@@ -8,7 +8,7 @@ import httpx
 import pytest
 import yaml
 
-from src.agentauth.github_operations import OperationRefusedError
+from src.agentauth.github_operations import OperationRefusedError, RepairScopeMissingError
 from src.agentauth.github_provider import GitHubProvider, ProviderConflictError, ProviderUnavailableError
 from src.agentauth.operations_repair import merge_repair, repair_status
 from tests.agentauth.test_github_provider import BRANCH, DEFAULT_HEAD, HEAD, REPOSITORY_ID, Counter, Recorder, _assignment
@@ -63,7 +63,7 @@ def test_repository_scope_allows_unlisted_implementation_files_but_not_implicit_
 
     allowed = authorization()
     allowed.policy.repair_paths = []
-    with pytest.raises(OperationRefusedError, match="not accepted"):
+    with pytest.raises(RepairScopeMissingError, match="not accepted"):
         check_paths(["src/new_runtime.py"], allowed)
     allowed.policy.repair_scope = "repository"
     check_paths(["src/new_runtime.py", "tests/new_runtime_test.py", ".github/workflows/deploy.yml"], allowed)
@@ -71,6 +71,14 @@ def test_repository_scope_allows_unlisted_implementation_files_but_not_implicit_
     allowed.policy.repair_paths = ["src/service.py"]
     with pytest.raises(OperationRefusedError, match="outside"):
         check_paths(["src/new_runtime.py"], allowed)
+
+
+def test_empty_change_set_with_accepted_scope_does_not_claim_scope_is_missing():
+    from src.agentauth.operations_repair import check_paths
+
+    with pytest.raises(OperationRefusedError) as failure:
+        check_paths([], authorization())
+    assert type(failure.value) is OperationRefusedError
 
 
 @pytest.mark.parametrize(

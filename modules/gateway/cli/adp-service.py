@@ -39,6 +39,8 @@ def parser():
 
     for name in ("list", "options", "check"):
         command(groups, name)
+    command(groups, "evidence-register", target="request_id")
+    command(groups, "evidence-receipt", target="receipt_id")
     config = groups.add_parser("config").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
     for name, opts in (("show", {}), ("history", {}), ("version", {"target": "revision"}),
                        ("update", {"input_file": True, "key": True, "match": True, "none_match": True}),
@@ -91,6 +93,8 @@ def parser():
     command(artifact, "show", target="artifact_id")
     command(artifact, "download", target="artifact_id")
     artifact.choices["download"].add_argument("--output", required=True)
+    for leaf in (groups.choices["check"], groups.choices["run"], config.choices["update"]):
+        leaf.add_argument("--observation-effect", help="Prepared original-check challenge for a durable partial request effect")
     return root
 
 
@@ -331,6 +335,15 @@ def execute(args, client):
     method, body = "GET", None
     if args.category == "options":
         path += "/configuration/options"
+    elif args.category == "evidence-register":
+        if args.service != "security":
+            raise common.CliError("Evidence registration requires --service security.", "usage_error", 2)
+        path += "/release-evidence/requests/" + identifier(args.request_id) + "/credentials"
+        method, body = "POST", {"slot": "cli"}
+    elif args.category == "evidence-receipt":
+        if args.service != "security":
+            raise common.CliError("Evidence receipts require --service security.", "usage_error", 2)
+        path += "/release-evidence/edits/" + identifier(args.receipt_id)
     elif args.category == "check":
         path += "/configuration/check"
         method = "POST"
@@ -432,6 +445,11 @@ def execute(args, client):
             if body.get("action") != args.verb:
                 raise common.CliError("Binding input action must match the command.", "usage_error", 1)
     request_headers = headers(args) if method != "GET" else None
+    effect = getattr(args, "observation_effect", None)
+    if effect is not None:
+        if re.fullmatch(r"[a-f0-9-]{36}", effect) is None:
+            raise common.CliError("--observation-effect must name a prepared challenge.", "usage_error", 1)
+        request_headers["X-ADP-Observation-Effect"] = effect
     if hasattr(client, "last_etag") and method != "GET" and args.category not in {"check", "compare"}:
         common.ensure_can_mutate("service.mutate", refresh=True, request=client.request, require_known=True)
     result = (client.request(method, path, body, extra_headers=request_headers) if method != "GET" else

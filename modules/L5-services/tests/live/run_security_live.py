@@ -27,7 +27,7 @@ JOURNALS = {
 }
 
 
-def check_authorization(fixture, scenario, source_sha, evidence_dir, *, now=None):
+def check_authorization(fixture, scenario, source_sha, evidence_dir, *, now=None, fixture_path=None, environment=None):
     if scenario not in SELECTORS or not re.fullmatch(r"[0-9a-f]{40}", source_sha):
         raise ValueError("select one bounded scenario from a reviewed source revision")
     permission = fixture.get("authorization", {})
@@ -52,10 +52,23 @@ def check_authorization(fixture, scenario, source_sha, evidence_dir, *, now=None
     for case in fixture["cases"] if scenario in {"setup", "assessments"} else fixture["cases"][:1]:
         selected = case if scenario in {"setup", "assessments"} else case["recovery" if scenario == "recovery" else "context_reuse"]
         journal = Path(selected[JOURNALS[scenario]])
-        if (not journal.is_absolute() or journal.exists() or journal.is_symlink()
+        if (not journal.is_absolute() or journal.is_symlink()
                 or not journal.resolve().is_relative_to(directory)
                 or journal.parent.stat().st_mode & 0o077):
             raise ValueError("existing, shared or public attempt journals require reconciliation before live work")
+        if journal.exists():
+            if scenario != "setup" or fixture_path is None or environment is None:
+                raise ValueError("existing attempt journals require exact original manual setup reconciliation")
+            from security_manual_setup import private_events, verify_fixture
+            identity, fixture_sha256, _ = verify_fixture(fixture, fixture_path, environment)
+            references = private_events(Path(str(journal) + ".manual.jsonl"))
+            if not references or any(item["release"] != identity or item["fixture_sha256"] != fixture_sha256 for item in references):
+                raise ValueError("existing setup journal belongs to another release or fixture")
+            started = next((item["started_at"] for item in references if item.get("kind") == "start"), None)
+            if started is None or datetime.fromisoformat(started) + timedelta(seconds=fixture["limits"]["deadline_seconds"]) <= now:
+                raise ValueError("original setup deadline expired; retained effects require read-only reconciliation")
+            if not any(item.get("kind") == "cli_intent" for item in references):
+                raise ValueError("original CLI intent is missing; no setup retransmission is authorized")
         journals.append(journal.resolve())
     if len(set(journals)) != len(journals):
         raise ValueError("two Products must not share an attempt journal")
@@ -78,7 +91,7 @@ def preflight(scenarios, source_sha, fixture_path, evidence_dir, credentials_jso
         fixture = load_live_fixture(fixture_path)
         journals = []
         for scenario in scenarios:
-            check_authorization(fixture, scenario, source_sha, evidence_dir)
+            check_authorization(fixture, scenario, source_sha, evidence_dir, fixture_path=fixture_path, environment=environment)
             for case in fixture["cases"] if scenario in {"setup", "assessments"} else fixture["cases"][:1]:
                 selected = case if scenario in {"setup", "assessments"} else case[
                     "recovery" if scenario == "recovery" else "context_reuse"]
@@ -93,6 +106,13 @@ def preflight(scenarios, source_sha, fixture_path, evidence_dir, credentials_jso
 
 def run(scenario, source_sha, fixture_path, evidence_dir, credentials_json):
     fixture, environment = preflight((scenario,), source_sha, fixture_path, evidence_dir, credentials_json)
+    run_id = environment.get("GITHUB_RUN_ID", "")
+    attempt = environment.get("GITHUB_RUN_ATTEMPT", "")
+    if run_id.isdecimal() and attempt.isdecimal():
+        stem = f"security-{run_id}-{attempt}-{scenario}"
+        completed = list(Path(evidence_dir).glob(stem + "*.json"))
+        if completed:
+            raise ValueError("this selector already passed in the original run; use independent readback without repeating setup")
     environment["ADP_L5_SECURITY_LIVE_CONFIG"] = fixture_path
     environment["ADP_L5_SECURITY_LIVE_ENABLED"] = "I_ACCEPT_PAID_TESTS"
     environment["PYTHONPATH"] = (str(ROOT / "modules/L5-services/src") + os.pathsep
@@ -106,6 +126,10 @@ def run(scenario, source_sha, fixture_path, evidence_dir, credentials_json):
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
     filename = (f"security-{run_id}-{attempt}-{scenario}.log" if run_id.isdecimal() and attempt.isdecimal()
                 else f"security-{uuid4().hex}-{scenario}.log")
+    if (Path(evidence_dir).resolve() / filename).exists():
+        # Keep every actual prior attempt log. A continuation is separately
+        # attributed to this same run and never overwrites an earlier result.
+        filename = filename.replace(".log", f"-reconcile-{uuid4().hex}.log")
     descriptor = os.open(Path(evidence_dir).resolve() / filename,
                          os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     log_content = result.stdout + b"\n" + result.stderr

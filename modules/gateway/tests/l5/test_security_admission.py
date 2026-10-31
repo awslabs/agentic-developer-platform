@@ -70,6 +70,8 @@ async def test_security_admission_authority(monkeypatch):
         org_id="tenant", user_id="owner", id="credential", aws_verified_version_id="v1", service="aws", credential_type="aws_role", scopes=identity
     )
     grant = Namespace(
+        # This legacy admission fixture predates owner-retained execution scope.
+        execution_scope=None,
         binding_generation=2,
         operations=["source:pin", "credential:session"],
         capabilities=["threat_model"],

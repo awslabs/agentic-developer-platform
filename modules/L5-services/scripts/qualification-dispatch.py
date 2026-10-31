@@ -12,7 +12,8 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = Path(__file__).resolve().parent
 SERVICES = {"security", "devops", "finops", "transform", "well_architected"}
-NATIVE_CONSOLE_SERVICES = {"devops", "finops"}
+NATIVE_CONSOLE_SERVICES = {"finops"}
+BROWSER_SERVICES = {"security", "devops", "finops"}
 MAX_FIXTURE_BYTES = 262144
 
 
@@ -123,6 +124,19 @@ def check_console_policy(service, policy):
         )
 
 
+def check_browser_policy(service, policy):
+    """Keep first-party UI testing distinct from AWS management-console policy."""
+    service = service_name(service)
+    if service in BROWSER_SERVICES - {"security"} and policy != "allowed":
+        raise ValueError(
+            f"browser_automation_disabled: {service} full qualification includes UI checks. "
+            "The protected target does not allow browser automation. Run the separate "
+            "headless checks and keep UI acceptance pending; DevOps native access uses "
+            "ADP login and SSO into the DevOps UI. Do not enable general AWS console "
+            "automation to bypass this boundary."
+        )
+
+
 def materialize(service, source_sha, fixture_json, runner_temp, github_env):
     service = service_name(service)
     if not re.fullmatch(r"[a-f0-9]{40}", source_sha):
@@ -193,11 +207,13 @@ def materialize(service, source_sha, fixture_json, runner_temp, github_env):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("prepare", "check-driver", "check-console-policy"))
+    parser.add_argument("action", choices=("prepare", "check-driver", "check-console-policy", "check-browser-policy"))
     parser.add_argument("service")
     arguments = parser.parse_args()
     if arguments.action == "check-console-policy":
         check_console_policy(arguments.service, os.environ.get("L5_AWS_CONSOLE_AUTOMATION", "disabled"))
+    elif arguments.action == "check-browser-policy":
+        check_browser_policy(arguments.service, os.environ.get("L5_BROWSER_AUTOMATION", "disabled"))
     elif arguments.action == "check-driver":
         check_driver(arguments.service)
     else:

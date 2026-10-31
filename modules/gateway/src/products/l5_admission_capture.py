@@ -5,15 +5,17 @@ import json
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
+from l5_services.models.event import EventReceipt
 from l5_services.models.preparation import AdmissionPreparation
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
+from src.auth.l5_schedule_scope import schedule_product_scope
 from src.l5_service_identity import service_for_worker
-from src.products.models import ProductSourceBinding, ProductSourceSnapshot
+from src.products.models import ProductProjectBinding, ProductSourceBinding, ProductSourceSnapshot
 from src.products.routes import scoped_product
 from src.products.source_capture import capture_source, get_snapshot_objects
-from src.products.source_routes import allowed_source_ref, connection_access
+from src.products.source_routes import connection_access, service_visible_bindings, source_ref_authorized
 from src.products.source_snapshots import ArtifactRef, SourceSnapshotRequest, store_snapshot, stored_receipt
 from src.shared.identity.product_scope import current_l5_parent
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation
@@ -33,6 +35,60 @@ class GatewayAdmissionSourceClient:
         self.admission_key = admission_key
         self.service_id = service_id
 
+    @property
+    def tenant_id(self):
+        return self.verified["scope"]["tenant_id"] if self.actor.account_type == "service" else self.actor.org_id
+
+    @property
+    def owner_id(self):
+        return self.verified["actor_id"] if self.actor.account_type == "service" else self.actor.user_id
+
+    async def scoped_product(self, product_id, project_id, grant):
+        if self.actor.account_type == "service":
+            receipt = await self.db.get(
+                EventReceipt,
+                (
+                    self.tenant_id,
+                    product_id,
+                    project_id,
+                    self.service_id,
+                    self.verified["trigger"]["trigger_id"],
+                    self.verified.get("event_id"),
+                ),
+                populate_existing=True,
+            )
+            if (
+                self.service_id not in {"well_architected", "transform"}
+                or self.verified.get("actor_type") != "service"
+                or receipt is None
+                or receipt.state not in {"pending", "admitted"}
+                or receipt.event_kind != "schedule"
+                or receipt.idempotency_key != self.admission_key
+                or receipt.configuration_id != self.verified.get("configuration_id")
+                or receipt.configuration_revision != self.verified.get("configuration_revision")
+                or (receipt.run_input or {}).get("sources") != self.verified.get("source_refs")
+                or grant.created_by != self.owner_id
+                or await schedule_product_scope(self.db, self.actor, grant.id, product_id, project_id, "source:pin") is None
+            ):
+                raise HTTPException(404, detail={"code": "not_found"})
+            relationship = await self.db.scalar(
+                select(ProductProjectBinding).where(
+                    ProductProjectBinding.tenant_id == grant.tenant_id,
+                    ProductProjectBinding.product_id == product_id,
+                    ProductProjectBinding.project_id == project_id,
+                    ProductProjectBinding.valid_to.is_(None),
+                )
+            )
+            if relationship is None or str(relationship.relationship_revision) != self.verified["scope"]["relationship_revision"]:
+                raise HTTPException(404, detail={"code": "not_found"})
+        else:
+            await scoped_product(self.db, self.actor, product_id, project_id)
+
+    async def connection_access(self, binding, grant):
+        if self.actor.account_type == "service":
+            return any(item.id == binding.id for item in await service_visible_bindings(self.db, grant))
+        return await connection_access(self.db, self.actor, binding) is not None
+
     async def pin_source(self, product_id, project_id, request, *, idempotency_key):
         body = SourceSnapshotRequest.model_validate(request)
         now = datetime.now(UTC)
@@ -48,11 +104,11 @@ class GatewayAdmissionSourceClient:
         preparation = await self.db.get(
             AdmissionPreparation,
             (
-                self.actor.org_id,
+                self.tenant_id,
                 product_id,
                 project_id,
                 self.service_id,
-                self.actor.user_id,
+                self.owner_id,
                 self.operation,
                 self.admission_key,
             ),
@@ -63,10 +119,10 @@ class GatewayAdmissionSourceClient:
             grant is None
             or preparation is None
             or service_for_worker(grant.service_id) != self.service_id
-            or grant.tenant_id != self.actor.org_id
+            or grant.tenant_id != self.tenant_id
             or grant.product_id != product_id
             or grant.project_id != project_id
-            or grant.created_by != self.actor.user_id
+            or grant.created_by != self.owner_id
             or grant.revision != body.delegation_revision
             or grant.revoked_at is not None
             or _aware(grant.expires_at) <= now
@@ -89,7 +145,7 @@ class GatewayAdmissionSourceClient:
             raise denied
         if not await current_l5_parent(self.db, grant):
             raise denied
-        await scoped_product(self.db, self.actor, product_id, project_id)
+        await self.scoped_product(product_id, project_id, grant)
         bindings = (
             await self.db.scalars(
                 select(ProductSourceBinding)
@@ -102,11 +158,7 @@ class GatewayAdmissionSourceClient:
                 .execution_options(populate_existing=True)
             )
         ).all()
-        matching = [
-            binding
-            for binding in bindings
-            if allowed_source_ref(grant, binding) == source and await connection_access(self.db, self.actor, binding) is not None
-        ]
+        matching = [binding for binding in bindings if source_ref_authorized(grant, binding, source) and await self.connection_access(binding, grant)]
         if len(matching) != 1:
             raise denied
         binding = matching[0]
@@ -132,7 +184,7 @@ class GatewayAdmissionSourceClient:
         await self.db.refresh(grant)
         await self.db.refresh(preparation)
         await self.db.refresh(binding)
-        await scoped_product(self.db, self.actor, product_id, project_id)
+        await self.scoped_product(product_id, project_id, grant)
         if (
             grant.revoked_at is not None
             or _aware(grant.expires_at) <= datetime.now(UTC)
@@ -141,8 +193,8 @@ class GatewayAdmissionSourceClient:
             or preparation.verified != self.verified
             or _aware(preparation.deadline_at) <= datetime.now(UTC)
             or (binding.revision, binding.generation, binding.status, binding.desired, binding.observed) != selected_state
-            or allowed_source_ref(grant, binding) != source
-            or await connection_access(self.db, self.actor, binding) is None
+            or not source_ref_authorized(grant, binding, source)
+            or not await self.connection_access(binding, grant)
         ):
             raise denied
         if not await current_l5_parent(self.db, grant):
@@ -153,7 +205,7 @@ class GatewayAdmissionSourceClient:
     async def architecture_coverage(self, snapshots):
         coverage = {}
         for snapshot in snapshots:
-            stored = await self.db.get(ProductSourceSnapshot, (self.actor.org_id, snapshot["snapshot_id"]))
+            stored = await self.db.get(ProductSourceSnapshot, (self.tenant_id, snapshot["snapshot_id"]))
             if (
                 stored is None
                 or stored.delegation_id != self.grant_id

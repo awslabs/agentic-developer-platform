@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,8 @@ def selected(patterns, path):
         "modules/L5-services/scripts/build-package.sh",
         "modules/L5-services/scripts/stage-gateway.sh",
         "modules/gateway/scripts/stage-l5-wheel.sh",
+        "modules/gateway/scripts/stage-common-wheel.sh",
+        "libs/python/adp-common/src/adp_platform_common/l5_contributions/http.py",
         "docs/l5-services/contracts/v1/capabilities.tsv",
         "docs/l5-services/contracts/v1/schemas.json",
     ],
@@ -87,6 +90,37 @@ def test_console_policy_precedes_publication_credentials_and_browser_setup():
                     or any(action in step.get("run", "") for action in (
                         "publish-workers.sh", "playwright install", "worker-lifecycle.py resume"))):
                 assert check < i
+
+
+def test_standalone_install_cannot_reach_native_resume_or_delivery_emission():
+    release = workflow("l5-services-release")
+    operation = release["on"]["workflow_dispatch"]["inputs"]["operation"]
+    assert operation["default"] == "release" and operation["options"] == ["release", "install", "publish"]
+    native_jobs = set()
+    for name, job in release["jobs"].items():
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        if any(call in commands for call in ("worker-lifecycle.py resume", "publish-release-reports.py",
+                                             "emit-security-qualification.py")):
+            native_jobs.add(name)
+            assert "(inputs.operation == 'release' || inputs.operation == '')" in job["if"]
+    assert native_jobs == {"qualify-security", "qualify-selected"}
+    install_commands = "\n".join(step.get("run", "") for step in release["jobs"]["install"]["steps"])
+    assert "deploy-infra.py apply" in install_commands and "worker-lifecycle.py rollout" in install_commands
+    preflight = next(step["run"] for step in release["jobs"]["publish"]["steps"]
+                     if "check-release-prerequisites.py" in step.get("run", ""))
+    assert '--operation "$L5_RELEASE_OPERATION"' in preflight
+    assert 'if [[ "$L5_RELEASE_OPERATION" == release ]]' in preflight
+
+
+def test_publication_cannot_install_or_qualify_a_service():
+    release = workflow("l5-services-release")
+    assert "inputs.operation != 'publish'" in release["jobs"]["install"]["if"]
+    for name, job in release["jobs"].items():
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        if "deploy-infra.py apply" in commands or "worker-lifecycle.py rollout" in commands:
+            assert name == "install"
+        if any(command in commands for command in ("worker-lifecycle.py resume", "publish-release-reports.py")):
+            assert "(inputs.operation == 'release' || inputs.operation == '')" in job["if"]
 
 
 def test_dev_box_migration_checks_install_l5_alongside_gateway():
@@ -244,6 +278,47 @@ def test_security_qualification_is_gated_on_private_authority_and_pinned_install
     assert "L5_FIXTURE_DIGEST=" in steps[preflight]["run"]
 
 
+def test_only_transform_publication_uses_isolated_hosted_docker():
+    jobs = workflow("l5-services-release")["jobs"]
+    publish = jobs["publish"]
+    assert publish["runs-on"] == "${{ inputs.service == 'transform' && 'ubuntu-24.04' || 'arc-runner-org' }}"
+    assert publish["environment"] == "adp-gateway-deploy-${{ inputs.environment }}"
+    assert publish["permissions"]["id-token"] == "write"
+    assert publish["timeout-minutes"] == "30"
+    for name in ("install", "qualify-security", "qualify-selected"):
+        assert jobs[name]["runs-on"] == "arc-runner-org"
+    steps = publish["steps"]
+    probe = next(index for index, step in enumerate(steps) if step.get("name") == "Verify isolated Transform Docker builder")
+    role = next(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    assert probe < role and steps[probe]["if"] == "inputs.service == 'transform'"
+    assert "docker info" in steps[probe]["run"] and "::error title=Transform image builder unavailable" in steps[probe]["run"]
+    assert "DOCKER_HOST" not in str(publish) and "ssh://" not in str(publish)
+
+
+@pytest.mark.parametrize("runner", ["", "GitHub Actions 1"])
+def test_failed_hosted_assignment_reports_actionable_capacity_repair(tmp_path, runner):
+    jobs = workflow("l5-services-release")["jobs"]
+    diagnostic = jobs["diagnose-transform-hosted-runner"]
+    assert diagnostic["needs"] == "publish"
+    assert "inputs.service == 'transform'" in diagnostic["if"]
+    assert "needs.publish.result == 'failure'" in diagnostic["if"]
+    assert diagnostic["permissions"] == {"actions": "read"}
+    run = diagnostic["steps"][0]["run"]
+    assert "attempts/$GITHUB_RUN_ATTEMPT/jobs" in run
+    script = run.split("python3 - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    (tmp_path / "transform-publication-jobs.json").write_text(json.dumps({"jobs": [{
+        "name": jobs["publish"]["name"], "runner_name": runner}]}))
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                            env={**os.environ, "RUNNER_TEMP": str(tmp_path)})
+    if runner:
+        assert result.returncode == 0 and "specific build or registry error" in result.stdout
+        assert "billing" not in result.stdout
+    else:
+        assert result.returncode == 1
+        assert "hosted-runner policy" in result.stdout and "billing status" in result.stdout
+        assert "original publication job" in result.stdout
+
+
 def test_sibling_qualification_requires_private_fixture_and_concrete_driver_before_resume():
     release = workflow("l5-services-release")
     jobs = release["jobs"]
@@ -308,6 +383,9 @@ def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):
     scripts.mkdir(parents=True)
     (gateway.parent / "L5-services").mkdir()
     shutil.copy2(ROOT / "modules/gateway/scripts/stage-l5-wheel.sh", scripts)
+    shutil.copy2(ROOT / "modules/gateway/scripts/stage-common-wheel.sh", scripts)
+    shutil.copytree(ROOT / "libs/python/adp-common", tmp_path / "libs/python/adp-common",
+                    ignore=shutil.ignore_patterns("__pycache__", "dist"))
     wheels = []
     for name in ("old.whl", "current.whl"):
         artifact = tmp_path / name
@@ -330,6 +408,9 @@ def test_gateway_staging_discards_old_wheels_and_rejects_bad_digest(tmp_path):
     assert sorted(path.name for path in staged.iterdir()) == ["current.whl", "wheel.sha256"]
     assert (staged / "current.whl").read_bytes() == wheels[1].read_bytes()
     assert (staged / "wheel.sha256").read_bytes() == wheels[1].with_suffix(".whl.sha256").read_bytes()
+    common = gateway / "common-wheel"
+    assert len(list(common.glob("adp_common-*.whl"))) == 1
+    subprocess.run(["sha256sum", "-c", "wheel.sha256"], cwd=common, check=True, capture_output=True)
     wheels[0].write_bytes(b"changed")
     rejected = subprocess.run(
         [str(scripts / "stage-l5-wheel.sh"), str(wheels[0])], capture_output=True
@@ -511,3 +592,27 @@ def test_wa_release_reuses_private_worker_factory_and_existing_gateway_triggers(
         assert selected(paths, "modules/L5-services/src/l5_services/migrations/versions/l5_wa_usage.py")
     assert selected(workflow("gateway-frontend-deploy")["on"]["push"]["paths"],
                     "modules/gateway/frontend/src/app.tsx")
+
+
+def test_selected_inputs_and_browser_policy_fail_before_publication_or_installation():
+    release = workflow("l5-services-release")
+    publish = release["jobs"]["publish"]["steps"]
+    check = next(i for i, step in enumerate(publish) if "check-release-prerequisites.py" in step.get("run", ""))
+    credentials = next(i for i, step in enumerate(publish) if step.get("uses") == "./.github/actions/trusted-deployment")
+    assert check < credentials
+    fixture = publish[check]["env"]["PRIVATE_FIXTURE_JSON"]
+    assert fixture.endswith("|| '' }}")
+    assert "(inputs.service == 'security' || inputs.service == '') && secrets.ADP_L5_SECURITY_LIVE_CONFIG_JSON" in fixture
+    for name in ("publish", "qualify-security", "qualify-selected"):
+        job = release["jobs"][name]
+        assert job["env"]["L5_BROWSER_AUTOMATION"] == "${{ vars.ADP_L5_BROWSER_AUTOMATION || 'disabled' }}"
+        steps = job["steps"]
+        policy = next(i for i, step in enumerate(steps) if "check-browser-policy" in step.get("run", ""))
+        for i, step in enumerate(steps):
+            if "playwright install" in step.get("run", "") or "worker-lifecycle.py resume" in step.get("run", ""):
+                assert policy < i
+    selected = release["jobs"]["qualify-selected"]["steps"]
+    selected_fixture = next(step["env"]["PRIVATE_FIXTURE_JSON"] for step in selected
+                            if "PRIVATE_FIXTURE_JSON" in step.get("env", {}))
+    assert selected_fixture.endswith("|| '' }}")
+    assert "&& secrets.ADP_L5_WELL_ARCHITECTED_LIVE_CONFIG_JSON" in selected_fixture

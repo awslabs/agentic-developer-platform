@@ -24,12 +24,14 @@ variable "executor" {
 
 locals {
   executor_enabled = var.executor == null ? {} : { selected = var.executor }
+  cluster_name     = var.executor != null ? var.executor.cluster_name : try(var.isolated_node_pool.cluster_name, null)
+  cluster_enabled  = local.cluster_name == null ? {} : { selected = local.cluster_name }
   namespaces = var.executor == null ? {} : {
     provider = var.executor.provider_namespace
     checks   = var.executor.check_namespace
   }
   executor_group = "adp-${var.environment}-l5-transform-control"
-  executor_environment = var.executor == null ? {} : {
+  executor_environment = var.executor == null ? {} : merge({
     L5_TRANSFORM_CLUSTER_NAME       = var.executor.cluster_name
     L5_TRANSFORM_CLUSTER_ENDPOINT   = data.aws_eks_cluster.executor["selected"].endpoint
     L5_TRANSFORM_CLUSTER_CA         = data.aws_eks_cluster.executor["selected"].certificate_authority[0].data
@@ -40,23 +42,23 @@ locals {
     L5_TRANSFORM_PROVIDER_IMAGE     = var.executor.provider_image
     L5_TRANSFORM_CHECK_IMAGE        = var.executor.check_image
     L5_TRANSFORM_ARTIFACT_BUCKET    = aws_s3_bucket.executor["selected"].id
-  }
+  }, var.provider_endpoint == null ? {} : { L5_TRANSFORM_PROVIDER_ENDPOINT_REF = jsonencode(local.provider_endpoint_ref) })
 }
 
 data "aws_eks_cluster" "executor" {
-  for_each = local.executor_enabled
-  name     = each.value.cluster_name
+  for_each = local.cluster_enabled
+  name     = each.value
 }
 
 data "aws_eks_cluster_auth" "executor" {
-  for_each = local.executor_enabled
-  name     = each.value.cluster_name
+  for_each = local.cluster_enabled
+  name     = each.value
 }
 
 provider "kubernetes" {
-  host                   = var.executor == null ? null : data.aws_eks_cluster.executor["selected"].endpoint
-  cluster_ca_certificate = var.executor == null ? null : base64decode(data.aws_eks_cluster.executor["selected"].certificate_authority[0].data)
-  token                  = var.executor == null ? null : data.aws_eks_cluster_auth.executor["selected"].token
+  host                   = local.cluster_name == null ? null : data.aws_eks_cluster.executor["selected"].endpoint
+  cluster_ca_certificate = local.cluster_name == null ? null : base64decode(data.aws_eks_cluster.executor["selected"].certificate_authority[0].data)
+  token                  = local.cluster_name == null ? null : data.aws_eks_cluster_auth.executor["selected"].token
 }
 
 resource "kubernetes_namespace_v1" "executor" {

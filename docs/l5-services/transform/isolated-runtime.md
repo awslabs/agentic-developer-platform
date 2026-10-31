@@ -33,7 +33,8 @@ private build inputs.
 and `check-policy.json`. The policy contains the selected `bundle_sha256`,
 `lock_sha256`, `oracle_version`, and exact `commands` records. Its dependencies
 must already be installed in the pinned base: check Pods have no network access.
-This runner recognizes pytest's passing-test summary. Other test-output formats
+This runner recognizes pytest's passing-test summary and Node's complete TAP
+summary when the command explicitly selects `--test-reporter=tap`. Other test-output formats
 remain inconclusive rather than inventing a test count. Kubernetes establishes
 the exit code, timestamps and Pod UID. Its combined stdout/stderr log is retained
 once and explicitly identified as combined in the receipt.
@@ -81,6 +82,26 @@ actual ECR digest references. This establishes publication only. Bootstrap,
 node isolation, Product policy registration and native acceptance remain separate
 requirements. The publisher neither creates repositories nor enables consumers.
 
+For a remote Docker daemon, select `L5_TRANSFORM_IMAGE_TRANSPORT=archive`.
+The publisher refuses the ordinary Docker transport when `DOCKER_HOST` selects
+SSH or TCP. Archive mode uses local Skopeo for registry authentication, reads
+each pinned single-platform base into a private local archive, verifies its
+config and layers, then streams only image bytes to Docker. The build receives
+a verified local base alias; the retained build inputs still name the original
+immutable registry reference. Docker and SSH inherit an allowlisted environment
+without AWS, GitHub, registry, proxy or arbitrary operator secrets. Their
+temporary Docker configuration contains no credential helpers or registry auth.
+
+Completed images are exported by inspected immutable ID. Before upload the
+publisher verifies both classic Docker config IDs and Docker 29/containerd
+manifest IDs, including compressed layer hashes and uncompressed diff IDs.
+Only local Skopeo receives the ECR token and uploads the archive; independent
+ECR readback must match the verified config digest. Repeated runs import and
+verify the existing immutable image instead of replacing its tag. The Skopeo
+auth file and archives remain in the private temporary directory until cleanup.
+`L5_TRANSFORM_DOCKER_CLI_PLUGINS_DIR` may select an explicit installed Buildx
+plugin directory without copying the operator's Docker configuration.
+
 The provider uses `atx json` with tool approval required. The mediator rejects
 shell/network tools, paths outside the projection, links, executable writes and
 unknown control frames. Landlock ABI 3 or newer restricts filesystem access and
@@ -111,6 +132,74 @@ Bootstrap is deliberately staged without placeholder images:
    and state using protected `executor` inputs and those actual image digests.
    Independently qualify the selected new node; do not reuse retired-node
    evidence. Only then install the worker using the resulting environment.
+
+If the selected cluster has no dedicated candidate capacity, this same bootstrap
+root can first prepare `isolated_node_pool` while keeping `executor = null`. Its
+inputs are `cluster_name`, the existing Auto Mode `node_role_name`, explicit
+private `subnet_ids` and reviewed `security_group_ids`. This separate
+`adp-${environment}-l5-transform` NodeClass/NodePool leaves the Codex validation
+pool unchanged. It requires the installed Auto Mode CRD to support
+`advancedCompute.kubelet.podPidsLimit` and the node role's existing Auto Mode access
+entry. The class enforces `DefaultDeny` network policy, logs policy events and
+limits each Pod to 128 PIDs. The pool admits only on-demand Linux/AMD64
+`m6a.xlarge` instances, caps total CPU at four, and uses the
+`adp.dev/transform=only:NoSchedule` taint. Nodes receive only
+`adp.dev/transform-candidate=v1`; they never inherit an isolation qualification.
+
+The pool starts with zero nodes. An operator probe Pod selecting the candidate
+label and tolerating its taint can provision capacity. The four-vCPU pool limit
+targets one node, but Auto Mode limits are eventually consistent: verify actual
+node count and cost exposure before continuing. The optional
+`isolated_node_pool.capacity_mode` defaults to `candidate`, which consolidates
+empty nodes after 60 seconds. Select `warm` explicitly in the reviewed bootstrap
+inputs to disable idle consolidation (`consolidateAfter = "Never"`) for an
+installed service. Warm mode retains idle capacity and its compute/storage costs;
+it does not create a fixed replica count or extend the 24-hour node lifetime.
+Both modes retain the same instance, capacity limit, taint and security controls.
+Neither requires an indefinite hold Pod or permanent `do-not-disrupt` annotation.
+
+Probe, pin and qualify the exact new node UID before using it in `executor`.
+Node expiry, failure or other replacement still requires the executor operator
+to independently qualify the new node, apply its reviewed `executor` inputs to
+update node-observer RBAC, and reinstall the protected worker node name/UID before
+resuming work. Replacement nodes never inherit qualification. Automatic
+replacement qualification is not implemented; warm mode prevents the current
+node from disappearing solely because the service is idle. Capacity preparation
+creates no worker EKS access, artifact permissions,
+provider namespace or runtime environment. Keep the same non-null pool input in
+the later executor plan so Terraform retains that capacity owner.
+
+The optional `provider_endpoint` stage creates the AWS-owned
+`com.amazonaws.${region}.transform-custom` interface endpoint with private DNS initially disabled,
+plus a dedicated node identity security group and endpoint security group. Supply
+the selected `vpc_id` and private `subnet_ids`. Endpoint ingress permits TCP 443
+only from that dedicated node group, which the NodeClass attaches beside the
+existing cluster node group. No public CIDR ingress is added. Before planning,
+verify the regional service's owner, private DNS name, supported endpoint policy,
+availability zones and absence of a conflicting private DNS endpoint.
+
+Omit `authorizations` during bootstrap: the endpoint policy then denies every
+provider API call. Existing VPC DNS resolution remains unchanged. TLS/network
+canaries connect to the observed endpoint ENI addresses using the validated
+regional provider TLS server name; they establish no provider authorization or
+native acceptance. A later reviewed `authorizations` list names exact provider
+`role_arn` and `package_arns` values from current Product-owned bindings. Only
+`GetTransformationPackageUrl` and `ExecuteTransformation` on those packages and
+the documented resource-less `ConverseStream` action are admitted, with the
+selected region condition. Broker sessions still impose the live work lease and
+source authority; endpoint policy does not create that authority. Keep
+`private_dns_enabled=false` throughout deployment. The provider Pod uses the
+protected installation endpoint reference, leaving other VPC workloads' DNS
+resolution unchanged.
+
+Read the endpoint's actual ENIs after apply, verify their VPC/subnet/private-IP
+ownership and endpoint-specific DNS resolution from the candidate node, then supply those
+IPv4 `/32` addresses as `executor.provider_cidrs`. Never substitute public DNS
+snapshots, VPC-wide networks or example addresses. Endpoint replacement requires
+fresh readback and allowlist review. Preserve both optional stage inputs when
+planning the later executor resources. Interface endpoint AZ-hours and data
+processing are billable even before a node is provisioned; report that exposure
+separately from on-demand EC2, EKS Auto Mode and node volume costs.
 
 The coordinator owns these builds and applies. Executor bootstrap requires the
 existing Gateway role name in the top-level `gateway_role_name` input, plus the
@@ -153,6 +242,19 @@ needed. The service-specific environment keys are:
 - `L5_TRANSFORM_PROVIDER_IMAGE`, `L5_TRANSFORM_CHECK_IMAGE`
 - `L5_TRANSFORM_ARTIFACT_BUCKET`
 
+When the bootstrap owns a private provider endpoint, its environment output also
+includes `L5_TRANSFORM_PROVIDER_ENDPOINT_REF`. This JSON reference binds the
+actual endpoint ID, VPC, service name, regional endpoint DNS name and installation
+account. The runtime checks it against the immutable provider image's ECR account
+and region. Public hosts, another service/region/account, credentials, ports,
+paths, queries and fragments are rejected. Only the provider Pod receives it;
+repository check Pods receive neither that reference nor a vendor endpoint
+environment variable. The trusted provider entry point translates the reference
+to the pinned bundle's `ATXCT_FES_ENDPOINT`, while still discarding inherited
+vendor overrides and proxy variables. TLS verification and the existing regional
+SigV4 provider session remain in use. Product settings, source content, goals and
+request payloads cannot select this endpoint.
+
 The shared runtime also supplies `AWS_REGION`, authenticated Gateway transport,
 RDS sessions, scoped Product source readers, the source archive and queue
 publisher. Development integration uses the shared runtime module at
@@ -172,6 +274,24 @@ runner stops locally without publishing a completed patch; only a native
 successful completion.
 
 ## Verification and remaining integration
+
+After executor bootstrap and worker installation, invoke the deployed Transform
+worker with `{"l5_runtime_probe":1,"connectivity":"transform"}` to verify its own
+EKS transport and scoped read permissions. The ordinary
+`{"l5_runtime_probe":1}` remains a factory-only check. The optional probe makes
+at most three GET requests, each with a two-second transport timeout and a 64 KiB
+response bound: the protected node pin, then the named `deny-all` NetworkPolicy
+in each of the two protected namespaces. It checks the exact node UID, readiness,
+absence of deletion, and complete deny-all policy. It needs no namespace-list or
+cluster-admin permission and creates no Pods or provider jobs.
+
+Retain the Lambda invocation metadata with this result to establish which
+deployed identity and artifact were checked. Fixed diagnostic codes distinguish
+network timeouts, EKS authentication/RBAC refusal, replaced or retiring nodes,
+and missing or changed policies without returning endpoint, namespace, node or
+session values. A passing response always states `qualified: false` and
+`live_acceptance: not_evaluated`: ingress/egress enforcement, native acceptance
+and promotion still require their separate evidence.
 
 The normal-worker test is
 `modules/L5-services/tests/transform/test_runtime_transform.py`. With the shared

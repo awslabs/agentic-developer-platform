@@ -767,7 +767,11 @@ async def test_publication(tmp_path):
                             "product-example", "project-example", "finops"):
                         raise HTTPException(404, detail={"code": "not_found"})
                     entitled = current["allowed"] and current["task_id"] in current["entitled_tasks"]
-                    return ResultStore(self.session, [record] if entitled else [])
+                    async def contribution_authority(run, publication):
+                        return current["allowed"] and current["task_id"] in current["entitled_tasks"]
+
+                    return ResultStore(self.session, [record] if entitled else [], actor_id="owner-example",
+                                       contribution_authority=contribution_authority)
 
             async def backend():
                 async with sessions() as session:

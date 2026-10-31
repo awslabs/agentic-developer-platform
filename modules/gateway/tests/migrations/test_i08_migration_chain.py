@@ -7,6 +7,7 @@ from sqlalchemy import create_engine, inspect, text
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_source_migrations_extend_single_catalog_head():
@@ -14,7 +15,7 @@ def test_source_migrations_extend_single_catalog_head():
     config = Config(str(root / "alembic.ini"))
     config.set_main_option("script_location", str(root / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["172_story_task_board"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("132_crew_conversations").down_revision == "131_legacy_binding_migration"
     assert scripts.get_revision("124_flow_product_repo").down_revision == "123_dev_box_release_pins"
     assert scripts.get_revision("123_dev_box_release_pins").down_revision == "122_product_handoff_callbacks"
@@ -49,7 +50,7 @@ def test_postgres_upgrade_preserves_initiative_and_adds_verification(pg_url):
             )
         upgrade(pg_url, "head")
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "172_story_task_board"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             inspector = inspect(connection)
             assert {"catalog_initiative_versions", "product_source_bindings", "product_operations"} <= set(inspector.get_table_names())
             assert connection.scalar(text("SELECT id FROM catalog_initiative_versions WHERE tenant_id = 'example'")) == "synthetic-initiative"

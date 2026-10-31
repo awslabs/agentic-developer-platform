@@ -84,8 +84,14 @@ def assess_readiness(
             gaps.append("native_unqualified")
         return ("disabled" if not settings["enabled"] else "needs_input" if gaps else "ready"), gaps, policy
     if service_id == "devops":
-        return "disabled", readiness_gaps(settings), policy
+        return ("needs_input" if settings.get("enabled") else "disabled"), readiness_gaps(settings), policy
     if service_id == "well_architected":
+        from datetime import UTC, datetime
+        from l5_services.events.cron import next_tick
+
+        for trigger in settings.get("triggers") or []:
+            if trigger.get("kind") == "schedule":
+                next_tick(trigger.get("schedule"), datetime.now(UTC))
         gaps = ["catalog_mapping_unresolved", "provider_unqualified"]
         if settings.get("enabled"):
             for field in ("source_refs", "connection_ref", "region"):
@@ -144,8 +150,8 @@ def assess_readiness(
             raise ValueError("trigger binding must belong to this configuration")
         if binding.get("connection_ref") != settings.get("connection_ref"):
             raise ValueError("trigger binding must use the selected connection")
-        if binding.get("state") != "ready" or not delegation_active:
-            raise ValueError("enabled trigger needs a ready binding and current delegation")
+        if binding.get("state") != "ready":
+            gaps.append("binding_not_ready")
         selected = trigger.get("source_refs") or []
         if not selected or any(
             source not in sources or source.get("record_type") not in SOURCE_TYPE[capability]

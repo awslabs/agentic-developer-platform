@@ -17,9 +17,10 @@ resource "aws_lambda_function" "repair" {
 
   environment {
     variables = merge(var.worker_environment, {
-      L5_SERVICE_ID     = var.service_id
-      L5_WORKER_FACTORY = var.worker_factory
-      L5_WORK_QUEUE_URL = aws_sqs_queue.work.url
+      L5_SERVICE_ID      = var.service_id
+      L5_WORKER_FACTORY  = var.worker_factory
+      L5_WORK_QUEUE_URL  = aws_sqs_queue.work.url
+      L5_RDS_CONNECT_ARN = var.rds_connect_arn
     })
   }
 

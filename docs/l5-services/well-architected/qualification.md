@@ -70,10 +70,10 @@ reconcile its normal startup mount against the merged shared dependency; the
 supplied export contract is tested locally. Source capture preserves the shared
 repository, document and sparse-file implementation and its pinned manifests.
 
-For later-task peer reuse, the Gateway also requires a request delegation and
+For later-task peer reuse, the Gateway requires current authority and
 qualified `L5_WA_PEER_CONTRACTS`. Add `task_fencing=true` and `query_path` for
 Product Context or `usage_path` for Engineering Insights, each under the peer's
-own admitted path prefix. Missing configuration or delegation leaves peer reuse
+own admitted path prefix. Missing configuration or authority leaves peer reuse
 disabled without hiding the original Product result. Consumers verify scoped
 receipts and projections; configuration alone does not grant authority. The
 Gateway signs peer HTTP requests with its workload IAM credentials through the
@@ -81,6 +81,28 @@ internal API Gateway address in `L5_GATEWAY_URL`; it does not require Lambda
 environment variables, follow redirects or fall back to unsigned requests.
 The release owner must qualify peer contracts before enabling consumers. No
 Support enrollment is performed, and final peer-reuse acceptance remains due.
+
+After verified cleanup of an ADP-created Profile, the original human owner can
+explicitly authorize the exact retained result through the Product API. Under
+`/v1/products/{product_id}/projects/{project_id}/services/well_architected/results/{result_id}`,
+read `GET /reuse-scope`, then submit its `scope_digest` and an explicit
+`expires_at` to `POST /reuse-authorizations`, with the returned ETag in
+`If-Match` and a fresh `Idempotency-Key`. Lifetime is limited to one minute
+through 24 hours. List current receipts with `GET /reuse-authorizations` and
+revoke one with `DELETE /reuse-authorizations/{authorization_id}` using its
+revision ETag. These requests require the owner's verified human access token.
+
+Cleanup alone grants no reuse permission. The separate consent covers reading
+and later canonical-task use of exactly one result and both acknowledged
+Context/Insights publications. Every read and use rechecks the owner, current
+source access, terminal owned-cleanup proof, publication revisions, receipts,
+invalidation state and expiry. A revoked or expired authorization cannot be
+restored by replay, and replacement consent cannot revive an earlier signed
+request. It never authorizes a worker, credential session, publication admission
+or native operation. Source loss or archival blocks reads while consent listing
+and revocation remain available to the current owner. Retained consent rows
+prevent destructive schema rollback. This is an offline-tested capability;
+installed later-task and cleanup acceptance still requires observed evidence.
 
 Reproduce offline checks from the repository root with the module and Gateway
 test dependencies installed:
@@ -211,6 +233,42 @@ To adopt an existing source-only profile, use `action=link` and the selected
 `native_resource_ref` accepted by the existing binding-operations API. No other
 setup action is permitted. Both cases must use bootstrap; do not mix modes.
 
+Before saving the first source-only configuration, the Product owner can validate
+explicit provider resources with
+`POST /v1/products/{product_id}/projects/{project_id}/services/well_architected/configuration/provider-selection`.
+The request names the current `connection_ref`, `region`, `execution_role_arn`
+and `source_bucket`. The connection must belong to that owner and have a verified
+environment binding on this Product. The execution role must be separate from
+the broker role. The source bucket must be the private archive store configured
+for the installed L5 runtime; this endpoint does not provision another store.
+
+This operation reads only the selected role and bucket. It checks constrained
+Well-Architected service trust, versioned source-read permission, same-Region
+bucket ownership, versioning and public-access blocking. The broker needs
+`iam:GetRole` and `iam:SimulatePrincipalPolicy` on the selected role, plus
+`s3:GetBucketLocation`, `s3:GetBucketVersioning` and
+`s3:GetBucketPublicAccessBlock` on the exact bucket. No native Profile operation,
+source upload, permission change or Support subscription change occurs.
+The response returns hash-pinned `execution_role_ref` and `source_store_ref`
+values for the normal configuration save, with `native_qualified: false`.
+Create, edit, refresh and setup admission revalidate those selections. A stale
+selection must be validated and explicitly saved again. Reading saved
+configuration remains available while the provider needs repair.
+
+Repository and document references still require authorized Product source
+bindings and immutable revisions. Provider-resource validation does not grant
+source access, delegate execution or qualify the native service. A GitHub-backed
+document uses the same installed App repository selection as its repository;
+it cannot bypass a missing repository grant.
+
+The [AWS Agent availability documentation](https://docs.aws.amazon.com/wellarchitected/latest/userguide/agent.html#agent-intro-availability)
+requires Business+ Support or higher and lists US East (N. Virginia), US East
+(Ohio) and US West (Oregon) as Profile hosting Regions. A successful Support API
+call alone does not prove Agent eligibility. Retain a failed Agent API response
+separately from a Support API failure; do not assume an `Unknown Operation`
+response establishes the account's subscription tier or its cause. Native
+qualification still requires the exact Agent Profile and generation readbacks.
+
 Preflight calls the read-only Product `qualification-prerequisites` route. This
 uses existing binding authority and selected-provider eligibility checks without
 creating setup work, submitting a run or requiring a completed native generation.
@@ -320,3 +378,281 @@ second control plane. The operation matrix, OpenAPI paths and MCP declarations
 must agree on operation IDs and declared input/output schema names. A matching
 matrix is contract evidence only: installed gateway/worker and live provider
 access remain separately qualified by WA07.
+
+
+The installed readback collector accepts an optional
+`qualification_clients.design_task_id`. It resolves the authenticated human and
+the canonical completed task, verifies a later creation time and the same
+Product/project, then checks both consumer receipts against that user, task,
+result revision and each other. Collection rechecks identity and task after the
+read. Set `qualification_clients.retained_reuse=true` only when an existing
+explicit owner authorization is expected after owned cleanup; the collector
+reads its exact scope and receipt before and after reuse and never issues or
+renews consent. Evidence emission reads an existing usage receipt, so it does
+not repeat the usage write.
+
+An independently selected denied token proves only the returned content denial.
+It cannot establish source revocation or zero provider effects. Those facts
+require their own observed revocation and independent native call-count traces.
+The acceptance report lists the remaining evidence under each unresolved
+original check and keeps all original story, scenario and epic criteria. Manual
+UI, installed fault recovery, retention, schedule and two-project provenance
+remain due until their actual observations are collected at the selected release.
+
+For each native case, `qualification_portability` may select
+`architecture_path` and `goal_path` within its pinned architecture repository and
+goal document. The collector reads the current Product GitHub binding twice,
+checks its immutable commit and freshness, reads the actual retained source
+archive, and verifies every selected byte against the manifest. It parses
+CloudFormation JSON or Terraform JSON as data and compares canonical resource
+structures and normalized goal content. Each selected file is bounded to 32 KiB
+for private evidence; other formats or larger selected files remain unqualified
+by this collector. It never executes IaC or derives a format from a pass flag.
+
+With all three unchanged installed artifact checkpoints, these observations can
+complete `two-non-adp-projects`: two distinct Product projects and GitHub
+repositories, neither equal to the workflow's actual platform repository ID,
+different architecture resources, and different goals. Tampered bytes,
+incomplete pagination, revoked or stale sources, missing checkpoints and
+changed structures fail verification. This check does not waive the original
+WA07 criterion's provider-ingestion evidence or complete other acceptance rows.
+
+Several remaining checks need runtime evidence interfaces, not another retry
+of the release driver. The current native runtime observation exposes present
+attempt/work/collection state but explicitly lacks an installed fault journal
+and an independent count of actual provider Start calls. It cannot establish
+lost responses, worker crashes, or a local timeout while AWS was still running.
+The schedule receiver is internal to the worker; the selected-run observation
+cannot expose rejected/disabled events that have no run. Source snapshot reads
+currently expire independently of remote source holds, so a 410 response cannot
+prove that an object was deleted or retained. A scoped experiment controller,
+durable journal, real provider-attempt observations, and hold/release and event
+readbacks are required before those checks can complete. Current schema hashes
+likewise cannot establish an earlier migration/rollback experiment. Manual UI
+acceptance remains separate while UI automation is prohibited.
+
+## Owner-selected durable observations
+
+The optional Gateway capability
+`L5_WA_QUALIFICATION_OBSERVATIONS_ENABLED=true` exposes existing durable WA
+records for a finite owner-selected scope. It is disabled by default. Install
+the `l5_wa_qualification` migration before enabling it. The migration retains
+selection records and refuses downgrade while any remain.
+
+All routes are under
+`/v1/products/{product_id}/projects/{project_id}/services/well_architected/qualification-experiments`:
+
+| Method and suffix | Purpose |
+|---|---|
+| `POST /preview` | Preview an exact existing binding and run or schedule-event selection. |
+| `POST` | Record the preview using its selection digest, configuration `If-Match` ETag, a unique `Idempotency-Key`, and an explicit expiry. |
+| `GET /{experiment_id}` | Read the stored selection and its management ETag. |
+| `GET /{experiment_id}/observations` | Read current durable run, source-hold and selected schedule-event records. |
+| `DELETE /{experiment_id}` | Revoke the observation selection using its management ETag in `If-Match`. |
+
+Preview takes `binding_id`, optional `run_id`, and optional `events`, each with
+an exact `trigger_id` and `event_id`. Select a run or at least one schedule
+event. Creation takes `selection` with that same request, `selection_digest`
+from preview, and an aware ISO `expires_at` more than one minute and at most
+24 hours ahead. At most ten distinct event identities and 200 retention holds
+are returned; an oversized hold set fails without partial evidence. Rejected
+schedule events with no admitted run remain observable. All responses use
+`Cache-Control: no-store`.
+
+The caller must remain the current human configuration owner and a member of
+the Product team; platform-admin visibility is insufficient. Current source
+access, selected connection, credential version, configuration, exact binding
+generation and original ADP creation receipt must still match. The run's input
+and admission digests are frozen by the selection. Authorization and selection
+activity are rechecked before returning observations. A revoked source denies
+readback. Management and revocation remain available when the capability is
+disabled; replay cannot resurrect an expired or revoked selection.
+
+The only supported mode is `observations`, and responses state
+`execution_authorized: false`. Recording or revoking a selection creates no
+execution grant, setup work or run; it does not revoke source holds, contact
+providers, inject failures or terminate workers. A stored `provider_state` is
+the runtime's durable value, not a fresh native read.
+
+These records support investigation of WA03/AC03 retention and WA06/AC02
+periodic admission. They do not complete those acceptance checks. The response
+always lists the missing fault history, provider send count, native state,
+source object presence and historical-transition proof. A transport send count,
+if added by a separately reviewed collector, would still not establish billed
+executions or native generation count. Keep the original acceptance criteria
+open until their independent live observations exist.
+
+### Installed observation collection
+
+A resolved private release case may select up to ten existing owner observation
+receipts under `qualification_experiments`. Each entry supplies the exact
+`experiment_id`, integer `revision` and `selection_digest` returned by the API.
+The release reader uses authenticated first-party GET requests, verifies the
+current owner, frozen run/source scope and receipt activity, and retains each
+receipt, observation and canonical digest. It rechecks authority before returning.
+This collection does not create a selection, grant authority or submit work.
+Fresh read timestamps may change during emission; all durable facts must match.
+
+### Observing an actual source unlink
+
+For a source-revocation check, preview and record an observation selection with
+`source_revocation_binding_id` as well as `run_id`. The source must be currently
+accessible, healthy and one of that run's exact pinned sources. The selection
+freezes the source binding identity, generation and Product revision. If the run
+already has a terminal result, it freezes the latest complete result's identity,
+revision, content digest, native-generation digest and source-manifest digest.
+Earlier result revisions remain retained. The review settings are pinned too. Selecting observations does not
+permit or perform an unlink.
+
+After the owner independently completes an authorized unlink through the existing
+Product binding API, the same owner can read:
+
+```text
+GET /qualification-experiments/{experiment_id}/source-revocation-observations/{operation_id}
+```
+
+The response joins the earlier selection to the actual source tombstone, successful
+`unlinkBinding` operation and Product change. Failed, pending or unrelated
+operations, replacement sources, changed configuration/native identity, reused
+binding IDs and inactive selections are rejected. The reader also verifies that
+current source authorization denies the original run. It returns provenance IDs,
+digests and timestamps; it does not return source content or make provider calls.
+
+For the release path, retain `native-observations.json` before unlinking the source.
+The selected source receipt must have frozen the terminal result before that
+readback. Keep the original fixture and workflow context, and put the existing
+run-to-unlink-operation mapping in a private JSON file. Then invoke the read-only
+staged collector within that same release context:
+
+```sh
+python3 modules/L5-services/scripts/qualify-well-architected-release.py \
+  observe-source-revocation "$L5_SOURCE_SHA" "$L5_PRIVATE_FIXTURE" \
+  "$L5_PRIVATE_EVIDENCE" \
+  --source-revocation-operations "$L5_PRIVATE_UNLINK_OPERATIONS"
+```
+
+The collector reads the unchanged selection and provenance, then requires exact,
+nondisclosing 404 responses to the same owner's result, source manifest and
+publication-status requests. When the baseline contains later-task reuse evidence,
+its exact design-usage GET must also be denied. Foreign-reader denial remains a
+separate observation. The collector writes a new private
+`source-revocation-observations.json` bound to the original native evidence hash
+and release context. It never issues DELETE, POST, provider calls or new work.
+
+Emission rechecks the provenance and denied reads. The other original case is
+independently read again; if it completed selected owned cleanup, its original
+cleanup artifact and current absence/result proof are checked instead. Source
+revocation and native binding cleanup on the same case are rejected because that
+combination needs separately retained authority transitions. The original native
+baseline must be no more than 24 hours old, and the owner selection must still be
+active. Retained evidence is never overwritten.
+
+This proves the selected source-access transition. Independent provider invocation
+counts, source object presence during uncertainty, policy-safe hold release and
+the other original acceptance checks remain required. A source-revocation receipt
+alone cannot complete Context reuse or the delivery flow.
+
+## Installed periodic admission
+
+The existing Well-Architected minute repair invocation produces configured UTC
+schedule ticks. There is no additional scheduler or public submission API.
+Gateway migration `176_l5_schedule_dispatch` retains per-configuration-revision
+cursors and append-only receipt observations. The WA service root gives its
+distinct repair identity the `l5:schedule-admission` registry scope and one exact
+IAM POST path for admitting a stored schedule receipt. Apply that service root
+and roll out Gateway and worker code through the existing release/lifecycle path
+before qualifying periodic work. Other services retain their existing permissions.
+
+Each invocation initializes at most 50 previously unseen configuration revisions
+and produces at most 50 due trigger events across all configurations. Unprocessed
+trigger cursors remain due for the next invocation. Due work is ordered by its retained
+next tick, so disabled configurations cannot occupy the head of the queue forever.
+Schedules use five numeric UTC cron fields, including lists, ranges and steps;
+restricted day-of-month/day-of-week fields have standard cron OR semantics.
+Unsupported or impossible expressions fail configuration validation. A new
+revision starts at the first matching minute at or after actual initialization;
+enabling partway through a minute never creates an earlier tick. A delayed tick older than five minutes is
+retained as `missed_tick` and never starts historical paid work. Restarting repair
+reuses the exact event identity, which includes the configuration revision.
+
+The internal request supplies only an existing event key. Gateway resolves the
+current exact owner grant, rechecks Product membership, relationship, selected
+sources, binding generation, connection, source-only role and native Profile, and
+then uses common source capture, admission, budget and queue dispatch. Legacy
+grants without configuration scope cannot authorize this new path. The request
+actor remains the registered service; the run retains service/schedule attribution
+and the original consent owner for broker accountability. Repair cannot retrieve
+credentials from ordinary credential-session routes. Native resource discovery
+is never enabled by schedule admission. ADP ticks use the same architecture
+generation eligibility as manual source-only reviews. The native
+`eligibleForScheduledGeneration` flag describes AWS-owned resource
+recommendations; it remains part of the frozen Profile readback but does not
+authorize or gate ADP ticks. See the [AWS Profile response fields](https://docs.aws.amazon.com/wellarchitected/latest/APIReference/API_GetAgentProfile.html)
+and [architecture review procedure](https://docs.aws.amazon.com/wellarchitected/latest/userguide/agent-architecture-reviews.html).
+
+`l5_service_event_observations` records actual receipt arrivals, duplicate arrivals,
+admission decisions and repair/reconciliation outcomes. It does not backfill old
+history or count provider invocations. Read these retained rows with the exact
+event receipt when qualifying disabled/enabled/replayed/revoked cases. Original
+native acceptance, independent provider counts and live Profile/settings readback
+remain required; offline tests and migration success do not complete delivery.
+
+| Retained reason | Next action |
+| --- | --- |
+| `schedule_invalid`, `schedule_mismatch` | Save a supported UTC expression and inspect the tick against it. |
+| `missed_tick` | Check repair invocation health; subsequent due ticks continue without catch-up generation. |
+| `delegation_denied`, `delegation_scope_changed` | Review the current owner selection and explicitly authorize its exact configuration scope. |
+| `budget_exhausted` | Review the selected hard budget and existing reservations before scheduling more work. |
+| `native_unqualified` | Check the selected Profile's architecture-generation eligibility, source-only settings and pinned identity. |
+| `native_readback_unavailable` | Verify native API support and selected connection permissions; dependency failures remain retryable within the tick window. |
+
+### Periodic acceptance observations
+
+The installed generation adapter commits `wa-start-transport/v1` at the SDK's
+actual `before-send` hook and appends the response's request/generation identity
+at `after-call`. A missing response remains uncertain. A pre-send record alone
+does not prove that AWS received or accepted a generation, and cannot authorize
+another Start. These records begin with the installed instrumentation; no earlier
+send counts are reconstructed.
+
+Under the owner-only `qualification-experiments` API, `POST periodic-checkpoints`
+records a current, immutable observation selected by `binding_id` and `trigger_id`.
+It requires the configuration ETag and its own idempotency key. It exports the
+actual schedule cursor, event arrival/decision history, runs, outbox work, transport
+records, and independent Profile/generation readbacks. It does not tick a schedule,
+enable a trigger, grant consent, or start native work. `GET periodic-checkpoints/{id}`
+rechecks current membership, owner, source and connection rights, including for
+retained observations of an earlier trigger revision or an owned cleaned Profile.
+
+Use a fresh configuration revision for each bounded case. Record a checkpoint
+after repair initializes its cursor and before the selected future due tick; record
+the second checkpoint after the actual occurrence has settled. The disabled case
+must span a due tick with no event, run or outbox work. The enabled and duplicate
+cases need one admitted run and one independently correlated native Start; duplicate
+arrival must be present in the append-only journal. Revoked-consent and hard-budget
+cases need their actual admission refusal and no work or send. Existing uncertain
+work cannot be erased to obtain a clean baseline.
+
+`POST periodic-intervals/read` takes the two retained checkpoint IDs. Explicit
+`read_native_audit: true` requests filtered CloudTrail readback only when
+`L5_WA_PERIODIC_AUDIT_READS_ENABLED=true`. No IAM policy is installed or enlarged.
+Missing selected-role read access remains an actionable incomplete observation.
+LookupEvents has no resource-level IAM scope; the temporary session is limited to
+that read API and selected Region. Only events matching the selected role,
+Profile and interval are projected; unrelated records and credentials never leave
+the reader. AWS documents [Well-Architected API logging](https://docs.aws.amazon.com/wellarchitected/latest/userguide/logging-using-cloudtrail.html).
+
+CloudTrail delivery is delayed: an empty result alone never proves no effect.
+For a negative case the verified claim is only that the selected ADP occurrence
+created no run/outbox work and made no sends under the exact installed mandatory
+instrumentation. No account-wide absence claim is made. Positive cases require
+the matching independent CloudTrail request ID and native generation Get/List
+identity; missing or ambiguous observations remain incomplete.
+
+The private fixture's `qualification_periodic` selects exactly `enabled`,
+`disabled`, `duplicate`, `revoked`, and `budget`, each with only `before_id` and
+`after_id`; fixture-authored counts or pass flags are rejected. Collection and
+emission read the retained evidence again under current authority. Checkpoints
+must fall within the same release's independently observed installed-artifact
+interval. Only the complete five-case proof promotes original `WA06/AC-02`,
+`WA06/SCN-02`, and `periodic-admission`; other required criteria remain independent.

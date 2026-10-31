@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import SecurityEvidencePanel from './SecurityEvidencePanel';
 import { getSecurityConfiguration, getSecurityOptions, listSecurityBindings, saveSecurityConfiguration, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration as Configuration, type SecurityOptions, type Versioned } from '@/services/l5Services';
 
 interface Props { productId: string; projectId: string; tenantId?: string; onRead?: (configuration: Versioned<Configuration> | null, options: SecurityOptions | null) => void; onAccessDenied?: () => void }
@@ -40,6 +41,9 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   const [conflicted, setConflicted] = useState(false);
   const [needFreshEdit, setNeedFreshEdit] = useState(false);
   const [editedSinceRefresh, setEditedSinceRefresh] = useState(false);
+  const [evidenceChallenge, setEvidenceChallenge] = useState<string | undefined>();
+  const [evidenceReceipt, setEvidenceReceipt] = useState<string | undefined>();
+  const [evidenceUncertain, setEvidenceUncertain] = useState(false);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -99,11 +103,16 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
     }
   }, [productId, projectId, tenantId, onRead, onAccessDenied]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    setEvidenceChallenge(undefined);
+    setEvidenceReceipt(undefined);
+    setEvidenceUncertain(false);
+    void load();
+  }, [load]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!options || busy || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)) return;
+    if (!options || busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)) return;
     const previous = configuration?.value.settings;
     const chosenConnection = connection !== '' ? options.connections[Number(connection)] : undefined;
     const chosenSources = sources.map(index => options.sources[Number(index)]).filter(item => item !== undefined);
@@ -149,11 +158,13 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         ...(chosenConnection ? { connection_ref: chosenConnection } : {}),
         ...(region.trim() ? { region: region.trim() } : {}),
 
-      }, configuration?.etag);
+      }, configuration?.etag, evidenceReceipt, evidenceChallenge);
       if (!matchesSecurityScope(saved.value.scope, configuration?.value.scope ?? saved.value.scope, productId, projectId)
         || (tenantId && saved.value.scope.tenant_id !== tenantId)) throw { status: 403 };
       hadConfiguration.current = true;
       setConfiguration(saved);
+      setEvidenceChallenge(undefined);
+      setEvidenceReceipt(undefined);
       setManualTriggerId(manualEnabled ? triggerId : '');
       onRead?.(saved, options);
       setOverrideReason('');
@@ -168,7 +179,10 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         setEditedSinceRefresh(false);
         onRead?.(null, null);
       }
-      setError(failure(saveError));
+      if (evidenceChallenge) {
+        setEvidenceUncertain(true);
+        setError('The acceptance save may have completed. Read request status and use Reconcile original save before continuing. Do not save again.');
+      } else setError(failure(saveError));
       if (typeof saveError === 'object' && saveError !== null && 'status' in saveError && (saveError.status === 403 || saveError.status === 404)) onAccessDenied?.();
     } finally {
       setBusy(false);
@@ -176,6 +190,12 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   }
 
   return <section aria-label="Security configuration" className="blueprint-card product-card space-y-4">
+    <SecurityEvidencePanel productId={productId} projectId={projectId} tenantId={tenantId}
+      onReconciled={() => { setEvidenceUncertain(false); void load(); }} onChallenge={challenge => {
+      setEvidenceChallenge(challenge?.id); setEvidenceReceipt(challenge?.receipt);
+      if (challenge?.id && challenge.id !== evidenceChallenge) setEvidenceUncertain(false);
+      if (challenge) { setRegion(challenge.region); setOverrideReason(challenge.reason); setEditedSinceRefresh(true); }
+    }} />
     <h3>Security configuration</h3>
     <p>Profile details and authorized sources are reused. Saving configuration does not set up a provider or start a scan.</p>
     {error && <p role="alert">{error}</p>}
@@ -248,7 +268,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
               </label>)}
           </fieldset>
         </fieldset>
-        <button className="product-primary" type="submit" disabled={busy || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save Security configuration</button>
+        <button className="product-primary" type="submit" disabled={busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save Security configuration</button>
       </form>
     </>}
   </section>;

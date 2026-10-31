@@ -168,7 +168,8 @@ def test_canonical_capture_rejects_unsafe_expansion_and_preserves_revision():
 
 
 @pytest.mark.asyncio
-async def test_github_connector_uses_only_installation_and_immutable_commit(monkeypatch):
+@pytest.mark.parametrize("personal", [False, True])
+async def test_github_connector_uses_only_installation_and_immutable_commit(monkeypatch, personal):
     from types import SimpleNamespace
 
     import httpx
@@ -194,7 +195,13 @@ async def test_github_connector_uses_only_installation_and_immutable_commit(monk
         retain_until=datetime.now(UTC) + timedelta(hours=1),
     )
     mapping = SimpleNamespace(
-        id="installation-map", org_id="tenant", provider="github", ownership_disputed=False, installation_id="456", provider_scope_id="789"
+        id="installation-map",
+        org_id="tenant",
+        provider="github",
+        ownership_disputed=False,
+        installation_id="456",
+        provider_scope_id="personal:789:owner" if personal else "789",
+        installed_by_user_id="owner",
     )
     binding = SimpleNamespace(
         kind="repository", provider="github", installation_id="installation-map", tenant_id="tenant", native_id="123", namespace="789"

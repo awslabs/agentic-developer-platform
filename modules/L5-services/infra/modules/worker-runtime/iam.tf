@@ -3,6 +3,10 @@ data "aws_region" "current" {}
 data "aws_caller_identity" "current" {}
 
 locals {
+  contribution_suffix = {
+    security  = "l5-contributions", devops = "l5-devops-contributions", finops = "l5-cost-contributions",
+    transform = "l5-transform-contributions", well_architected = "l5-wa-contributions"
+  }[var.service_id]
   vpc_network_actions = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
   worker_function_arn = "arn:${data.aws_partition.current.partition}:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:${local.name_prefix}-worker"
   repair_function_arn = "arn:${data.aws_partition.current.partition}:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:${local.name_prefix}-repair"
@@ -101,6 +105,17 @@ resource "aws_iam_role_policy" "repair" {
         Action    = local.vpc_network_actions
         Resource  = "*"
         Condition = { ArnEquals = { "lambda:SourceFunctionArn" = local.repair_function_arn } }
+      },
+      {
+        Effect = "Allow"
+        Action = ["execute-api:Invoke"]
+        Resource = concat(flatten([for consumer in(var.service_id == "security" ? ["context"] : ["context", "insights"]) : [
+          "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/POST/internal/v1/${consumer}/${local.contribution_suffix}",
+          "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/POST/internal/v1/${consumer}/${local.contribution_suffix}/*/invalidate",
+          "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/GET/internal/v1/${consumer}/${local.contribution_suffix}/*"
+          ]]), contains(["well_architected", "transform"], var.service_id) ? [
+          "${trimsuffix(var.gateway_api_arn, "/*/*/internal/*")}/*/POST/internal/v1/l5/${replace(var.service_id, "_", "-")}/schedule-admissions"
+        ] : [])
       }
     ]
   })

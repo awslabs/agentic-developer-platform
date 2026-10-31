@@ -292,7 +292,7 @@ async def test_readiness_requires_every_admission_operation(readiness, service_i
         ("revoked", "execution_delegation"),
         ("expired", "execution_delegation"),
         ("foreign_service", "execution_delegation"),
-        ("changed_binding", "binding_or_delegation_unavailable"),
+        ("changed_binding", "execution_delegation"),
         ("changed_connection", "connection_revision_unavailable"),
         ("capability_removed", "capability_not_selected"),
         ("profile_changed", "profile_revision_stale"),
@@ -510,7 +510,7 @@ async def test_well_architected_mapping_and_native_readback_are_required(readine
     readiness.binding.native_resource_ref = {
         "record_type": "agent_profile",
         "record_revision": snapshot,
-        "record_id": "arn:aws:wellarchitected:us-east-1:000000000000:profile/example-profile",
+        "record_id": "arn:aws:wellarchitected:us-east-1:000000000000:agent-profile/example-profile",
         "tenant_id": TENANT,
         "project_id": PROJECT,
         "source_connection_id": "example-credential",
@@ -536,6 +536,12 @@ async def test_well_architected_mapping_and_native_readback_are_required(readine
     assert "catalog_mapping_unresolved" not in options["unavailable_reasons"]
     checked = await readiness.backend.check(PRODUCT, PROJECT, "well_architected")
     assert checked == {"ready": True, "gaps": [], "provider_contacted": False}
+    native_ref = readiness.binding.native_resource_ref
+    readiness.binding.native_resource_ref = {**native_ref, "record_id": native_ref["record_id"].replace(":agent-profile/", ":profile/")}
+    await readiness.db.commit()
+    assert "provider_unqualified" in (await readiness.backend.check(PRODUCT, PROJECT, "well_architected"))["gaps"]
+    readiness.binding.native_resource_ref = native_ref
+    await readiness.db.commit()
     readiness.profile.update({"tenant_id": TENANT, "project_id": PROJECT})
     readiness.backend.profile_inputs = AsyncMock(return_value=(None, None, {"coverage": "complete", "next_cursor": None, "items": [], "regions": []}))
     current_options = await readiness.backend.options(PRODUCT, PROJECT, "well_architected")

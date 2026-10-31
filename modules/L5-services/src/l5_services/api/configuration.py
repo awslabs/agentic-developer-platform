@@ -27,10 +27,35 @@ def view(configuration: Configuration, version: ConfigurationVersion) -> dict:
 
 
 class ConfigurationStore:
-    def __init__(self, session, tenant_id: str, owner_id: str):
+    def __init__(self, session, tenant_id: str, owner_id: str, *, activation_authority=None):
         self.session = session
         self.tenant_id = tenant_id
         self.owner_id = owner_id
+        self.activation_authority = activation_authority
+
+    async def _readiness(self, settings, configuration_id, bindings, *, delegation_active, service_id):
+        if service_id == "security" and configuration_id != "unassigned":
+            from l5_services.models.binding import Binding
+
+            # A configuration edit may invalidate revision-bound consent. Read
+            # its actual local bindings for structural validation; save remains
+            # needs_input until execution independently verifies fresh consent.
+            rows = await self.session.scalars(select(Binding).where(
+                Binding.tenant_id == self.tenant_id,
+                Binding.configuration_id == configuration_id,
+                Binding.service_id == "security",
+            ))
+            bindings = [{"binding_id": row.binding_id, "configuration_id": row.configuration_id,
+                         "state": row.state, "connection_ref": row.connection_ref} for row in rows]
+        state, gaps, policy = assess_readiness(settings, configuration_id, bindings,
+                                              delegation_active=delegation_active, service_id=service_id)
+        if service_id == "devops" and settings.get("enabled") is True:
+            if self.activation_authority is None or configuration_id == "unassigned":
+                raise HTTPException(409, detail={"code": "setup_activation_required",
+                    "message": "Save a disabled draft, complete its retained native setup, then explicitly activate manual investigation."})
+            await self.activation_authority(configuration_id, settings)
+            state, gaps = "ready", []
+        return state, gaps, policy
 
     async def current(self, product_id: str, project_id: str, service_id: str):
         configuration = await self.session.scalar(select(Configuration).where(
@@ -78,7 +103,7 @@ class ConfigurationStore:
             raise HTTPException(412, detail={"code": "stale_revision"})
         try:
             settings, inherited_fields = populate_settings(profile, profile_ref, authorized_sources, choices, service_id)
-            state, gaps, policy = assess_readiness(settings, "unassigned", [], delegation_active=False, service_id=service_id)
+            state, gaps, policy = await self._readiness(settings, "unassigned", [], delegation_active=False, service_id=service_id)
         except ValueError as error:
             raise HTTPException(422, detail={"code": "validation_error", "message": str(error)}) from None
         settings["monitoring"] = policy
@@ -142,7 +167,7 @@ class ConfigurationStore:
             settings["source_refs"] = [source for source in old_sources if source in new_sources]
             source_change = new_sources != old_sources
         try:
-            state, gaps, policy = assess_readiness(
+            state, gaps, policy = await self._readiness(
                 settings, configuration.configuration_id, [], delegation_active=False, service_id=configuration.service_id
             )
         except ValueError as error:
@@ -158,7 +183,7 @@ class ConfigurationStore:
             return configuration, previous
         return await self.append(configuration, previous, settings, inherited_fields, gaps, state, if_match)
 
-    async def edit(self, configuration, previous, profile, authorized_sources, changes, if_match):
+    async def edit(self, configuration, previous, profile, authorized_sources, changes, if_match, *, idempotency_key=None):
         if configuration.owner_id != self.owner_id:
             raise HTTPException(404, detail={"code": "not_found"})
         if if_match != f'"{previous.hash}"':
@@ -178,7 +203,7 @@ class ConfigurationStore:
             explicit[field] = value
         try:
             settings, inherited_fields = populate_settings(profile, pinned_ref, authorized_sources, explicit, configuration.service_id)
-            state, gaps, policy = assess_readiness(
+            state, gaps, policy = await self._readiness(
                 settings, configuration.configuration_id, [], delegation_active=False, service_id=configuration.service_id
             )
         except ValueError as error:
@@ -199,9 +224,19 @@ class ConfigurationStore:
             previous.settings, previous.inherited_fields, previous.gaps, previous.state,
         ):
             return configuration, previous
-        return await self.append(configuration, previous, settings, inherited_fields, gaps, state, if_match)
+        receipt = None
+        if idempotency_key is not None:
+            receipt = ConfigurationReceipt(
+                tenant_id=self.tenant_id, product_id=configuration.product_id, project_id=configuration.project_id,
+                service_id=configuration.service_id, principal_id=self.owner_id, operation="edit",
+                idempotency_key=idempotency_key, configuration_id=configuration.configuration_id,
+                revision=previous.revision + 1,
+                request_hash=sha256(json.dumps({"settings": changes, "if_match": if_match},
+                                                sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+            )
+        return await self.append(configuration, previous, settings, inherited_fields, gaps, state, if_match, receipt=receipt)
 
-    async def append(self, configuration, previous, settings, inherited_fields, gaps, state, if_match):
+    async def append(self, configuration, previous, settings, inherited_fields, gaps, state, if_match, *, receipt=None):
         if if_match != f'"{previous.hash}"':
             raise HTTPException(412, detail={"code": "stale_revision"})
         digest = sha256(json.dumps(settings, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -226,6 +261,17 @@ class ConfigurationStore:
             inherited_fields=inherited_fields, gaps=gaps, state=state, hash=digest,
         )
         self.session.add(version)
+        if receipt is not None:
+            self.session.add(receipt)
+            capture = getattr(self, "capture_edit_commit", None)
+            if capture is not None:
+                # The host may retain a local canonical effect in this SAME
+                # transaction. A rejected capture rolls back the edit too.
+                try:
+                    await capture(self.session, configuration, version, receipt)
+                except BaseException:
+                    await self.session.rollback()
+                    raise
         try:
             await self.session.commit()
         except IntegrityError:

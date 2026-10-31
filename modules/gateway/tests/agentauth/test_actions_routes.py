@@ -736,6 +736,14 @@ def maintained_gateway_workflow(workflow="gateway-deploy.yml"):
 
 
 @pytest.mark.parametrize("workflow", ["gateway-deploy.yml", "gateway-frontend-deploy.yml"])
+def test_maintained_gateway_workflows_fit_the_authority_reader_byte_bound(workflow):
+    from src.orchestration.deployment_workflow_provider import MAX_WORKFLOW_BYTES
+
+    raw = maintained_gateway_workflow(workflow)
+    assert len(raw) <= MAX_WORKFLOW_BYTES, f"{workflow} is {len(raw)} bytes; extract commands into source-bound scripts before growing the workflow"
+
+
+@pytest.mark.parametrize("workflow", ["gateway-deploy.yml", "gateway-frontend-deploy.yml"])
 async def test_later_identical_definition_dispatch_passes_real_guard_and_branch_race_fails(broker, monkeypatch, workflow):
     provider, calls = broker
     provider.workflow = maintained_gateway_workflow(workflow)

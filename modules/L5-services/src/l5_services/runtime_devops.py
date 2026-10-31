@@ -2,6 +2,7 @@
 
 from l5_services.adapters.devops.investigations import InvestigationAdapter
 from l5_services.adapters.devops.release_readiness import ReleaseReadinessAdapter
+from l5_services.publication.installed import installed_publication_client
 from l5_services.workers.execution import AuthorityRevoked, ExecutionService
 
 
@@ -53,10 +54,20 @@ def factory():
             service_id="devops", allowed_clients={"devops-agent"})
 
     async def binding_authorize(intent, claim):
+        if intent.authorization.get("purpose") == "devops_resource_verification":
+            verified, identity, provider, deadline = await runtime_support.setup_provider_session(
+                intent, claim, transport, sessions, runtime_support.provider_session,
+                service_id="devops", client_name="devops-agent", allowed_clients={"devops-agent", "iam", "lambda", "logs"})
+            return verified, DevopsBindingAdapter(provider.client("devops-agent"), identity, intent,
+                                                  sessions=sessions, resource_session=provider, resource_expiry=deadline)
         verified, identity, client = await runtime_support.setup_provider_session(
             intent, claim, transport, sessions, runtime_support.provider_session,
             service_id="devops", client_name="devops-agent")
         return verified, DevopsBindingAdapter(client, identity, intent)
 
     return ExecutionService(sessions, sources, adapter, publish, authorize,
-                            archive_store=archive, service_id="devops", binding_authorize=binding_authorize)
+                            archive_store=archive, service_id="devops", binding_authorize=binding_authorize,
+                            devops_context_client=installed_publication_client(
+                                service_kind="devops", destination="product-context", transport=transport, sessions=sessions),
+                            devops_insights_client=installed_publication_client(
+                                service_kind="devops", destination="engineering-insights", transport=transport, sessions=sessions))

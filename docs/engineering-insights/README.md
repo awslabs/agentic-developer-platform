@@ -86,6 +86,10 @@ systems to an illustrative scorecard and investment decision.
 
 ## Module location and integration
 
+For the implemented L5 contribution receiver, use the [receiver installation
+procedure](receiver-installation.md). Image publication and protected configuration
+are separate from live qualification and replica activation.
+
 The independently deployable W1 Insights module skeleton lives in
 [`modules/insights/`](../../modules/insights/README.md); its [deployment
 boundary](architecture.md#6-engineering-insights-deployment-boundary-ei-c01)

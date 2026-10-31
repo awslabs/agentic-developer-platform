@@ -54,7 +54,7 @@ The private version-1 JSON configuration contains:
 | `platform.rds_connect_arn` | One database IAM user's connect ARN |
 | `platform.agent_registry_table_name` | Existing identity-owned worker registry |
 | `services.<service_id>.worker_factory` | Service-owned installed runtime assembly listed below; each service must qualify its branch |
-| `services.<service_id>.worker_environment` | Private runtime references: `L5_GATEWAY_URL`, `L5_RDS_CONNECT_ARN`, `L5_RDS_HOST`, `L5_RDS_PORT`, `L5_RDS_DATABASE`, `L5_RDS_USER`, `L5_ARCHIVE_BUCKET` and approved service-specific settings |
+| `services.<service_id>.worker_environment` | Private runtime references: `L5_GATEWAY_URL`, `L5_RDS_HOST`, `L5_RDS_PORT`, `L5_RDS_DATABASE`, `L5_RDS_USER`, `L5_ARCHIVE_BUCKET` and approved service-specific settings |
 | `services.devops.native_event_pattern` | JSON string with the approved provider source and detail types |
 | `services.finops.executor_image_uri` | Selected private executor image pinned by digest to the target account, region and environment |
 | `services.finops.executor_surface` | Private JSON string with reviewed console selectors and nonempty `surface_revision`; required before grouped planning and forwarded unchanged to the FinOps executor |
@@ -67,9 +67,20 @@ Transform artifact archive. Unrelated extra policies remain a scope error.
 
 Service IDs in JSON use `well_architected`; CLI accepts either spelling. Terraform
 owns `L5_SERVICE_ID`, `L5_WORKER_FACTORY` and `L5_WORK_QUEUE_URL`; callers cannot
-override those in the runtime environment. Secrets and populated configuration
+override those in the runtime environment. Worker, repair and DevOps event
+functions also derive `L5_RDS_CONNECT_ARN` from the same `platform.rds_connect_arn`
+used by their IAM policies; a legacy environment value cannot override it.
+Missing or invalid runtime references produce a named-field lifecycle diagnosis
+and repair action without exposing configuration values. Secrets and populated configuration
 must remain private. References may come from platform outputs or SSM; pipelines
 do not need blanket access to other stacks' Terraform state.
+
+Transform lifecycle checks require all ten executor runtime references before
+rollout, including the verified isolated node, cluster, namespaces, artifact
+bucket and immutable images. Missing references identify the artifact/executor
+bootstrap as the next step. A foreign Transform bucket or FinOps executor also
+reports its field name without exposing the supplied value. Presence checks do
+not replace executor isolation, runtime probes or native qualification.
 
 Each root publishes
 `/adp/<environment>/l5-services/<service_id>/work-queue-url`. Gateway resolves this
@@ -117,6 +128,16 @@ role and worker boundary through the existing protected identity process before
 installation, then bind that exact job role in the flow's delivery contract.
 This refactor does not broaden the gateway deployment role or its ceiling.
 
+Tagged worker egress creation requires `ec2:AuthorizeSecurityGroupEgress` on
+both the existing `security-group` and the new `security-group-rule`. The
+operator-owned deployment policy checks the parent's L5 module/environment
+resource tags and selected VPC separately from the new rule's matching request
+tags. Request tags do not authorize an unrelated parent group. The existing
+rule metadata grant covers the dependent `ec2:CreateTags` authorization for
+tag-on-create. A rule-resource permission failure must be repaired in this
+deployment policy; it does not require changing the network rules or worker
+permissions boundary.
+
 Selecting `transform_cluster_name` also admits the Transform worker's separate
 executor archive in the operator-owned worker ceiling. The bucket is
 `adp-<environment>-l5-transform-<account>`; only the exact Transform worker role
@@ -142,6 +163,25 @@ inline worker policy cannot override a missing boundary permission.
    flows retain responsibility for their native drivers and qualification jobs.
 
 The existing release entry point installs foundation plus its selected service.
+For the first installation, select workflow operation `install` with a reviewed
+main revision. This standalone operation publishes the actual package and installs
+the selected roots with consumers disabled, without requiring native live-test
+sessions or browser access. It still requires complete infrastructure inputs and,
+for Transform, the real executor image build inputs. It cannot accept engine
+delivery transport, run native qualification, enable consumers, or publish delivery
+evidence. After preparing the installed runtime and authorized fixtures, use the
+default `release` operation for full qualification. An installation run succeeding
+does not complete a service flow.
+
+Use operation `publish` when immutable artifacts or Transform images are needed
+before the executor configuration can be assembled. It uses the same reviewed
+main source, protected target, OIDC identity and publication receipts, but skips
+infrastructure installation and every qualification job. Runtime configuration
+and native fixture sessions are not required; Transform still requires its real
+protected image-build inputs. The resulting image digests can then be used in
+the reviewed executor bootstrap and private installation configuration. Publication
+rejects engine delivery transport and cannot emit delivery completion evidence.
+
 For a grouped campaign, publish once and use the same immutable coordinates with:
 
 ```sh
@@ -158,6 +198,11 @@ one invocation. `status` reads selected root outputs without artifact inputs.
 The CLI deliberately does not enable consumers or claim service success. Keep
 receipts, Terraform plans/state and logs private; they can contain target details.
 The workflow retains receipts in existing private CI evidence storage.
+Rejected plans also retain a failure receipt with the selected service, resource
+addresses, requested actions and whether replacement was caused by taint. The
+receipt excludes resource values. Check the live resource and backed-up state
+before repairing a tainted entry; a rejected plan never authorizes replacement
+or an automatic state repair.
 
 Infrastructure mutation is serialized by the existing release coordinator. A
 service flow should finish its deployment stage and release that exclusion before

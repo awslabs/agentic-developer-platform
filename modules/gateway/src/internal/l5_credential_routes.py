@@ -13,21 +13,26 @@ from types import SimpleNamespace
 import boto3
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from l5_services.adapters.finops.binding import binding_readback
-from l5_services.api.bindings import _digest, _intent_hash, view_binding
+from l5_services.api.bindings import BindingStore, _digest, _intent_hash, view_binding
 from l5_services.api.configuration import view as view_configuration
 from l5_services.configuration_readiness import assess_readiness
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
+from l5_services.models.event import EventReceipt
 from l5_services.models.run import Run
 from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
 from l5_services.models.work import Work
 from l5_services.security_registration import current_model, current_registration
+from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.aws_connection_authority import require_assumed_identity, verified_connection_evidence
+from src.auth.l5_cleanup_scope import current_cleanup_scope, is_cleanup_scope
+from src.auth.l5_devops_setup_scope import current_devops_resource_scope, current_devops_setup_scope, is_devops_resource_scope, is_devops_setup_scope
+from src.auth.l5_execution_scope import current_execution_scope
 from src.auth.vault_service import _visible_credential_filter
 from src.internal.assume_role_routes import AssumeRoleRequestBody, assume_bound_role, get_secrets_manager
 from src.internal.auth_deps import verify_internal_or_irsa
@@ -35,6 +40,8 @@ from src.internal.credential_binding import BindingResult
 from src.internal.l5_devops_policy import run_policy as devops_run_policy
 from src.internal.l5_devops_policy import setup_policy as devops_setup_policy
 from src.internal.l5_product_routes import service_actor
+from src.internal.l5_transform_policy import run_policy as transform_run_policy
+from src.internal.l5_transform_policy import setup_policy as transform_setup_policy
 from src.internal.service_authorization import require_service_operation
 from src.l5_service_identity import WORKER_IDS, service_for_worker
 from src.products.models import Product
@@ -345,19 +352,33 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         raise denied
     intent = await db.get(SetupIntent, (grant.tenant_id, work.operation_id), populate_existing=True)
     operation = await db.get(BindingOperation, (grant.tenant_id, work.operation_id), populate_existing=True)
+    from l5_services.setup_authority import continuation_rows, setup_authorization
+
+    authority = await setup_authorization(db, intent) if intent is not None else {}
+    if intent is not None and intent.service_id == "devops" and intent.authorization.get("purpose") == "devops_setup":
+        continuations = await continuation_rows(db, intent)
+        if continuations and (
+            continuations[-1].receipt["scope"] != grant.execution_scope
+            or continuations[-1].receipt["expires_at"] != _aware(grant.expires_at).isoformat()
+        ):
+            raise denied
     service_id = service_for_worker(grant.service_id)
+    cleanup_only = is_cleanup_scope(grant)
+    setup_only = is_devops_setup_scope(grant)
+    resource_only = is_devops_resource_scope(grant)
     capabilities = {
         "security": {"code_review", "threat_model"},
         "devops": {"investigation", "release_readiness", "prevention"},
         "finops": {"cost_inquiry"},
         "well_architected": {"architecture_review"},
+        "transform": {"refactor", "dependency_upgrade"},
     }.get(service_id, set())
     if (
         intent is None
-        or service_id not in {"security", "devops", "finops", "well_architected"}
+        or service_id not in {"security", "devops", "finops", "well_architected", "transform"}
         or intent.service_id != service_id
         or grant.revision != body.delegation_revision
-        or (service_id == "finops" and intent.request.get("action") != "link")
+        or (service_id in {"finops", "transform"} and intent.request.get("action") != "link")
         or (intent.authorization.get("binding_generation", intent.binding_generation) if intent.service_id == "devops" else intent.binding_generation)
         != grant.binding_generation
         or operation is None
@@ -365,8 +386,8 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         or operation.action != intent.request.get("action")
         or (operation.action not in {"create", "link"} and operation.binding_id != intent.request.get("binding_id"))
         or (intent.product_id, intent.project_id, intent.actor_id) != (grant.product_id, grant.project_id, grant.created_by)
-        or intent.authorization.get("delegation_id") != grant.id
-        or intent.authorization.get("delegation_revision") != grant.revision
+        or authority.get("delegation_id") != grant.id
+        or authority.get("delegation_revision") != grant.revision
         or intent.intent_hash != _intent_hash(intent)
         or intent.request.get("action") not in {"create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup"}
         or grant.parent_delegation_id is not None
@@ -377,23 +398,76 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         or _aware(grant.expires_at) <= now
         or body.connection_ref.model_dump() not in (grant.sources or [])
         or "credential:session" not in (grant.operations or [])
-        or not capabilities.intersection(grant.capabilities or [])
+        or (not (cleanup_only or setup_only or resource_only) and not capabilities.intersection(grant.capabilities or []))
+        or (
+            cleanup_only
+            and (
+                operation.action != "cleanup"
+                or intent.request.get("owned_cleanup_confirmed") is not True
+                or intent.authorization.get("control_action") != "cleanup"
+                or intent.authorization.get("owned_cleanup_hash") != _digest(grant.execution_scope.get("owned_resource"))
+            )
+        )
     ):
         raise denied
     config = await db.get(Configuration, (grant.tenant_id, intent.configuration_id), populate_existing=True)
+    if resource_only and (
+        operation.action != "check"
+        or intent.authorization.get("purpose") != "devops_resource_verification"
+        or intent.authorization.get("control_action") != "devops_resource_verification"
+        or intent.request.get("resource_selection") != grant.execution_scope.get("resource_selection")
+        or intent.request.get("binding_id") != grant.execution_scope.get("binding_id")
+    ):
+        raise denied
+    if setup_only and (
+        operation.action != "create"
+        or intent.authorization.get("control_action") != "devops_setup"
+        or intent.authorization.get("purpose") != "devops_setup"
+    ):
+        raise denied
+    if setup_only:
+        retained = (
+            await db.scalars(
+                select(SetupIntent.operation_id)
+                .where(
+                    SetupIntent.tenant_id == grant.tenant_id,
+                    SetupIntent.configuration_id == intent.configuration_id,
+                    SetupIntent.service_id == "devops",
+                    SetupIntent.request["action"].as_string() == "create",
+                )
+                .limit(2)
+            )
+        ).all()
+        if retained != [intent.operation_id]:
+            raise denied
+    valid_scope = (
+        await current_devops_resource_scope(db, grant, admitted=True)
+        if resource_only
+        else await current_devops_setup_scope(db, grant, action=operation.action, binding_generation=intent.binding_generation)
+        if setup_only
+        else await current_cleanup_scope(db, grant, binding_id=operation.binding_id, binding_generation=intent.binding_generation, admitted=True)
+        if cleanup_only
+        else await current_execution_scope(
+            db, grant, check_binding=True, binding_id=operation.binding_id, binding_generation=intent.binding_generation
+        )
+    )
+    if not valid_scope:
+        raise denied
+    if grant.execution_scope is not None and intent.configuration_id != grant.execution_scope["configuration_id"]:
+        raise denied
     revision = intent.request.get("configuration_revision")
     version = await db.get(ConfigurationVersion, (grant.tenant_id, intent.configuration_id, revision), populate_existing=True)
     selected = body.connection_ref.model_dump()
     connection = {**selected, "record_type": "connection"}
     settings = version.settings if version is not None else {}
-    hosting = settings.get("devops", {}) if intent.service_id == "devops" else settings
+    hosting = settings.get(service_id, {}) if service_id in {"devops", "transform"} else settings
     if (
         config is None
         or version is None
         or config.service_id != service_id
         or (config.product_id, config.project_id, config.owner_id, config.current_revision, config.handoff_state)
         != (grant.product_id, grant.project_id, grant.created_by, revision, "linked")
-        or version.settings.get("enabled") is not True
+        or (not (cleanup_only or setup_only or resource_only) and version.settings.get("enabled") is not True)
         or hosting.get("hosting_connection_ref" if intent.service_id == "devops" else "connection_ref") != connection
         or (intent.service_id == "security" and hosting.get("region") != "us-east-1")
         or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", hosting.get("region", ""))
@@ -402,7 +476,8 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         raise denied
     if intent.service_id == "devops" and (
         operation.action not in {"create", "link", "check"}
-        or not (set(grant.capabilities or []) & set(settings.get("capabilities") or []) & {"investigation", "release_readiness", "prevention"})
+        or not (setup_only or resource_only)
+        and not (set(grant.capabilities or []) & set(settings.get("capabilities") or []) & {"investigation", "release_readiness", "prevention"})
     ):
         raise denied
     binding = None
@@ -417,7 +492,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
             or binding.connection_ref != connection
             or binding.state == "cleaned"
             or binding.state == "cleanup_pending"
-            and (service_id != "security" or operation.action != "cleanup")
+            and (operation.action != "cleanup" or service_id != "security" and not cleanup_only)
         ):
             raise denied
     credential = await db.get(UserCredential, grant.credential_id, populate_existing=True)
@@ -493,8 +568,12 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         "account_id": account_id,
         "role_arn": role_arn,
         "region": region,
-        "authorization": intent.authorization,
+        "authorization": authority,
     }
+    if cleanup_only:
+        if binding is None or intent.owned_resource_receipt != binding.creation_receipt:
+            raise denied
+        verified["owned_cleanup"] = grant.execution_scope["owned_resource"]
     if intent.service_id == "devops":
         if operation.action == "link":
             binding = await db.scalar(
@@ -508,7 +587,13 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         from l5_services.devops.setup import setup_binding_id
 
         verified["binding_id"] = binding.binding_id if binding is not None else setup_binding_id(intent)
-        policy = devops_setup_policy(intent, verified, expires_at, binding)
+        if resource_only:
+            from src.internal.l5_devops_policy import resource_policy
+
+            verified["resource_selection"] = grant.execution_scope["resource_selection"]
+            policy = resource_policy(intent, verified, expires_at, binding)
+        else:
+            policy = devops_setup_policy(intent, verified, expires_at, binding)
     elif service_id == "finops":
         selection = version.settings.get("finops") or {}
         reference = intent.request.get("native_resource_ref") or {}
@@ -523,10 +608,19 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         verified["finops"] = selection
         policy = _finops_session_policy(selection, account_id, expires_at, setup=True)
     elif service_id == "well_architected":
-        from src.l5_backend_well_architected import setup_policy
+        from src.l5_backend_well_architected import cleanup_policy, setup_policy
 
-        policy = setup_policy(version.settings, account_id, expires_at)
-        verified["well_architected_settings"] = version.settings
+        if cleanup_only:
+            try:
+                await BindingStore(db, grant.tenant_id, grant.product_id, grant.project_id, service_id)._wa_cleanup_safe(binding, intent.operation_id)
+            except ValueError:
+                raise denied from None
+            policy = cleanup_policy(binding.native_resource_ref, account_id, region, expires_at)
+        else:
+            policy = setup_policy(version.settings, account_id, expires_at)
+            verified["well_architected_settings"] = version.settings
+    elif service_id == "transform":
+        policy = transform_setup_policy(version.settings, intent, {"account_id": account_id, "region": region, "role_arn": role_arn}, expires_at)
     return L5WorkPermit(
         grant.tenant_id,
         grant.product_id,
@@ -590,6 +684,28 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     ):
         raise denied
     config = await db.get(Configuration, (grant.tenant_id, run.configuration_id), populate_existing=True)
+    if run.service_id == "devops" and run.admission.get("event_id") is not None:
+        event = await db.get(
+            EventReceipt,
+            (run.tenant_id, run.product_id, run.project_id, run.service_id, run.trigger_id, run.admission["event_id"]),
+            populate_existing=True,
+        )
+        if (
+            event is None
+            or event.state != "admitted"
+            or event.run_id != run.run_id
+            or event.event_kind != "native_event"
+            or run.admission.get("event_kind") != event.event_kind
+            or event.source_ref != run.admission.get("event_source_ref")
+            or event.configuration_id != run.configuration_id
+            or event.configuration_revision != run.configuration_revision
+            or event.run_input != run.input
+        ):
+            raise denied
+    if not await current_execution_scope(db, grant, check_binding=True, binding_id=run.binding_id, binding_generation=run.binding_generation):
+        raise denied
+    if grant.execution_scope is not None and run.configuration_id != grant.execution_scope["configuration_id"]:
+        raise denied
     version = await db.get(ConfigurationVersion, (grant.tenant_id, run.configuration_id, run.configuration_revision), populate_existing=True)
     binding = await db.get(Binding, (grant.tenant_id, run.binding_id), populate_existing=True)
     if (
@@ -605,7 +721,11 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         != (grant.product_id, grant.project_id, run.service_id, config.configuration_id, grant.binding_generation)
         or binding.connection_ref
         != (
-            version.settings.get("devops", {}).get("hosting_connection_ref") if run.service_id == "devops" else version.settings.get("connection_ref")
+            version.settings.get("devops", {}).get("hosting_connection_ref")
+            if run.service_id == "devops"
+            else version.settings.get("transform", {}).get("connection_ref")
+            if run.service_id == "transform"
+            else version.settings.get("connection_ref")
         )
         or binding.connection_ref != run.admission.get("connection_ref")
         or binding.scope != run.admission.get("scope")
@@ -643,6 +763,22 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         if readiness != "ready" or gaps:
             raise denied
     selected = body.connection_ref.model_dump()
+    if run.service_id == "transform":
+        from src.auth.l5_transform_branch_scope import occurrence_source
+
+        sources = run.input.get("sources")
+        visible = await service_visible_bindings(db, grant)
+        permitted = [allowed_source_ref(grant, source) for source in visible]
+        if (
+            not isinstance(sources, list)
+            or len(sources) != 1
+            or any(
+                (source not in version.settings.get("source_refs", []) and source != occurrence_source(grant)) or source not in permitted
+                for source in sources
+            )
+            or [snapshot.get("source_ref") for snapshot in run.admission.get("source_snapshots", [])] != sources
+        ):
+            raise denied
     if run.service_id == "security":
         registration = current_registration(binding)
         model = current_model(binding) if run.input.get("capability") == "threat_model" else None
@@ -677,14 +813,17 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             .where(
                 WorkerAttempt.tenant_id == grant.tenant_id,
                 WorkerAttempt.run_id == run.run_id,
-                WorkerAttempt.operation == "submit",
+                WorkerAttempt.operation == (TRANSFORM_SUBMIT_OPERATION if run.service_id == "transform" else "submit"),
             )
             .execution_options(populate_existing=True)
         )
         if (
             selected["source_connection_id"] != grant.credential_id
             or selected["record_id"] != grant.credential_id
-            or (run.service_id == "security" and (attempt is None or attempt.status not in {"prepared", "accepted", "outcome_unknown"}))
+            or (
+                run.service_id in {"security", "transform"} and (attempt is None or attempt.status not in {"prepared", "accepted", "outcome_unknown"})
+            )
+            or (run.service_id == "transform" and work.kind not in {"submit", "reconcile", "poll", "collect"})
             or credential is None
             or credential.aws_verified_version_id != selected["record_revision"]
             or not isinstance(binding.provider_identity, dict)
@@ -702,7 +841,9 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         if not any(snapshot.get("source_ref") == selected for snapshot in snapshots):
             raise denied
         visible = await service_visible_bindings(db, grant)
-        if not any(allowed_source_ref(grant, source_binding) == selected for source_binding in visible):
+        from src.products.source_routes import source_ref_authorized
+
+        if not any(source_ref_authorized(grant, source_binding, selected) for source_binding in visible):
             raise denied
     snapshots = run.admission.get("source_snapshots") or []
     admitted_ids = frozenset(snapshot["snapshot_id"] for snapshot in snapshots if snapshot.get("source_ref") == selected)
@@ -789,6 +930,8 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         if selected["record_type"] == "credential" and run.service_id == "devops"
         else _finops_session_policy(version.settings.get("finops") or {}, binding.provider_identity["account_id"], expires_at)
         if selected["record_type"] == "credential" and run.service_id == "finops"
+        else transform_run_policy(version.settings, binding, run, expires_at)
+        if selected["record_type"] == "credential" and run.service_id == "transform"
         else None
     )
     return L5WorkPermit(
@@ -901,12 +1044,26 @@ async def credential_session(
     grant = await db.get(CredentialServiceDelegation, body.delegation_id)
     if grant is None:
         raise HTTPException(403, detail={"code": "delegation_denied"})
-    grant = await service_product_scope(db, actor, grant.id, grant.product_id, grant.project_id, "credential:session")
+    cleanup_only = is_cleanup_scope(grant)
+    setup_only = is_devops_setup_scope(grant)
+    resource_only = is_devops_resource_scope(grant)
+    if resource_only:
+        if actor.agent_registry_id != grant.service_id or not await current_devops_resource_scope(db, grant, admitted=True):
+            raise HTTPException(403, detail={"code": "delegation_denied"})
+    elif setup_only:
+        if actor.agent_registry_id != grant.service_id or not await current_devops_setup_scope(db, grant):
+            raise HTTPException(403, detail={"code": "delegation_denied"})
+    elif cleanup_only:
+        if actor.agent_registry_id != grant.service_id or not await current_cleanup_scope(db, grant, admitted=True):
+            raise HTTPException(403, detail={"code": "delegation_denied"})
+    else:
+        grant = await service_product_scope(db, actor, grant.id, grant.product_id, grant.project_id, "credential:session")
     if grant is None or body.connection_ref.tenant_id != grant.tenant_id or body.connection_ref.project_id != grant.project_id:
         raise HTTPException(403, detail={"code": "delegation_denied"})
     if body.connection_ref.model_dump() not in (grant.sources or []):
         raise HTTPException(403, detail={"code": "delegation_denied"})
-    await scoped_product(db, actor, grant.product_id, grant.project_id, grant.id)
+    if not (cleanup_only or setup_only or resource_only):
+        await scoped_product(db, actor, grant.product_id, grant.project_id, grant.id)
     credential = await db.get(UserCredential, grant.credential_id)
     if (
         credential is None
@@ -1004,7 +1161,7 @@ async def credential_session(
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     await validate(credential, revalidate=True)
     setup_verified = permit.setup_verified
-    if setup_verified is not None and grant.service_id == WORKER_IDS["well_architected"]:
+    if setup_verified is not None and grant.service_id == WORKER_IDS["well_architected"] and not cleanup_only:
         from src.l5_backend_well_architected import qualify_source_role
 
         provider = boto3.Session(

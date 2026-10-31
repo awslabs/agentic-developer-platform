@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,12 +57,23 @@ class BindingInput(BaseModel):
     repository_id: str | None = Field(default=None, max_length=20)
     source_revision: str | None = Field(default=None, max_length=512)
 
+    @field_validator("source_revision", mode="before")
+    @classmethod
+    def validate_raw_repository_pin(cls, value, info: ValidationInfo):
+        if info.data.get("kind") == "repository" and info.data.get("provider") == "github" and isinstance(value, str):
+            if value != value.strip():
+                raise ValueError("GitHub repository source_revision must be a full lowercase commit SHA without padding")
+        return value
+
     @model_validator(mode="after")
     def validate_selection(self):
         if self.kind == "environment" and self.environment is None:
             raise ValueError("environment selection requires environment metadata")
         if self.kind == "pipeline" and (not self.repository_id or not self.source_revision):
             raise ValueError("pipeline selection requires a discovered repository and revision")
+        if self.kind == "repository" and self.provider == "github" and self.source_revision is not None:
+            if re.fullmatch(r"[a-f0-9]{40}", self.source_revision) is None:
+                raise ValueError("GitHub repository source_revision must be a full lowercase commit SHA")
         if any(not value or value != value.strip() for value in (self.namespace, self.native_id)):
             raise ValueError("native identities cannot be blank or padded")
         return self
@@ -443,6 +454,10 @@ async def list_sources(
 
 
 def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourceBinding) -> dict | None:
+    from src.auth.l5_transform_branch_scope import OCCURRENCE, occurrence_binding, occurrence_source
+
+    if isinstance(grant.execution_scope, dict) and OCCURRENCE in grant.execution_scope:
+        return occurrence_source(grant) if occurrence_binding(grant, binding) else None
     revision = (binding.observed or {}).get("source_revision") or (binding.desired or {}).get("source_revision")
     required_fields = {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
     for ref in grant.sources:
@@ -467,7 +482,41 @@ def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourc
     return None
 
 
+def source_ref_authorized(grant, binding, reference):
+    """Permit a consented release base SHA only while its selected head remains current.
+
+    This exception is confined to explicit DevOps release consent. It does not
+    grant arbitrary repository history or change other services' revision rules.
+    """
+    current = allowed_source_ref(grant, binding)
+    if current == reference:
+        return current is not None
+    from src.l5_service_identity import worker_id
+
+    scope = grant.execution_scope
+    return bool(
+        current is not None
+        and grant.service_id == worker_id("devops")
+        and "release_readiness" in grant.capabilities
+        and isinstance(scope, dict)
+        and reference in grant.sources
+        and reference in scope.get("sources", [])
+        and binding.kind == "repository"
+        and binding.provider == "github"
+        and isinstance(reference, dict)
+        and set(reference) == set(current)
+        and reference.get("record_type") == "repository_commit"
+        and re.fullmatch(r"[a-f0-9]{40}", reference.get("record_revision", ""))
+        and all(reference.get(key) == current.get(key) for key in current if key != "record_revision")
+    )
+
+
 async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDelegation) -> list[ProductSourceBinding]:
+    from src.auth.l5_transform_branch_scope import OCCURRENCE
+    from src.shared.identity.product_scope import current_l5_parent
+
+    if isinstance(grant.execution_scope, dict) and OCCURRENCE in grant.execution_scope and not await current_l5_parent(db, grant):
+        return []
     if "source:read" not in grant.operations or not grant.sources:
         return []
     rows = (
@@ -518,6 +567,7 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
                 or mapping.provider != binding.provider
                 or mapping.ownership_disputed
                 or not mapping.installation_id
+                or (mapping.provider_scope_id.startswith("personal:") and mapping.installed_by_user_id != grant.created_by)
             ):
                 continue
             try:

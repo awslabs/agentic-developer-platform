@@ -121,7 +121,7 @@ class EngineBootstrapTests(unittest.TestCase):
                         preflight.engine.current_image_digest(account=ACCOUNT, region='us-east-1',
                                                               environment='dev', allow_missing=True)
 
-    def prepare(self, tmp, state, digest, retained=None):
+    def prepare(self, tmp, state, digest, retained=None, live_dispatch='false'):
         root = Path(tmp)
         (root / 'platform.tfvars.json').write_text('{}')
         (root / 'gateway.tfvars.json').write_text(json.dumps(retained or {}))
@@ -134,6 +134,10 @@ class EngineBootstrapTests(unittest.TestCase):
                 return {}
             if service == 'events':
                 return {'State': 'DISABLED'}
+            if service == 'lambda':
+                return {'FunctionArn': f'arn:aws:lambda:us-east-1:{ACCOUNT}:function:adp-dev-orchestration-tick',
+                        'State': 'Active', 'LastUpdateStatus': 'Successful',
+                        'Environment': {'Variables': {'ADP_PRODUCT_STORY_DISPATCH_ENABLED': live_dispatch}}}
             self.fail((service, operation))
 
         with patch.object(preflight, 'aws', side_effect=read), patch.object(preflight, 'check_operator'), \
@@ -147,7 +151,7 @@ class EngineBootstrapTests(unittest.TestCase):
             self.assertTrue(settings['orchestration_tick_schedule_enabled'])
             self.assertTrue(engine.call_args.kwargs['allow_missing'])
             self.assertEqual(json.loads((Path(tmp) / 'engine-before.json').read_text()),
-                             {'missing': True, 'desired_schedule_enabled': True})
+                             {'missing': True, 'desired_schedule_enabled': True, 'product_story_dispatch_enabled': False})
 
     def test_untracked_live_engine_requires_import(self):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, 'outside gateway state'):
@@ -167,7 +171,20 @@ class EngineBootstrapTests(unittest.TestCase):
                 self.assertEqual(settings['orchestration_tick_schedule_enabled'], expected)
                 self.assertFalse(engine.call_args.kwargs['allow_missing'])
                 self.assertEqual(json.loads((Path(tmp) / 'engine-before.json').read_text()),
-                                 {'missing': False, 'desired_schedule_enabled': expected})
+                                 {'missing': False, 'desired_schedule_enabled': expected, 'product_story_dispatch_enabled': False})
+
+    def test_product_dispatch_uses_live_flag_over_stale_state_and_preserves_retry_snapshot(self):
+        state = {'resources': [resource('aws_lambda_function', 'tick', 'module.orchestration_tick[0]',
+                                       environment=[{'variables': {'ADP_PRODUCT_STORY_DISPATCH_ENABLED': 'false'}}])],
+                 'outputs': {'release_configuration': {'value': {'orchestration_product_story_dispatch_enabled': False}}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            for _ in range(2):
+                settings, _ = self.prepare(tmp, state, DIGEST, live_dispatch='true')
+                self.assertIs(settings['orchestration_product_story_dispatch_enabled'], True)
+                self.assertIs(json.loads((Path(tmp) / 'engine-before.json').read_text())['product_story_dispatch_enabled'], True)
+            with self.assertRaisesRegex(ValueError, 'changed since the upgrade snapshot'):
+                self.prepare(tmp, state, DIGEST, live_dispatch='false')
+            self.assertIs(json.loads((Path(tmp) / 'engine-before.json').read_text())['product_story_dispatch_enabled'], True)
 
     def test_new_run_recovers_interrupted_hold_but_honors_operator_emergency_stop(self):
         state = {'resources': [resource('aws_lambda_function', 'tick', 'module.orchestration_tick[0]')],

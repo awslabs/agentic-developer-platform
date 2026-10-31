@@ -7,7 +7,7 @@ from l5_services.workers.execution import ExecutionService
 
 def build_execution(sessions, source_client, archive_store,
                     publish, authorize, binding_authorize, verifier, *,
-                    context_client=None, insights_client=None, clock=None):
+                    context_client=None, insights_client=None, clock=None, admit_event=None):
     required = {"sessions": sessions, "publish": publish, "authorize": authorize,
                 "binding_authorize": binding_authorize, "verifier": verifier}
     if any(not callable(value) for value in required.values()):
@@ -28,7 +28,8 @@ def build_execution(sessions, source_client, archive_store,
 
     return ExecutionService(
         sessions, source_client, None, publish, authorize, archive_store=archive_store,
-        binding_authorize=binding_authorize, well_architected_adapter=GenerationAdapter(None),
+        binding_authorize=binding_authorize, well_architected_adapter=GenerationAdapter(None, observation_sessions=sessions),
         well_architected_verifier=verifier, well_architected_preflight=preflight,
         well_architected_context_client=context_client,
-        well_architected_insights_client=insights_client, service_id="well_architected", clock=clock)
+        well_architected_insights_client=insights_client, service_id="well_architected", clock=clock,
+        admit_event=admit_event)

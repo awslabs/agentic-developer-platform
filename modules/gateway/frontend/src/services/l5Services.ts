@@ -279,10 +279,11 @@ export const getSecurityConfiguration = (productId: string, projectId: string) =
 
 export const saveSecurityConfiguration = (
   productId: string, projectId: string, settings: Partial<Omit<SecuritySettings, 'profile_ref'>>,
-  etag?: string, receipt = productReceipt(),
+  etag?: string, receipt = productReceipt(), evidenceChallenge?: string,
 ) => apiClient.requestWithEtag<SecurityConfiguration>(`${securityPath(productId, projectId)}/configuration`, {
   method: 'PUT',
-  headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) },
+  headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }),
+    ...(evidenceChallenge ? { 'X-ADP-Security-Evidence': evidenceChallenge } : {}) },
   body: settings,
 });
 

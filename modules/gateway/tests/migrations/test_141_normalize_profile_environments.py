@@ -8,13 +8,14 @@ from psycopg2.extras import Json
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def test_environment_migration_extends_previous_head():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["172_story_task_board"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("141_normalize_environments").down_revision == "140_merge_adapter_sources"
 
 
@@ -60,7 +61,7 @@ def test_postgres_environment_backfill_records_revision_and_preserves_history(pg
     upgrade(pg_url, "head")
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("172_story_task_board",)]
+        assert cursor.fetchall() == [(GATEWAY_HEAD,)]
         cursor.execute(
             "SELECT character_maximum_length FROM information_schema.columns WHERE table_name = 'alembic_version' AND column_name = 'version_num'"
         )
@@ -70,9 +71,9 @@ def test_postgres_environment_backfill_records_revision_and_preserves_history(pg
 
     refused = run_alembic(pg_url, "downgrade", "140_merge_adapter_sources")
     assert refused.returncode != 0
-    assert "The delivery release retains task history and cannot safely be reversed" in refused.stderr
+    assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
-        assert cursor.fetchall() == [("172_story_task_board",)]
+        assert cursor.fetchall() == [(GATEWAY_HEAD,)]
         cursor.execute("SELECT tenant_id, id, configuration, provenance, updated_at FROM projects ORDER BY tenant_id, id")
         assert cursor.fetchall() == expected

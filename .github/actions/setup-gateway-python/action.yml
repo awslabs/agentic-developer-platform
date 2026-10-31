@@ -11,6 +11,7 @@ runs:
         cache-dependency-path: |
           modules/gateway/pyproject.toml
           modules/L5-services/pyproject.toml
+          libs/python/adp-common/pyproject.toml
     - name: Identify environment compatibility
       id: environment
       shell: bash
@@ -38,12 +39,12 @@ runs:
         if [ "$CACHE_HIT" != true ]; then
           rm -rf -- "$ADP_CI_VENV"
           python -m venv "$ADP_CI_VENV"
-          "$ADP_CI_VENV/bin/python" -m pip install 'setuptools>=75' wheel
-          "$ADP_CI_VENV/bin/python" -m pip install -e 'modules/gateway[dev]' -e 'modules/L5-services[dev]'
+          "$ADP_CI_VENV/bin/python" -m pip install 'setuptools>=75' wheel hatchling editables
+          "$ADP_CI_VENV/bin/python" -m pip install -e 'modules/gateway[dev]' -e 'modules/L5-services[dev]' -e 'libs/python/adp-common[l5-consumers]'
         else
           # Rebuild editable metadata for newly added modules at this revision.
           # Reuse installed dependencies, never test results or staged source.
-          "$ADP_CI_VENV/bin/python" -m pip install --no-deps --no-build-isolation -e 'modules/gateway[dev]' -e 'modules/L5-services[dev]'
+          "$ADP_CI_VENV/bin/python" -m pip install --no-deps --no-build-isolation -e 'modules/gateway[dev]' -e 'modules/L5-services[dev]' -e 'libs/python/adp-common[l5-consumers]'
         fi
         echo "$ADP_CI_VENV/bin" >> "$GITHUB_PATH"
         echo "VIRTUAL_ENV=$ADP_CI_VENV" >> "$GITHUB_ENV"

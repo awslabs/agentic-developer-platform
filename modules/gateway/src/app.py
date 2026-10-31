@@ -51,11 +51,14 @@ UNIT_MODULES = [
     "src.internal.controller_execution_routes",
     "src.internal.assume_role_routes",  # Issue #481: aws_role STS assume delivery path
     "src.internal.l5_product_routes",
+    "src.internal.l5_consumer_routes",
+    "src.products.l5_consumer_routes",
     "src.internal.connector_context_routes",
     "src.internal.connector_source_broker",
     "src.products.collection_jobs",
     "src.l5_integration",
     "src.internal.l5_snapshot_routes",
+    "src.internal.l5_schedule_routes",
     "src.products.source_snapshot_routes",
     "src.internal.l5_credential_routes",
     "src.internal.task_credentials",  # Existing customer trust principal, restricted task session
@@ -119,6 +122,8 @@ UNIT_MODULES = [
     "src.orchestration.shared_review",
     "src.orchestration.deployment_credentials",
     "src.orchestration.operations_release_job",
+    "src.orchestration.l5_observation_export_routes",
+    "src.orchestration.security_evidence_release",
     "src.orchestration.tool_adapter_release",
     # #5223: mediated GitHub operations. A separate module from
     # registration_routes even though it shares the /self prefix, because this is

@@ -87,6 +87,21 @@ def test_standalone_requires_immutable_reviewed_source_without_engine_claim(envi
         context.release_identity(environment)
 
 
+@pytest.mark.parametrize("operation", ["install", "publish"])
+def test_installation_cannot_acquire_engine_delivery_identity(environment, operation):
+    environment["L5_RELEASE_OPERATION"] = operation
+    with pytest.raises(ValueError, match="cannot use engine delivery"):
+        context.release_identity(environment)
+    for key in context.TRANSPORT:
+        environment.pop(key)
+    environment["REVIEWED_SOURCE_SHA"] = SOURCE
+    identity = context.release_identity(environment)
+    assert identity["correlation"] is None and identity["contract_digest"] is None
+    environment["L5_RELEASE_OPERATION"] = "bypass"
+    with pytest.raises(ValueError, match="standalone installation"):
+        context.release_identity(environment)
+
+
 class Response(io.BytesIO):
     status = 200
 
@@ -209,6 +224,8 @@ def published(tmp_path, environment, fault):
                          "adapters/well_architected/generation.py",
                          "adapters/well_architected/results.py",
                          "migrations/versions/l5_wa_usage.py", "migrations/retained_downgrade.py",
+                         "migrations/versions/l5_wa_reuse_authorization.py", "models/wa_reuse_authorization.py",
+                         "migrations/versions/l5_wa_qualification.py", "models/wa_qualification.py",
                          "workers/relay.py", "run_input.py"):
                 if fault != "missing-wa-wheel" or name != "adapters/well_architected/generation.py":
                     package.writestr(f"l5_services/{name}", "# shared WA\n")

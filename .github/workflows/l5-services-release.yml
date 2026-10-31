@@ -1,9 +1,15 @@
 name: L5 Services Release
-run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || 'L5 artifact publication' }}
+run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || inputs.operation == 'publish' && 'L5 artifact publication' || inputs.operation == 'install' && 'L5 installation (consumers disabled)' || 'L5 release and qualification' }}
 
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Full release, standalone installation, or artifact and image publication only
+        required: true
+        type: choice
+        default: release
+        options: [release, install, publish]
       reviewed_source_sha:
         description: Reviewed main source for standalone publication; engine runs use adp_source_revision
         required: false
@@ -44,6 +50,7 @@ permissions:
 
 env:
   ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
+  L5_RELEASE_OPERATION: ${{ inputs.operation || 'release' }}
 
 concurrency:
   # All services use the same package and target; serialize their publication.
@@ -52,8 +59,11 @@ concurrency:
 
 jobs:
   publish:
+    name: Publish immutable L5 artifacts and images
     if: github.ref == 'refs/heads/main'
-    runs-on: arc-runner-org
+    # ARC intentionally has no Docker daemon. Only Transform's image build
+    # uses an isolated hosted VM; private install/qualification stay on ARC.
+    runs-on: ${{ inputs.service == 'transform' && 'ubuntu-24.04' || 'arc-runner-org' }}
     timeout-minutes: 30
     environment: adp-gateway-deploy-${{ inputs.environment }}
     permissions:
@@ -68,6 +78,7 @@ jobs:
       L5_SERVICE: ${{ inputs.service || 'security' }}
       # Protected target policy; never selected by a fixture or dispatch input.
       L5_AWS_CONSOLE_AUTOMATION: ${{ vars.ADP_L5_AWS_CONSOLE_AUTOMATION || 'disabled' }}
+      L5_BROWSER_AUTOMATION: ${{ vars.ADP_L5_BROWSER_AUTOMATION || 'disabled' }}
       L5_ENVIRONMENT: ${{ inputs.environment }}
       L5_RELEASE_ROLE_ARN: ${{ vars.ADP_L5_RELEASE_ROLE_ARN || vars.ADP_FOUNDATION_CONNECTION_ROLE_ARN }}
       L5_MUTATION_ROLE_ARN: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
@@ -77,6 +88,9 @@ jobs:
       wheel_digest: ${{ steps.pinned.outputs.wheel_digest }}
       archive_digest: ${{ steps.pinned.outputs.archive_digest }}
       manifest_version: ${{ steps.pinned.outputs.manifest_version }}
+      publication_receipt_key: ${{ steps.transform_receipts.outputs.publication_receipt_key }}
+      publication_receipt_version: ${{ steps.transform_receipts.outputs.publication_receipt_version_id }}
+      publication_receipt_sha256: ${{ steps.transform_receipts.outputs.publication_receipt_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -86,6 +100,10 @@ jobs:
       - name: Verify reviewed source and private target
         env:
           SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
+          PRIVATE_FIXTURE_JSON: ${{ (inputs.operation == 'release' || inputs.operation == '') && (inputs.service == 'devops' && secrets.ADP_L5_DEVOPS_LIVE_CONFIG_JSON || inputs.service == 'finops' && secrets.ADP_L5_FINOPS_LIVE_CONFIG_JSON || inputs.service == 'transform' && secrets.ADP_L5_TRANSFORM_LIVE_CONFIG_JSON || (inputs.service == 'well_architected' || inputs.service == 'well-architected') && secrets.ADP_L5_WELL_ARCHITECTED_LIVE_CONFIG_JSON || (inputs.service == 'security' || inputs.service == '') && secrets.ADP_L5_SECURITY_LIVE_CONFIG_JSON) || '' }}
+          ADP_L5_INFRA_CONFIG_JSON: ${{ inputs.operation != 'publish' && secrets.ADP_L5_INFRA_CONFIG_JSON || '' }}
+          ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON: ${{ (inputs.operation == 'release' || inputs.operation == '') && (inputs.service == 'security' || inputs.service == '') && secrets.ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON || '' }}
+          ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON: ${{ inputs.service == 'transform' && secrets.ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON || '' }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -94,8 +112,14 @@ jobs:
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
           test -n "$RELEASE_BUCKET"
           test -n "$L5_RELEASE_ROLE_ARN"
-          # Stop console-dependent qualification before publication or installation.
-          python3 modules/L5-services/scripts/qualification-dispatch.py check-console-policy "$L5_SERVICE"
+          # Validate selected protected inputs before publication or installation.
+          python3 modules/L5-services/scripts/check-release-prerequisites.py "$L5_SERVICE" "$SOURCE_SHA" --operation "$L5_RELEASE_OPERATION"
+          # UI and management-console access are separate protected policies.
+          # Standalone installation/publication has no browser or acceptance stage.
+          if [[ "$L5_RELEASE_OPERATION" == release ]]; then
+            python3 modules/L5-services/scripts/qualification-dispatch.py check-browser-policy "$L5_SERVICE"
+            python3 modules/L5-services/scripts/qualification-dispatch.py check-console-policy "$L5_SERVICE"
+          fi
           # Refuse an incomplete service package before publication or Terraform.
           python3 modules/L5-services/scripts/qualification-dispatch.py check-driver "$L5_SERVICE"
           L5_CHECKOUT_REVISION="$(git rev-parse HEAD)"
@@ -104,6 +128,14 @@ jobs:
           umask 077
           mkdir -p "$RUNNER_TEMP/l5-services-release"
           python3 modules/L5-services/scripts/release_context.py > "$RUNNER_TEMP/l5-services-release/publication-context.json"
+      - name: Verify isolated Transform Docker builder
+        if: inputs.service == 'transform'
+        run: |
+          set -euo pipefail
+          if ! docker info >/dev/null 2>&1; then
+            echo "::error title=Transform image builder unavailable::The isolated Ubuntu publication runner has no usable Docker daemon. Restore the hosted Ubuntu Docker service and rerun this publication job with the same reviewed source. No images or qualification were published."
+            exit 1
+          fi
       - name: Validate protected Transform image inputs
         if: inputs.service == 'transform'
         env:
@@ -114,6 +146,7 @@ jobs:
           role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Build and publish one pinned release
+        id: shared_artifacts
         env:
           SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
         run: |
@@ -145,6 +178,7 @@ jobs:
             jq -er '"manifest_version=\(.manifest.version_id)"' "$RUNNER_TEMP/l5-services-release/release-artifacts.json"
           } >> "$GITHUB_OUTPUT"
       - name: Publish Transform executor images through the selected release role
+        id: transform_images
         if: inputs.service == 'transform'
         env:
           ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON: ${{ secrets.ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON }}
@@ -157,7 +191,17 @@ jobs:
             "$RUNNER_TEMP/l5-services-release/release-artifacts.json" \
             "$L5_RELEASE_WHEEL" \
             "$RUNNER_TEMP/l5-services-release/validation-images.json"
+      - name: Retain Transform publication receipts with protected release authority
+        id: transform_receipts
+        if: always() && inputs.service == 'transform' && steps.shared_artifacts.outcome == 'success'
+        env:
+          PUBLICATION_OUTCOME: ${{ steps.transform_images.outcome }}
+        run: |
+          set -euo pipefail
+          python3 modules/L5-services/scripts/release-publication-receipts.py \
+            "$RUNNER_TEMP/l5-services-release" "$PUBLICATION_OUTCOME"
       - name: Retain private artifact handoff for runtime qualification
+        if: inputs.service != 'transform'
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: l5-release-artifacts
@@ -168,10 +212,38 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  diagnose-transform-hosted-runner:
+    name: Explain unavailable Transform hosted capacity
+    if: always() && inputs.service == 'transform' && needs.publish.result == 'failure'
+    needs: publish
+    runs-on: arc-runner-org
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Check whether GitHub assigned the publication runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/transform-publication-jobs.json"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          jobs = json.loads((Path(os.environ["RUNNER_TEMP"]) / "transform-publication-jobs.json").read_text())["jobs"]
+          selected = [job for job in jobs if job["name"] == "Publish immutable L5 artifacts and images"]
+          if len(selected) != 1:
+              raise SystemExit("Cannot identify the original Transform publication job; inspect this workflow attempt's Jobs view.")
+          if not selected[0].get("runner_name"):
+              print("::error title=Transform hosted runner was not assigned::GitHub could not start the isolated ubuntu-24.04 image publication job. Check this repository's hosted-runner policy, organization Actions usage limits and billing status, then rerun the original publication job with the same reviewed source. No images or qualification were published by that job.")
+              raise SystemExit(1)
+          print("GitHub assigned the isolated publication runner. Inspect the failed publication step for its specific build or registry error.")
+          PY
 
   install:
     name: Install independent L5 infrastructure
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.operation != 'publish'
     needs: publish
     runs-on: arc-runner-org
     timeout-minutes: 40
@@ -249,7 +321,7 @@ jobs:
             --source-sha "$L5_CHECKOUT_REVISION" --wheel-sha256 "$WHEEL_DIGEST" \
             --manifest-version "$MANIFEST_VERSION" --receipt-dir "$RUNNER_TEMP/l5-infrastructure/receipts"
       - name: Roll out selected service workers without enabling consumers
-        if: inputs.service != 'security'
+        if: inputs.service != 'security' || inputs.operation == 'install'
         run: |
           set -euo pipefail
           python3 modules/L5-services/scripts/release_context.py --check-aws > /dev/null
@@ -271,7 +343,7 @@ jobs:
 
   qualify-security:
     name: L5 release and live qualification
-    if: github.ref == 'refs/heads/main' && inputs.service == 'security'
+    if: github.ref == 'refs/heads/main' && inputs.service == 'security' && (inputs.operation == 'release' || inputs.operation == '')
     needs: [publish, install]
     runs-on: arc-runner-org
     timeout-minutes: 120
@@ -293,6 +365,7 @@ jobs:
       RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
       L5_ENVIRONMENT: ${{ inputs.environment }}
       L5_SERVICE: security
+      L5_BROWSER_AUTOMATION: ${{ vars.ADP_L5_BROWSER_AUTOMATION || 'disabled' }}
       SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
       WHEEL_DIGEST: ${{ needs.publish.outputs.wheel_digest }}
       ARCHIVE_DIGEST: ${{ needs.publish.outputs.archive_digest }}
@@ -314,12 +387,14 @@ jobs:
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
           export L5_CHECKOUT_REVISION="$SOURCE_SHA"
           echo "L5_CHECKOUT_REVISION=$SOURCE_SHA" >> "$GITHUB_ENV"
+          python3 modules/L5-services/scripts/qualification-dispatch.py check-browser-policy security
           python3 modules/L5-services/scripts/qualification-dispatch.py check-driver security
           python3 modules/L5-services/scripts/qualification-dispatch.py prepare security
           PRIVATE_FIXTURE="$RUNNER_TEMP/l5-services-qualification/security/fixture.json"
           PRIVATE_EVIDENCE_DIR="$RUNNER_TEMP/l5-services-qualification/security/evidence"
           export PRIVATE_FIXTURE PRIVATE_EVIDENCE_DIR
-          export L5_FIXTURE_DIGEST="$(sha256sum "$PRIVATE_FIXTURE" | cut -d ' ' -f1)"
+          L5_FIXTURE_DIGEST="$(sha256sum "$PRIVATE_FIXTURE" | cut -d ' ' -f1)"
+          export L5_FIXTURE_DIGEST
           test -n "$PRIVATE_FIXTURE" && test -n "$PRIVATE_EVIDENCE_DIR"
           test -n "$ADP_L5_SECURITY_LIVE_CREDENTIALS_JSON"
           test -x modules/L5-services/scripts/qualify-security-readbacks.py
@@ -400,13 +475,14 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -euo pipefail
-          export ACCOUNT_ID="$(cut -d: -f5 <<< "$L5_MUTATION_ROLE_ARN")"
+          ACCOUNT_ID="$(cut -d: -f5 <<< "$L5_MUTATION_ROLE_ARN")"
+          export ACCOUNT_ID
           python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence \
             "$RUNNER_TEMP/l5-published-reports/delivery-evidence/delivery-evidence.json"
 
   qualify-selected:
     name: L5 release and live qualification
-    if: github.ref == 'refs/heads/main' && inputs.service != 'security'
+    if: github.ref == 'refs/heads/main' && inputs.service != 'security' && (inputs.operation == 'release' || inputs.operation == '')
     needs: [publish, install]
     runs-on: arc-runner-org
     timeout-minutes: 120
@@ -429,6 +505,7 @@ jobs:
       L5_ENVIRONMENT: ${{ inputs.environment }}
       L5_SERVICE: ${{ inputs.service }}
       L5_AWS_CONSOLE_AUTOMATION: ${{ vars.ADP_L5_AWS_CONSOLE_AUTOMATION || 'disabled' }}
+      L5_BROWSER_AUTOMATION: ${{ vars.ADP_L5_BROWSER_AUTOMATION || 'disabled' }}
       SOURCE_SHA: ${{ inputs.adp_source_revision || inputs.reviewed_source_sha }}
       WHEEL_DIGEST: ${{ needs.publish.outputs.wheel_digest }}
       ARCHIVE_DIGEST: ${{ needs.publish.outputs.archive_digest }}
@@ -441,7 +518,7 @@ jobs:
           fetch-depth: 0
       - name: Select native driver and materialize private fixture before provider work
         env:
-          PRIVATE_FIXTURE_JSON: ${{ inputs.service == 'devops' && secrets.ADP_L5_DEVOPS_LIVE_CONFIG_JSON || inputs.service == 'finops' && secrets.ADP_L5_FINOPS_LIVE_CONFIG_JSON || inputs.service == 'transform' && secrets.ADP_L5_TRANSFORM_LIVE_CONFIG_JSON || secrets.ADP_L5_WELL_ARCHITECTED_LIVE_CONFIG_JSON }}
+          PRIVATE_FIXTURE_JSON: ${{ inputs.service == 'devops' && secrets.ADP_L5_DEVOPS_LIVE_CONFIG_JSON || inputs.service == 'finops' && secrets.ADP_L5_FINOPS_LIVE_CONFIG_JSON || inputs.service == 'transform' && secrets.ADP_L5_TRANSFORM_LIVE_CONFIG_JSON || (inputs.service == 'well_architected' || inputs.service == 'well-architected') && secrets.ADP_L5_WELL_ARCHITECTED_LIVE_CONFIG_JSON || '' }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -450,6 +527,7 @@ jobs:
           export L5_CHECKOUT_REVISION="$SOURCE_SHA"
           echo "L5_CHECKOUT_REVISION=$SOURCE_SHA" >> "$GITHUB_ENV"
           # Recheck target policy before credentials, browser setup or consumer resume.
+          python3 modules/L5-services/scripts/qualification-dispatch.py check-browser-policy "$L5_SERVICE"
           python3 modules/L5-services/scripts/qualification-dispatch.py check-console-policy "$L5_SERVICE"
           python3 modules/L5-services/scripts/qualification-dispatch.py check-driver "$L5_SERVICE"
           python3 modules/L5-services/scripts/qualification-dispatch.py prepare "$L5_SERVICE"
@@ -541,6 +619,7 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -euo pipefail
-          export ACCOUNT_ID="$(cut -d: -f5 <<< "$L5_MUTATION_ROLE_ARN")"
+          ACCOUNT_ID="$(cut -d: -f5 <<< "$L5_MUTATION_ROLE_ARN")"
+          export ACCOUNT_ID
           python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence \
             "$RUNNER_TEMP/l5-published-reports/delivery-evidence/delivery-evidence.json"

@@ -88,6 +88,9 @@ def test_export_calls_emitter_and_native_evaluator_with_two_distinct_selected_pr
         selections.append(chosen)
         observed[chosen["scope"]["project_id"]] = {
             "selection": chosen, "product": {
+                "binding": {"binding_id": "binding-" + project["run_id"],
+                            "provider_identity": {"account_id": "000000000000", "region": "us-east-1",
+                                                  "role_arn": "arn:aws:iam::000000000000:role/qualification"}},
                 "run": {"input": project["run_input"], "native_job_ref": project["native_job_ref"],
                         "source_manifest": project["source_manifest"]},
                 "configuration": {"settings": {"well_architected": {
@@ -116,6 +119,9 @@ def test_export_calls_emitter_and_native_evaluator_with_two_distinct_selected_pr
         case["native_job_ref"]["profile_arn"] for case in projects}
     assert all(case["source_receipt"]["provider_coverage"] == "provider_coverage_unverified"
                for case in result)
+    assert [(case["binding_id"], case["provider_identity"]) for case in result] == [
+        (value["product"]["binding"]["binding_id"], value["product"]["binding"]["provider_identity"])
+        for value in observed.values()]
     with pytest.raises(ValueError, match="share a native Profile"):
         DRIVER.qualify_cases([selections[0], selections[0]], fixture(),
                              product_factory=lambda selection: nullcontext(None),
@@ -485,7 +491,7 @@ def test_release_bootstrap_orders_setup_run_and_readback_without_repeating_effec
         assert entry_point(monkeypatch, emitter, arguments) == 0
         assert posts == before
         report = json.loads((prepared.selection_path.parent / "qualification.json").read_text())
-        assert report["live_acceptance"] == "not_evaluated"
+        assert report["live_acceptance"] == "incomplete"
     else:
         assert not (prepared.selection_path.parent / "native-observations.json").exists()
 
@@ -534,12 +540,85 @@ def test_real_release_entrypoints_use_https_product_reads_without_worker_cli(tmp
                                        env=environment, capture_output=True, text=True, timeout=30)
             assert completed.returncode == 0, completed.stderr
         report = json.loads((prepared.selection_path.parent / "qualification.json").read_text())
-        assert report["outcome"] == "passed" and report["live_acceptance"] == "not_evaluated"
+        assert report["outcome"] == "incomplete" and report["live_acceptance"] == "incomplete"
         assert "provider_source_coverage_unverified" in report["limitations"]
     finally:
         server.shutdown()
         thread.join(timeout=5)
         server.server_close()
+
+
+@pytest.mark.parametrize("change", [None, "lost_ack", "result", "absence", "adopted"])
+def test_owned_cleanup_retains_native_evidence_and_emits_from_fresh_absence_and_retained_data(
+        tmp_path, monkeypatch, selected_review, change):
+    prepared = source_bound_release(tmp_path, monkeypatch, selected_review, "valid")
+    selected = prepared.selections[0]
+    option = {"owned_cleanup_confirmed": True, "idempotency_key": "owned-cleanup-stable-0001", "timeout_seconds": 30, "poll_seconds": 1}
+    document = json.loads(prepared.selection_path.read_text())
+    document["cases"][0]["qualification_cleanup"] = option
+    prepared.selection_path.write_text(json.dumps(document))
+    owned = prepared.records[0]["bindings/" + selected["binding_id"]]
+    owned["ownership"] = "adp_created"
+    prepared.records[1]["bindings/" + prepared.selections[1]["binding_id"]]["ownership"] = "customer_linked"
+    posts = []
+    original_respond = prepared.respond
+
+    def respond(request):
+        path = request.url.path
+        if request.method == "POST":
+            assert path.endswith("/binding-operations")
+            assert (prepared.selection_path.parent / "native-observations.json").is_file()
+            posts.append((request.content, request.headers["Idempotency-Key"], request.headers["If-Match"]))
+            assert json.loads(request.content) == {"action": "cleanup", "configuration_revision": selected["configuration_revision"],
+                "binding_id": selected["binding_id"], "owned_cleanup_confirmed": True}
+            owned.update(state="cleaned", revision=selected["binding_revision"] + 2)
+            if change == "lost_ack" and len(posts) == 1:
+                raise httpx.ReadTimeout("lost cleanup acknowledgement", request=request)
+            return httpx.Response(202, json={"operation_id": "cleanup-original", "state": "succeeded",
+                "binding_id": selected["binding_id"], "action": "cleanup"})
+        if path.endswith("/binding-operations/cleanup-original"):
+            return httpx.Response(200, json={"operation_id": "cleanup-original", "state": "succeeded",
+                "binding_id": selected["binding_id"], "action": "cleanup"})
+        if path.endswith("/cleanup-observations"):
+            run = prepared.records[0]["runs/" + selected["run_id"]]
+            return httpx.Response(200, json={"schema_version": 1,
+                **{field: selected[field] for field in ("run_id", "run_revision", "configuration_revision", "binding_id",
+                                                      "result_id", "result_revision", "provider_identity")},
+                "scope": {field: selected["scope"][field] for field in ("tenant_id", "product_id", "project_id")},
+                "binding_revision": owned["revision"], "native_job_ref": run["native_job_ref"],
+                "source_manifest": run["source_manifest"], "runtime": {},
+                "cleanup": {"owned_absent": change != "absence", "source": "independent-native-read",
+                            "result_retained": True, "native_profile_arn": run["native_job_ref"]["profile_arn"]}})
+        if owned["state"] == "cleaned":
+            assert not path.endswith("/runs/" + selected["run_id"] + "/native-observations")
+            if change == "result" and path.endswith("/results/" + selected["result_id"]):
+                return httpx.Response(200, json={"result_id": "foreign"})
+            if change == "adopted" and path.endswith("/bindings/" + prepared.selections[1]["binding_id"]):
+                return httpx.Response(200, json={"state": "changed"})
+        return original_respond(request)
+
+    monkeypatch.setattr(DRIVER, "product_connection", lambda case: prepared.client_type(
+        base_url=case["gateway_url"], transport=httpx.MockTransport(respond),
+        headers={"Authorization": "Bearer fictional-token"}))
+    args = release_environment(monkeypatch, prepared)
+    runner, emitter = "qualify-well-architected-release.py", "emit-well-architected-qualification.py"
+    assert entry_point(monkeypatch, runner, ["preflight", *args]) == 0
+    assert not posts
+    assert entry_point(monkeypatch, runner, ["run", *args]) == (0 if change is None else 1)
+    if change == "lost_ack":
+        assert entry_point(monkeypatch, runner, ["run", *args]) == 0
+        assert len(posts) == 2 and posts[0] == posts[1]
+    if change in {None, "lost_ack"}:
+        count = len(posts)
+        assert entry_point(monkeypatch, emitter, args) == 0
+        assert len(posts) == count
+        report = json.loads((prepared.selection_path.parent / "qualification.json").read_text())
+        assert report["cleanup"]["outcome"] == "passed"
+        assert next(row for row in report["live_checks"] if row["id"] == "owned-cleanup")["outcome"] == "passed"
+        assert report["outcome"] == "incomplete" and not (prepared.selection_path.parent / "delivery-evidence.json").exists()
+    else:
+        assert entry_point(monkeypatch, emitter, args) == 1
+        assert not (prepared.selection_path.parent / "qualification.json").exists()
 
 
 @pytest.mark.parametrize("scenario", ["valid", "fabricated_citation", "fabricated_quote", "missing_limitation",
@@ -556,15 +635,20 @@ def test_shared_release_entry_points_use_real_product_native_and_emitter_checks(
     assert entry_point(monkeypatch, runner, ["run", *arguments]) == (0 if scenario == "valid" else 1)
     assert entry_point(monkeypatch, emitter, arguments) == (0 if scenario == "valid" else 1)
     if scenario == "valid":
-        for name in ("qualification.json", "delivery-evidence.json"):
+        for name in ("qualification.json",):
             path = directory / name
             report = json.loads(path.read_text())
             assert report["source_revision"] == prepared.source_sha
             assert report["definition_revision"] == "b" * 40
             assert report["workflow_path"] == ".github/workflows/l5-services-release.yml"
-            assert report["live_acceptance"] == "not_evaluated"
+            assert report["live_acceptance"] == "incomplete"
             assert "provider_source_coverage_unverified" in report["limitations"]
             assert path.stat().st_mode & 0o077 == 0
+        assert not (directory / "delivery-evidence.json").exists()
+        import qualification_well_architected_acceptance as acceptance
+        acceptance.validate_catalog(report)
+        assert len(report["story_criteria"]) == 26
+        assert all(row["outcome"] == "incomplete" for row in report["story_criteria"])
         assert len(prepared.paths) == 54
         assert prepared.evaluated == [True, True, True]
         before = len(prepared.native_calls)

@@ -12,6 +12,8 @@ from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.binding import Binding
 from l5_services.models.event import EventReceipt, semantic_key
 from l5_services.run_input import validate_run_input
+from l5_services.events.cron import matches as cron_matches
+from l5_services.events.observations import observe
 
 
 SCHEDULE_CAPABILITIES = {"security": {"threat_model", "code_review"},
@@ -24,14 +26,32 @@ def finops_admissions_enabled():
     return os.environ.get("L5_FINOPS_ADMISSION_ENABLED") == "true"
 
 
+def wa_configured(version):
+    return version.state in {"ready", "needs_input"} and not (set(version.gaps or []) - {
+        "provider_unqualified", "catalog_mapping_unresolved", "execution_delegation",
+    })
+
+
 def previous_closed_month_query(template, tick):
     report_end = tick.date().replace(day=1)
     report_start = (report_end - timedelta(days=1)).replace(day=1)
     return {**deepcopy(template), "start": report_start.isoformat(), "end": report_end.isoformat()}
 
 
+def schedule_window_reason(trigger, tick, now):
+    try:
+        if not cron_matches(trigger.get("schedule"), tick):
+            return "schedule_mismatch"
+    except ValueError:
+        return "schedule_invalid"
+    if now > tick + timedelta(minutes=5):
+        return "missed_tick"
+    return None
+
+
 async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, trigger_id,
-                                scheduled_at, now=None, service_id="security", resolve_branch=None):
+                                scheduled_at, now=None, service_id="security", resolve_branch=None, configuration_revision=None,
+                                defer_transform_branch=False):
     if (not all(isinstance(value, str) and 0 < len(value) <= 255 for value in (
             tenant_id, product_id, project_id, trigger_id))
             or service_id not in SCHEDULE_CAPABILITIES
@@ -39,6 +59,9 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
             or scheduled_at.utcoffset() is None):
         raise HTTPException(422, detail={"code": "validation_error"})
     tick = scheduled_at.astimezone(UTC)
+    now = now or datetime.now(UTC)
+    if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+        raise HTTPException(422, detail={"code": "validation_error"})
     instant = tick.isoformat().replace("+00:00", "Z")
     event_id = f"schedule:{instant}"
     configuration = None
@@ -47,7 +70,7 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
         configuration = await session.scalar(select(Configuration).where(
             Configuration.tenant_id == tenant_id, Configuration.product_id == product_id,
             Configuration.project_id == project_id, Configuration.service_id == service_id,
-        ))
+        ).execution_options(populate_existing=True))
         if configuration is None:
             raise HTTPException(404, detail={"code": "not_found"})
         version = await session.get(ConfigurationVersion, (
@@ -55,10 +78,14 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
         ))
         if version is None:
             raise HTTPException(409, detail={"code": "stale_revision"})
+        if configuration_revision is not None and version.revision != configuration_revision:
+            raise HTTPException(409, detail={"code": "stale_revision"})
         event_id = f"schedule:{instant}:revision:{version.revision}"
     key = (tenant_id, product_id, project_id, service_id, trigger_id, event_id)
-    original = await session.get(EventReceipt, key)
+    original = await session.get(EventReceipt, key, populate_existing=True)
     if original is not None:
+        observe(session, original, "duplicate", now)
+        await session.commit()
         return original
 
     if configuration is None:
@@ -80,11 +107,13 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
     run_input = None
     if service_id == "finops" and not finops_admissions_enabled():
         reason = "finops_admissions_disabled"
-    elif (version.state != "ready" or version.settings.get("enabled") is not True
+    elif ((not wa_configured(version) if service_id == "well_architected" else version.state != "ready") or version.settings.get("enabled") is not True
             or trigger is None or trigger.get("enabled") is not True):
         reason = "trigger_disabled"
     elif trigger.get("kind") != "schedule":
         reason = "trigger_mismatch"
+    elif service_id == "transform" and (window_reason := schedule_window_reason(trigger, tick, now)):
+        reason = window_reason
     elif service_id == "finops":
         template = trigger.get("query_template")
         received_at = now or datetime.now(UTC)
@@ -129,7 +158,16 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
                               "query": deepcopy(query)}
     elif service_id == "well_architected":
         sources = trigger.get("source_refs")
-        if (trigger.get("capability") != "architecture_review"
+        try:
+            due = cron_matches(trigger.get("schedule"), tick)
+        except ValueError:
+            reason = "schedule_invalid"
+            due = False
+        if not due:
+            reason = reason or "schedule_mismatch"
+        elif now > tick + timedelta(minutes=5):
+            reason = "missed_tick"
+        elif (trigger.get("capability") != "architecture_review"
                 or not isinstance(trigger.get("schedule"), str) or not trigger["schedule"]
                 or not isinstance(trigger.get("binding_id"), str) or not trigger["binding_id"]
                 or not isinstance(sources, list) or not sources
@@ -190,7 +228,11 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
             else:
                 pinned = deepcopy(selected[0])
                 if source_policy == "branch":
-                    if resolve_branch is None:
+                    if defer_transform_branch:
+                        pinned = None
+                        target = {**deepcopy(trigger), "binding_generation": binding.generation,
+                                  "configuration_revision": version.revision, "scheduled_at": instant}
+                    elif resolve_branch is None:
                         reason = "source_resolution_unavailable"
                     else:
                         pinned = await resolve_branch(
@@ -202,7 +244,7 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
                                 or any(pinned.get(field) != selected[0][field] for field in (
                                     "tenant_id", "project_id", "source_connection_id", "record_type", "record_id"))):
                             reason = "source_scope_conflict"
-                if reason is None:
+                if reason is None and pinned is not None:
                     run_input = {"service_id": service_id, "configuration_revision": version.revision,
                                  "binding_id": binding.binding_id, "capability": trigger["capability"],
                                  "sources": [deepcopy(pinned)], "transform_input": {"goal": deepcopy(goal)}}
@@ -237,6 +279,7 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
     )
     receipt.idempotency_key = semantic_key(receipt)
     session.add(receipt)
+    observe(session, receipt, "received", now)
     try:
         await session.commit()
     except IntegrityError:
@@ -244,5 +287,7 @@ async def receive_schedule_tick(session, *, tenant_id, product_id, project_id, t
         original = await session.get(EventReceipt, key)
         if original is None:
             raise
+        observe(session, original, "duplicate", now)
+        await session.commit()
         return original
     return receipt

@@ -4,6 +4,8 @@ import asyncio
 import json
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from types import SimpleNamespace
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -14,9 +16,11 @@ from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.evidence import AssessmentResult
 from l5_services.models.publication import Publication
 from l5_services.models.receipt import RunReceipt
+from l5_services.models.result import ResultDetail
 from l5_services.models.run import Run, view_run
 from l5_services.models.setup import SetupIntent
 from l5_services.models.work import Work
+from l5_services.publication.contributions import validate_receipt
 from l5_services.security_registration import current_model, current_registration
 from sqlalchemy import select
 
@@ -34,6 +38,14 @@ def denied():
 
 def aware(value):
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def stable_authority(authority):
+    """Compare authority, excluding only the timestamp of each fresh read."""
+    return {
+        **authority,
+        "authorization": {key: value for key, value in authority["authorization"].items() if key != "authorized_at"},
+    }
 
 
 def native_spaces(client, owned, linked, receipt, run_id, state):
@@ -327,7 +339,7 @@ async def read_recovery_state(backend, product_id, project_id, run_id):
         or run.input.get("capability") not in (grant.capabilities or [])
     ):
         raise denied()
-    selected_authority = deepcopy(authority)
+    selected_authority = deepcopy(stable_authority(authority))
     selected_run = deepcopy(view_run(run))
     selected_run_revision = run.revision
     selected_binding = (
@@ -409,7 +421,7 @@ async def read_recovery_state(backend, product_id, project_id, run_id):
     current_grant = await backend.db.get(CredentialServiceDelegation, current_authority["authorization"]["delegation_id"], populate_existing=True)
     if (
         actor.expires_at.astimezone(UTC) <= datetime.now(UTC)
-        or current_authority != selected_authority
+        or stable_authority(current_authority) != selected_authority
         or current_run.revision != selected_run_revision
         or view_run(current_run) != selected_run
         or (
@@ -466,3 +478,95 @@ async def read_submission_receipt(backend, product_id, project_id, receipt_id):
     ):
         raise denied()
     return {"run_id": state["run"]["run_id"]}
+
+
+def _publication_snapshot(publication):
+    return deepcopy(
+        {
+            field: getattr(publication, field)
+            for field in (
+                "publication_id",
+                "result_id",
+                "result_version",
+                "destination",
+                "schema_version",
+                "contribution_hash",
+                "payload",
+                "state",
+                "receipt",
+                "invalidation_watermark",
+                "revision",
+            )
+        }
+    )
+
+
+async def read_publication(backend, product_id, project_id, run_id, publication_id):
+    """Release the retained contribution only while its owner and sources remain authorized."""
+    selected = await read_recovery_state(backend, product_id, project_id, run_id)
+    run = selected["run"]
+    if run["state"] not in {"succeeded", "partial"}:
+        raise denied()
+    metadata = [item for item in selected["publications"] if item["publication_id"] == publication_id]
+    if len(metadata) != 1 or metadata[0]["state"] != "published":
+        raise denied()
+    key = (backend.actor.org_id, publication_id)
+    publication = await backend.db.get(Publication, key, populate_existing=True)
+    if publication is None:
+        raise denied()
+    snapshot = _publication_snapshot(publication)
+    result_key = (backend.actor.org_id, snapshot["result_id"])
+    result = await backend.db.get(AssessmentResult, result_key, populate_existing=True)
+    detail = await backend.db.get(ResultDetail, result_key, populate_existing=True)
+    payload = snapshot["payload"]
+    if (
+        result is None
+        or detail is None
+        or not isinstance(payload, dict)
+        or result.run_id != run_id
+        or result.version != snapshot["result_version"]
+        or snapshot["destination"] != "product-context"
+        or snapshot["state"] != "published"
+        or snapshot["invalidation_watermark"] != 0
+        or any(snapshot[field] != metadata[0][field] for field in ("result_id", "result_version", "schema_version", "receipt"))
+        or payload.get("kind") is not None
+        or payload.get("contribution_id") != publication_id
+        or payload.get("schema_version") != snapshot["schema_version"]
+        or payload.get("scope") != run["scope"]
+        or payload.get("scope") != detail.payload.get("scope")
+        or payload.get("run_id") != run_id
+        or detail.payload.get("run_id") != run_id
+        or detail.payload.get("revision") != result.version
+        or payload.get("native_job_ref") != detail.payload.get("native_job_ref")
+        or payload.get("native_job_ref") != run["native_job_ref"]
+        or payload.get("source_refs") != run["input"].get("sources")
+        or not payload.get("source_refs")
+        or not payload.get("manifest_ref")
+        or payload.get("result_ref")
+        != {
+            "tenant_id": backend.actor.org_id,
+            "project_id": project_id,
+            "source_connection_id": "l5-security",
+            "record_type": "security_result",
+            "record_id": result.result_id,
+            "record_revision": str(result.version),
+        }
+        or sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest() != snapshot["contribution_hash"]
+    ):
+        raise denied()
+    try:
+        receipt = validate_receipt(SimpleNamespace(**snapshot), snapshot["receipt"])
+        if payload["result_ref"] not in receipt["record_refs"]:
+            raise ValueError("receipt lacks the result revision")
+    except (ValueError, KeyError, TypeError):
+        raise denied() from None
+    current = await read_recovery_state(backend, product_id, project_id, run_id)
+    retained = await backend.db.get(Publication, key, populate_existing=True)
+    if (
+        current != selected
+        or retained is None
+        or _publication_snapshot(retained) != snapshot
+        or backend.actor.expires_at.astimezone(UTC) <= datetime.now(UTC)
+    ):
+        raise denied()
+    return {"run_id": run_id, "publication": snapshot}

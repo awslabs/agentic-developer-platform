@@ -28,6 +28,15 @@ describe('Security configuration transport', () => {
     expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'PUT', headers: expect.objectContaining({ 'If-Match': '"revision-two"', 'Idempotency-Key': 'fixed_receipt_123456' }), body: '{"enabled":true}' });
   });
 
+  it('attaches the manual challenge only to the actual conditional Security save', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"revision":3}', { headers: { ETag: '"three"' } }));
+    await saveSecurityConfiguration('product', 'project', { region: 'us-west-2' }, '"two"', 'original_ui_receipt_1', 'manual-request-1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'PUT', headers: expect.objectContaining({
+      'If-Match': '"two"', 'Idempotency-Key': 'original_ui_receipt_1', 'X-ADP-Security-Evidence': 'manual-request-1',
+    }) });
+  });
+
   it('uses conditional creation and fails closed when a revision header is missing', async () => {
     fetchMock.mockResolvedValueOnce(new Response('{}', { headers: { ETag: '"first"' } }))
       .mockResolvedValueOnce(new Response('{}'));

@@ -190,6 +190,33 @@ class TransformConsumerClient(FinopsConsumerClient):
             raise ValueError("Transform consumer projection differs from the immutable result")
 
 
+class DevopsConsumerClient(FinopsConsumerClient):
+    """Frozen DevOps findings, with the same durable receipt/projection boundary."""
+
+    finops = False
+    devops = True
+    _paths = {"product-context": "/internal/v1/context/l5-devops-contributions",
+              "engineering-insights": "/internal/v1/insights/l5-devops-contributions"}
+
+    def can_publish(self, publication):
+        return (self.private_read_fencing and publication.destination == self.destination
+                and publication.payload.get("kind") == "devops_result"
+                and all(publication.payload["scope"].get(field) == self.scope[field]
+                        for field in ("tenant_id", "product_id", "project_id")))
+
+    async def _read_projection(self, publication, headers):
+        response = await self.transport.get(
+            f"{self._paths[self.destination]}/{quote(publication.publication_id, safe='')}/projection",
+            headers=headers, follow_redirects=False)
+        response.raise_for_status()
+        projection = response.json()
+        if (response.status_code != 200 or not isinstance(projection, dict)
+                or projection.get("contribution_hash") != publication.contribution_hash
+                or any(projection.get(field) != publication.payload[field] for field in (
+                    "contribution_id", "scope", "result_ref", "result", "source_refs", "evidence_refs"))):
+            raise ValueError("DevOps consumer projection differs from the immutable result")
+
+
 class WellArchitectedConsumerClient(FinopsConsumerClient):
     """Only a peer-admitted WA schema may publish private architecture results."""
 

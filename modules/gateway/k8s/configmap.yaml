@@ -380,7 +380,9 @@ data:
   # connection still requires the role's trust policy to name the connection's
   # ExternalId and owner tag; the list only lifts `platform_account_not_allowed`
   # for these exact ARNs. Empty string disables the exception.
-  BG_PLATFORM_OPERATOR_ROLE_ARNS: "arn:aws:iam::__PLATFORM_BEDROCK_ACCOUNT_ID__:role/ADP-Agent-__ENVIRONMENT__-platform"
+  # Optional protected SSM override: /adp/<env>/gateway/platform-operator-role-arns.
+  # The deployment renderer rejects wildcards and roles outside this account.
+  BG_PLATFORM_OPERATOR_ROLE_ARNS: "__PLATFORM_OPERATOR_ROLE_ARNS__"
 
   # PMM-03 / D3: active organization/team model-access constraints.  JSON is
   # keyed by org ID or "org_id:team_id"; the team key wins.  Empty JSON means
@@ -483,6 +485,9 @@ data:
   AGENT_CONTROL_CLUSTER_POD_CIDRS: "__AGENT_CONTROL_CLUSTER_POD_CIDRS__"
   AGENT_AUTHORITY_ENABLED: "__AGENT_AUTHORITY_ENABLED__"
   ADP_WORK_CLAIMS_ENABLED: "__ADP_WORK_CLAIMS_ENABLED__"
+  # Use the same explicit rollout setting as the scheduled engine. A missing
+  # reader setting otherwise reports a false repository_execution_withheld.
+  ADP_PRODUCT_STORY_DISPATCH_ENABLED: "__ADP_PRODUCT_STORY_DISPATCH_ENABLED__"
   ADP_WORK_CLAIM_PRODUCER_ROLES: "__ADP_WORK_CLAIM_PRODUCER_ROLES__"
   AGENT_AUTHORITY_TABLE: "__AGENT_AUTHORITY_TABLE__"
   WEBHOOK_EVENTS_TABLE: "__WEBHOOK_EVENTS_TABLE__"

@@ -106,6 +106,14 @@ def create_runs_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return await backend.wa_native_observations(product_id, project_id, run_id)
 
+    @router.get("/runs/{run_id}/cleanup-observations", operation_id="getWellArchitectedCleanupObservations")
+    async def cleanup_observations(product_id: str, project_id: str, service_id: str, run_id: str,
+                                  response: Response, backend=Depends(backend_dependency)):
+        if service_id != "well_architected":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.wa_cleanup_observations(product_id, project_id, run_id)
+
     @router.get("/runs/{run_id}/source-manifest", operation_id="getRunSourceManifest")
     async def source_manifest(product_id: str, project_id: str, service_id: str, run_id: str,
                               response: Response, backend=Depends(backend_dependency)):
@@ -163,6 +171,15 @@ def create_runs_router(backend_dependency):
             raise HTTPException(404, detail={"code": "not_found"})
         response.headers["Cache-Control"] = "no-store"
         return await backend.security_recovery_state(product_id, project_id, run_id)
+
+    @router.get("/runs/{run_id}/publications/{publication_id}", operation_id="readSecurityPublicationEvidence")
+    async def publication_evidence(product_id: str, project_id: str, service_id: str, run_id: str,
+                                   publication_id: str, response: Response,
+                                   backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.security_publication(product_id, project_id, run_id, publication_id)
 
     @router.post("/runs/{run_id}/cancel", operation_id="cancelRun", status_code=202)
     async def cancel_run(

@@ -20,6 +20,7 @@ from l5_services.adapters.transform.qualification_driver import TransformQualifi
 from l5_services.adapters.transform.qualification_evaluator import TransformQualificationEvaluator
 from l5_services.adapters.transform.qualification_readback import RetainedTransformObserver
 from l5_services.adapters.transform.qualification_source import RetainedProductSource, TransformQualificationAuthority
+from l5_services.adapters.transform.qualification_bootstrap import BootstrapIncomplete, prepare, validate_bootstrap
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.run import Run
 from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION, AttemptContext
@@ -35,11 +36,16 @@ def load_fixture(source_sha, path):
             or not path.is_file() or path.stat().st_mode & 0o077 or path.stat().st_size > 262144):
         raise ValueError("Select a reviewed revision and private bounded fixture")
     fixture = json.loads(path.read_bytes())
-    if (set(fixture) not in ({"source_sha", "runs"}, {"source_sha", "runs", "runtime"}) or fixture["source_sha"] != source_sha
-            or not isinstance(fixture["runs"], list) or not 1 <= len(fixture["runs"]) <= 10):
+    if (not isinstance(fixture, dict) or set(fixture) - {"source_sha", "runs", "bootstrap", "runtime", "release_acceptance"}
+            or fixture.get("source_sha") != source_sha or ("runs" in fixture) == ("bootstrap" in fixture)):
         raise ValueError("Transform fixture belongs to another revision or has no selected runs")
     if not isinstance(fixture.get("runtime", {}), dict) or set(fixture.get("runtime", {})) - RUNTIME_KEYS:
         raise ValueError("Transform fixture contains unsupported runtime configuration")
+    if "bootstrap" in fixture:
+        validate_bootstrap(fixture["bootstrap"])
+        return fixture
+    if not isinstance(fixture["runs"], list) or not 1 <= len(fixture["runs"]) <= 10:
+        raise ValueError("Transform fixture requires one to ten selected runs")
     seen = set()
     for selected in fixture["runs"]:
         fields = {"tenant_id", "product_id", "project_id", "run_id", "result_id", "result_revision"}
@@ -74,7 +80,7 @@ async def read_run(sessions, selected):
         return run, context
 
 
-async def qualify(fixture, sessions, client, artifacts, *, clock=None):
+async def qualify(fixture, sessions, client, artifacts, *, clock=None, on_verified_case=None, on_retained_case=None):
     clock = clock or (lambda: datetime.now(UTC))
     observer = RetainedTransformObserver(artifacts)
     reports = []
@@ -95,8 +101,18 @@ async def qualify(fixture, sessions, client, artifacts, *, clock=None):
             "tenant_id", "project_id", "artifact_id", "version", "sha256", "bytes", "media_type")}
         intent = TransformAdapter(observer)._intent(run, attempt)
         await observer.verify_checks(intent=intent, run=run, result=result, base_files=files, authority=authority)
-        evaluator = TransformQualificationEvaluator(TransformQualificationCollector(source, observer), client, observer, clock=clock)
-        reports.append(await evaluator.evaluate(run, attempt, selected["result_id"], selected["result_revision"], reference, authority))
+        async def verified(selected_run, selected_attempt, current_result, evaluated):
+            if current_result != result:
+                raise ValueError("Transform result changed after independent scope, dependency and check verification")
+            if on_verified_case is not None:
+                await on_verified_case(selected_run, selected_attempt, current_result, evaluated)
+        evaluator = TransformQualificationEvaluator(TransformQualificationCollector(source, observer), client, observer,
+                                                     clock=clock, on_verified=verified)
+        evaluated = await evaluator.evaluate(run, attempt, selected["result_id"], selected["result_revision"], reference, authority)
+        reports.append(evaluated)
+        if evaluated["status"] == "evaluated" and on_retained_case is not None:
+            await on_retained_case(run=run, attempt=attempt, result=result, authority=authority,
+                                   observer=observer, intent=intent, files=files, client=client, sessions=sessions)
     return {"schema": "transform-release-qualification/v1", "source_revision": fixture["source_sha"],
             "status": "evaluated" if all(report["status"] == "evaluated" for report in reports) else "unresolved",
             "live_accepted": False, "runs": reports}
@@ -110,11 +126,12 @@ def evidence_path(directory, name):
     return directory / name
 
 
-async def run(source_sha, fixture_path, directory, *, phase):
+async def run(source_sha, fixture_path, directory, *, phase, on_verified_case=None, on_selected=None,
+              output_name=None, on_retained_case=None):
     from l5_services import runtime_support as resources
 
     fixture = load_fixture(source_sha, fixture_path)
-    output = evidence_path(directory, "qualification.json" if phase == "emit" else "observations.json")
+    output = evidence_path(directory, output_name or ("qualification.json" if phase == "emit" else "observations.json"))
     configuration = {key: fixture.get("runtime", {}).get(key, os.environ.get(key)) for key in RUNTIME_KEYS}
     if any(not isinstance(value, str) or not value or "\n" in value or "\r" in value for value in configuration.values()):
         raise ValueError("Transform qualification private runtime configuration is incomplete")
@@ -144,7 +161,10 @@ async def run(source_sha, fixture_path, directory, *, phase):
     try:
         async with httpx.AsyncClient(base_url=gateway, headers={"Authorization": "Bearer " + token},
                                      timeout=10, follow_redirects=False) as client:
-            report = await asyncio.wait_for(qualify(fixture, sessions, client, artifacts), timeout=180)
+            if "bootstrap" in fixture:
+                fixture = await prepare(fixture, client, output.parent, allow_submit=phase == "run", on_selected=on_selected)
+            report = await asyncio.wait_for(qualify(fixture, sessions, client, artifacts,
+                                                    on_verified_case=on_verified_case, on_retained_case=on_retained_case), timeout=180)
     finally:
         await sessions.kw["bind"].dispose()
     descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -166,6 +186,18 @@ def main(*, emitter=False):
     try:
         asyncio.run(run(arguments.source_sha, arguments.fixture_path, arguments.evidence_dir,
                         phase="emit" if emitter else arguments.phase))
+    except BootstrapIncomplete as error:
+        raise SystemExit(str(error)) from None
+    except httpx.HTTPStatusError as error:
+        action = {401: "Refresh the dedicated qualification session.",
+                  403: "Restore current Product and source authorization for the qualification identity.",
+                  404: "Verify the selected Product, project, run and installed service routes.",
+                  409: "Reconcile the original request, binding and source revisions.",
+                  412: "Re-read the selected configuration and preserve the existing run identity.",
+                  422: "Validate the selected fixture against the installed request contract.",
+                  503: "Complete executor qualification and installation before native submission."}
+        raise SystemExit(f"Transform qualification HTTP {error.response.status_code}: " +
+                         action.get(error.response.status_code, "Inspect the protected Gateway logs for this request.")) from None
     except Exception:
         raise SystemExit("Transform qualification failed; no native acceptance was claimed") from None
     print("Transform configuration validated; no readbacks performed" if not emitter and arguments.phase == "preflight"

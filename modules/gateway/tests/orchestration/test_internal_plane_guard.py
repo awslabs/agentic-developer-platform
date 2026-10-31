@@ -69,6 +69,12 @@ INTERNAL_ROUTE_MODULES = (
     "src.internal.l5_credential_routes",
     "src.internal.l5_product_routes",
     "src.internal.l5_snapshot_routes",
+    # Schedule admission uses current Product, source, binding and delegation
+    # authority. It cannot approve or advance an orchestration release.
+    "src.internal.l5_schedule_routes",
+    # L5 publication forwarding and current-authority checks access Product,
+    # run, binding, delegation and Task records, never promotion state.
+    "src.internal.l5_consumer_routes",
     "src.internal.connector_context_routes",
 )
 
@@ -97,6 +103,45 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/credential-assume-role", "POST"),
     ("/internal/v1/github-installation-token", "POST"),
     ("/internal/v1/l5/credential-session", "POST"),
+    ("/internal/v1/l5/contribution-authority", "POST"),
+    ("/internal/v1/l5/well-architected/schedule-admissions", "POST"),
+    ("/internal/v1/l5/transform/schedule-admissions", "POST"),
+    ("/internal/v1/context/l5-contributions", "POST"),
+    ("/internal/v1/context/l5-contributions/{contribution_id}", "GET"),
+    ("/internal/v1/context/l5-contributions/{contribution_id}/projection", "GET"),
+    ("/internal/v1/context/l5-contributions/{contribution_id}/invalidate", "POST"),
+    ("/internal/v1/context/l5-devops-contributions", "POST"),
+    ("/internal/v1/context/l5-devops-contributions/{contribution_id}", "GET"),
+    ("/internal/v1/context/l5-devops-contributions/{contribution_id}/projection", "GET"),
+    ("/internal/v1/context/l5-devops-contributions/{contribution_id}/invalidate", "POST"),
+    ("/internal/v1/context/l5-cost-contributions", "POST"),
+    ("/internal/v1/context/l5-cost-contributions/{contribution_id}", "GET"),
+    ("/internal/v1/context/l5-cost-contributions/{contribution_id}/projection", "GET"),
+    ("/internal/v1/context/l5-cost-contributions/{contribution_id}/invalidate", "POST"),
+    ("/internal/v1/context/l5-transform-contributions", "POST"),
+    ("/internal/v1/context/l5-transform-contributions/{contribution_id}", "GET"),
+    ("/internal/v1/context/l5-transform-contributions/{contribution_id}/projection", "GET"),
+    ("/internal/v1/context/l5-transform-contributions/{contribution_id}/invalidate", "POST"),
+    ("/internal/v1/context/l5-wa-contributions", "POST"),
+    ("/internal/v1/context/l5-wa-contributions/{contribution_id}", "GET"),
+    ("/internal/v1/context/l5-wa-contributions/{contribution_id}/projection", "GET"),
+    ("/internal/v1/context/l5-wa-contributions/{contribution_id}/invalidate", "POST"),
+    ("/internal/v1/insights/l5-devops-contributions", "POST"),
+    ("/internal/v1/insights/l5-devops-contributions/{contribution_id}", "GET"),
+    ("/internal/v1/insights/l5-devops-contributions/{contribution_id}/projection", "GET"),
+    ("/internal/v1/insights/l5-devops-contributions/{contribution_id}/invalidate", "POST"),
+    ("/internal/v1/insights/l5-cost-contributions", "POST"),
+    ("/internal/v1/insights/l5-cost-contributions/{contribution_id}", "GET"),
+    ("/internal/v1/insights/l5-cost-contributions/{contribution_id}/projection", "GET"),
+    ("/internal/v1/insights/l5-cost-contributions/{contribution_id}/invalidate", "POST"),
+    ("/internal/v1/insights/l5-transform-contributions", "POST"),
+    ("/internal/v1/insights/l5-transform-contributions/{contribution_id}", "GET"),
+    ("/internal/v1/insights/l5-transform-contributions/{contribution_id}/projection", "GET"),
+    ("/internal/v1/insights/l5-transform-contributions/{contribution_id}/invalidate", "POST"),
+    ("/internal/v1/insights/l5-wa-contributions", "POST"),
+    ("/internal/v1/insights/l5-wa-contributions/{contribution_id}", "GET"),
+    ("/internal/v1/insights/l5-wa-contributions/{contribution_id}/projection", "GET"),
+    ("/internal/v1/insights/l5-wa-contributions/{contribution_id}/invalidate", "POST"),
     ("/internal/v1/products/{product_id}/projects/{project_id}", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}/revisions/{revision}", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}/changes", "GET"),
@@ -473,6 +518,11 @@ class TestOrchestrationRouterIsOperatorPlane:
         # REQUIRES A LINE HERE, and that is the review moment: if the route reads or
         # writes promotion state, the answer is PLAN_APPROVE and nothing weaker.
         expected_permissions = {
+            # Maintenance changes the accepted release authority on the same
+            # story. Both steps require human PLAN_APPROVE, plus platform-admin
+            # and original-owner checks in the endpoint/service.
+            ("/orchestration/flows/{flow_id}/maintenance-adoption/preview", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/maintenance-adoption/accept", "POST"): "Permission.PLAN_APPROVE",
             # Issue #4320: the engine's ingress for plan state. It CREATES flow,
             # node and edge rows, so it is promotion activity of the strongest
             # kind — PLAN_APPROVE and nothing weaker.
@@ -561,6 +611,13 @@ class TestOrchestrationRouterIsOperatorPlane:
             # session, preserving worker failure and recording attributed evidence.
             ("/orchestration/flows/{flow_id}/external-completion/preview", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/external-completion/accept", "POST"): "Permission.PLAN_APPROVE",
+            # Partial human observations read accepted scope and append attributed
+            # decisions; they retain plan authority without completing release checks.
+            ("/orchestration/flows/{flow_id}/l5-observations/prepare", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/l5-observations/{challenge_id}", "GET"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/l5-observations/{challenge_id}/observe", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/l5-observations/{challenge_id}/endorse", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/l5-observations/{challenge_id}/effects", "GET"): "Permission.PLAN_APPROVE",
             # Read-only acknowledgment projection; no worker capability,
             # acceptance identity, ownership nonce or raw envelope is exposed.
             ("/orchestration/flows/{flow_id}/run-reports", "GET"): "Permission.USAGE_READ",

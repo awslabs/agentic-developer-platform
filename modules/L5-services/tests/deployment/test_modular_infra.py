@@ -189,6 +189,51 @@ def test_destructive_last_plan_prevents_all_applies(campaign, monkeypatch):
     with pytest.raises(ValueError, match="deletes or replaces"):
         deploy.deploy(args)
     assert not any(command[0] == "apply" for _, command in calls)
+    receipt = json.loads((args.receipt_dir / "finops" / "failure-receipt.json").read_text())
+    assert receipt["category"] == "destructive_plan" and receipt["stage"] == "review_plan"
+    assert receipt["qualification"] == "not_run"
+    assert receipt["changes"] == [{"address": "queue", "actions": ["delete", "create"], "reason": "replacement_or_deletion"}]
+
+
+def test_tainted_plan_retains_actionable_receipt_without_resource_values(campaign, monkeypatch):
+    args, _, calls, normal = campaign
+    address = "module.registration.aws_ssm_parameter.queue"
+
+    def tainted(service, command, *others):
+        if service == "security" and command[0] == "show":
+            return json.dumps({"resource_changes": [{"address": address, "action_reason": "replace_because_tainted",
+                               "change": {"actions": ["delete", "create"], "before": {"value": "private-old-value"},
+                                          "after": {"value": "private-new-value"}}}]})
+        return normal(service, command, *others)
+
+    monkeypatch.setattr(deploy, "terraform", tainted)
+    with pytest.raises(ValueError, match="tainted") as failure:
+        deploy.deploy(args)
+    receipt_text = (args.receipt_dir / "security" / "failure-receipt.json").read_text()
+    receipt = json.loads(receipt_text)
+    assert receipt["service"] == "security" and receipt["result"] == "failed"
+    assert receipt["changes"] == [{"address": address, "actions": ["delete", "create"], "reason": "tainted"}]
+    assert "verify creation completed" in receipt["next_action"]
+    assert address in str(failure.value)
+    assert "private-old-value" not in receipt_text + str(failure.value)
+    assert "private-new-value" not in receipt_text + str(failure.value)
+    assert not any(command[0] == "apply" for _, command in calls)
+
+
+def test_incomplete_plan_retains_failure_before_any_apply(campaign, monkeypatch):
+    args, _, calls, normal = campaign
+
+    def incomplete(service, command, *others):
+        if service == "security" and command[0] == "show":
+            return json.dumps({"complete": False})
+        return normal(service, command, *others)
+
+    monkeypatch.setattr(deploy, "terraform", incomplete)
+    with pytest.raises(ValueError, match="incomplete"):
+        deploy.deploy(args)
+    receipt = json.loads((args.receipt_dir / "security" / "failure-receipt.json").read_text())
+    assert receipt["category"] == "incomplete_plan" and receipt["changes"] == []
+    assert not any(command[0] == "apply" for _, command in calls)
 
 
 def test_plan_never_applies(campaign):

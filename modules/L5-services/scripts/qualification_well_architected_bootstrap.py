@@ -64,12 +64,6 @@ def preflight(cases, product_factory):
         raise ValueError("bootstrap requires two distinct selected Products")
 
 
-def post(reader, path, body, key):
-    response = reader.client.post(reader.path + "/" + path, json=body, headers={"Idempotency-Key": key})
-    response.raise_for_status()
-    return response.json()
-
-
 def wait_for(reader, path, initial, deadline, interval, *, identifier, expected, clock, sleep):
     current = initial
     while True:
@@ -124,7 +118,7 @@ def completed_selection(case, reader, run, binding, deadline, interval, clock, s
     return selected
 
 
-def run(cases, product_factory, *, clock=None, sleep=None):
+def run(cases, product_factory, *, journal, clock=None, sleep=None, after_case=None):
     clock = clock or time.monotonic
     sleep = sleep or time.sleep
     preflight(cases, product_factory)
@@ -134,7 +128,7 @@ def run(cases, product_factory, *, clock=None, sleep=None):
         deadline = clock() + setup["timeout_seconds"]
         with product_factory(case) as client:
             reader = ProductReader(client, case["scope"])
-            operation = post(reader, "binding-operations", setup["binding_operation"], setup["setup_idempotency_key"])
+            operation = journal.post(reader, case, "binding-operations", setup["binding_operation"], setup["setup_idempotency_key"])
             operation_id = operation["operation_id"]
             operation = wait_for(reader, "binding-operations/" + quote(operation_id, safe=""), operation,
                                  deadline, setup["poll_seconds"], identifier="operation_id", expected=operation_id,
@@ -142,7 +136,7 @@ def run(cases, product_factory, *, clock=None, sleep=None):
             binding = reader.get("bindings/" + quote(operation["binding_id"], safe=""))
             if binding.get("state") != "ready" or binding.get("binding_id") != operation["binding_id"]:
                 raise ValueError("Product setup did not produce its ready binding")
-            work = post(reader, "runs", {
+            work = journal.post(reader, case, "runs", {
                 "service_id": "well_architected", "configuration_revision": case["configuration_revision"],
                 "binding_id": binding["binding_id"], "capability": "architecture_review", "sources": case["sources"],
             }, setup["run_idempotency_key"])
@@ -150,6 +144,8 @@ def run(cases, product_factory, *, clock=None, sleep=None):
             work = wait_for(reader, "runs/" + quote(run_id, safe=""), work,
                             deadline, setup["poll_seconds"], identifier="run_id", expected=run_id, clock=clock, sleep=sleep)
             selections.append(completed_selection(case, reader, work, binding, deadline, setup["poll_seconds"], clock, sleep))
+        if after_case is not None:
+            after_case(len(selections), selections[-1])
     return selections
 
 

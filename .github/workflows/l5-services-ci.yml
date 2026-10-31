@@ -22,6 +22,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
       - name: Install offline verification dependencies
         run: python -m pip install 'uv==0.13.5' 'pytest==9.0.3' 'jsonschema>=4,<5' 'openapi-spec-validator>=0.7,<0.8' 'PyYAML>=6,<7'
       - name: Verify the versioned L5 specification
@@ -48,8 +51,22 @@ jobs:
         shell: bash
         run: |
           if [[ -f modules/L5-services/pyproject.toml ]]; then
-            python -m pip install -e 'modules/L5-services[dev]' -e 'modules/gateway[dev]'
+            python -m pip install -e 'modules/L5-services[dev]' -e 'modules/gateway[dev]' -e 'libs/python/adp-common[l5-consumers]'
           fi
+      # These explicitly selected unit tests use fakes only. Keep the broader
+      # live directory excluded below; no live runner or browser is invoked.
+      - name: Run offline headless configuration regressions
+        shell: bash
+        env:
+          PYTHONPATH: modules/L5-services/src:modules/L5-services/tests/live
+          AWS_EC2_METADATA_DISABLED: 'true'
+          AWS_ACCESS_KEY_ID: testing
+          AWS_SECRET_ACCESS_KEY: testing
+        run: |
+          python -m pytest -q \
+            modules/L5-services/tests/live/test_security_headless.py \
+            modules/L5-services/tests/live/test_l5_configuration_headless.py \
+            modules/L5-services/tests/live/test_scenarios.py
       - name: Run implemented offline module tests
         shell: bash
         env:
