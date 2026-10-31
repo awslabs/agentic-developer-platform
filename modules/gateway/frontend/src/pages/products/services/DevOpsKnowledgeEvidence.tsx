@@ -14,6 +14,8 @@ interface SavedRequest { path: string; body: unknown; headers: Record<string, st
 const inputClass = 'block w-full rounded border p-2';
 const equalScope = (actual: Partial<KnowledgeSelection> | undefined, expected: KnowledgeSelection) =>
   actual && (Object.keys(expected) as (keyof KnowledgeSelection)[]).every(key => actual[key] === expected[key]);
+const sameIdentity = (actual: Partial<KnowledgeSelection> | undefined, expected: KnowledgeSelection) =>
+  actual && (['tenant_id', 'product_id', 'project_id', 'configuration_id', 'binding_id'] as const).every(key => actual[key] === expected[key]);
 const alive = (value?: string) => Boolean(value && Number.isFinite(Date.parse(value)) && Date.parse(value) > Date.now());
 const arrivalRecorded = (value: NativeArrival, scope: KnowledgeSelection) => value.service_id === 'devops'
   && value.subject === 'native_ui' && equalScope(value.snapshot?.selection, scope)
@@ -75,10 +77,10 @@ export default function DevOpsKnowledgeEvidence({ selection, disabled, nativeArr
   async function refresh(operation: string, request = generation.current) {
     const loaded = await readKnowledgeEvidence(selection.product_id, selection.project_id, operation);
     if (request !== generation.current) return;
-    if (loaded.value.operation_id !== operation || !equalScope(loaded.value.selection, selection)
+    if (loaded.value.operation_id !== operation || !sameIdentity(loaded.value.selection, selection)
       || !Array.isArray(loaded.value.publications) || !Array.isArray(loaded.value.items)
       || typeof loaded.value.eligibility?.can_prepare !== 'boolean' || typeof loaded.value.eligibility?.can_review !== 'boolean'
-      || loaded.etag !== `"${loaded.value.revision}"`) throw { status: 409, detail: { next_action: 'This operation belongs to a different binding or configuration revision. Select its original configuration before continuing.' } };
+      || loaded.etag !== `"${loaded.value.revision}"`) throw { status: 409, detail: { next_action: 'This operation belongs to a different binding or Product. Select its original Product and binding before continuing.' } };
     setPage(loaded);
     if (loaded.value.eligibility.blocked_code) { setArtifact(null); setSelected(null); setReviews({}); setReadEvidence({}); }
     setSource(current => loaded.value.publications.some(item => item.source_key === current) ? current : '');
@@ -95,7 +97,8 @@ export default function DevOpsKnowledgeEvidence({ selection, disabled, nativeArr
   }
   const path = page ? knowledgeEvidencePath(selection.product_id, selection.project_id, page.value.operation_id) : '';
   const publication = page?.value.publications.find(item => item.source_key === source);
-  const writable = Boolean(page && page.value.state === 'waiting' && !disabled && !busy && !pending);
+  const currentSelection = Boolean(page && equalScope(page.value.selection, selection));
+  const writable = Boolean(page && currentSelection && page.value.state === 'waiting' && !disabled && !busy && !pending);
   const sourcesCurrent = Boolean(page?.value.publications.length && page.value.publications.every(item => alive(item.source_expires_at)));
   const preparations = page?.value.items.filter(item => item.kind === 'prepared') ?? [];
   const observations = page?.value.items.filter(item => item.kind === 'observed') ?? [];
@@ -105,7 +108,7 @@ export default function DevOpsKnowledgeEvidence({ selection, disabled, nativeArr
   };
 
   async function save(saved: SavedRequest) {
-    if (!page || busy) return;
+    if (!page || !currentSelection || disabled || busy) return;
     const request = generation.current;
     const operation = page.value.operation_id;
     setBusy(true); setError(''); setMessage('');
@@ -178,8 +181,9 @@ export default function DevOpsKnowledgeEvidence({ selection, disabled, nativeArr
     <button type="button" onClick={() => void load()} disabled={busy || !operationInput.trim()}>Read knowledge evidence</button>
     {disabled && <p>This configuration is disabled. Retained evidence can be read; evidence changes are unavailable.</p>}
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-    {pending && <p>A request is awaiting confirmation. {pending.readChecked ? 'Readback checked; retrying uses the same saved request.' : 'Read the original operation before retrying.'} <button type="button" disabled={busy || disabled || !pending.readChecked || !page} onClick={() => void save(pending)}>Retry saved evidence request</button></p>}
+    {pending && <p>A request is awaiting confirmation. {pending.readChecked ? 'Readback checked; retrying uses the same saved request.' : 'Read the original operation before retrying.'} <button type="button" disabled={busy || disabled || !currentSelection || !pending.readChecked || !page} onClick={() => void save(pending)}>Retry saved evidence request</button></p>}
     {page && <>
+      {!currentSelection && <p>This is retained history from configuration {page.value.selection.configuration_revision}, binding generation {page.value.selection.binding_generation}. Evidence can be read; changes require the current configuration and generation.</p>}
       <p>Knowledge operation: {page.value.state}. {page.value.state === 'succeeded' ? 'Knowledge review is complete. Release acceptance remains separate.' : page.value.state !== 'waiting' ? 'This operation is read-only. Resolve its current delivery status before collecting evidence.' : 'Review each selected publication below.'}</p>
       {page.value.eligibility.blocked_code && <p>Evidence changes are unavailable. {knowledgeError({ detail: { code: page.value.eligibility.blocked_code, next_action: ['knowledge_evidence_source_access_revoked', 'knowledge_evidence_source_expired', 'knowledge_evidence_publication_not_ready', 'knowledge_evidence_expired', 'knowledge_evidence_inactive_requires_non_use'].includes(page.value.eligibility.blocked_code) ? undefined : 'Read the original operation and resolve its reported access or readiness issue before continuing.' } })}</p>}
       {!sourcesCurrent && <p>Retained source evidence has expired or is unavailable. Preserve this operation for review before further action.</p>}
@@ -191,9 +195,9 @@ export default function DevOpsKnowledgeEvidence({ selection, disabled, nativeArr
           <p>The arrival recorded above is reused when it matches this selection. You can also attach its retained reference.</p>
           <label className="block">Knowledge observation delivery flow reference<input className={inputClass} value={flow} onChange={event => setFlow(event.target.value)} /></label>
           <label className="block">Recorded native arrival reference<input className={inputClass} value={challenge} onChange={event => setChallenge(event.target.value)} /></label>
-          <button type="button" disabled={busy || !flow.trim() || !challenge.trim()} onClick={() => void attachArrival()}>Read native arrival receipt</button>
+          <button type="button" disabled={busy || !currentSelection || !flow.trim() || !challenge.trim()} onClick={() => void attachArrival()}>Read native arrival receipt</button>
         </details>
-        <p>{arrival && alive(arrival.expires_at) ? `Native arrival verified. Observation window ends ${new Date(arrival.expires_at).toLocaleString()}.` : 'Record or attach your current native DevOps arrival before preparing a scenario.'}</p>
+        <p>{currentSelection && arrival && alive(arrival.expires_at) ? `Native arrival verified. Observation window ends ${new Date(arrival.expires_at).toLocaleString()}.` : currentSelection ? 'Record or attach your current native DevOps arrival before preparing a scenario.' : 'A current native arrival cannot authorize changes to this historical operation.'}</p>
         <KnowledgePreparationForm key={`${page.value.operation_id}:${source}`} disabled={!writable || !page.value.eligibility.can_prepare || !sourcesCurrent || !publication.active || !arrival || !alive(arrival.expires_at)} onSubmit={value => {
           if (!writable || !page.value.eligibility.can_prepare || !arrival || !alive(arrival.expires_at)) return;
           void save({ path: `${path}/prepare`, body: { ...value, source_key: source, flow_id: arrival.flowId, challenge_id: arrival.challenge_id }, headers: { 'If-Match': page.etag, 'Idempotency-Key': productReceipt() }, readChecked: false });

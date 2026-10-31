@@ -139,11 +139,33 @@ it('keeps a terminal abandoned operation read-only', async () => {
   expect(screen.getByRole('button', { name: 'Prepare my observation' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Complete knowledge review' })).toBeDisabled();
 });
-it('rejects another binding or revision before exposing actionable evidence', async () => {
+it('rejects another binding before exposing evidence', async () => {
   page.selection = { ...selection, binding_id: 'foreign' }; mount(); await load();
   expect(screen.getByRole('alert')).toHaveTextContent('different binding');
   expect(screen.queryByLabelText('Published knowledge')).not.toBeInTheDocument();
   expect(apiClient.request).not.toHaveBeenCalled();
+});
+it.each(['configuration_revision', 'binding_generation'] as const)('reads retained history after %s changes without allowing writes', async field => {
+  page.selection = { ...selection, [field]: selection[field] - 1 };
+  page.items = [prepared, observed];
+  mount(); await load(); change('Published knowledge', source);
+  expect(screen.getByText(/This is retained history/)).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Read scenario and evidence' })); });
+  expect(screen.getByText(observation.transcript[1].text)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Prepare my observation' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Complete knowledge review' })).toBeDisabled();
+  expect(screen.getByText(/A current native arrival cannot authorize/)).toBeInTheDocument();
+  expect(apiClient.request).not.toHaveBeenCalled();
+});
+it('blocks uncertain saved-request retries if readback resolves to historical scope', async () => {
+  mount(); await load();
+  vi.mocked(apiClient.request).mockImplementationOnce(async () => {
+    page = { ...page, selection: { ...selection, configuration_revision: selection.configuration_revision - 1 } };
+    throw new Error('Response lost');
+  });
+  await prepare();
+  expect(screen.getByRole('button', { name: 'Retry saved evidence request' })).toBeDisabled();
+  expect(apiClient.request).toHaveBeenCalledTimes(1);
 });
 it('clears private evidence when artifact access is revoked', async () => {
   page.items = [prepared]; mount(); await load();
