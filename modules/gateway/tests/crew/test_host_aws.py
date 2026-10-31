@@ -27,11 +27,21 @@ ROLE = "arn:aws:iam::123456789012:role/OwnerRole"
 
 
 async def connect(db, label="development", **changes):
-    row = UserCredential(id="connection-" + label, org_id="tenant-a", user_id="owner-a", service="aws", label=label,
-                         credential_type="aws_role", secret_arn="synthetic-secret", agent_consent=True,
-                         aws_external_id="synthetic-trust", aws_verification_attempt="attempt", aws_verified_version_id="version",
-                         aws_verified_at=datetime.now(UTC), scopes={"account_id": "123456789012", "role_arn": ROLE,
-                                                                  "status": "verified", "source": "imported_role"})
+    row = UserCredential(
+        id="connection-" + label,
+        org_id="tenant-a",
+        user_id="owner-a",
+        service="aws",
+        label=label,
+        credential_type="aws_role",
+        secret_arn="synthetic-secret",
+        agent_consent=True,
+        aws_external_id="synthetic-trust",
+        aws_verification_attempt="attempt",
+        aws_verified_version_id="version",
+        aws_verified_at=datetime.now(UTC),
+        scopes={"account_id": "123456789012", "role_arn": ROLE, "status": "verified", "source": "imported_role"},
+    )
     for key, value in changes.items():
         setattr(row, key, value)
     db.add(row)
@@ -50,10 +60,20 @@ async def api(session, active, monkeypatch):  # noqa: F811
     monkeypatch.setenv("ADP_GATEWAY_ACCOUNT_ID", "000000000001")
     sm = MagicMock()
     sm.current_version_id.return_value = "version"
-    sm.get_secret_at_version.return_value = (json.dumps({"account_id": "123456789012", "role_arn": ROLE,
-                                                       "external_id": "synthetic-trust"}), "version")
-    issue = MagicMock(return_value=AssumeRoleResult("synthetic-access", "synthetic-secret", "synthetic-session",
-                      (datetime.now(UTC) + timedelta(minutes=15)).isoformat(), "us-east-1", "adp-aws-development"))
+    sm.get_secret_at_version.return_value = (
+        json.dumps({"account_id": "123456789012", "role_arn": ROLE, "external_id": "synthetic-trust"}),
+        "version",
+    )
+    issue = MagicMock(
+        return_value=AssumeRoleResult(
+            "synthetic-access",
+            "synthetic-secret",
+            "synthetic-session",
+            (datetime.now(UTC) + timedelta(minutes=15)).isoformat(),
+            "us-east-1",
+            "adp-aws-development",
+        )
+    )
     monkeypatch.setattr(assume_role_routes, "assume_role", issue)
     app = FastAPI()
     app.include_router(host_aws.router)
@@ -85,9 +105,16 @@ async def test_automatic_default_reuses_broker_and_records_owner_host_without_se
     assert "synthetic-session" not in str(audit.details)
 
 
-@pytest.mark.parametrize("changes,status", [({"agent_consent": False}, 403), ({"aws_verified_at": None}, 409),
-                                           ({"expires_at": datetime.now(UTC) - timedelta(seconds=1)}, 409),
-                                           ({"user_id": None, "team_id": "team"}, 404), ({"user_id": None}, 404)])
+@pytest.mark.parametrize(
+    "changes,status",
+    [
+        ({"agent_consent": False}, 403),
+        ({"aws_verified_at": None}, 409),
+        ({"expires_at": datetime.now(UTC) - timedelta(seconds=1)}, 409),
+        ({"user_id": None, "team_id": "team"}, 404),
+        ({"user_id": None}, 404),
+    ],
+)
 async def test_denied_or_wider_connections_never_issue(api, session, changes, status):  # noqa: F811
     await connect(session, **changes)
     assert (await post(api)).status_code == status
@@ -131,9 +158,11 @@ async def test_host_cannot_choose_another_user_or_use_a_stale_identity(api, sess
 
 async def test_fence_during_sts_does_not_deliver_credentials(api, session, active):  # noqa: F811
     await connect(session)
+
     def fenced(**_):
         active.resolver.fenced = True
         return api.issue.return_value
+
     api.issue.side_effect = fenced
     response = await post(api)
     assert response.status_code == 409

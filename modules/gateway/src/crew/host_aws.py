@@ -39,17 +39,38 @@ class AwsRequest(BaseModel):
 
 async def owner_connections(db, owner):
     # Every issuance rechecks current membership independently of host enrollment.
-    member = await db.scalar(select(User.id).join(TenantMembership, TenantMembership.user_id == User.id).where(
-        User.id == owner.user_id, User.org_id == owner.tenant_id, User.user_kind == "human", User.is_shadow.is_(False),
-        TenantMembership.tenant_id == owner.tenant_id, TenantMembership.is_active.is_(True), TenantMembership.revoked_at.is_(None),
-    ))
+    member = await db.scalar(
+        select(User.id)
+        .join(TenantMembership, TenantMembership.user_id == User.id)
+        .where(
+            User.id == owner.user_id,
+            User.org_id == owner.tenant_id,
+            User.user_kind == "human",
+            User.is_shadow.is_(False),
+            TenantMembership.tenant_id == owner.tenant_id,
+            TenantMembership.is_active.is_(True),
+            TenantMembership.revoked_at.is_(None),
+        )
+    )
     if member is None:
         raise refused("aws_owner_membership_required")
-    return list((await db.scalars(select(UserCredential).where(
-        UserCredential.org_id == owner.tenant_id, UserCredential.user_id == owner.user_id,
-        UserCredential.team_id.is_(None), UserCredential.domain_app_id.is_(None),
-        UserCredential.service == "aws", UserCredential.credential_type == "aws_role",
-    ).order_by(UserCredential.created_at, UserCredential.id).execution_options(populate_existing=True))).all())
+    return list(
+        (
+            await db.scalars(
+                select(UserCredential)
+                .where(
+                    UserCredential.org_id == owner.tenant_id,
+                    UserCredential.user_id == owner.user_id,
+                    UserCredential.team_id.is_(None),
+                    UserCredential.domain_app_id.is_(None),
+                    UserCredential.service == "aws",
+                    UserCredential.credential_type == "aws_role",
+                )
+                .order_by(UserCredential.created_at, UserCredential.id)
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+    )
 
 
 def usable(credential):
@@ -62,7 +83,8 @@ def usable(credential):
 
 @router.post(host_run_route("/crew/aws-credentials"))
 async def host_aws_credentials(
-    body: AwsRequest, request: Request,
+    body: AwsRequest,
+    request: Request,
     context: Annotated[TokenContext, Depends(get_token_context)],
     run_id: Annotated[str | None, Depends(set_agent_run_id_from_header)],
     token: str | None = Header(default=None, alias="X-Adp-Crew-Model-Token"),
@@ -85,12 +107,12 @@ async def host_aws_credentials(
                     usable(credential)
                 except HTTPException:
                     continue
-                available.append({"id": credential.id, "label": credential.label,
-                                  "account_id": credential.scopes["account_id"]})
+                available.append({"id": credential.id, "label": credential.label, "account_id": credential.scopes["account_id"]})
             return JSONResponse({"connections": available}, headers=NO_STORE)
 
-        selected = [c for c in connections if (body.connection_id is None or c.id == body.connection_id)
-                    and (body.label is None or c.label == body.label)]
+        selected = [
+            c for c in connections if (body.connection_id is None or c.id == body.connection_id) and (body.label is None or c.label == body.label)
+        ]
         if not selected:
             raise refused("aws_not_connected", 404)
         # No fallback to another connection or a team/org role, including after revocation.
@@ -102,8 +124,11 @@ async def host_aws_credentials(
 
         async def validate(current, **_):
             fresh_owner, fresh_target = await current_host_target(context, run_id, now=int(time.time()))
-            if (fresh_owner != owner or fresh_target.host_instance_ref != target.host_instance_ref
-                    or fresh_target.lease.generation != target.lease.generation):
+            if (
+                fresh_owner != owner
+                or fresh_target.host_instance_ref != target.host_instance_ref
+                or fresh_target.lease.generation != target.lease.generation
+            ):
                 raise refused("aws_host_identity_changed")
             fresh = next((c for c in await owner_connections(db, owner) if c.id == selected_id), None)
             if fresh is None or current.id != selected_id:
@@ -111,15 +136,33 @@ async def host_aws_credentials(
             usable(fresh)
 
         result = await assume_bound_role(
-            AssumeRoleRequestBody(user_id=owner.user_id, agent_id="dev-box", task_id=run_id,
-                                  label=credential.label, purpose="Owner Dev Box AWS access"),
-            request, db, sm, binding=BindingResult(owner.user_id, False, False, owner.user_id, tenant_id=owner.tenant_id),
-            validate=validate, selected_credential=credential,
-            audit_fields={"origin_kind": "dev-box", "box_id": target.lease.target_ref,
-                          "instance_id": target.host_instance_ref, "generation": target.lease.generation, "host_run_id": run_id},
+            AssumeRoleRequestBody(
+                user_id=owner.user_id, agent_id="dev-box", task_id=run_id, label=credential.label, purpose="Owner Dev Box AWS access"
+            ),
+            request,
+            db,
+            sm,
+            binding=BindingResult(owner.user_id, False, False, owner.user_id, tenant_id=owner.tenant_id),
+            validate=validate,
+            selected_credential=credential,
+            audit_fields={
+                "origin_kind": "dev-box",
+                "box_id": target.lease.target_ref,
+                "instance_id": target.host_instance_ref,
+                "generation": target.lease.generation,
+                "host_run_id": run_id,
+            },
         )
         expiration = datetime.fromisoformat(result.expiration.replace("Z", "+00:00"))
         if expiration.tzinfo is None or not datetime.now(UTC) < expiration:
             raise refused("aws_session_expired", 502)
-        return JSONResponse({"Version": 1, "AccessKeyId": result.access_key_id, "SecretAccessKey": result.secret_access_key,
-                             "SessionToken": result.session_token, "Expiration": result.expiration}, headers=NO_STORE)
+        return JSONResponse(
+            {
+                "Version": 1,
+                "AccessKeyId": result.access_key_id,
+                "SecretAccessKey": result.secret_access_key,
+                "SessionToken": result.session_token,
+                "Expiration": result.expiration,
+            },
+            headers=NO_STORE,
+        )
