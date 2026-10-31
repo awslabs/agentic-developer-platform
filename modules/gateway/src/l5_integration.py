@@ -1980,8 +1980,7 @@ class GatewayConfigurationBackend:
             if devops is not None and devops.get("access_policy_ref") is not None:
                 from src.l5_devops_access_policy import resolve_access_policy
 
-                await resolve_access_policy(self, project_id=project_id,
-                                            reference=devops["access_policy_ref"], settings=settings)
+                await resolve_access_policy(self, project_id=project_id, reference=devops["access_policy_ref"], settings=settings)
                 selected = {key: value for key, value in devops.items() if key != "access_policy_ref"}
             for reference in _record_refs(selected):
                 if reference.get("tenant_id") != self.store.tenant_id or reference.get("project_id") != project_id:
