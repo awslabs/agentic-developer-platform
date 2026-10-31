@@ -180,6 +180,7 @@ def _view(grant):
         "capabilities": grant.capabilities,
         "visibility": grant.visibility,
         "binding_generation": grant.binding_generation,
+        "execution_scope": grant.execution_scope,
         "expires_at": _aware(grant.expires_at).isoformat(),
         "revoked_at": _aware(grant.revoked_at).isoformat() if grant.revoked_at else None,
         "active": grant.revoked_at is None and _aware(grant.expires_at) > datetime.now(UTC),
@@ -246,6 +247,7 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
         )
     grant = CredentialServiceDelegation(
         id=grant_id,
+        execution_scope=scope,
         **{
             field: scope[field]
             for field in (

@@ -44,6 +44,20 @@ to read/reuse or revoke the existing grant. Scope changes return
 `idempotency_conflict`. Every creation and revocation leaves an identity audit
 record with the disclosed scope and expiry.
 
+The grant itself retains the complete disclosed execution scope. Setup admission,
+child derivation and the credential broker independently compare the current
+configuration ID, revision and hash, connection version, provider account, role,
+region and selected binding against it. Children retain the same scope and remain
+dependent on their parent. Removing an audit receipt does not change authority.
+An explicit binding selection cannot be used for a sibling binding. A control
+grant permits its disclosed next generation; retries reuse that generation.
+
+Any configuration edit requires fresh consent, including enabling a disabled
+configuration. Complete the configuration and prerequisites first, then review
+the scope and authorize it. Saving or enabling configuration alone cannot use an
+older scoped grant to dispatch provider work. Existing schedules still require
+normal work admission and a currently valid grant.
+
 This action does not enable a disabled configuration, enable a schedule, create
 setup intent, dispatch work, create native resources or return credentials.
 Every setup/run action still passes its normal admission checks. The broker
@@ -52,3 +66,36 @@ authority before delivering a short-lived provider session. Native installation,
 permissions and qualification remain separate prerequisites. Revocation cannot
 undo a provider action that already completed or retroactively revoke an STS
 session already issued; it denies subsequent admission and credential refresh.
+
+## Deployment and compatibility
+
+Apply Gateway migration `173_l5_execution_scope` before rolling out Gateway or
+worker code that reads the mapped delegation model. The migration adds nullable
+scope data, preserves existing records and does not issue grants, enable services,
+or change schedules. Roll out admission and broker enforcement together before
+using the new owner API. Do not deploy an intermediate owner API version that
+records scope only in an audit receipt.
+
+Pre-existing grants with no retained scope keep their original authorization
+mechanism; they are not retrospectively represented as owner consent. Operators
+must revoke and replace legacy authority deliberately if migrating it to this
+API. Keep disabled installations and schedules disabled until their independent
+acceptance prerequisites are met. A new API grant never falls back to a legacy
+grant because its configuration changed or its audit record was removed.
+
+## Transform credential policy
+
+Transform setup permits linking the exact selected definition and grants only
+`transform-custom:GetTransformationPackageUrl` for its package ARN. Work adds
+`transform-custom:ExecuteTransformation` on that same package and
+`transform-custom:ConverseStream`. AWS documents no resource type for
+`ConverseStream`, so that single action uses `Resource: "*"`. Every statement
+is bounded by the selected region and the active work lease expiry. See the
+[AWS Transform custom service authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_transform-custom.html).
+
+The broker checks pinned definition revision, qualified executor, the expected
+NDJSON CLI interface and binary digest, source visibility, snapshots, and the
+durable `transform_provider_submit` attempt. The session grants no source-store,
+SCM, IAM or executor management permissions. These checks do not install a
+Transform setup worker or prove native provider qualification; those remain
+separate prerequisites.

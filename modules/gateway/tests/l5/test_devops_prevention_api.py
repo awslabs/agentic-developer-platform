@@ -133,6 +133,7 @@ async def prevention_host(tmp_path, monkeypatch):
         scopes={"account_id": selection.account_id, "role_arn": "arn:aws:iam::123456789012:role/example"},
     )
     grant = SimpleNamespace(
+        execution_scope=None,
         operations=["credential:session"],
         capabilities=["prevention"],
         binding_generation=1,

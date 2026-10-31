@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
+from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.vault_service import _visible_credential_filter
 from src.l5_service_identity import worker_id
 from src.products.models import Product
@@ -25,6 +26,10 @@ async def issue_l5_work_delegation(
     db, actor, template, credential, binding, connection, sources, capability, deadline_seconds, operation, idempotency_key, previous_id=None
 ):
     denied = HTTPException(403, detail={"code": "delegation_denied"})
+    if template.execution_scope is not None:
+        await require_execution_scope(db, template, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
+        if binding.configuration_id != template.execution_scope["configuration_id"]:
+            raise denied
     member = await product_member(db, user_id=actor.user_id, org_id=actor.org_id)
     visible = _visible_credential_filter(actor)
     if (
@@ -69,6 +74,7 @@ async def issue_l5_work_delegation(
     if existing is not None:
         if (
             existing.parent_delegation_id != template.id
+            or existing.execution_scope != template.execution_scope
             or existing.service_id != template.service_id
             or existing.revoked_at is not None
             or existing.credential_id != credential.id
@@ -96,6 +102,7 @@ async def issue_l5_work_delegation(
         revision=1,
         binding_generation=binding.generation,
         parent_delegation_id=template.id,
+        execution_scope=template.execution_scope,
         expires_at=min(expiry, datetime.now(UTC) + timedelta(days=1)),
     )
     try:

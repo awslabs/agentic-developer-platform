@@ -41,7 +41,7 @@ from l5_services.models.devops_space import DevopsSpaceIntent
 from l5_services.models.publication import Publication
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
-from l5_services.models.setup import SetupWork
+from l5_services.models.setup import SetupIntent, SetupWork
 from l5_services.profile_handoff import link_configuration
 from l5_services.publication.client import WellArchitectedConsumerClient
 from l5_services.run_access import RunStore
@@ -54,6 +54,7 @@ from starlette.concurrency import run_in_threadpool
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
 from src.auth.dependencies import get_current_user
 from src.auth.l5_delegation import issue_l5_work_delegation
+from src.auth.l5_execution_scope import require_execution_scope
 from src.auth.l5_owner_delegation import create_owner_delegation_router
 from src.auth.native_launch_revocation import require_native_launch_session
 from src.budget.utils import get_period_start_end
@@ -309,6 +310,7 @@ class GatewayConfigurationBackend:
             or {**connection, "record_type": "credential"} not in grant.sources
         ):
             raise HTTPException(403, detail={"code": "delegation_denied"})
+        await require_execution_scope(self.db, grant, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
         return version, receipt, selection, credential
 
     async def _devops_connection_session(self, credential, selection, action_id, *, purpose="prevention"):
@@ -481,6 +483,7 @@ class GatewayConfigurationBackend:
         session_ref = {**connection, "record_type": "credential"}
         if grant is None or "credential:session" not in grant.operations or session_ref not in grant.sources:
             raise HTTPException(403, detail={"code": "delegation_denied"})
+        await require_execution_scope(self.db, grant)
         if service_id == "devops" and not (
             set(grant.capabilities or []) & set(version.settings.get("capabilities") or []) & {"investigation", "release_readiness", "prevention"}
             and "product:read" in grant.operations
@@ -552,6 +555,24 @@ class GatewayConfigurationBackend:
 
     async def start_binding(self, product_id, project_id, service_id, request, key, if_match=None):
         store, verified = await self.binding_authority(product_id, project_id, service_id)
+        grant = await self.db.get(CredentialServiceDelegation, verified["authorization"]["delegation_id"], populate_existing=True)
+        generation = 1
+        if request.get("action") in {"check", "update", "suspend", "resume", "unlink", "cleanup"}:
+            binding = await store.binding(request.get("binding_id"))
+            generation = binding.generation + 1
+            previous = await self.db.scalar(
+                select(SetupIntent).where(
+                    SetupIntent.tenant_id == self.store.tenant_id,
+                    SetupIntent.product_id == product_id,
+                    SetupIntent.project_id == project_id,
+                    SetupIntent.service_id == service_id,
+                    SetupIntent.actor_id == self.actor.user_id,
+                    SetupIntent.idempotency_key == key,
+                )
+            )
+            if previous is not None:
+                generation = previous.binding_generation
+        await require_execution_scope(self.db, grant, check_binding=True, binding_id=request.get("binding_id"), binding_generation=generation)
         if service_id == "devops" and request.get("action") not in {"create", "link", "check"}:
             raise HTTPException(409, detail={"code": "setup_action_unavailable"})
         if request.get("action") in {"check", "update", "suspend", "resume", "unlink", "cleanup"}:
@@ -563,6 +584,13 @@ class GatewayConfigurationBackend:
 
     async def reconcile_binding(self, product_id, project_id, service_id, operation_id, reason, key):
         store, verified = await self.binding_authority(product_id, project_id, service_id)
+        grant = await self.db.get(CredentialServiceDelegation, verified["authorization"]["delegation_id"], populate_existing=True)
+        intent = await self.db.get(SetupIntent, (self.store.tenant_id, operation_id), populate_existing=True)
+        if intent is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        await require_execution_scope(
+            self.db, grant, check_binding=True, binding_id=intent.request.get("binding_id"), binding_generation=intent.binding_generation
+        )
         operation = await store.request_reconcile(operation_id, reason, key, verified)
         await self.dispatch_binding(operation)
         return operation
@@ -711,6 +739,7 @@ class GatewayConfigurationBackend:
         ):
             raise HTTPException(403, detail={"code": "delegation_denied"})
         issuer = get_settings().gateway_base_url
+        await require_execution_scope(self.db, grant, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
         try:
             parsed_issuer = urlsplit(issuer)
         except (TypeError, ValueError):
@@ -865,6 +894,7 @@ class GatewayConfigurationBackend:
         ):
             raise HTTPException(403, detail={"code": "delegation_denied"})
         grant = grants[0]
+        await require_execution_scope(self.db, grant, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
         if self.admission_key is not None:
             grant = await issue_l5_work_delegation(
                 self.db,
@@ -1313,6 +1343,7 @@ class GatewayConfigurationBackend:
             or grant.binding_generation != binding.generation
         ):
             raise HTTPException(403, detail={"code": "delegation_denied"})
+        await require_execution_scope(self.db, grant, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
         limits = version.settings.get("limits") or {}
         try:
             cost = Decimal(limits["max_cost"])

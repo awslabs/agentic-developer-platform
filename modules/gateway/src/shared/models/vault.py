@@ -426,6 +426,8 @@ class CredentialServiceDelegation(Base):
     lease_fence: Mapped[int | None] = mapped_column(Integer)
     binding_generation: Mapped[int | None] = mapped_column(Integer)
     parent_delegation_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("credential_service_delegations.id"))
+    # Retained consent is authorization data, not an optional audit receipt.
+    execution_scope: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

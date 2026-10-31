@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from src.auth.aws_connection_authority import verified_connection_evidence
 from src.auth.l5_delegation import required_l5_work_operations
+from src.auth.l5_execution_scope import current_execution_scope
 from src.l5_service_identity import worker_id
 from src.products.models import ProductChange, ProductOperation, ProductSourceBinding
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
@@ -201,6 +202,12 @@ async def project_readiness(db, configuration, version, service_id, profile):
         )
     ).all()
     session_ref = {**connection, "record_type": "credential"} if isinstance(connection, dict) else None
+    scoped_grants = []
+    for grant in grants:
+        for binding in valid:
+            if await current_execution_scope(db, grant, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation):
+                scoped_grants.append(grant)
+                break
     active = (
         any(
             grant.credential_id == getattr(credential, "id", None)
@@ -214,7 +221,7 @@ async def project_readiness(db, configuration, version, service_id, profile):
             and session_ref in grant.sources
             and all(source in grant.sources for source in sources)
             and any(binding.generation == grant.binding_generation for binding in valid)
-            for grant in grants
+            for grant in scoped_grants
         )
         and "connection_revision_unavailable" not in gaps
     )

@@ -176,8 +176,10 @@ async def test_exact_owner_consent_retry_revocation_and_renewal(test_client, db_
         capabilities=grant.capabilities,
         visibility=grant.visibility,
         binding_generation=grant.binding_generation,
+        execution_scope=grant.execution_scope,
     )
-    assert await current_l5_parent(db_session, child)
+    # Recording consent does not activate a disabled configuration.
+    assert not await current_l5_parent(db_session, child)
     revoked = await test_client.delete(path + "/delegations/" + grant.id, headers={"If-Match": response.headers["etag"]})
     assert revoked.status_code == 200 and revoked.json()["active"] is False and revoked.json()["revision"] == 2
     assert not await current_l5_parent(db_session, child)
