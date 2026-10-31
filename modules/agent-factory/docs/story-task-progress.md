@@ -27,6 +27,14 @@ Unclassified failures explicitly say that the cause is unavailable. An operation
 failure report can be expanded in the card after the existing evidence redactor
 is applied. No report text authorizes a retry or overrides a hold.
 
+For failed operations runs, cards also inspect the current attempt's latest
+completed diagnosis from the authenticated task ledger. Known missing L5
+configuration and DevOps human-evidence codes add fixed, actionable guidance;
+unfinished later tasks do not erase a completed diagnosis. Arbitrary code text,
+task titles and secret values are never published. A bounded bulk lookup reports
+overflow explicitly. The terminal failure code, attempt history and acceptance
+state remain unchanged, including when the attempt cap has been reached.
+
 Task text and operations report text are visible only to the dispatched run's
 owner or a caller with tenant-wide activity access. Other flow readers receive
 bounded diagnostic descriptions and an explicit restricted-board message.
