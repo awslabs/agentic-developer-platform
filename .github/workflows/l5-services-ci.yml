@@ -15,8 +15,10 @@ jobs:
   verify:
     name: L5 contract and module tests
     runs-on: arc-runner-org
-    # Includes independent Terraform roots and bounded nested qualification tests.
-    timeout-minutes: 25
+    # The nested offline release selector has its own 25-minute bound; leave
+    # room for Terraform setup and the remaining module tests. Under runner
+    # load the old 25-minute job limit cancelled passing suites at 98-99%.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6

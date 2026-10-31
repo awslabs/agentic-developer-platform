@@ -135,7 +135,7 @@ async def record_operations_task(session, assignment, *, stage, state, diagnosis
 
 
 async def record_repair_pr(session, assignment, status):
-    _, execution = await _current_execution(session, assignment, lock=True)
+    node, execution = await _current_execution(session, assignment, lock=True)
     pull, head, base = status.get("pull_number"), status.get("head"), status.get("base")
     if (
         type(pull) is not int
@@ -143,6 +143,21 @@ async def record_repair_pr(session, assignment, status):
         or not all(isinstance(sha, str) and len(sha) == 40 and all(char in "0123456789abcdef" for char in sha) for sha in (head, base))
     ):
         _refuse("repair PR identity is unavailable")
+    from .maintenance_repair_coverage import assignment_adoption, covered_publication
+
+    adoption = await assignment_adoption(session, assignment, node)
+    coverage = covered_publication(
+        adoption,
+        repository=assignment.repository,
+        receipt_ref=f"github/{assignment.repository}/pull/{pull}",
+        pull_number=pull,
+        head=head,
+    )
+    if coverage is not None:
+        # Reading an already adopted PR is not a new publication. Existing
+        # observations remain in the append-only history and are classified on
+        # readback; never rewrite them or invent a current repair merge.
+        return {"publication_recorded": False, "covered_by_adoption": coverage, "next_action": coverage["next_action"]}
     key = f"operations-repair-pr:{pull}:{head}:{base}"
     previous = await session.scalar(
         select(OrchestrationAction).where(
@@ -183,7 +198,7 @@ async def record_repair_pr(session, assignment, status):
         "repair_cycle": repair_cycle,
     }
     await session.flush()
-    return previous.id
+    return {"publication_recorded": True, "publication_id": previous.id}
 
 
 async def _task_context(session, assignment, node):
@@ -268,6 +283,9 @@ async def _recovery_note(session, assignment, node):
 
 async def read_operations_tasks(session, assignment):
     node, current = await _current_execution(session, assignment)
+    from .maintenance_repair_coverage import assignment_adoption, covered_publication
+
+    adoption = await assignment_adoption(session, assignment, node)
     # This is recovery context, not effect authorization. A plan amendment must
     # not hide an earlier repair that the dispatch gate still requires merged.
     # Keep its original version visible; current authority and repair_revisions
@@ -322,6 +340,16 @@ async def read_operations_tasks(session, assignment):
             record = {"id": action.id, "kind": action.kind, "receipt_ref": action.receipt_ref}
             if action.kind in {"operations_repair_pr", "operations_repair_merge"}:
                 record.update({key: detail.get(key) for key in ("pull_number", "head", "base", "merge_sha", "checks_verified") if key in detail})
+                if action.kind == "operations_repair_pr":
+                    coverage = covered_publication(
+                        adoption,
+                        repository=detail.get("repository", assignment.repository),
+                        receipt_ref=action.receipt_ref,
+                        pull_number=detail.get("pull_number"),
+                        head=detail.get("head"),
+                    )
+                    if coverage is not None:
+                        record["covered_by_adoption"] = coverage
             elif action.kind == "correlated_workflow_observation":
                 receipt = detail.get("correlated_workflow_receipt") or {}
                 record.update({key: receipt.get(key) for key in ("run_id", "run_attempt", "source_revision")})
@@ -378,5 +406,22 @@ async def read_operations_tasks(session, assignment):
         "current_cycle": current.cycle,
         "task_context": await _task_context(session, assignment, node),
         "recovery_note": await _recovery_note(session, assignment, node),
+        **(
+            {
+                "maintenance_adoption": {
+                    "adoption_id": adoption["after_binding"]["maintenance_adoption_id"],
+                    "checkpoint_cycle": adoption["checkpoint_cycle"],
+                    "pins": adoption["pins"],
+                    "next_action": (
+                        "Continue unfinished tasks using this checkpoint as the release baseline, retaining later verified repair merges. "
+                        "Earlier task states are historical; "
+                        "covered_by_adoption identifies repairs already included in the checkpoint. "
+                        "Current runtime verification and new repair merges are still required."
+                    ),
+                }
+            }
+            if adoption is not None
+            else {}
+        ),
         "cycles": cycles,
     }
