@@ -144,3 +144,26 @@ reusable. Source/native permission expiry cannot bypass that reservation. Native
 remediation needs its own separately authorized, attributable process; this action
 adds no cleanup, delete, deactivation or ownership-release authority. The full
 DA19 release acceptance and real K2/K3 observations remain unfinished.
+
+## Product UI
+
+In the Product's DevOps service, select the original binding and open **Review
+published knowledge use**. Choose a retained publication operation, read its
+evidence and select the named publication. Attach your recorded native arrival,
+declare the scenario, then start the new native conversation yourself. Record
+the actual Asset readbacks, conversation and source citations in the observation
+form. Read the retained artifacts and explain each source's observed effect
+before choosing **Complete knowledge review**.
+
+Older configuration revisions and binding generations remain readable for the
+same Product, configuration and binding, subject to current source access. Their
+history cannot authorize new evidence writes. Unconfirmed requests retain the
+original body, revision and request key; readback is required before a retry.
+
+The separate **Abandon this knowledge publication** panel reads the original
+operation and its retained acknowledgement. The current owner can supply a
+reason and explicitly acknowledge remaining native effects, including after
+source or configuration expiry. This closes the local operation without
+releasing native ownership or claiming successful release acceptance. A worker
+lease or inconsistent retained effects still blocks the request with the
+server's action message.

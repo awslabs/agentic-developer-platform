@@ -5,6 +5,7 @@ import { knowledgeError, knowledgeEvidencePath, listKnowledgeOperations, readKno
   type KnowledgeEvidence, type KnowledgeEvidencePage, type KnowledgeObservation, type KnowledgePreparation,
   type KnowledgeOperation, type KnowledgeSelection, type NativeArrival } from '@/services/devopsKnowledgeEvidence';
 import { KnowledgeObservationForm, KnowledgePreparationForm } from './DevOpsKnowledgeForms';
+import DevOpsKnowledgeAbandon from './DevOpsKnowledgeAbandon';
 
 interface Props {
   selection: KnowledgeSelection; disabled: boolean; nativeArrival?: NativeArrival | null;
@@ -241,6 +242,7 @@ export default function DevOpsKnowledgeEvidence({ selection, disabled, nativeArr
           return { evidence_id: review.evidence, observation_hash: observations.find(record => record.evidence_id === review.evidence)!.event_hash, source_effect_explanation: review.explanation };
         }) }, headers: { 'If-Match': page.etag, 'Idempotency-Key': productReceipt() }, readChecked: false });
       }}>Complete knowledge review</button>
+      <DevOpsKnowledgeAbandon key={page.value.operation_id} selection={selection} operationId={page.value.operation_id} onAccessDenied={onAccessDenied} onChanged={() => void load()} />
     </>}
   </details>;
 }
