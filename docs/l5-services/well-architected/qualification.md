@@ -481,3 +481,73 @@ source object presence and historical-transition proof. A transport send count,
 if added by a separately reviewed collector, would still not establish billed
 executions or native generation count. Keep the original acceptance criteria
 open until their independent live observations exist.
+
+### Installed observation collection
+
+A resolved private release case may select up to ten existing owner observation
+receipts under `qualification_experiments`. Each entry supplies the exact
+`experiment_id`, integer `revision` and `selection_digest` returned by the API.
+The release reader uses authenticated first-party GET requests, verifies the
+current owner, frozen run/source scope and receipt activity, and retains each
+receipt, observation and canonical digest. It rechecks authority before returning.
+This collection does not create a selection, grant authority or submit work.
+Fresh read timestamps may change during emission; all durable facts must match.
+
+### Observing an actual source unlink
+
+For a source-revocation check, preview and record an observation selection with
+`source_revocation_binding_id` as well as `run_id`. The source must be currently
+accessible, healthy and one of that run's exact pinned sources. The selection
+freezes the source binding identity, generation and Product revision. If the run
+already has a terminal result, it freezes the latest complete result's identity,
+revision, content digest, native-generation digest and source-manifest digest.
+Earlier result revisions remain retained. The review settings are pinned too. Selecting observations does not
+permit or perform an unlink.
+
+After the owner independently completes an authorized unlink through the existing
+Product binding API, the same owner can read:
+
+```text
+GET /qualification-experiments/{experiment_id}/source-revocation-observations/{operation_id}
+```
+
+The response joins the earlier selection to the actual source tombstone, successful
+`unlinkBinding` operation and Product change. Failed, pending or unrelated
+operations, replacement sources, changed configuration/native identity, reused
+binding IDs and inactive selections are rejected. The reader also verifies that
+current source authorization denies the original run. It returns provenance IDs,
+digests and timestamps; it does not return source content or make provider calls.
+
+For the release path, retain `native-observations.json` before unlinking the source.
+The selected source receipt must have frozen the terminal result before that
+readback. Keep the original fixture and workflow context, and put the existing
+run-to-unlink-operation mapping in a private JSON file. Then invoke the read-only
+staged collector within that same release context:
+
+```sh
+python3 modules/L5-services/scripts/qualify-well-architected-release.py \
+  observe-source-revocation "$L5_SOURCE_SHA" "$L5_PRIVATE_FIXTURE" \
+  "$L5_PRIVATE_EVIDENCE" \
+  --source-revocation-operations "$L5_PRIVATE_UNLINK_OPERATIONS"
+```
+
+The collector reads the unchanged selection and provenance, then requires exact,
+nondisclosing 404 responses to the same owner's result, source manifest and
+publication-status requests. When the baseline contains later-task reuse evidence,
+its exact design-usage GET must also be denied. Foreign-reader denial remains a
+separate observation. The collector writes a new private
+`source-revocation-observations.json` bound to the original native evidence hash
+and release context. It never issues DELETE, POST, provider calls or new work.
+
+Emission rechecks the provenance and denied reads. The other original case is
+independently read again; if it completed selected owned cleanup, its original
+cleanup artifact and current absence/result proof are checked instead. Source
+revocation and native binding cleanup on the same case are rejected because that
+combination needs separately retained authority transitions. The original native
+baseline must be no more than 24 hours old, and the owner selection must still be
+active. Retained evidence is never overwritten.
+
+This proves the selected source-access transition. Independent provider invocation
+counts, source object presence during uncertainty, policy-safe hold release and
+the other original acceptance checks remain required. A source-revocation receipt
+alone cannot complete Context reuse or the delivery flow.

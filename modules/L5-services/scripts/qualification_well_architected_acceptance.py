@@ -139,7 +139,7 @@ def evaluate(cases, observations, context, integration=None, installed=None):
                 "later_task_receipt_observed": "usage" in clients,
                 "canonical_completed_task_observed": clients.get("usage", {}).get("task", {}).get("status") == "completed",
                 "retained_result_consent_observed": clients.get("usage", {}).get("retained_authorization") is not None,
-                "source_revocation_observed": clients.get("denial", {}).get("source_revocation_observed") is True,
+                "source_revocation_observed": clients.get("source_revocation", {}).get("source_revocation_observed") is True,
                 "provider_effect_count_observed": type(clients.get("usage", {}).get("provider_effect_count")) is int,
                 "selected_reader_denied": clients.get("denial", {}).get("status") == 404,
             })
