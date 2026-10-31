@@ -27,7 +27,6 @@ PATH = "/internal/v1/l5/well-architected/schedule-admissions"
 @pytest.fixture
 async def periodic_wa(installed_wa, db_session, app, source_member):  # noqa: F811 - imported pytest fixture
     state = installed_wa
-    state.native["eligibleForScheduledGeneration"] = True
     trigger = {**state.version.settings["triggers"][0], "kind": "schedule", "trigger_id": "weekly-review", "schedule": "* * * * *"}
     state.version.settings = {**state.version.settings, "triggers": [trigger]}
     grant, settings = state.template, state.version.settings
@@ -123,6 +122,8 @@ async def test_installed_schedule_admits_once_with_service_actor_and_current_own
 
     assert await service_product_scope(db_session, state.actor, state.template.id, state.product_id, state.project_id, "credential:session") is None
     await current_selection(GatewayConfigurationBackend(db_session, state.actor), await db_session.scalar(select(EventReceipt)))
+    assert state.native["eligibleForArchitectureGeneration"] is True
+    assert state.native["eligibleForScheduledGeneration"] is False
     first = await test_client.post(PATH, json=state.body)
     assert first.status_code == 200, first.text
     second = await test_client.post(PATH, json=state.body)
@@ -169,7 +170,8 @@ async def test_schedule_rejects_changed_authority_and_never_creates_run(periodic
         budget = await db_session.get(BudgetConfig, "wa-budget")
         budget.budget_amount_usd = 0
     else:
-        state.native["eligibleForScheduledGeneration"] = False
+        state.native["eligibleForArchitectureGeneration"] = False
+        state.native["eligibleForScheduledGeneration"] = True
     await db_session.commit()
     response = await test_client.post(PATH, json=state.body)
     assert response.status_code in {403, 404, 409}, response.text
