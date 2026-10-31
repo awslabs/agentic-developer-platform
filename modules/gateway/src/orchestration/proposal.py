@@ -152,6 +152,14 @@ class OperationalReleaseBinding(BaseModel):
     proof_phase: Literal["none", "stage.identity-proof"] = "none"
     definition_predecessor: str | None = None
     default_branch: str = Field(min_length=1, max_length=255)
+    maintenance_adoption_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_release(self, handler):
+        document = handler(self)
+        if self.maintenance_adoption_id is None:
+            document.pop("maintenance_adoption_id", None)
+        return document
 
     @field_validator("default_branch")
     @classmethod

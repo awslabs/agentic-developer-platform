@@ -513,6 +513,11 @@ class TestOrchestrationRouterIsOperatorPlane:
         # REQUIRES A LINE HERE, and that is the review moment: if the route reads or
         # writes promotion state, the answer is PLAN_APPROVE and nothing weaker.
         expected_permissions = {
+            # Maintenance changes the accepted release authority on the same
+            # story. Both steps require human PLAN_APPROVE, plus platform-admin
+            # and original-owner checks in the endpoint/service.
+            ("/orchestration/flows/{flow_id}/maintenance-adoption/preview", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/maintenance-adoption/accept", "POST"): "Permission.PLAN_APPROVE",
             # Issue #4320: the engine's ingress for plan state. It CREATES flow,
             # node and edge rows, so it is promotion activity of the strongest
             # kind — PLAN_APPROVE and nothing weaker.

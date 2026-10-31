@@ -106,6 +106,7 @@ from src.orchestration.executor_read import OperationsExecutorSummary
 from src.orchestration.external_completion_routes import router as external_completion_router
 from src.orchestration.flow_controls import router as flow_controls_router
 from src.orchestration.legacy_binding_routes import router as legacy_binding_router
+from src.orchestration.maintenance_adoption_routes import router as maintenance_adoption_router
 from src.orchestration.models import DecisionKind, NodeState, OrchestrationAmendmentIssueBinding, OrchestrationNode
 from src.orchestration.node_activity import NodeActivity, StoryExecution, load_bounded_story_execution, load_story_execution
 from src.orchestration.node_files import NodeFileGroup, project_file_groups
@@ -2524,6 +2525,7 @@ router.include_router(shared_window_router)
 router.include_router(evaluation_acceptance_router)
 router.include_router(build_completion_router)
 router.include_router(external_completion_router)
+router.include_router(maintenance_adoption_router)
 router.include_router(evaluation_waiver_router)
 
 router.include_router(draft_revision_router)
