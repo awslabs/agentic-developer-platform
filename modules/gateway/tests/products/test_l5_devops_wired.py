@@ -24,6 +24,7 @@ from src.l5_integration import GatewayConfigurationBackend
 from src.shared.identity.product_scope import service_product_scope
 from src.shared.models.budget import BudgetConfig
 from src.shared.models.vault import CredentialServiceDelegation
+from tests.products.l5_devops_resource_fixtures import seed_verified_lambda
 from tests.products.test_l5_configuration_host import durable_devops_scope as durable_devops_scope
 from tests.products.test_l5_configuration_host import l5_owner as l5_owner
 
@@ -64,12 +65,13 @@ async def test_mounted_investigation_uses_child_grant_and_installed_worker(
     fixture.credential.scopes = {**fixture.credential.scopes, "source": "imported_role"}
     fixture.credential.aws_verified_binding = connection_binding(fixture.credential)
     monkeypatch.setenv("ADP_GATEWAY_ACCOUNT_ID", "999999999999")
-    resource = {**reference, "record_type": "resource", "record_id": fixture.selection.region}
     profile = {**reference, "record_type": "product", "record_id": fixture.product_id, "record_revision": "2"}
     policy = {**reference, "record_type": "policy", "record_id": "investigation-budget"}
     binding = await db_session.get(Binding, (tenant, fixture.selection.binding_id))
     binding.native_resource_ref = {**reference, "record_type": "agent_space", "record_id": "native-space"}
     version = await db_session.get(ConfigurationVersion, (tenant, fixture.config_id, 1))
+    refs = await seed_verified_lambda(db_session, binding, version)
+    resource = refs["resource_refs"][0]
     version.settings = {
         **version.settings,
         "enabled": True,
