@@ -186,7 +186,7 @@ async def credential_assume_role(
     )
 
 
-async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_fields=None, session_policy=None):
+async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_fields=None, session_policy=None, selected_credential=None):
     """Shared vault delivery after a worker or deployment job proves its binding."""
     provenance_id = str(uuid.uuid4())
     settings = get_settings()
@@ -196,13 +196,17 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
     if worker_tenant(request) is not None and user.org_id != worker_tenant(request):
         raise HTTPException(404, "not found")
     # Issue #700: use canonical user's id and org_id for credential resolution.
-    cred = await _resolve_credential(
-        db=db,
-        org_id=user.org_id,
-        service=body.service,
-        label=body.label,
-        user_id=user.id,
-        team_id=user.team_id,
+    cred = (
+        selected_credential
+        if selected_credential is not None
+        else await _resolve_credential(
+            db=db,
+            org_id=user.org_id,
+            service=body.service,
+            label=body.label,
+            user_id=user.id,
+            team_id=user.team_id,
+        )
     )
 
     async def _validate_selected(*, revalidate=False):

@@ -180,6 +180,68 @@ export async function invokeCrewHostGithubToken(options: CrewHostRouteOptions, s
   return reply;
 }
 
+export const awsRequestSchema = z.object({
+  operation: z.enum(['list', 'assume']), connection_id: z.string().min(1).max(128).optional(),
+  label: z.string().min(1).max(255).optional(),
+}).strict();
+const awsReplySchema = z.union([
+  z.object({ connections: z.array(z.object({ id: z.string().min(1).max(128), label: z.string().max(255),
+    account_id: z.string().regex(/^[0-9]{12}$/) }).strict()).max(1000) }).strict(),
+  z.object({ Version: z.literal(1), AccessKeyId: z.string().min(1).max(256),
+    SecretAccessKey: z.string().min(1).max(16384), SessionToken: z.string().min(1).max(32768),
+    Expiration: z.string().datetime({ offset: true }) }).strict(),
+]);
+
+/** No credential cache: every SDK refresh rechecks live host and connection authority. */
+export async function invokeCrewHostAwsCredentials(options: CrewHostRouteOptions, input: unknown, signal?: AbortSignal): Promise<unknown> {
+  signal?.throwIfAborted();
+  const payload = JSON.stringify(awsRequestSchema.parse(input));
+  const url = approvedHostRoute(options);
+  const credentials = await options.credentials();
+  if (!credentials.sessionToken || options.currentRun() !== options.runId) {
+    throw new Error('Current Crew host identity unavailable');
+  }
+  const signer = new SignatureV4({ credentials, region: options.region, service: 'execute-api',
+    sha256: Hash.bind(null, 'sha256') });
+  const stage = url.pathname.replace(/\/$/, '');
+  if (!(await deliveredTokenIsFresh(options))) {
+    const refreshPath = `${stage}/agent/crew/model-token/refresh`;
+    const refresh = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname,
+      path: refreshPath, body: '{}',
+      headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId } });
+    if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+    const delivered = await (options.send ?? fetch)(`${url.origin}${refreshPath}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), headers: refresh.headers, body: '{}',
+    });
+    await delivered.body?.cancel();
+    if (delivered.status !== 204) throw new CrewHostModelRouteError(delivered.status);
+  }
+  const token = await options.modelToken();
+  if (!token || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) || options.currentRun() !== options.runId) {
+    throw new Error('Current Crew host identity unavailable');
+  }
+  const path = `${stage}/agent/crew/aws-credentials`;
+  const signed = await signer.sign({ method: 'POST', protocol: 'https:', hostname: url.hostname, path, body: payload,
+    headers: { host: url.hostname, 'content-type': 'application/json', 'x-agent-runid': options.runId, 'x-adp-crew-model-token': token } });
+  if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+  const response = await (options.send ?? fetch)(`${url.origin}${path}`, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]), headers: signed.headers, body: payload,
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new CrewHostModelRouteError(response.status);
+  }
+  if (options.currentRun() !== options.runId) {
+    await response.body?.cancel();
+    throw new Error('Crew host run was fenced');
+  }
+  const reply = awsReplySchema.parse(await response.json());
+  signal?.throwIfAborted();
+  if (options.currentRun() !== options.runId) throw new Error('Crew host run was fenced');
+  if ('Expiration' in reply && Date.parse(reply.Expiration) <= Date.now()) throw new Error('Expired AWS session');
+  return reply;
+}
+
 
 export type CrewHostResponsesReply = { status: number; contentType: string; body: ReadableStream<Uint8Array> | null };
 

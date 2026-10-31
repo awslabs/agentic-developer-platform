@@ -126,6 +126,7 @@ class ConnectStartRequest(BaseModel):
     nickname: str
     account_id: str
     role_name: str = "ADP-Agent-Role"
+    agent_consent: bool = True
 
     validate_account_id = field_validator("account_id")(_validate_account_id)
     validate_nickname = field_validator("nickname")(_validate_nickname)
@@ -159,6 +160,7 @@ class ConnectImportRequest(BaseModel):
     nickname: str
     account_id: str
     role_arn: str
+    agent_consent: bool = True
     # Kept as a null-only field so old clients fail explicitly instead of silently
     # believing their supplied trust value was accepted.
     external_id: None = None
@@ -285,6 +287,7 @@ async def connect_start(
     # Create the DB row with status=pending in scopes JSON
     cred = UserCredential(
         aws_external_id=external_id,
+        agent_consent=data.agent_consent,
         org_id=effective_org_id,
         user_id=db_user_id,
         service="aws",
@@ -591,6 +594,7 @@ async def connect_import(
 
     cred = UserCredential(
         aws_external_id=external_id,
+        agent_consent=data.agent_consent,
         org_id=effective_org_id,
         user_id=db_user_id,
         service="aws",

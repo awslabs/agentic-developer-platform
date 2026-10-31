@@ -405,3 +405,8 @@ def test_pack_and_validate_stream_a_large_member_within_a_small_memory_budget(st
     assert summary["peak_rss_mb"] < 256, summary
     assert peak_kb / 1024 < 512, f"pack must stream; peak child RSS was {peak_kb / 1024:.0f} MiB"
     assert BUNDLE.validate(tmp_path / "out/crew.tar.gz", tmp_path / "out/profile.json", expected_revision="crew-r1")["members"] == summary["members"]
+
+
+def test_bundle_installs_executable_aws_provider_from_canonical_source():
+    script = BUILD_SCRIPT.read_text()
+    assert 'install -m 0755 "$REPO_ROOT/modules/agent-factory/agent-worker-image/adp_cred/devbox.py" "$STAGE/host/adp-cred"' in script

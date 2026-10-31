@@ -8,6 +8,48 @@ controller in this slice. Its independent deploy pipeline belongs to #7369.
 The versioned example in `contract-v1.json` is a consumer fixture, not live
 provider evidence.
 
+## AWS access as the owner
+
+Connecting and verifying an AWS account in ADP enables its role for the owner and
+agents on their Dev Box. New connections enable agent access by default and the
+connection screen discloses this. Existing connections with agent access disabled
+keep that setting; enable it in Settings → Connections if desired. Only connections
+mapped directly to the owner are considered. Team and organization credentials do
+not become Dev Box credentials through this path.
+
+The owner shell and Crew receive an AWS `credential_process` configuration
+automatically. With one directly mapped connection, ordinary commands such as
+`aws sts get-caller-identity` work without login or an explicit assume step. SDKs
+that support `credential_process` refresh the temporary session automatically.
+The host discovers new connections every minute. With several direct connections,
+select a profile shown by `adp-cred list`:
+
+```bash
+aws --profile adp-aws-development-<connection-hash> sts get-caller-identity
+adp-cred assume --service aws --label development --exec aws sts get-caller-identity
+```
+
+Profiles bind to a connection ID. An ambiguous default refuses; disabling or
+invalidating a selected connection never switches the caller to another role.
+Region comes from the host configuration; use `--region` for a different region.
+The EKS personas continue to use the existing `adp-cred assume` transport.
+
+The gateway checks the signed instance identity, current host lease, owner
+membership, connection consent and verified secret version for every issuance.
+It uses the existing STS broker and limits sessions to 15 minutes. Removing access
+blocks further issuance; a session already delivered remains usable until its AWS
+expiry. The generated config contains profile metadata only. Credentials pass in
+memory to the SDK; ADP does not write them to AWS credential files. Code running
+as the owner or Crew can use that owner's enabled connections and must be trusted
+with the role's permissions. The audit identifies the owner and host run, without
+claiming to distinguish a human shell from a local agent process.
+
+Rollout requires the gateway AWS host route, the guest IAM grant for that exact
+route, and a Crew bundle containing `host/adp-cred`. The updated Crew service
+creates `/run/adp-crew-aws`; the owner shell setup publishes its SDK configuration.
+For an existing box, preserve its workspace and update its runtime through the
+normal release procedure. This feature does not require an EKS persona migration.
+
 ## Decision: owner code and deletion
 
 A Dev Box may execute the owner's tools only through a fenced machine identity

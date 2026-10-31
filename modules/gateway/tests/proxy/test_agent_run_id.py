@@ -165,6 +165,7 @@ class TestHostRunRouteAllowlist:
         "/crew/host-checkpoint/begin",
         "/crew/host-checkpoint/complete",
         "/crew/github-token",
+        "/crew/aws-credentials",
         "/openai/v1/responses",
     }
 
