@@ -56,8 +56,10 @@ async def body_for(reports):
 
 async def test_cas_idempotent_replay_legacy_display_and_public_projection(reports):
     body = await body_for(reports)
+
     def send(value):
         return reports.client.post(URL + "/task-board", headers=reports.headers, json=value)
+
     first = await send(body)
     assert first.status_code == 200, first.text
     digest = first.json()["checkpoint_revision"]

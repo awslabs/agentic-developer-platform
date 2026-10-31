@@ -74,9 +74,13 @@ async def record_task_board(body: TaskBoardWrite, request: Request):
         # Legacy display-only updates never erase acknowledged structured progress.
         row.task_board_snapshot = value
         await session.commit()
-        return {"contract_version": 1, "run_id": row.run_id, "attempt": row.attempt, "recorded": True,
-            **({"checkpoint_revision": checkpoint["revision"]} if checkpoint else {})}
-
+        return {
+            "contract_version": 1,
+            "run_id": row.run_id,
+            "attempt": row.attempt,
+            "recorded": True,
+            **({"checkpoint_revision": checkpoint["revision"]} if checkpoint else {}),
+        }
 
 
 def _spool_view(row) -> dict:
