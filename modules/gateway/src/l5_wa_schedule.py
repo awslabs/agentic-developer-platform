@@ -212,9 +212,11 @@ async def schedule_authority(backend, receipt):
         ) from error
     except (KeyError, TypeError, ValueError) as error:
         raise HTTPException(409, detail={"code": "native_unqualified"}) from error
+    # ADP ticks request the same source-only architecture generation as manual
+    # work. Native scheduled eligibility describes AWS resource recommendations.
     if (
         observed["state"] != "ready"
-        or observed["readiness"][0].get("scheduled_eligibility") is not True
+        or observed["readiness"][0].get("eligible") is not True
         or observed["readiness"][0]["snapshot_hash"] != native_ref.get("record_revision")
         or any(provider_identity.get(key) != value for key, value in identity.items())
         or any(goal not in verified["source_refs"] for goal in review.get("goal_refs", []))

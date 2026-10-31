@@ -583,7 +583,12 @@ grants without configuration scope cannot authorize this new path. The request
 actor remains the registered service; the run retains service/schedule attribution
 and the original consent owner for broker accountability. Repair cannot retrieve
 credentials from ordinary credential-session routes. Native resource discovery
-is never enabled by schedule admission.
+is never enabled by schedule admission. ADP ticks use the same architecture
+generation eligibility as manual source-only reviews. The native
+`eligibleForScheduledGeneration` flag describes AWS-owned resource
+recommendations; it remains part of the frozen Profile readback but does not
+authorize or gate ADP ticks. See the [AWS Profile response fields](https://docs.aws.amazon.com/wellarchitected/latest/APIReference/API_GetAgentProfile.html)
+and [architecture review procedure](https://docs.aws.amazon.com/wellarchitected/latest/userguide/agent-architecture-reviews.html).
 
 `l5_service_event_observations` records actual receipt arrivals, duplicate arrivals,
 admission decisions and repair/reconciliation outcomes. It does not backfill old
@@ -598,5 +603,5 @@ remain required; offline tests and migration success do not complete delivery.
 | `missed_tick` | Check repair invocation health; subsequent due ticks continue without catch-up generation. |
 | `delegation_denied`, `delegation_scope_changed` | Review the current owner selection and explicitly authorize its exact configuration scope. |
 | `budget_exhausted` | Review the selected hard budget and existing reservations before scheduling more work. |
-| `native_unqualified` | Check the selected Profile's scheduled eligibility, source-only settings and pinned identity. |
+| `native_unqualified` | Check the selected Profile's architecture-generation eligibility, source-only settings and pinned identity. |
 | `native_readback_unavailable` | Verify native API support and selected connection permissions; dependency failures remain retryable within the tick window. |
