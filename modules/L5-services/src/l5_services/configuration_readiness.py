@@ -137,8 +137,14 @@ def assess_readiness(
         capability, binding_id = trigger.get("capability"), trigger.get("binding_id")
         if bool(capability) != bool(binding_id):
             raise ValueError("trigger capability and binding_id must be set together")
-        if trigger.get("kind") == "schedule" and not trigger.get("schedule"):
-            raise ValueError("scheduled trigger needs a schedule expression")
+        if trigger.get("kind") == "schedule":
+            from datetime import UTC, datetime
+            from l5_services.events.cron import next_tick
+
+            if not trigger.get("schedule"):
+                raise ValueError("scheduled trigger needs a schedule expression")
+            # An expression no UTC tick can match would silently never assess.
+            next_tick(trigger["schedule"], datetime.now(UTC))
         if not trigger.get("enabled"):
             continue
         if not capability or capability not in capabilities:

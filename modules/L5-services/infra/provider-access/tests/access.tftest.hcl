@@ -40,16 +40,30 @@ run "selected_security_and_finops_permissions" {
     error_message = "Native capability permissions must target only the selected existing connection role."
   }
   assert {
-    condition = jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[2].Resource == [
+    condition = jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[3].Resource == [
       "arn:aws:s3:::example-security-inputs/security-agent/source/*"
     ]
     error_message = "Security may access only registered source prefixes."
   }
   assert {
-    condition = jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[3].Condition.StringEquals["iam:PassedToService"] == "securityagent.amazonaws.com" && jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[5].Resource == [
+    condition = jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[4].Condition.StringEquals["iam:PassedToService"] == "securityagent.amazonaws.com" && jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[6].Resource == [
       "*"
     ]
     error_message = "Role passing stays exact; native FinOps access uses only its documented regional scope."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[2] == {
+      Sid      = "SecuritySetupIntentTagging"
+      Effect   = "Allow"
+      Action   = ["securityagent:TagResource"]
+      Resource = ["arn:aws:securityagent:us-east-1:000000000000:agent-space/*"]
+      Condition = {
+        StringEquals                = { "aws:RequestedRegion" = "us-east-1" }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["adp-setup-operation"] }
+        Null                        = { "aws:RequestTag/adp-setup-operation" = "false" }
+      }
+    }
+    error_message = "Tag-on-create must require the setup tag and exclude unrelated tags, resource types, accounts and regions."
   }
   assert {
     condition = alltrue([for statement in jsondecode(aws_iam_role_policy.native_services[0].policy).Statement :
@@ -57,6 +71,30 @@ run "selected_security_and_finops_permissions" {
     ])
     error_message = "Provider setup must not grant broad IAM, credential assumption, unrelated storage or native FinOps creation."
   }
+}
+
+run "foreign_security_execution_role_is_rejected" {
+  command = plan
+  variables {
+    security = {
+      enabled             = true
+      source_bucket_names = ["example-security-inputs"]
+      execution_role_arns = ["arn:aws:iam::000000000001:role/example-security-execution"]
+    }
+  }
+  expect_failures = [var.security]
+}
+
+run "wildcard_security_execution_role_is_rejected" {
+  command = plan
+  variables {
+    security = {
+      enabled             = true
+      source_bucket_names = ["example-security-inputs"]
+      execution_role_arns = ["arn:aws:iam::000000000000:role/*"]
+    }
+  }
+  expect_failures = [var.security]
 }
 
 run "foreign_billing_scope_is_rejected" {

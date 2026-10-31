@@ -1,8 +1,8 @@
 {
   "version": 2,
   "issue": 8698,
-  "updated_at": "2026-10-28T13:05:03.300Z",
-  "node_address": "l5-security-8682/epic-8682/w04-release-qualification/sa15-production-integration",
+  "updated_at": "2026-10-31T12:05:10.166633Z",
+  "node_address": "l5-security-8682/epic-8682/w04-release-qualification/security-working-release",
   "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
   "plan": [
     {
@@ -84,6 +84,27 @@
       ],
       "completed": 6,
       "total": 9
+    },
+    {
+      "id": "security-completion",
+      "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results",
+      "status": "in_progress",
+      "taskIds": [
+        "SEC-c1",
+        "SEC-t1",
+        "SEC-i1",
+        "SEC-t2",
+        "SEC-i2",
+        "SEC-t3",
+        "SEC-t4",
+        "SEC-c2",
+        "SEC-t5",
+        "SEC-t6",
+        "SEC-t7",
+        "SEC-t8"
+      ],
+      "completed": 2,
+      "total": 12
     }
   ],
   "tasks": [
@@ -181,7 +202,7 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer need an approved private target, exact role, release authority, bounded fixtures and working credential-broker access.",
+      "note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements.",
       "planStep": {
         "id": "release",
         "title": "Install one verifiable Security release across gateway and workers"
@@ -190,7 +211,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer need an approved private target, exact role, release authority, bounded fixtures and working credential-broker access."
+      "checkpoint_note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements."
     },
     {
       "id": "AC-01-t3",
@@ -485,7 +506,7 @@
         "AC-02-c2"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer need an authorized consumer, compatible pinned versions, fault-injection authority and bounded deadlines.",
+      "note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements.",
       "planStep": {
         "id": "recovery",
         "title": "Restore failed delivery without repeating work or losing history"
@@ -494,7 +515,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer need an authorized consumer, compatible pinned versions, fault-injection authority and bounded deadlines."
+      "checkpoint_note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements."
     },
     {
       "id": "AC-02-t3",
@@ -588,7 +609,7 @@
         "AC-03-c2"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer need private Product grants, a verified scoped role, native readback and bounded authorized spend.",
+      "note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements.",
       "planStep": {
         "id": "scope",
         "title": "Limit runtime access and make cleanup independently auditable"
@@ -597,7 +618,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer need private Product grants, a verified scoped role, native readback and bounded authorized spend."
+      "checkpoint_note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements."
     },
     {
       "id": "AC-03-t3",
@@ -649,7 +670,7 @@
         "SCN-01-c1"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer must supply an approved private target, identity manifest and release authority.",
+      "note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
@@ -658,7 +679,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer must supply an approved private target, identity manifest and release authority."
+      "checkpoint_note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements."
     },
     {
       "id": "SCN-02-c1",
@@ -689,7 +710,7 @@
         "SCN-02-c1"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer must authorize fault injection, compatible versions, isolated fixtures and bounded attempts.",
+      "note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
@@ -698,7 +719,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer must authorize fault injection, compatible versions, isolated fixtures and bounded attempts."
+      "checkpoint_note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements."
     },
     {
       "id": "SCN-03-c1",
@@ -729,7 +750,7 @@
         "SCN-03-c1"
       ],
       "files": [],
-      "note": "deployed-target: delivery owner and implementer must provide scoped grants, reviewed policies, bounded spend and cleanup authority.",
+      "note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements.",
       "planStep": {
         "id": "proof",
         "title": "Prove release, recovery and isolation against authorized live fixtures"
@@ -738,7 +759,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "deployed-target: delivery owner and implementer must provide scoped grants, reviewed policies, bounded spend and cleanup authority."
+      "checkpoint_note": "Historical live check remains incomplete. The prior source and deployment-role repairs are retained; further integration and acceptance gaps are tracked by SEC-c1 through SEC-t8. Complete those tasks and attach actual scoped runtime evidence before closing this check. Preserve original native identities, history, limits and cleanup requirements."
     },
     {
       "id": "SCN-01-t2",
@@ -802,6 +823,286 @@
       "run_id": "orch:48767ec6-9f4f-55b5-8949-885df2834d8c",
       "attempt": 1,
       "checkpoint_note": "Focused offline probe tests passed in this run."
+    },
+    {
+      "id": "SEC-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Integrate reviewed Security setup, configuration save and recovery fixes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Reviewed Security setup, single-save recovery, scoped binding checks and original selector/readback merged in PR9391 at2c1996a5b2b1565f9966aad6c64a69a062efc5ba (reviewed head57d21e64c4ee9ae161f8fffb7853408e0402b943). Main reconciled into retained agent/issue-8698 without losing the47-task board. All source files match reviewed main; live deployment and acceptance remain separately tracked.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": "2026-10-31T09:11:43.469842+00:00",
+      "finished_at": "2026-10-31T09:11:43.469842+00:00",
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Reviewed PR9391 merged and reconciled into retained story branch; source equals main except preserved47-task board. Live release remains separate.",
+      "commits": [
+        "2c1996a5b2b1565f9966aad6c64a69a062efc5ba"
+      ]
+    },
+    {
+      "id": "SEC-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify the complete setup path and additive migration on the reviewed source",
+      "status": "done",
+      "covers": [
+        "SEC-c1"
+      ],
+      "files": [],
+      "note": "Exact reviewed head57d21e64c passed Gateway CI41185842635 and L5 CI41185842630. Original integration3, PostgreSQL migration/history219, targeted Security163, later orchestration PostgreSQL171, focused Gateway51, dispatcher63 and frontend37 passed. Combined hash-repair and original-setup check passed23. This task verifies source and migrations offline; it does not establish live native acceptance.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": "2026-10-31T09:11:43.469842+00:00",
+      "finished_at": "2026-10-31T09:11:43.469842+00:00",
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Exact-head Gateway and L5 CI passed;23 combined recovery/setup tests and required migration/integration checks passed. Offline verification complete; live acceptance remains separate.",
+      "commits": [
+        "2c1996a5b2b1565f9966aad6c64a69a062efc5ba"
+      ]
+    },
+    {
+      "id": "SEC-i1",
+      "kind": "infra",
+      "criterion": "AC-01",
+      "title": "Reconcile the retained story branch and resume through the supported source and retry controls",
+      "status": "in_progress",
+      "covers": [
+        "SEC-c1"
+      ],
+      "files": [],
+      "note": "Attempt7 ended at its turn limit; no automatic restart has been requested. Retained board has47original IDs and31done statuses. Reviewed source corrections and exact permission dependencies are on this original branch. Finish current-head CI/deployment and genuine target preparation, then use supported paused maintenance/retry/guidance/ready/unpause ordering on the original flow/node while preserving accepted requirements, history, attempts and budgets.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": "2026-10-31T09:11:43.469842+00:00",
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Attempt7 ended at its turn limit; no automatic restart has been requested. Retained board has47original IDs and31done statuses. Reviewed source corrections and exact permission dependencies are on this original branch. Finish current-head CI/deployment and genuine target preparation, then use supported paused maintenance/retry/guidance/ready/unpause ordering on the original flow/node while preserving accepted requirements, history, attempts and budgets."
+    },
+    {
+      "id": "SEC-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify the actual installed Gateway, worker, clients and schema at one reviewed release",
+      "status": "blocked",
+      "covers": [
+        "SEC-c1",
+        "AC-01-c1",
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Gateway recovery deployment41195879673 succeeded with verified writer/engine image convergence. Its smoke job skipped the underlying authenticated HTTP steps, so it is not full acceptance. New retained-board worker image built; rollout still waits in normal shared deployment queue. PR9394 scheduling deployment and unified installed Gateway/worker/client/schema readback remain required; retain exact artifact identities.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Gateway recovery deployment41195879673 succeeded with verified writer/engine image convergence. Its smoke job skipped the underlying authenticated HTTP steps, so it is not full acceptance. New retained-board worker image built; rollout still waits in normal shared deployment queue. PR9394 scheduling deployment and unified installed Gateway/worker/client/schema readback remain required; retain exact artifact identities."
+    },
+    {
+      "id": "SEC-i2",
+      "kind": "infra",
+      "criterion": "AC-03",
+      "title": "Prepare two eligible Product fixtures with pinned sources and current human owner authority",
+      "status": "blocked",
+      "covers": [
+        "SEC-c1"
+      ],
+      "files": [],
+      "note": "Accepted Security plans and original story do not pin synthetic Product or credential IDs; no original-node evidence roster exists. Use two selected genuine human-owned cases in distinct tenants and preserve temporary preparation history without owner migration. Exact repository/document choice remains pending. Existing candidate AWS connection has no Security/S3/PassRole grants; prepare narrowly scoped connection ceiling plus dedicated bucket/execution role and actual owner consent. A new space is intentionally unregistered: after explicit setup scope, use exact-space AWS UpdateAgentSpace preserving its name/settings to install only the selected dedicated bucket/role; independently read back, then check the original ADP binding with current ETag/configuration revision and retained idempotency key. That binding check may create/reconcile the persistent threat model and must be covered by real setup consent. No UI automation or pentest.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Accepted Security plans and original story do not pin synthetic Product or credential IDs; no original-node evidence roster exists. Use two selected genuine human-owned cases in distinct tenants and preserve temporary preparation history without owner migration. Exact repository/document choice remains pending. Existing candidate AWS connection has no Security/S3/PassRole grants; prepare narrowly scoped connection ceiling plus dedicated bucket/execution role and actual owner consent. A new space is intentionally unregistered: after explicit setup scope, use exact-space AWS UpdateAgentSpace preserving its name/settings to install only the selected dedicated bucket/role; independently read back, then check the original ADP binding with current ETag/configuration revision and retained idempotency key. That binding check may create/reconcile the persistent threat model and must be covered by real setup consent. No UI automation or pentest."
+    },
+    {
+      "id": "SEC-t3",
+      "kind": "test",
+      "criterion": "real-threat-model",
+      "title": "Trigger a real threat model and independently read its findings back from the Product",
+      "status": "blocked",
+      "covers": [
+        "SEC-c1"
+      ],
+      "files": [],
+      "note": "Depends on SEC-t2 and SEC-i2. Use the selected architecture document revision; retain native job identity, terminal result, threats, assumptions, mitigations and source evidence under the original Product.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Depends on SEC-t2 and SEC-i2. Use the selected architecture document revision; retain native job identity, terminal result, threats, assumptions, mitigations and source evidence under the original Product."
+    },
+    {
+      "id": "SEC-t4",
+      "kind": "test",
+      "criterion": "real-static-review",
+      "title": "Trigger a real code scan and independently read its findings back from the Product",
+      "status": "blocked",
+      "covers": [
+        "SEC-c1"
+      ],
+      "files": [],
+      "note": "Depends on SEC-t2 and SEC-i2. Scan the selected exact repository revision; retain native job identity, terminal result, finding severity and locations, coverage and source evidence. Do not restart uncertain native work as a new job.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Depends on SEC-t2 and SEC-i2. Scan the selected exact repository revision; retain native job identity, terminal result, finding severity and locations, coverage and source evidence. Do not restart uncertain native work as a new job."
+    },
+    {
+      "id": "SEC-c2",
+      "kind": "code",
+      "criterion": "SA09",
+      "title": "Finish Product setup and automatic admission for nightly Security assessments",
+      "status": "open",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/events/schedules.py",
+        "modules/L5-services/src/l5_services/events/sources.py",
+        "modules/L5-services/src/l5_services/events/periodic.py",
+        "modules/L5-services/src/l5_services/events/recovery.py",
+        "modules/L5-services/src/l5_services/runtime.py",
+        "modules/L5-services/src/l5_services/admission.py",
+        "modules/gateway/src/internal/l5_schedule_routes.py",
+        "modules/gateway/src/auth/l5_schedule_scope.py",
+        "modules/gateway/src/products/l5_admission_capture.py",
+        "modules/L5-services/infra/modules/worker-runtime/iam.tf",
+        "modules/L5-services/infra/modules/service-registration/main.tf",
+        "modules/L5-services/scripts/worker-lifecycle.py",
+        "modules/gateway/frontend/src/pages/products/services/SecurityConfiguration.tsx"
+      ],
+      "note": "Scheduling corrections are implemented and reviewed: code-scan refresh is read-only, distinct capability bindings are accepted, exact consent is selected before ambiguity checks, and frontend renders actual readiness. Internal route inventory correction passes284 guard/schedule tests. The final source also fixes documented Security broker PassRole and tagged-space TagResource dependencies at5b1b53bca; focused27Gateway, independent2adoption and7Terraform tests pass. Required current-head CI, normal deployment and actual scheduled native acceptance remain pending. Do not mark this task done from source tests alone.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Scheduling corrections are implemented and reviewed: code-scan refresh is read-only, distinct capability bindings are accepted, exact consent is selected before ambiguity checks, and frontend renders actual readiness. Internal route inventory correction passes284 guard/schedule tests. The final source also fixes documented Security broker PassRole and tagged-space TagResource dependencies at5b1b53bca; focused27Gateway, independent2adoption and7Terraform tests pass. Required current-head CI, normal deployment and actual scheduled native acceptance remain pending. Do not mark this task done from source tests alone."
+    },
+    {
+      "id": "SEC-t5",
+      "kind": "test",
+      "criterion": "SA09",
+      "title": "Prove a scheduled threat model and code scan without manually starting either run",
+      "status": "blocked",
+      "covers": [
+        "SEC-c2",
+        "SEC-c1"
+      ],
+      "files": [],
+      "note": "Verify zero-argument installed Security factory -> repair -> protected Gateway schedule-admissions -> common admission for threat_model and code_review. Create configurations and consent through normal APIs; never seed a persisted ready state. Two enabled triggers at one tick must create exactly two distinct runs; duplicate delivery/restart creates none; the next authorized tick creates exactly two more. Verify pinned source/binding identities, preserved original receipt after edits, no historical catch-up, wrong-time and missed-tick refusal, disablement, expired/revoked consent, stale config and binding changes, plus recoverable queue/transport failures. Verify the repair principal cannot submit arbitrary owner/delegation/sources/foreign-service receipts or native execution. Extend UI tests for schedule editing and manual-trigger preservation. Retain actual occurrence, work/run and native-job readbacks; direct handler unit tests or seeded runs alone do not establish installed scheduling. Multi-day scheduling requires current explicit owner consent; do not fabricate renewal.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prove installed factory/repair -> protected route -> admission for both capabilities using normally saved config and real consent. Assert two runs per tick, no duplicate/catch-up, pinned source/binding, precise permanent refusals and recoverable transport. Retain actual occurrence/run/native evidence; no seeded-ready shortcut or fabricated consent."
+    },
+    {
+      "id": "SEC-t6",
+      "kind": "test",
+      "criterion": "context-reuse",
+      "title": "Verify historical runs, findings and artifacts plus acknowledged Product Context publication",
+      "status": "blocked",
+      "covers": [
+        "SEC-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Depends on actual assessment results. Re-read PostgreSQL run/result history and referenced S3 versions/digests, verify retention behavior, publication acknowledgement and later authorized Context use. Retry publication without repeating the assessment.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Depends on actual assessment results. Re-read PostgreSQL run/result history and referenced S3 versions/digests, verify retention behavior, publication acknowledgement and later authorized Context use. Retry publication without repeating the assessment."
+    },
+    {
+      "id": "SEC-t7",
+      "kind": "test",
+      "criterion": "AC-02/AC-03",
+      "title": "Complete original recovery, client parity, scope-revocation and owned-cleanup evidence",
+      "status": "blocked",
+      "covers": [
+        "SEC-c1",
+        "AC-02-c1",
+        "AC-03-c1",
+        "SCN-02-c1",
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Depends on installed original cases and actual observations. Exercise original identity continuity, delayed polling, denied foreign/revoked access and owned-only cleanup while preserving retained results. Required served-UI checks remain manual.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Depends on installed original cases and actual observations. Exercise original identity continuity, delayed polling, denied foreign/revoked access and owned-only cleanup while preserving retained results. Required served-UI checks remain manual."
+    },
+    {
+      "id": "SEC-t8",
+      "kind": "test",
+      "criterion": "runtime_verified:l5-security",
+      "title": "Reconcile every original delivery check and pass the original final flow evaluation",
+      "status": "blocked",
+      "covers": [
+        "SEC-c1",
+        "SEC-c2",
+        "SCN-01-c1",
+        "SCN-02-c1",
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Depends on all required original selector evidence and completed live tasks. Run the original emitter, independently verify all14 delivery checks and original acceptance, publish the accepted runtime receipt and evaluate the original flow. Pen testing is excluded.",
+      "planStep": {
+        "id": "security-completion",
+        "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Depends on all required original selector evidence and completed live tasks. Run the original emitter, independently verify all14 delivery checks and original acceptance, publish the accepted runtime receipt and evaluate the original flow. Pen testing is excluded."
     }
   ]
 }

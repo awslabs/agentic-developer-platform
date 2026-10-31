@@ -298,8 +298,50 @@ export interface SecurityBinding {
   connection_ref: RecordReference;
   native_resource_ref?: RecordReference;
   gaps: string[];
-  readiness: { capability: string; state: string; reason_codes: string[] }[];
+  readiness: SecurityReadinessEntry[];
 }
+
+/** Security binding readiness is what the provider adapter observed, not a
+ *  capability/state matrix: the source registration entry is
+ *  {kind: 'code_review_source_registration', registration, observed_at} and the
+ *  optional threat-model entry is {kind: 'threat_model' |
+ *  'threat_model_outcome_unknown' | 'threat_model_selection_required',
+ *  native_model_ref?, candidate_id?, observed_at?}. Other services report
+ *  {capability, state, reason_codes}. Every field is therefore optional and must
+ *  be rendered through securityReadinessSummary rather than assumed present. */
+export interface SecurityReadinessEntry {
+  kind?: string;
+  registration?: { [key: string]: unknown };
+  native_model_ref?: RecordReference;
+  candidate_id?: string;
+  observed_at?: string;
+  capability?: string;
+  state?: string;
+  reason_codes?: string[];
+}
+
+const readinessKindLabels: { [kind: string]: string } = {
+  code_review_source_registration: 'code review source registration',
+  threat_model: 'threat model',
+  threat_model_outcome_unknown: 'threat model outcome unknown',
+  threat_model_selection_required: 'threat model selection required',
+};
+
+export const securityReadinessSummary = (readiness: SecurityReadinessEntry[] | null | undefined) =>
+  (readiness ?? []).map(entry => {
+    if (entry.capability !== undefined || entry.state !== undefined) {
+      const reasons = entry.reason_codes?.length ? ` (${entry.reason_codes.join(', ')})` : '';
+      return `${entry.capability ?? entry.kind ?? 'readiness'}: ${entry.state ?? 'unknown'}${reasons}`;
+    }
+    const label = entry.kind ? readinessKindLabels[entry.kind] ?? entry.kind : 'readiness entry';
+    const detail = [
+      entry.native_model_ref?.record_id ? `model ${entry.native_model_ref.record_id}` : '',
+      entry.candidate_id ? `candidate ${entry.candidate_id}` : '',
+      entry.observed_at ? `observed ${entry.observed_at}` : '',
+      entry.reason_codes?.length ? entry.reason_codes.join(', ') : '',
+    ].filter(Boolean).join(', ');
+    return detail ? `${label} (${detail})` : label;
+  }).join('; ');
 
 export interface SecurityBindingOperation {
   operation_id: string;

@@ -101,14 +101,18 @@ async def repair_pending_events(service, *, now=None, limit=50):
                 if receipt.state != "pending":
                     continue
                 code = error.detail.get("code") if isinstance(error.detail, dict) else None
-                if error.status_code in {404, 409, 410, 422} or error.status_code == 403 and receipt.service_id in {"well_architected", "transform"}:
+                # A permanent authorization denial stays actionable instead of
+                # retrying a nightly schedule forever; transport faults retry.
+                if error.status_code in {404, 409, 410, 422} or error.status_code == 403 and receipt.service_id in {
+                        "well_architected", "transform", "security"}:
                     receipt.reason = code if isinstance(code, str) and len(code) <= 64 else "admission_rejected"
                     receipt.state = "rejected"
                 else:
-                    receipt.reason = (code if receipt.service_id in {"well_architected", "transform"} and code in {
+                    receipt.reason = (code if receipt.service_id in {"well_architected", "transform", "security"} and code in {
                         "native_readback_unavailable", "schedule_gateway_unavailable", "work_queue_unavailable", "branch_resolution_unavailable",
                         "selected_connection_unavailable", "schedule_admission_unavailable", "schedule_admission_unverified",
                         "transform_qualification_unavailable", "transform_configuration_unavailable",
+                        "security_native_refresh_unavailable", "security_provider_identity_unavailable",
                     } else "retryable_dependency")
                 observe(session, receipt, "repair_denied", now)
                 await session.commit()

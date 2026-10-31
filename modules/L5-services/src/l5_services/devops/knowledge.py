@@ -27,11 +27,12 @@ class KnowledgeAsset:
 async def resolve_knowledge(product, tenant_id: str, product_id: str, project_id: str,
                             policy: dict, publications: list[dict], *, delegation_id: str,
                             delegation_revision: int, operation_id: str, attempt_id: str,
-                            lease_fence: int, retain_until: str) -> list[KnowledgeAsset]:
+                            lease_owner: str, lease_fence: int, retain_until: str) -> list[KnowledgeAsset]:
     """Verify each selected immutable source through the delegated Product snapshot API."""
     allowed = policy.get("source_refs")
     if (not isinstance(allowed, list) or not isinstance(publications, list)
             or policy.get("visibility") not in {"only_me", "product_team"}
+            or not isinstance(lease_owner, str) or not 1 <= len(lease_owner) <= 255
             or not all((tenant_id, product_id, project_id, delegation_id, operation_id,
                         attempt_id, retain_until)) or delegation_revision < 1 or lease_fence < 1):
         raise KnowledgeAccessDenied("incomplete knowledge selection")
@@ -79,6 +80,7 @@ async def resolve_knowledge(product, tenant_id: str, product_id: str, project_id
         read_request = {
             "delegation_id": delegation_id, "delegation_revision": delegation_revision,
             "operation_id": operation_id, "attempt_id": attempt_id, "lease_fence": lease_fence,
+            "lease_owner": lease_owner,
         }
         receipt = await product.read_source(product_id, project_id, snapshot["snapshot_id"], read_request)
         if receipt != snapshot:
@@ -104,8 +106,11 @@ async def resolve_knowledge(product, tenant_id: str, product_id: str, project_id
 async def synchronize_selected_knowledge(product, synchronizer, selection, binding_operation_id: str,
                                          policy: dict, publications: list[dict], *, delegation_id: str,
                                          delegation_revision: int, operation_id: str,
-                                         attempt_id: str, lease_fence: int, retain_until: str) -> list[dict]:
+                                         attempt_id: str, lease_owner: str, lease_fence: int,
+                                         retain_until: str) -> list[dict]:
     """Resolve the selected project's current Product sources before native effects."""
+    if not isinstance(lease_owner, str) or not 1 <= len(lease_owner) <= 255:
+        raise KnowledgeAccessDenied("current knowledge work lease owner required")
     discovered = await product.list_sources(selection.product_id, selection.project_id)
     if (discovered.get("coverage") != "complete" or discovered.get("next_cursor") is not None
             or not isinstance(discovered.get("items"), list)):
@@ -127,7 +132,8 @@ async def synchronize_selected_knowledge(product, synchronizer, selection, bindi
                                      delegation_id=delegation_id,
                                      delegation_revision=delegation_revision,
                                      operation_id=operation_id, attempt_id=attempt_id,
-                                     lease_fence=lease_fence, retain_until=retain_until)
+                                     lease_owner=lease_owner, lease_fence=lease_fence,
+                                     retain_until=retain_until)
     current = await product.list_sources(selection.product_id, selection.project_id)
     if (current.get("coverage") != "complete" or current.get("next_cursor") is not None
             or not isinstance(current.get("items"), list)

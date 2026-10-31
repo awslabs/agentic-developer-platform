@@ -107,6 +107,7 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/l5/contribution-authority", "POST"),
     ("/internal/v1/l5/well-architected/schedule-admissions", "POST"),
     ("/internal/v1/l5/transform/schedule-admissions", "POST"),
+    ("/internal/v1/l5/security/schedule-admissions", "POST"),
     ("/internal/v1/context/l5-contributions", "POST"),
     ("/internal/v1/context/l5-contributions/{contribution_id}", "GET"),
     ("/internal/v1/context/l5-contributions/{contribution_id}/projection", "GET"),

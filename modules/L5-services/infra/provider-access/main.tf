@@ -24,6 +24,17 @@ locals {
       ] : "securityagent:${operation}"]
       Resource  = ["arn:aws:securityagent:${local.regional}:agent-space/*"]
       Condition = local.region_condition
+    },
+    {
+      Sid      = "SecuritySetupIntentTagging"
+      Effect   = "Allow"
+      Action   = ["securityagent:TagResource"]
+      Resource = ["arn:aws:securityagent:${local.regional}:agent-space/*"]
+      Condition = {
+        StringEquals                = { "aws:RequestedRegion" = var.aws_region }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["adp-setup-operation"] }
+        Null                        = { "aws:RequestTag/adp-setup-operation" = "false" }
+      }
     }
     ], length(var.security.source_bucket_names) == 0 ? [] : [{
       Sid      = "SecurityRegisteredSourceBytes"

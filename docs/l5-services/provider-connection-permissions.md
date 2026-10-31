@@ -17,6 +17,7 @@ The initial contract provides:
 | Selection | Permissions |
 |---|---|
 | Security enabled | Explicit native space, code-review and threat-model operations in the selected account and region |
+| Security space creation | Tag only the required `adp-setup-operation` key; the broker pins its value to the original setup operation and expires the grant with the work lease |
 | Security source buckets | Get/put only below each registered bucket's `security-agent/source/` prefix |
 | Security execution roles | Pass only the selected same-account roles to `securityagent.amazonaws.com` |
 | FinOps native agents | Region-limited native workspace reads/session creation and connection/integration discovery; selected agents remain enforced by Product binding and executor checks |
@@ -31,6 +32,22 @@ region condition. The other Security actions use the documented
 policy is a prerequisite ceiling; broker sessions must narrow existing-space
 operations to the selected durable binding. See the
 [AWS Security Agent authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_securityagent.html).
+
+That reference also lists `securityagent:TagResource` for tagged
+`CreateAgentSpace` requests and `iam:PassRole` for `UpdateAgentSpace`.
+The code-review adapter updates the selected space's registered execution role,
+so its broker session must allow passing that exact observed same-account role
+to `securityagent.amazonaws.com`. A connection-role allow policy alone is
+insufficient: STS also intersects it with the broker's session policy. The broker
+does not grant role passing to unrelated services or tagging during later
+readback, cleanup, or assessment operations. Until AWS returns the new space ID,
+tag-on-create uses the selected account/region's `agent-space/*` ARN with the
+exact setup tag; later operations use the recorded space ARN.
+AWS's tagging permission can also apply that exact tag to an existing space in
+the selected account and region. A tag alone is not ownership evidence: setup
+reconciliation and cleanup also require the original name, intent-hash
+description, and retained resource receipt. The setup tagging grant cannot
+update those native identities or delete a space.
 
 The current [FinOps IAM reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_finops-agent.html)
 also documents no resource-level permissions for `GetAgentSpace` or

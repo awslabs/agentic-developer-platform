@@ -18,6 +18,7 @@ import qualification_well_architected_cleanup as cleanup
 import qualification_well_architected_integrations as integrations
 import qualification_installed_artifacts as artifacts
 import qualification_well_architected_revocation as revocation
+import qualification_well_architected_reuse_intervals as reuse_intervals
 from qualification_well_architected_journal import Journal
 from release_context import release_identity
 
@@ -34,6 +35,7 @@ FAILURE_ACTIONS = {
     "cleanup": "Inspect the private cleanup-journal and exact owned binding operation. Reconcile that operation; retain native observations and never replace its idempotency key.",
     "observations": "Read the selected run, source retention, publication debt and client scope. Collect readbacks again after resolving drift; do not rerun native work.",
     "source-revocation": "Retain the original source selection and same-release native evidence, then select the actual successful Product unlink operation. Never repeat native work or recreate source access to manufacture evidence.",
+    "reuse-interval": "Select original before/after checkpoint IDs after the authorized publication replay and completed task use. Preserve native/cleanup evidence and the frozen fixture; this read-only stage cannot execute or repeat those actions.",
     "retained-evidence": "Verify the private observation belongs to this exact release and is still fresh; recollect readbacks without repeating setup.",
     "acceptance": "Resolve the original criterion's missing installed evidence before issuing delivery evidence.",
     "output": "Use a private evidence directory and retain previous artifacts; do not overwrite accepted observations.",
@@ -55,8 +57,9 @@ def stable_cleanup(document):
 def arguments(argv, *, emitter=False):
     parser = argparse.ArgumentParser(description=__doc__)
     if not emitter:
-        parser.add_argument("action", choices=("preflight", "run", "observe-source-revocation"))
+        parser.add_argument("action", choices=("preflight", "run", "observe-source-revocation", "observe-reuse-interval"))
         parser.add_argument("--source-revocation-operations", help="private original run to existing Product unlink operation map")
+        parser.add_argument("--reuse-intervals", help="private original run to existing before/after checkpoint IDs")
     parser.add_argument("source_sha")
     parser.add_argument("fixture_path")
     parser.add_argument("evidence_dir")
@@ -85,6 +88,13 @@ def main(argv=None):
     stage = "selection"
     try:
         selected, fixture, directory, context = selected_release(options)
+        if options.action == "observe-reuse-interval":
+            stage = "reuse-interval"
+            reuse_interval_observations(options, selected, directory, context)
+            print("Well-Architected original replay/use interval observed; missing fault history and acceptance remain incomplete")
+            return 0
+        if options.reuse_intervals is not None:
+            raise ValueError("reuse interval selection requires the read-only reuse observation action")
         if options.action == "observe-source-revocation":
             stage = "source-revocation"
             source_revocation_observations(options, selected, directory, context)
@@ -174,15 +184,55 @@ def resolved_cases(selected, observation):
             if any("bootstrap" in case for case in selected["cases"]) else selected["cases"])
 
 
-def staged_prior(selected_cases, directory, context, baseline, baseline_path):
-    if not any("qualification_cleanup" in case for case in selected_cases):
-        return baseline["evaluations"], None
-    path = directory / "cleanup-observations.json"
-    retained = driver.private_json(path)
-    if (retained.get("schema_version") != 1 or retained.get("context") != context
-            or retained.get("native_observation_sha256") != sha256(baseline_path.read_bytes()).hexdigest()):
-        raise ValueError("the other case's cleanup observations differ from this release")
-    return retained["evaluations"], sha256(path.read_bytes()).hexdigest()
+def staged_prior(selected_cases, directory, context, baseline, baseline_path, *, include_reuse=True):
+    prior, cleanup_digest = baseline["evaluations"], None
+    if any("qualification_cleanup" in case for case in selected_cases):
+        path = directory / "cleanup-observations.json"
+        retained = driver.private_json(path)
+        if (retained.get("schema_version") != 1 or retained.get("context") != context
+                or retained.get("native_observation_sha256") != sha256(baseline_path.read_bytes()).hexdigest()):
+            raise ValueError("the other case's cleanup observations differ from this release")
+        prior, cleanup_digest = retained["evaluations"], sha256(path.read_bytes()).hexdigest()
+    path = directory / "reuse-interval-observations.json"
+    if include_reuse and path.exists():
+        retained = driver.private_json(path)
+        if (retained.get("schema_version") != 1 or retained.get("context") != context
+                or retained.get("native_observation_sha256") != sha256(baseline_path.read_bytes()).hexdigest()
+                or retained.get("cleanup_observation_sha256") != cleanup_digest):
+            raise ValueError("reuse observations differ from the original native/cleanup evidence")
+        prior = retained["evaluations"]
+    return prior, cleanup_digest
+
+
+def reuse_digest(directory):
+    path = directory / "reuse-interval-observations.json"
+    return sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+def reuse_interval_observations(options, selected, directory, context):
+    if options.reuse_intervals is None or options.source_revocation_operations is not None:
+        raise ValueError("select only a private map of original runs to existing replay/use checkpoint IDs")
+    destination = driver.private_output(directory / "reuse-interval-observations.json")
+    baseline_path = directory / "native-observations.json"
+    baseline = read_observation(baseline_path, context, historical=True)
+    cases = resolved_cases(selected, baseline)
+    intervals = reuse_intervals.selected_intervals(driver.private_json(options.reuse_intervals), cases)
+    prior, cleanup_digest = staged_prior(cases, directory, context, baseline, baseline_path, include_reuse=False)
+    evaluations = reuse_intervals.observe(cases, baseline["cases"], prior, intervals, driver)
+    driver.write_private(destination, {"schema_version": 1, "context": context,
+        "native_observation_sha256": sha256(baseline_path.read_bytes()).hexdigest(),
+        "cleanup_observation_sha256": cleanup_digest, "intervals": intervals,
+        "evaluations": evaluations, "observed_at": datetime.now(UTC).isoformat()})
+
+
+def reuse_interval_readback(selected, directory, context, baseline, baseline_path):
+    retained = driver.private_json(directory / "reuse-interval-observations.json")
+    expected, _ = staged_prior(selected["cases"], directory, context, baseline, baseline_path)
+    prior, _ = staged_prior(selected["cases"], directory, context, baseline, baseline_path, include_reuse=False)
+    evaluations = reuse_intervals.observe(selected["cases"], baseline["cases"], prior, retained["intervals"], driver)
+    if revocation.stable_evaluations(evaluations) != revocation.stable_evaluations(expected):
+        raise ValueError("the original replay/use interval or task evidence changed")
+    return baseline["cases"], evaluations
 
 
 def source_revocation_observations(options, selected, directory, context):
@@ -199,6 +249,7 @@ def source_revocation_observations(options, selected, directory, context):
     driver.write_private(destination, {"schema_version": 1, "context": context,
         "native_observation_sha256": sha256(baseline_path.read_bytes()).hexdigest(),
         "cleanup_observation_sha256": cleanup_digest,
+        "reuse_observation_sha256": reuse_digest(directory),
         "operations": operations, "evaluations": evaluations, "observed_at": datetime.now(UTC).isoformat()})
 
 
@@ -210,6 +261,8 @@ def source_revocation_readback(selected, directory, context, baseline, baseline_
     prior, cleanup_digest = staged_prior(selected["cases"], directory, context, baseline, baseline_path)
     if retained.get("cleanup_observation_sha256") != cleanup_digest:
         raise ValueError("the other case's retained cleanup evidence changed")
+    if retained.get("reuse_observation_sha256") != reuse_digest(directory):
+        raise ValueError("the original replay/use evidence changed after source revocation")
     evaluations = revocation.observe(selected["cases"], baseline["cases"], prior, retained["operations"],
                                      datetime.fromisoformat(baseline["observed_at"].replace("Z", "+00:00")), driver)
     if revocation.stable_evaluations(evaluations) != revocation.stable_evaluations(retained["evaluations"]):
@@ -245,7 +298,8 @@ def emit(argv=None):
         stage = "retained-evidence"
         wants_cleanup = any("qualification_cleanup" in case for case in selected["cases"])
         wants_revocation = (directory / "source-revocation-observations.json").exists()
-        observation = read_observation(observation_path, context, historical=wants_cleanup or wants_revocation)
+        wants_reuse = (directory / "reuse-interval-observations.json").exists()
+        observation = read_observation(observation_path, context, historical=wants_cleanup or wants_revocation or wants_reuse)
         if any("bootstrap" in case for case in selected["cases"]):
             resolved = bootstrap.validate_resolved(selected["cases"], observation.get("resolved_selection"))
             selected = {**selected, "cases": resolved}
@@ -253,6 +307,9 @@ def emit(argv=None):
         if wants_revocation:
             stage = "source-revocation"
             current_cases, evaluations = source_revocation_readback(selected, directory, context, observation, observation_path)
+        elif wants_reuse:
+            stage = "reuse-interval"
+            current_cases, evaluations = reuse_interval_readback(selected, directory, context, observation, observation_path)
         elif wants_cleanup:
             current_cases = observation["cases"]
             evaluations = cleanup.observe(selected["cases"], current_cases, observation["evaluations"], driver)

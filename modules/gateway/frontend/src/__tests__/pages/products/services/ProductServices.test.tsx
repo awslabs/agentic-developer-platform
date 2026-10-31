@@ -65,7 +65,7 @@ describe('Security configuration', () => {
       state: 'ready', ownership: 'adp_created', connection_ref: reference, gaps: [], readiness: [] }] });
     vi.mocked(saveSecurityConfiguration).mockResolvedValue({ value: { ...ready, revision: 3 }, etag: '"five"' } as never);
     render(<SecurityConfiguration productId="product-one" projectId="project-one" />);
-    await screen.findByRole('option', { name: 'binding-one' });
+    await within(await screen.findByLabelText('Trigger binding')).findByRole('option', { name: 'binding-one' });
     await userEvent.click(screen.getByLabelText('Allow manual assessments'));
     await userEvent.selectOptions(screen.getByLabelText('Trigger capability'), 'threat_model');
     await userEvent.selectOptions(screen.getByLabelText('Trigger binding'), 'binding-one');
