@@ -165,3 +165,18 @@ run "wa_repair_adds_only_the_schedule_admission_path" {
     error_message = "WA repair may request stored-event admission, without general credential or internal API access."
   }
 }
+
+run "transform_repair_adds_only_the_schedule_admission_path" {
+  command = plan
+  variables { service_id = "transform" }
+  assert {
+    condition = (
+      length(jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Resource) == 7 &&
+      contains(jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Resource,
+      "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/POST/internal/v1/l5/transform/schedule-admissions") &&
+      !contains(jsondecode(aws_iam_role_policy.repair.policy).Statement[5].Resource,
+      "arn:aws:execute-api:us-east-1:000000000000:exampleapi/*/*/internal/*")
+    )
+    error_message = "Transform repair may request stored-event admission, without general credential or internal API access."
+  }
+}

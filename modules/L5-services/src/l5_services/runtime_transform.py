@@ -4,6 +4,8 @@ import os
 from functools import partial
 
 import boto3
+import httpx
+from fastapi import HTTPException
 
 from l5_services.adapters.transform.artifacts import TransformArtifacts
 from l5_services.adapters.transform.authority import TransformWorkAuthorizer
@@ -52,12 +54,34 @@ def factory():
         await resources.verify_source_receipts(run, claim, sources, "transform")
         return await work_authority(run, claim, operation)
 
+    async def admit_event(receipt):
+        if receipt.service_id != "transform" or receipt.event_kind != "schedule":
+            raise ValueError("Transform schedule receipt required")
+        try:
+            response = await transport.post("/internal/v1/l5/transform/schedule-admissions", json={
+                field: getattr(receipt, field) for field in
+                ("tenant_id", "product_id", "project_id", "trigger_id", "event_id")})
+        except httpx.HTTPError as error:
+            raise HTTPException(503, detail={"code": "schedule_gateway_unavailable"}) from error
+        if response.status_code != 200:
+            try:
+                detail = response.json().get("detail")
+            except ValueError:
+                detail = None
+            raise HTTPException(response.status_code, detail=detail if isinstance(detail, dict)
+                                else {"code": "schedule_admission_unavailable"})
+        value = response.json()
+        if (value.get("event_id") != receipt.event_id or value.get("state") != "admitted"
+                or not isinstance(value.get("run_id"), str) or not value["run_id"]):
+            raise HTTPException(503, detail={"code": "schedule_admission_unavailable"})
+        return value
+
     service = ExecutionService(sessions, sources, adapter, publish, authorize, archive_store=archive,
                             transform_context_client=installed_publication_client(service_kind="transform",
                                 destination="product-context", transport=transport, sessions=sessions),
                             transform_insights_client=installed_publication_client(service_kind="transform",
                                 destination="engineering-insights", transport=transport, sessions=sessions),
-                            transform_adapter=adapter, service_id="transform")
+                            transform_adapter=adapter, service_id="transform", admit_event=admit_event)
     service.runtime_connectivity_probe = partial(probe_connectivity, api, **identity,
         provider_namespace=pods.namespace, check_namespace=checks.namespace)
     return service

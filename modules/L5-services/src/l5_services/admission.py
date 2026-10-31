@@ -490,6 +490,10 @@ async def admit_run(
         admission["billing_scope"] = verified["billing_scope"]
     elif service_id == "transform":
         admission["service_id"] = "transform"
+        admission["actor_type"] = verified["actor_type"]
+        admission["qualified_executor_ref"] = verified["qualified_executor_ref"]
+        if verified.get("event_kind") == "schedule":
+            admission["event_kind"] = "schedule"
         admission["provider_identity"] = verified["provider_identity"]
         admission["transform_settings"] = verified["transform_settings"]
         admission["transform_qualification"] = verified["transform_qualification"]

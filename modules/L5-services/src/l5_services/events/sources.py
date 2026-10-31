@@ -127,7 +127,7 @@ async def admit_source_receipt(session, sessions, receipt, verify_target, publis
              else receipt.event_id.removeprefix("schedule:")).replace("Z", "+00:00"))
         if (now or datetime.now(UTC)) < scheduled_at:
             raise HTTPException(409, detail={"code": "schedule_not_due"})
-        if receipt.service_id == "well_architected":
+        if receipt.service_id in {"well_architected", "transform"}:
             try:
                 due = matches(receipt.target.get("schedule"), scheduled_at)
             except ValueError:

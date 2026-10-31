@@ -58,50 +58,60 @@ class TransformQualificationReader:
         ):
             raise HTTPException(404, detail={"code": "not_found"})
         await scoped_product(backend.db, backend.actor, product_id, project_id)
-        reference = json.loads(_required("L5_TRANSFORM_QUALIFICATION_REF"))
+        return await read_qualification(tenant_id, product_id, project_id, selected)
+
+
+async def read_qualification(tenant_id, product_id, project_id, selected):
+    """Read immutable evidence only after the caller establishes current scope."""
+    if (
+        not isinstance(selected, dict)
+        or selected.get("tenant_id") != tenant_id
+        or selected.get("project_id") != project_id
+        or selected.get("record_type") != "executor_binding"
+    ):
+        raise HTTPException(404, detail={"code": "not_found"})
+    reference = json.loads(_required("L5_TRANSFORM_QUALIFICATION_REF"))
+    if (
+        not isinstance(reference, dict)
+        or set(reference) != {"bucket", "key", "version", "sha256"}
+        or any(not isinstance(value, str) or not value for value in reference.values())
+        or reference["version"] == "null"
+        or not re.fullmatch(r"[a-f0-9]{64}", reference["sha256"])
+    ):
+        raise HTTPException(503, detail={"code": "transform_qualification_unavailable"})
+    client = _s3()
+    response = await asyncio.to_thread(client.get_object, Bucket=reference["bucket"], Key=reference["key"], VersionId=reference["version"])
+    try:
+        contents = await asyncio.to_thread(response["Body"].read, 1024 * 1024 + 1)
+    finally:
+        response["Body"].close()
+    if len(contents) > 1024 * 1024 or response.get("VersionId") != reference["version"] or sha256(contents).hexdigest() != reference["sha256"]:
+        raise HTTPException(503, detail={"code": "transform_qualification_unavailable"})
+    records = json.loads(contents)
+    if not isinstance(records, list):
+        raise HTTPException(503, detail={"code": "transform_qualification_unavailable"})
+    scope = {"tenant_id": tenant_id, "product_id": product_id, "project_id": project_id}
+    matches = [
+        record for record in records if isinstance(record, dict) and record.get("scope") == scope and record.get("executor_binding_ref") == selected
+    ]
+    if len(matches) != 1:
+        raise HTTPException(409, detail={"code": "native_unqualified"})
+    record = matches[0]
+    try:
+        expiry = datetime.fromisoformat(record["expires_at"].replace("Z", "+00:00"))
+        qualification = ProviderQualification.model_validate(record["transform_qualification"])
         if (
-            not isinstance(reference, dict)
-            or set(reference) != {"bucket", "key", "version", "sha256"}
-            or any(not isinstance(value, str) or not value for value in reference.values())
-            or reference["version"] == "null"
-            or not re.fullmatch(r"[a-f0-9]{64}", reference["sha256"])
+            expiry.tzinfo is None
+            or expiry <= datetime.now(UTC)
+            or not qualification.ready_for_submission
+            or qualification.interface != NDJSON_INTERFACE
+            or qualification.cli_version != "3.19.0"
+            or qualification.binary_sha256 != NDJSON_BINARY_SHA256
         ):
-            raise HTTPException(503, detail={"code": "transform_qualification_unavailable"})
-        client = _s3()
-        response = await asyncio.to_thread(client.get_object, Bucket=reference["bucket"], Key=reference["key"], VersionId=reference["version"])
-        try:
-            contents = await asyncio.to_thread(response["Body"].read, 1024 * 1024 + 1)
-        finally:
-            response["Body"].close()
-        if len(contents) > 1024 * 1024 or response.get("VersionId") != reference["version"] or sha256(contents).hexdigest() != reference["sha256"]:
-            raise HTTPException(503, detail={"code": "transform_qualification_unavailable"})
-        records = json.loads(contents)
-        if not isinstance(records, list):
-            raise HTTPException(503, detail={"code": "transform_qualification_unavailable"})
-        scope = {"tenant_id": tenant_id, "product_id": product_id, "project_id": project_id}
-        matches = [
-            record
-            for record in records
-            if isinstance(record, dict) and record.get("scope") == scope and record.get("executor_binding_ref") == selected
-        ]
-        if len(matches) != 1:
-            raise HTTPException(409, detail={"code": "native_unqualified"})
-        record = matches[0]
-        try:
-            expiry = datetime.fromisoformat(record["expires_at"].replace("Z", "+00:00"))
-            qualification = ProviderQualification.model_validate(record["transform_qualification"])
-            if (
-                expiry.tzinfo is None
-                or expiry <= datetime.now(UTC)
-                or not qualification.ready_for_submission
-                or qualification.interface != NDJSON_INTERFACE
-                or qualification.cli_version != "3.19.0"
-                or qualification.binary_sha256 != NDJSON_BINARY_SHA256
-            ):
-                raise ValueError("qualification is not current")
-        except (KeyError, TypeError, ValueError, AttributeError):
-            raise HTTPException(409, detail={"code": "native_unqualified"}) from None
-        return {**record, "status": "qualified"}
+            raise ValueError("qualification is not current")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise HTTPException(409, detail={"code": "native_unqualified"}) from None
+    return {**record, "status": "qualified"}
 
 
 class TransformWorkAuthority:
