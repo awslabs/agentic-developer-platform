@@ -663,3 +663,51 @@ async def test_retired_successful_dispatch_releases_target_without_passing_runti
                 )
             ).applied
             assert lease.owner_action_id == "delivery:next-flow"
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+@pytest.mark.parametrize("revoke_lease", [False, True])
+async def test_observation_export_runs_real_job_authority_before_reading_receipt(generic_job, revoke_lease):
+    """Real job snapshot, provider verifier, target authority and PostgreSQL lease."""
+    from src.orchestration.l5_observation_export import ExportObservation, export_observation
+    from src.orchestration.l5_observation_scope import ObservationError
+
+    c = generic_job
+    # A live export is a reader of an already authorized dispatch, never the
+    # operation that silently establishes its workflow identity.
+    await c.guard.authorize(c.body, c.prepared.claims)
+    async with c.ctx.factory() as session:
+        action = await session.get(OrchestrationAction, c.reservation["id"])
+        action.status = "succeeded"
+        if revoke_lease:
+            lease = await session.scalar(
+                select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.owner_action_id == f"delivery:{c.ctx.execution.id}")
+            )
+            lease.owner_generation += 1
+        await session.commit()
+    body = ExportObservation.model_validate(
+        {
+            "job": c.body.model_dump(),
+            "challenge_id": "00000000-0000-4000-8000-000000000001",
+            "snapshot_sha256": "a" * 64,
+            "selection": {
+                "product_id": "product",
+                "project_id": "project",
+                "service_id": "devops",
+                "binding_id": "binding",
+                "configuration_id": "configuration",
+                "configuration_revision": 1,
+                "check_id": "ui-cli-mcp-parity",
+                "subject": "configuration",
+            },
+        }
+    )
+    if revoke_lease:
+        with pytest.raises(HTTPException) as error:
+            await export_observation(c.guard, body, c.prepared.claims)
+        assert error.value.status_code == 403
+    else:
+        # With real job authority accepted, receipt selection still fails closed.
+        with pytest.raises(ObservationError, match="not_found") as error:
+            await export_observation(c.guard, body, c.prepared.claims)
+        assert error.value.status == 404

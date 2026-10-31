@@ -113,12 +113,18 @@ def collect(environment, selector, *, opener=None):
             or len({item["decision_id"] for item in facts["decision_references"]}) != len(facts["decision_references"])):
         raise ValueError("Export differs from the original human observation selection")
     expected = {key: identity[key] for key in (
-        "source_revision", "definition_revision", "run_id", "run_attempt", "correlation", "contract_digest",
+        "source_revision", "run_id", "run_attempt", "correlation", "contract_digest",
     )}
     expected.update(repo=environment["GITHUB_REPOSITORY"], provider_repository_id=identity["repository_id"],
                     dispatch_revision=identity["definition_revision"], workflow=".github/workflows/l5-services-release.yml")
     release = facts["release"]
+    # The export retains the original accepted workflow definition pin. The
+    # journal's historical name `definition_revision` means the actual dispatched
+    # GITHUB_WORKFLOW_SHA. A repaired main dispatch may differ from the accepted
+    # pin: the Gateway validates that pin against the original accepted contract.
     if (not isinstance(release, dict) or release.get("provenance") != "oidc-authorized-delivery-dispatch-and-provider-run"
+            or not isinstance(release.get("definition_revision"), str)
+            or re.fullmatch(r"[a-f0-9]{40}", release["definition_revision"]) is None
             or any(release.get(key) != value for key, value in expected.items())):
         raise ValueError("Export belongs to another release run, source or accepted contract")
     observed = facts["observed"]
