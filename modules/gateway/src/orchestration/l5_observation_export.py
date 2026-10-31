@@ -45,7 +45,7 @@ class ExportSelection(BaseModel):
     configuration_id: str = Field(min_length=1, max_length=36)
     configuration_revision: int = Field(gt=0)
     check_id: str = Field(min_length=1, max_length=64)
-    subject: Literal["configuration", "result", "native_ui", "native_denial"]
+    subject: Literal["configuration", "result", "native_ui", "native_denial", "run_submission"]
     result_id: str | None = Field(default=None, min_length=1, max_length=36)
     result_revision: int | None = Field(default=None, gt=0)
     result_run_id: str | None = Field(default=None, min_length=1, max_length=36)
@@ -292,6 +292,14 @@ async def historical_observation(db, *, parent, expected, dispatch, now):
     references = [decision_reference(parent), decision_reference(observed)]
     if endorsement is not None:
         references.append(decision_reference(await db.get(OrchestrationDecision, endorsement["receipt_id"])))
+    if request.subject == "run_submission":
+        from src.l5_observation_effects import receipt_id as effect_receipt_id
+        from src.l5_observation_effects import verify_submission
+
+        await verify_submission(db, parent=parent, data=data, body=body, now=observed_at)
+        if body.observation == "submitted":
+            for phase in ("before", "after"):
+                references.append(decision_reference(await db.get(OrchestrationDecision, effect_receipt_id(parent.id, phase))))
     if request.subject.startswith("native_"):
         await verify_launch(db, parent=parent, data=data, body=body, now=observed_at)
         for launch in await launch_history(db, parent=parent, data=data, now=observed_at):

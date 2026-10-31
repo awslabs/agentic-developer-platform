@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from ingress_policy import read_ingress_policy
 from journey_driver import private_path
+from manual_ui import ManualDevops, validate_manual
 from installed_journeys import release_readback_budget, release_readback_tokens
 from installed_recovery import InstalledRecoveryWork, validate_installed_recovery
 from installed_routes import InstalledRecoveryRoutes, cleanup_reserve, validate_installed_routes
@@ -73,16 +74,17 @@ def authorize_recovery(manifest, source_sha, evidence_dir, *, now=None):
             raise ValueError("two real users need separate private session credentials")
     if os.environ[recovery["users"][0]["credential_ref"]] == os.environ[recovery["users"][1]["credential_ref"]]:
         raise ValueError("two users cannot share a session credential")
+    manual = validate_manual(manifest)
     browser = recovery.get("browser", {})
     journey = manifest.get("journey_driver", {})
     if not isinstance(browser, dict) or set(browser) != {
-            "gateway_url", "configuration_revision", "provider_hostname", "storage_states"}:
+            "gateway_url", "configuration_revision", "provider_hostname"} | ({"storage_states"} if manual is None else set()):
         raise ValueError("recovery requires two private first-party browser sessions")
     gateway = urlsplit(browser["gateway_url"])
     scope = recovery["scope"]
     launch_path = (f"/api/v1/products/{scope['product_id']}/projects/{scope['project_id']}"
                    f"/services/devops/bindings/{recovery['binding_id']}/browser-launch")
-    states = browser["storage_states"]
+    states = browser.get("storage_states", {})
     if (gateway.scheme != "https" or gateway.hostname != manifest["ingress_policy"]["frontend_hostname"]
             or gateway.username or gateway.password or gateway.port not in (None, 443)
             or gateway.path not in ("", "/") or gateway.query or gateway.fragment
@@ -90,11 +92,13 @@ def authorize_recovery(manifest, source_sha, evidence_dir, *, now=None):
             or browser["provider_hostname"] != journey.get("provider_hostname")
             or manifest["ingress_policy"]["launch_path"] != launch_path
             or type(browser["configuration_revision"]) is not int or browser["configuration_revision"] < 1
-            or not isinstance(states, dict) or set(states) != {user["id"] for user in recovery["users"]}
+            or (manual is None and (not isinstance(states, dict) or set(states) != {user["id"] for user in recovery["users"]}))
             or any(not re.fullmatch(r"[\w-]{1,128}", scope.get(field, ""))
                    for field in ("product_id", "project_id"))
             or not re.fullmatch(r"[\w-]{1,128}", recovery["binding_id"])):
         raise ValueError("recovery browser does not match the selected first-party ingress")
+    if manual is not None:
+        return directory
     try:
         paths = [private_path(states[user["id"]]) for user in recovery["users"]]
     except (OSError, TypeError, ValueError):
@@ -122,6 +126,7 @@ class HTTPRecoveryTarget:
         self.cleanup_phase = False
         self.binding_id = manifest["recovery"]["binding_id"]
         self.recovery = manifest["recovery"]
+        self.manifest, self.directory = manifest, directory
         self.installed_work = InstalledRecoveryWork(self, manifest) if "installed_work" in self.recovery else None
         self.installed_routes = InstalledRecoveryRoutes(self, manifest) if "installed_routes" in self.recovery else None
         self.journal = os.open(directory / f"devops-{self.run_id}-recovery.jsonl",
@@ -214,6 +219,10 @@ class HTTPRecoveryTarget:
             raise ValueError("recovery browser launch exceeded the authorized bound")
         user = next(user for user in self.recovery["users"] if user["credential_ref"] == credential)
         browser = self.recovery["browser"]
+        if self.manifest.get("manual_ui") is not None:
+            return self.manual_launch(user, scope, kind, attempt_ref, remaining)
+        if os.environ.get("L5_BROWSER_AUTOMATION", "disabled") != "allowed":
+            raise ValueError("DevOps recovery requires human SSO observations while browser automation is disabled")
         payload = {"gateway_url": browser["gateway_url"], "scope": scope,
                    "binding_id": self.binding_id, "configuration_revision": browser["configuration_revision"],
                    "provider_hostname": browser["provider_hostname"], "kind": kind,
@@ -237,6 +246,48 @@ class HTTPRecoveryTarget:
             raise ValueError("first-party browser launch uncertain; reconcile privately") from None
         self._journal("launch", "acknowledged", attempt_ref)
         return {"status": observed["status"], **({"scope": scope} if observed["status"] == 200 else {})}
+
+    def manual_launch(self, user, scope, kind, attempt_ref, remaining):
+        from urllib.parse import quote
+        browser = self.recovery["browser"]
+        path = (f"/api/v1/products/{quote(scope['product_id'], safe='')}/projects/"
+                f"{quote(scope['project_id'], safe='')}/services/devops")
+        if kind == "allowed":
+            # Human arrival already carries a fresh protected launch chain. Do
+            # not federate again merely to reconstruct a test response.
+            with self.client.stream("GET", browser["gateway_url"].rstrip("/") + path + "/configuration",
+                                    headers={"Authorization": "Bearer " + os.environ[user["credential_ref"]]},
+                                    timeout=min(remaining, 15)) as response:
+                if response.status_code != 200:
+                    raise ValueError("DevOps human scope readback unavailable")
+                content = b""
+                for chunk in response.iter_bytes():
+                    content += chunk
+                    if len(content) > 65536:
+                        raise ValueError("DevOps human scope readback oversized")
+            ManualDevops(self.manifest, self.directory, deadline=self.deadline).arrival(json.loads(content), user["id"])
+            return {"status": 200, "scope": scope}
+        # Negative ingress checks remain actual canonical requests with a
+        # separate provider-call oracle before and after each attempt.
+        token = None if kind == "missing" else "invalid" if kind == "invalid" else os.environ[user["credential_ref"]]
+        self._journal("launch", "prepared", attempt_ref)
+        try:
+            with self.client.stream("POST", browser["gateway_url"].rstrip("/") + path + "/bindings/"
+                                    + quote(self.binding_id, safe="") + "/browser-launch",
+                                    headers={**({"Authorization": "Bearer " + token} if token else {}),
+                                             "X-ADP-Qualification-Attempt": attempt_ref},
+                                    json={"configuration_revision": browser["configuration_revision"]},
+                                    timeout=min(remaining, 15)) as response:
+                # Never expose or follow a returned federation URL. A success
+                # on a denial probe is a failure, even if a provider call happened.
+                if response.status_code != DENIALS[kind]:
+                    raise ValueError("DevOps denial probe did not return the required status")
+                status = response.status_code
+        except Exception:
+            self._journal("launch", "uncertain", attempt_ref)
+            raise
+        self._journal("launch", "acknowledged", attempt_ref)
+        return {"status": status}
 
     def logout(self, credential):
         if credential not in {user["credential_ref"] for user in self.recovery["users"]}:

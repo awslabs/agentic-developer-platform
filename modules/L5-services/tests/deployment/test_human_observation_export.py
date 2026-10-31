@@ -92,3 +92,22 @@ def test_fixture_cannot_supply_collected_facts_or_change_journal_identity(select
         collector.collect_into(SimpleNamespace(binding={"context": {}}), [c.selector], environment=c.environment)
     with pytest.raises(ValueError, match="not collected"):
         _ = collector.CollectedHumanObservation(json.dumps(c.response), object()).facts
+
+
+@pytest.mark.parametrize("boundary", [None, "missing_run", "other_subject", "other_service"])
+def test_collector_submission_requires_its_original_devops_subject_and_run(selected, boundary):
+    c = selected
+    c.environment["L5_SERVICE"] = "devops"
+    c.selector["selection"].update(service_id="devops", subject="run_submission")
+    c.response["observation"]["observed"].update(observation="submitted", submitted_run_id="original-ui-run", displayed_configuration_revision=None)
+    if boundary == "missing_run":
+        c.response["observation"]["observed"]["submitted_run_id"] = None
+    elif boundary == "other_subject":
+        c.selector["selection"]["subject"] = "configuration"
+    elif boundary == "other_service":
+        c.selector["selection"]["service_id"] = "security"
+    if boundary:
+        with pytest.raises(ValueError):
+            collector.collect(c.environment, c.selector, opener=Opener(c.response))
+    else:
+        assert collector.collect(c.environment, c.selector, opener=Opener(c.response)).facts == c.response

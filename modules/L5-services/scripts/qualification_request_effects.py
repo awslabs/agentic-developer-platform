@@ -43,8 +43,8 @@ def collect(environment, selector, *, opener=None):
             or not isinstance(selector["selection"], dict) or set(selector["selection"]) != SELECTION_FIELDS
             or selector["selection"].get("service_id") != identity["service"]
             or selector["selection"].get("check_id") != "ui-cli-mcp-parity"
-            or selector["operation"] not in {"save", "check", "replay"}
-            or selector["selection"].get("subject") != ("result" if selector["operation"] == "replay" else "configuration")):
+            or selector["operation"] not in {"save", "check", "replay", "submit"}
+            or selector["selection"].get("subject") != ("result" if selector["operation"] == "replay" else "run_submission" if selector["operation"] == "submit" else "configuration")):
         raise ValueError("Select the exact original challenge and request effect; fixture verdicts are not evidence")
     document = request_export(environment, identity, selector, path=PATH, opener=opener)
     if (not isinstance(document, dict)
