@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
@@ -31,5 +31,24 @@ def test_local_ledger_is_append_only_even_through_raw_sql():
             with pytest.raises(RuntimeError, match="cannot safely be reversed"):
                 bridge.downgrade()
             assert connection.execute(text("SELECT kind FROM l5_security_evidence_events")).scalar_one() == "revoked"
+    finally:
+        engine.dispose()
+
+
+def test_postgres_head_retains_immutable_security_evidence(pg_url):
+    from tests.migrations.conftest_postgres import upgrade
+
+    upgrade(pg_url, "head")
+    engine = create_engine(pg_url)
+    try:
+        with engine.begin() as connection:
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "178_security_manual_evidence"
+            connection.execute(
+                text("INSERT INTO l5_security_evidence_events VALUES ('tenant','id','request','revoked','owner','human','{}','2026-10-31')")
+            )
+            for statement in ("UPDATE l5_security_evidence_events SET kind='grant'", "DELETE FROM l5_security_evidence_events"):
+                with pytest.raises(DBAPIError, match="append-only"), connection.begin_nested():
+                    connection.execute(text(statement))
+            assert connection.scalar(text("SELECT kind FROM l5_security_evidence_events")) == "revoked"
     finally:
         engine.dispose()
