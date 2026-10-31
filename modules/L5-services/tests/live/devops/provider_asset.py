@@ -9,7 +9,7 @@ from zipfile import BadZipFile, ZipFile
 
 
 MAX_CONTENT_BYTES = 1024 * 1024
-ASSET_PATHS = {"instruction": "AGENTS.md", "skill": "SKILL.md", "context": "SOURCE.md"}
+ASSET_PATHS = {"agents_md": "AGENTS.md", "skill": "SKILL.md"}
 
 
 def read_asset(account_id, role_arn, region, space_id, asset_id, *, client_factory=None):
@@ -36,14 +36,15 @@ def read_asset(account_id, role_arn, region, space_id, asset_id, *, client_facto
             or len(archive_bytes) > MAX_CONTENT_BYTES + 65536):
         raise ValueError("native knowledge content version or size differs")
     path = ASSET_PATHS[asset["assetType"]]
+    content_limit = 25_000 if asset["assetType"] == "agents_md" else MAX_CONTENT_BYTES
     try:
         with ZipFile(BytesIO(archive_bytes)) as archive:
-            if (archive.namelist() != [path] or archive.getinfo(path).file_size > MAX_CONTENT_BYTES
+            if (archive.namelist() != [path] or archive.getinfo(path).file_size > content_limit
                     or archive.getinfo(path).flag_bits & 1):
                 raise ValueError("native knowledge archive is not one bounded source")
             with archive.open(path) as source:
-                contents = source.read(MAX_CONTENT_BYTES + 1)
-            if len(contents) > MAX_CONTENT_BYTES:
+                contents = source.read(content_limit + 1)
+            if len(contents) > content_limit:
                 raise ValueError("native knowledge content exceeded its size bound")
     except (BadZipFile, RuntimeError, NotImplementedError) as error:
         raise ValueError("native knowledge archive is unreadable") from error

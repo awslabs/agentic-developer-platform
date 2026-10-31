@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from journey_driver import validate_driver
+from l5_services.devops.knowledge_contract import MAPPING_VERSION, native_contract
 from qualification import digest, timestamp
 
 
@@ -18,16 +19,17 @@ def validate_installed_asset(manifest):
     context = manifest["context"]
     selected = context.get("installed_asset")
     if (not isinstance(selected, dict) or set(selected) != {
-            "token_env", "agent_space_id", "binding_revision", "kind", "publication_scope", "visibility"}
+            "token_env", "agent_space_id", "binding_revision", "kind", "publication_scope", "visibility", "native_metadata"}
             or not re.fullmatch(r"[A-Z][A-Z0-9_]+", selected.get("token_env", ""))
             or not os.environ.get(selected["token_env"])
             or not re.fullmatch(r"[\w-]{1,128}", selected.get("agent_space_id", ""))
             or type(selected.get("binding_revision")) is not int or selected["binding_revision"] < 1
-            or selected.get("kind") not in {"instruction", "skill", "context"}
+            or selected.get("kind") not in {"instruction", "skill"}
             or selected.get("publication_scope") not in {"global", "agent"}
-            or (selected["kind"] == "context" and selected["publication_scope"] != "agent")
-            or selected.get("visibility") not in {"only_me", "product_team"}):
+            or selected.get("visibility") != "product_team"):
         raise ValueError("installed asset needs exact native selection and a Product read credential")
+    native_contract(selected["kind"], selected["publication_scope"], True,
+                    selected["visibility"], selected["native_metadata"])
     driver = validate_driver(manifest)
     scope = context.get("scope")
     sources = context.get("sources")
@@ -123,15 +125,18 @@ def read_installed_asset(target, scope, asset_ref):
     metadata = asset.get("metadata") if isinstance(asset, dict) else None
     source = context["sources"][0]
     source_ref = {key: value for key, value in source.items() if key != "sha256"}
+    native_type, _, native_metadata, content_limit = native_contract(
+        selected["kind"], selected["publication_scope"], True, selected["visibility"], selected["native_metadata"])
     if (not isinstance(asset, dict) or asset.get("assetId") != asset_ref
-            or asset.get("assetType") != selected["kind"]
+            or asset.get("assetType") != native_type
             or type(asset.get("version")) is not int or asset["version"] < 1
             or readback.get("content_version") != asset["version"]
             or readback.get("content_sha256") != source["sha256"]
-            or type(readback.get("content_bytes")) is not int or not 0 <= readback["content_bytes"] <= 1024 * 1024
+            or type(readback.get("content_bytes")) is not int or not 0 <= readback["content_bytes"] <= content_limit
             or not isinstance(metadata, dict) or metadata.get("adp_source_ref") != source_ref
             or metadata.get("adp_source_hash") != source["sha256"]
-            or type(metadata.get("adp_mapping_version")) is not int or metadata["adp_mapping_version"] != 1
+            or type(metadata.get("adp_mapping_version")) is not int or metadata["adp_mapping_version"] != MAPPING_VERSION
+            or any(metadata.get(key) != value for key, value in native_metadata.items())
             or metadata.get("adp_scope") != selected["publication_scope"]
             or metadata.get("adp_visibility") != selected["visibility"] or metadata.get("adp_active") is not True):
         raise ValueError("native knowledge does not match current scoped source, content or visibility")

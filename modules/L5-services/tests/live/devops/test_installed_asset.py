@@ -29,7 +29,7 @@ live_context = context_fixtures.live_context
 CONTENT = b"installed native knowledge example"
 
 
-def archive(content=CONTENT, path="SOURCE.md", *, extra=False):
+def archive(content=CONTENT, path="SKILL.md", *, extra=False):
     output = BytesIO()
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as packed:
         packed.writestr(path, content)
@@ -49,7 +49,9 @@ def installed_asset(live_context, monkeypatch):
                   source_connection_id="documents-example", record_type="document",
                   sha256=hashlib.sha256(CONTENT).hexdigest())
     selected = {"token_env": "DEVOPS_ASSET_READ_TOKEN", "agent_space_id": "space-example",
-                "binding_revision": 1, "kind": "context", "publication_scope": "agent", "visibility": "product_team"}
+                "binding_revision": 1, "kind": "skill", "publication_scope": "agent", "visibility": "product_team",
+                "native_metadata": {"name": "source-runbook", "description": "Selected source guidance",
+                                    "agent_types": ["CHAT"]}}
     context["installed_asset"] = selected
     context["readback_channels"].pop("asset")
     monkeypatch.delenv("DEVOPS_CONTEXT_ASSET_TOKEN")
@@ -63,11 +65,11 @@ def installed_asset(live_context, monkeypatch):
                    "project_id": context["scope"]["project_id"], "record_type": "agent_space",
                    "source_connection_id": provider["source_connection_id"], "record_id": "space-example",
                    "record_revision": "1"}}
-    asset = {"assetId": context["asset_ref"], "assetType": "context", "version": 3,
+    asset = {"assetId": context["asset_ref"], "assetType": "skill", "version": 3,
              "createdAt": datetime.now(UTC), "updatedAt": datetime.now(UTC),
              "metadata": {"adp_source_ref": source_ref, "adp_source_hash": source["sha256"],
-                          "adp_mapping_version": 1, "adp_scope": "agent", "adp_visibility": "product_team",
-                          "adp_active": True}}
+                          "adp_mapping_version": 2, "adp_scope": "agent", "adp_visibility": "product_team",
+                          "adp_active": True, **selected["native_metadata"], "status": "ACTIVE", "skill_type": "USER"}}
     payload = {"content": {"zipFile": archive()}, "version": 3}
     calls = []
     identity = {"Account": provider["account_id"],
@@ -144,6 +146,16 @@ def test_installed_asset_reads_current_binding_and_exact_native_content(installe
     validate_parameters(case.payload, model.operation_model("GetAssetContent").output_shape)
 
 
+@pytest.mark.parametrize("change", [
+    {"visibility": "only_me"}, {"kind": "context"}, {"native_metadata": {}},
+])
+def test_installed_asset_rejects_unqualified_native_selection_before_calls(installed_asset, change):
+    installed_asset.manifest["context"]["installed_asset"].update(change)
+    with pytest.raises(ValueError):
+        read_selected(installed_asset)
+    assert installed_asset.calls == []
+
+
 @pytest.mark.parametrize("mutate", [
     lambda case: case.binding["scope"].update(tenant_id="foreign"),
     lambda case: case.binding["scope"].update(product_id="foreign"),
@@ -167,14 +179,16 @@ def test_installed_asset_denies_invalid_binding_before_native_calls(installed_as
 @pytest.mark.parametrize("mutate", [
     lambda case: case.asset.update(assetId="foreign"),
     lambda case: case.asset.update(version=True),
-    lambda case: case.asset.update(assetType="skill"),
+    lambda case: case.asset.update(assetType="context"),
     lambda case: case.asset["metadata"]["adp_source_ref"].update(project_id="foreign"),
     lambda case: case.asset["metadata"]["adp_source_ref"].update(record_revision="old"),
     lambda case: case.asset["metadata"].update(adp_source_hash="0" * 64),
     lambda case: case.asset["metadata"].update(adp_active=False),
+    lambda case: case.asset["metadata"].update(status="INACTIVE"),
+    lambda case: case.asset["metadata"].update(agent_types=["GENERIC"]),
     lambda case: case.asset["metadata"].update(adp_scope="global"),
     lambda case: case.asset["metadata"].update(adp_visibility="only_me"),
-    lambda case: case.asset["metadata"].update(adp_mapping_version=2),
+    lambda case: case.asset["metadata"].update(adp_mapping_version=1),
     lambda case: case.payload.update(version=2),
     lambda case: case.payload["content"].update(zipFile=b"not-a-zip"),
     lambda case: case.payload["content"].update(zipFile=archive(b"changed")),
