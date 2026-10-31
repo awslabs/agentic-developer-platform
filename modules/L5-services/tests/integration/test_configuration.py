@@ -981,7 +981,12 @@ async def test_refresh_and_revision_race(configuration_scenario):
         assert old.settings["classification"] == "confidential"
         assert proposed.settings["classification"] == current.settings["classification"] == "restricted"
         assert await reader.scalar(select(func.count()).select_from(ConfigurationVersion)) == 4
-        assert await reader.scalar(select(func.count()).select_from(ConfigurationReceipt)) == 2
+        receipts = list(await reader.scalars(select(ConfigurationReceipt)))
+        assert len(receipts) == 3
+        edits = [receipt for receipt in receipts if receipt.operation == "edit"]
+        assert len(edits) == 1
+        assert edits[0].idempotency_key == "scenario_racing_writer_one_0001"
+        assert edits[0].configuration_id == identifier and edits[0].revision == 3
         changes = (await reader.scalars(select(ProductChange).where(
             ProductChange.tenant_id == first_actor.org_id, ProductChange.product_id == first_product["product_id"],
         ).order_by(ProductChange.revision))).all()

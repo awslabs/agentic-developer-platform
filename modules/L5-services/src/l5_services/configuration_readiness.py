@@ -150,8 +150,8 @@ def assess_readiness(
             raise ValueError("trigger binding must belong to this configuration")
         if binding.get("connection_ref") != settings.get("connection_ref"):
             raise ValueError("trigger binding must use the selected connection")
-        if binding.get("state") != "ready" or not delegation_active:
-            raise ValueError("enabled trigger needs a ready binding and current delegation")
+        if binding.get("state") != "ready":
+            gaps.append("binding_not_ready")
         selected = trigger.get("source_refs") or []
         if not selected or any(
             source not in sources or source.get("record_type") not in SOURCE_TYPE[capability]

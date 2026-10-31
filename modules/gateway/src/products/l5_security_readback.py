@@ -40,6 +40,14 @@ def aware(value):
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
+def stable_authority(authority):
+    """Compare authority, excluding only the timestamp of each fresh read."""
+    return {
+        **authority,
+        "authorization": {key: value for key, value in authority["authorization"].items() if key != "authorized_at"},
+    }
+
+
 def native_spaces(client, owned, linked, receipt, run_id, state):
     expected = {owned["record_id"], linked["record_id"]}
     if len(expected) != 2:
@@ -331,7 +339,7 @@ async def read_recovery_state(backend, product_id, project_id, run_id):
         or run.input.get("capability") not in (grant.capabilities or [])
     ):
         raise denied()
-    selected_authority = deepcopy(authority)
+    selected_authority = deepcopy(stable_authority(authority))
     selected_run = deepcopy(view_run(run))
     selected_run_revision = run.revision
     selected_binding = (
@@ -413,7 +421,7 @@ async def read_recovery_state(backend, product_id, project_id, run_id):
     current_grant = await backend.db.get(CredentialServiceDelegation, current_authority["authorization"]["delegation_id"], populate_existing=True)
     if (
         actor.expires_at.astimezone(UTC) <= datetime.now(UTC)
-        or current_authority != selected_authority
+        or stable_authority(current_authority) != selected_authority
         or current_run.revision != selected_run_revision
         or view_run(current_run) != selected_run
         or (

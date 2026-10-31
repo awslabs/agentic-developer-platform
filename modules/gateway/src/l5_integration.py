@@ -76,6 +76,7 @@ from src.product_onboarding.source_discovery import authorized_connections
 from src.products import routes as product_routes
 from src.products.l5_admission_capture import GatewayAdmissionSourceClient
 from src.products.models import ProductProjectBinding
+from src.products.security_evidence_routes import create_router as create_security_evidence_router
 from src.products.source_routes import permitted_source_refs, service_visible_bindings
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -2783,6 +2784,7 @@ class GatewayConfigurationBackend:
                 available,
                 settings,
                 if_match,
+                **({"idempotency_key": idempotency_key} if service_id == "security" else {}),
             )
         return await self.handoff(configuration, version, product_id, project_id, idempotency_key)
 
@@ -2859,6 +2861,18 @@ def backend(
         publish = getattr(request.app.state, "l5_transform_work_publisher", None) or service_publisher("transform")
         selected.publish = publish if callable(publish) else None
     from src.l5_observation_effects import HEADER, EffectBackend
+    from src.products.security_evidence_effect import HEADER as SECURITY_HEADER
+    from src.products.security_evidence_effect import SecurityEffectBackend
+
+    if getattr(request, "scope", {}).get("headers") and request.headers.get(SECURITY_HEADER) is not None:
+        if (
+            request.headers.get(HEADER) is not None
+            or service_id != "security"
+            or request.method != "PUT"
+            or not request.url.path.endswith("/configuration")
+        ):
+            raise HTTPException(422, detail={"code": "security_evidence_operation_unsupported"})
+        return SecurityEffectBackend(selected, request, response)
 
     if getattr(request, "scope", {}).get("headers") and request.headers.get(HEADER) is not None:
         path = request.url.path
@@ -2905,6 +2919,9 @@ router.include_router(create_setup_continuation_router(backend))
 
 router.include_router(create_wa_reuse_router(backend))
 router.include_router(create_wa_qualification_router(backend))
+
+
+router.include_router(create_security_evidence_router(backend))
 
 
 class L5ToolCall(BaseModel):

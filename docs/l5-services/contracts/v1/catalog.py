@@ -377,6 +377,8 @@ def schemas():
                                                     "native_model_ref": ref("RecordRef"),
                                                      "provider_identity": ref("ProviderIdentity")})
     definitions["Admission"]["properties"]["monitoring_policy"] = ref("EffectiveMonitoringPolicy")
+    definitions["Admission"]["properties"].update({"configuration_id": ref("Id"),
+                                                 "configuration_revision": ref("Version")})
     definitions["Admission"]["required"].append("monitoring_policy")
     definitions["FileEntry"] = obj({"source_ref": ref("RecordRef"), "path": text(1024), "sha256": ref("Hash"), "bytes": {"type": "integer", "minimum": 0}})
     definitions["FileEntry"]["properties"]["mode"] = enum("100644", "100755")

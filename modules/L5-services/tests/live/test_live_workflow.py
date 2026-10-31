@@ -72,7 +72,7 @@ def test_guard_rejects_public_reused_shared_or_outside_checkout_journals(tmp_pat
 def test_runner_passes_only_selected_live_node_and_retains_private_logs(tmp_path, monkeypatch):
     fixture = authorization(tmp_path)
     monkeypatch.setattr(live, "load_live_fixture", lambda path: fixture)
-    monkeypatch.setattr(live, "check_authorization", lambda *args: fixture)
+    monkeypatch.setattr(live, "check_authorization", lambda *args, **kwargs: fixture)
     captured = []
 
     def test_command(command, *, env, cwd, capture_output, timeout, check):
@@ -107,7 +107,7 @@ def test_runner_passes_only_selected_live_node_and_retains_private_logs(tmp_path
 def test_runner_rejects_skips_and_does_not_retry_paid_work(tmp_path, monkeypatch):
     fixture = authorization(tmp_path)
     monkeypatch.setattr(live, "load_live_fixture", lambda path: fixture)
-    monkeypatch.setattr(live, "check_authorization", lambda *args: fixture)
+    monkeypatch.setattr(live, "check_authorization", lambda *args, **kwargs: fixture)
     calls = []
 
     def skipped(*args, **kwargs):

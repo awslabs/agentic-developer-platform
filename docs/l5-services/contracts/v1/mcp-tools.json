@@ -16910,6 +16910,12 @@
             "monitoring_policy": {
               "$ref": "#/$defs/EffectiveMonitoringPolicy"
             },
+            "configuration_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
             "source_snapshots": {
               "type": "array",
               "items": {
@@ -17226,6 +17232,10 @@
             "expires_at"
           ]
         },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        },
         "EffectiveMonitoringPolicy": {
           "type": "object",
           "additionalProperties": false,
@@ -17337,10 +17347,6 @@
             "currency",
             "policy_ref"
           ]
-        },
-        "Version": {
-          "type": "integer",
-          "minimum": 1
         },
         "Scope": {
           "type": "object",
@@ -19232,6 +19238,12 @@
             "monitoring_policy": {
               "$ref": "#/$defs/EffectiveMonitoringPolicy"
             },
+            "configuration_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
             "source_snapshots": {
               "type": "array",
               "items": {
@@ -19548,6 +19560,10 @@
             "expires_at"
           ]
         },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        },
         "EffectiveMonitoringPolicy": {
           "type": "object",
           "additionalProperties": false,
@@ -19659,10 +19675,6 @@
             "currency",
             "policy_ref"
           ]
-        },
-        "Version": {
-          "type": "integer",
-          "minimum": 1
         },
         "Scope": {
           "type": "object",
@@ -21529,6 +21541,12 @@
             "monitoring_policy": {
               "$ref": "#/$defs/EffectiveMonitoringPolicy"
             },
+            "configuration_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
             "source_snapshots": {
               "type": "array",
               "items": {
@@ -21845,6 +21863,10 @@
             "expires_at"
           ]
         },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        },
         "EffectiveMonitoringPolicy": {
           "type": "object",
           "additionalProperties": false,
@@ -21956,10 +21978,6 @@
             "currency",
             "policy_ref"
           ]
-        },
-        "Version": {
-          "type": "integer",
-          "minimum": 1
         },
         "Scope": {
           "type": "object",
@@ -23852,6 +23870,12 @@
             "monitoring_policy": {
               "$ref": "#/$defs/EffectiveMonitoringPolicy"
             },
+            "configuration_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
             "source_snapshots": {
               "type": "array",
               "items": {
@@ -24168,6 +24192,10 @@
             "expires_at"
           ]
         },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        },
         "EffectiveMonitoringPolicy": {
           "type": "object",
           "additionalProperties": false,
@@ -24279,10 +24307,6 @@
             "currency",
             "policy_ref"
           ]
-        },
-        "Version": {
-          "type": "integer",
-          "minimum": 1
         },
         "Scope": {
           "type": "object",
@@ -26175,6 +26199,12 @@
             "monitoring_policy": {
               "$ref": "#/$defs/EffectiveMonitoringPolicy"
             },
+            "configuration_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
             "source_snapshots": {
               "type": "array",
               "items": {
@@ -26491,6 +26521,10 @@
             "expires_at"
           ]
         },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        },
         "EffectiveMonitoringPolicy": {
           "type": "object",
           "additionalProperties": false,
@@ -26602,10 +26636,6 @@
             "currency",
             "policy_ref"
           ]
-        },
-        "Version": {
-          "type": "integer",
-          "minimum": 1
         },
         "Scope": {
           "type": "object",
@@ -28498,6 +28528,12 @@
             "monitoring_policy": {
               "$ref": "#/$defs/EffectiveMonitoringPolicy"
             },
+            "configuration_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
             "source_snapshots": {
               "type": "array",
               "items": {
@@ -28814,6 +28850,10 @@
             "expires_at"
           ]
         },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
+        },
         "EffectiveMonitoringPolicy": {
           "type": "object",
           "additionalProperties": false,
@@ -28925,10 +28965,6 @@
             "currency",
             "policy_ref"
           ]
-        },
-        "Version": {
-          "type": "integer",
-          "minimum": 1
         },
         "Scope": {
           "type": "object",
@@ -32036,6 +32072,12 @@
             "monitoring_policy": {
               "$ref": "#/$defs/EffectiveMonitoringPolicy"
             },
+            "configuration_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
             "source_snapshots": {
               "type": "array",
               "items": {
@@ -33977,6 +34019,12 @@
             },
             "monitoring_policy": {
               "$ref": "#/$defs/EffectiveMonitoringPolicy"
+            },
+            "configuration_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
             },
             "source_snapshots": {
               "type": "array",

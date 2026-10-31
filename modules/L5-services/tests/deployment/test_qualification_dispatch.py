@@ -202,12 +202,18 @@ def test_existing_symlink_cannot_redirect_portable_session(tmp_path):
     assert github_env.read_text() == ""
 
 
-@pytest.mark.parametrize("service", ["security", "devops", "finops"])
+@pytest.mark.parametrize("service", ["devops", "finops"])
 @pytest.mark.parametrize("policy", [None, "", "disabled", "true", "Allowed", "unknown"])
 def test_full_ui_acceptance_needs_separate_protected_browser_policy(service, policy):
     with pytest.raises(ValueError, match="browser_automation_disabled"):
         dispatch.check_browser_policy(service, policy)
     dispatch.check_browser_policy(service, "allowed")
+
+
+@pytest.mark.parametrize("policy", [None, "", "disabled", "true", "Allowed", "unknown", "allowed"])
+def test_security_dispatch_selects_manual_readbacks_independent_of_browser_policy(policy):
+    dispatch.check_browser_policy("security", policy)
+    assert dispatch.check_driver("security") == ("qualify-security-readbacks.py", "emit-security-qualification.py")
 
 
 def test_devops_sso_is_not_classified_as_management_console_automation():

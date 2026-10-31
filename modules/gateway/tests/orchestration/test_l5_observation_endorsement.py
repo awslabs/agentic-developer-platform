@@ -25,7 +25,7 @@ from tests.orchestration.test_policy_admission import APPROVER, ORG_A, TEAM_A
 
 
 @pytest.fixture
-async def cross_owner_case(scope_case, app, monkeypatch):  # noqa: F811
+async def cross_owner_case(scope_case, app, test_client, monkeypatch):  # noqa: F811
     c = scope_case
     c.product_owner_id = "actual-product-owner"
     c.db.add(User(id=c.product_owner_id, org_id=ORG_A, team_id=TEAM_A, email="owner@example.test", user_kind="human"))
@@ -54,6 +54,9 @@ async def cross_owner_case(scope_case, app, monkeypatch):  # noqa: F811
     await c.db.commit()
     c.path = f"/orchestration/flows/{c.flow.id}/l5-observations/{c.challenge['challenge_id']}"
     app.dependency_overrides[get_current_user] = lambda: c.owner_actor
+    # Authentication is stubbed, but the interactive guard still fingerprints
+    # the session credential to exclude credentials used by release fixtures.
+    test_client.headers["Authorization"] = "Bearer offline-product-owner-session"
     monkeypatch.setattr(routes, "require_native_launch_session", AsyncMock())
     return c
 

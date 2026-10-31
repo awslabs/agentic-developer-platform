@@ -32,7 +32,7 @@ describe('Security configuration', () => {
     await userEvent.type(screen.getByLabelText('AWS region'), 'us-west-2');
     await userEvent.type(screen.getByLabelText('Reason for explicit Security choices'), 'Select the verified AWS connection and region');
     await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
-    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ capabilities: ['threat_model'], region: 'us-west-2', connection_ref: options.connections[1], overrides: expect.arrayContaining([expect.objectContaining({ field: 'region', reason: 'Select the verified AWS connection and region' }), expect.objectContaining({ field: 'connection_ref' })]) }), '"old"'));
+    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ capabilities: ['threat_model'], region: 'us-west-2', connection_ref: options.connections[1], overrides: expect.arrayContaining([expect.objectContaining({ field: 'region', reason: 'Select the verified AWS connection and region' }), expect.objectContaining({ field: 'connection_ref' })]) }), '"old"', undefined, undefined));
     expect(vi.mocked(saveSecurityConfiguration).mock.calls[0][2]).not.toHaveProperty('source_refs');
     expect(await screen.findByText(/No provider setup or assessment was started/)).toBeInTheDocument();
   });
@@ -52,7 +52,7 @@ describe('Security configuration', () => {
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
       source_refs: [{ ...reference, record_type: 'document', record_id: 'document-one', record_revision: '15' }],
       overrides: [expect.objectContaining({ field: 'source_refs', reason: 'Scope the assessment to the selected document revision' })],
-    }), undefined));
+    }), undefined, undefined, undefined));
   });
 
   it('pins an enabled manual trigger to one ready binding, capability and source with a monitoring policy', async () => {
@@ -78,7 +78,7 @@ describe('Security configuration', () => {
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
       triggers: [expect.objectContaining({ kind: 'manual', enabled: true, capability: 'threat_model', binding_id: 'binding-one', source_refs: [documentRef] })],
       monitoring: { poll_interval_seconds: 120, poll_grace_seconds: 180 },
-    }), '"four"'));
+    }), '"four"', undefined, undefined));
   });
 
   it('requires a selected capability and reports unavailable choices', async () => {
@@ -98,7 +98,7 @@ describe('Security configuration', () => {
     await userEvent.type(screen.getByLabelText('AWS region'), 'us-west-2');
     await userEvent.type(screen.getByLabelText('Reason for explicit Security choices'), 'Old intent');
     await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
-    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ region: 'us-west-2' }), '"old"'));
+    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ region: 'us-west-2' }), '"old"', undefined, undefined));
     expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
     expect(onRead).toHaveBeenLastCalledWith(null, null);
     expect(screen.getByRole('button', { name: 'Save Security configuration' })).toBeDisabled();
@@ -113,7 +113,7 @@ describe('Security configuration', () => {
     await userEvent.type(screen.getByLabelText('AWS region'), 'us-west-1');
     await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(saveSecurityConfiguration).mock.calls[1]).toMatchObject(['product-one', 'project-one', { region: 'us-west-1' }, '"fresh"']);
+    expect(vi.mocked(saveSecurityConfiguration).mock.calls[1]).toMatchObject(['product-one', 'project-one', { region: 'us-west-1' }, '"fresh"', undefined, undefined]);
     expect(vi.mocked(saveSecurityConfiguration).mock.calls[1][2]).not.toHaveProperty('source_refs');
   });
 
