@@ -66,6 +66,10 @@ dedicated fixture account:
 
 The producer cannot fix missing infrastructure or permissions. These are
 operator preparation steps, outside native execution and never automatic.
+The [fixture preparation tool](fixture-deployment-preparation.md) builds the
+private queue deployment bundle and exact archive source bundle without
+deploying either. Queue bootstrap, sealing and activation remain separate
+reviewed stages, and producer/owner authority is not installed by that tool.
 
 ## Bind to actual owner admission and execution
 
