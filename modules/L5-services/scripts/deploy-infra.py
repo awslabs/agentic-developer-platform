@@ -102,7 +102,8 @@ def review_plan(plan):
     """A normal release may add/update resources; migration/destruction is separate."""
     if plan.get("errored") or plan.get("complete") is False:
         raise PlanRejected("Terraform plan is incomplete", "incomplete_plan", [],
-                           "Inspect the selected service's private Terraform log and complete its plan before retrying.")
+                           "Run deploy-infra.py plan with the same selected service, private configuration and immutable artifact; "
+                           "inspect that plan's private Terraform log and resolve the incomplete plan before applying.")
     destructive = [{"address": change["address"], "actions": change["change"]["actions"],
                     "reason": "tainted" if change.get("action_reason") == "replace_because_tainted" else "replacement_or_deletion"}
                    for change in plan.get("resource_changes", [])
