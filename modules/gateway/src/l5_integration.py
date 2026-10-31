@@ -54,6 +54,7 @@ from starlette.concurrency import run_in_threadpool
 from src.auth.aws_connection_authority import connection_material, require_assumed_identity, verified_connection_evidence
 from src.auth.dependencies import get_current_user
 from src.auth.l5_delegation import issue_l5_work_delegation
+from src.auth.l5_owner_delegation import create_owner_delegation_router
 from src.auth.native_launch_revocation import require_native_launch_session
 from src.budget.utils import get_period_start_end
 from src.internal.sts_assume_service import assume_role
@@ -2470,6 +2471,7 @@ def incident_work_backend():
 
 router = APIRouter()
 router.include_router(create_router(backend))
+router.include_router(create_owner_delegation_router(backend))
 
 
 class L5ToolCall(BaseModel):
