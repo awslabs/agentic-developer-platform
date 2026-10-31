@@ -80,3 +80,28 @@ async def test_producer_does_not_take_other_services(recurring_transform, servic
     assert await produce_due_schedules(SimpleNamespace(service_id=service_id, sessions=sessions), now=NOW) == 0
     async with sessions() as session:
         assert await session.scalar(select(func.count()).select_from(EventReceipt)) == 0
+
+
+async def test_repair_keeps_retryable_reason_and_stops_after_revoked_consent(recurring_transform):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+    from l5_services.events.recovery import repair_pending_events
+
+    sessions, trigger, _, _ = recurring_transform
+    await configure(sessions, trigger)
+    service = SimpleNamespace(service_id="transform", sessions=sessions,
+        admit_event=AsyncMock(side_effect=HTTPException(503, detail={"code": "schedule_gateway_unavailable"})))
+    await produce_due_schedules(service, now=NOW)
+    assert await repair_pending_events(service, now=NOW) == 0
+    async with sessions() as session:
+        receipt = await session.scalar(select(EventReceipt))
+        assert (receipt.state, receipt.reason) == ("pending", "schedule_gateway_unavailable")
+    service.admit_event.side_effect = HTTPException(403, detail={"code": "delegation_denied"})
+    assert await repair_pending_events(service, now=NOW + timedelta(minutes=1)) == 0
+    assert await repair_pending_events(service, now=NOW + timedelta(minutes=2)) == 0
+    assert service.admit_event.await_count == 2
+    async with sessions() as session:
+        receipt = await session.scalar(select(EventReceipt))
+        assert (receipt.state, receipt.reason) == ("rejected", "delegation_denied")
+        assert await session.scalar(select(func.count()).select_from(Run)) == 0
