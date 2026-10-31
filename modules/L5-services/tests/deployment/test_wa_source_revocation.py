@@ -104,12 +104,13 @@ def connection_for(staged, mutation=None):
     return connect, calls
 
 
-def test_observes_real_provenance_and_four_denied_reads_without_overwriting_foreign_reader(staged):
+def test_observes_real_provenance_and_query_denial_without_overwriting_foreign_reader(staged):
     connection, calls = connection_for(staged)
     case, native, prior, proof, baseline_at = staged
     observed = revocation.collect(case, native, prior, "unlink-operation", baseline_at, connection)
     assert observed["source_revocation_observed"] is True and observed["provider_effect_count"] is None
-    assert len(observed["denied_paths"]) == 4 and len(calls) == 10
+    assert len(observed["denied_paths"]) == 5 and len(calls) == 11
+    assert "results/selected-result/findings" in observed["denied_paths"]
     attached = revocation.attach(prior, observed)
     assert attached["clients"]["denial"] == prior["clients"]["denial"]
     assert attached["clients"]["source_revocation"]["reader"]["user_id"] == "owner"

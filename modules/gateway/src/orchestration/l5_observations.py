@@ -210,6 +210,10 @@ async def read(db, *, flow_id, challenge_id, human, now=None):
         except (TypeError, ValueError, KeyError):
             raise ObservationError("l5_observation_unverifiable") from None
         require(valid, "l5_observation_unverifiable")
+        if data["request"]["subject"] == "run_submission":
+            from src.l5_observation_effects import verify_submission
+
+            await verify_submission(db, parent=row, data=data, body=body, now=observed_at)
         if data["request"]["subject"].startswith("native_"):
             await verify_launch(db, parent=row, data=data, body=body, now=observed_at)
         receipt = {"receipt_id": observed.id, "actor_id": observed.actor_id, **payload}
@@ -229,9 +233,16 @@ async def record(db, *, flow_id, challenge_id, human, body, now=None):
     existing = await db.get(OrchestrationDecision, observation_id)
     if existing is not None:
         prior = json.loads(existing.reason)
-        require(prior.get("observed") == body.model_dump(mode="json"), "l5_observation_already_recorded")
+        require(
+            RecordObservation.model_validate(prior["observed"]).model_dump(mode="json") == body.model_dump(mode="json"),
+            "l5_observation_already_recorded",
+        )
         return await read(db, flow_id=flow_id, challenge_id=challenge_id, human=human, now=now)
     validate_observed_fields(request, data["snapshot"]["selection"], body)
+    if request.subject == "run_submission":
+        from src.l5_observation_effects import verify_submission
+
+        await verify_submission(db, parent=row, data=data, body=body, now=now)
     if request.subject.startswith("native_"):
         await verify_launch(db, parent=row, data=data, body=body, now=now)
     else:
@@ -269,11 +280,19 @@ def validate_observed_fields(request, selected, body):
         },
         "native_ui": {"displayed_native_hostname": selected.get("native_hostname")},
         "native_denial": {},
+        "run_submission": {},
     }[request.subject]
+    require(request.subject != "run_submission" or body.launch_receipt_id is None, "l5_observation_fields_mismatch")
     values = {key: value for key, value in observed.items() if key.startswith("displayed_") and value is not None}
     require(set(values) <= set(expected), "l5_observation_fields_mismatch")
+    require(
+        (body.submitted_run_id is not None) == (request.subject == "run_submission" and body.observation == "submitted"),
+        "l5_observation_fields_mismatch",
+    )
     if body.observation != "mismatch":
         require(
-            values == expected and body.observation == ("denied" if request.subject == "native_denial" else "displayed"),
+            values == expected
+            and body.observation
+            == ("denied" if request.subject == "native_denial" else "submitted" if request.subject == "run_submission" else "displayed"),
             "l5_observation_fields_mismatch",
         )

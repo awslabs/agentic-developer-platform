@@ -164,9 +164,14 @@ def failure_diagnosis(terminal, operations, *, runtime_unverified=False):
                 "Ask the target-account IAM owner to check the failed request, role policy, permission boundary and SCPs. "
                 "Verify the required access before resuming."
             )
-        elif "native_console_automation_disabled" in report:
-            diagnosis.reported_blocker = "The agent report identifies disabled AWS Console automation as a qualification prerequisite."
-            diagnosis.suggested_fix = "The target owner must authorize the required console tests or select an approved target before resuming."
+        elif "native_console_automation_disabled" in report or "browser_automation_disabled" in report:
+            diagnosis.reported_blocker = "The historical agent report says qualification required automation that the execution policy disabled."
+            diagnosis.suggested_fix = (
+                "Check the current qualification implementation and accepted workflow revision against this report. "
+                "Use a supported API or attributed human-observation path while keeping browser and AWS Console automation disabled; "
+                "the path must still satisfy the original acceptance checks. "
+                "If neither path exists, resolve that integration gap before resuming. A disabled-policy error does not authorize automation."
+            )
         elif re.search(r"mergeable_state.{0,10}dirty|branch_not_mergeable|repair workspace.{0,30}(behind|stale)", report, re.I):
             diagnosis.reported_blocker = "The agent report identifies a stale or conflicting repair branch."
             diagnosis.suggested_fix = (

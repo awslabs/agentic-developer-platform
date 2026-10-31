@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { configureDevOpsPrevention, getDevOpsBinding, getDevOpsBindingOperation, getDevOpsPrevention, getDevOpsPublication, getDevOpsRun, launchDevOpsBrowser, listDevOpsBindings, listDevOpsEvents, listDevOpsFindings, listDevOpsResults, listDevOpsRuns, retryDevOpsPublication, startDevOpsBindingOperation, submitDevOpsRun, matchesSecurityScope, type BindingRequest, type DevOpsBinding, type DevOpsConfiguration, type DevOpsEvent, type DevOpsPrevention, type DevOpsResult, type DevOpsRun, type DevOpsRunInput, type SecurityBindingOperation, type SecurityFinding, type SecurityPublication, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
+import DevOpsReleaseEvidence, { type DevOpsObservation } from './DevOpsReleaseEvidence';
 
 interface Props { productId: string; projectId: string; configuration: Versioned<DevOpsConfiguration>; onAccessDenied: () => void }
 const denied = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error && (error.status === 403 || error.status === 404);
@@ -19,13 +20,19 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   const [publication, setPublication] = useState<SecurityPublication | null>(null);
   const [selectedResult, setSelectedResult] = useState('');
   const [capability, setCapability] = useState<DevOpsRunInput['capability']>('investigation');
+  const [evidence, setEvidence] = useState<DevOpsObservation | null>(null);
+  const [evidenceRun, setEvidenceRun] = useState<string | null>(null);
+  const [evidenceLaunch, setEvidenceLaunch] = useState<string | null>(null);
+  const [issuedLaunchUrl, setIssuedLaunchUrl] = useState<{ url: string; expiresAt: string } | null>(null);
+  const evidenceAttempts = useRef(new Set<string>());
+  const selectEvidence = useCallback((value: DevOpsObservation | null) => { setEvidence(value); setEvidenceRun(null); setEvidenceLaunch(null); setIssuedLaunchUrl(null); }, []);
   const [runInput, setRunInput] = useState('{"kind":"investigation","question":"","resource_refs":[],"telemetry_refs":[]}');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [readbackFailed, setReadbackFailed] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [uncertain, setUncertain] = useState<{ kind: 'binding' | 'run'; receipt: string; request: BindingRequest | DevOpsRunInput } | null>(null);
+  const [uncertain, setUncertain] = useState<{ kind: 'binding' | 'run'; receipt: string; request: BindingRequest | DevOpsRunInput; observationChallenge?: string } | null>(null);
   const generation = useRef(0);
   const selection = useRef('');
 
@@ -110,17 +117,23 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     if (loading || busy || (readbackFailed && !retry) || (uncertain && !retry)) return;
     const generationAtStart = generation.current;
     setBusy(true); setError(''); setMessage('');
+    const observed = evidence?.subject === 'run_submission' ? evidence : null;
     try {
-      const accepted = await submitDevOpsRun(productId, projectId, request, receipt);
+      if (observed && (retry || evidenceAttempts.current.has(observed.challenge_id) || evidenceRun || Date.parse(observed.expires_at) <= Date.now())) throw new Error('Read the original evidence before retrying');
+      if (observed) evidenceAttempts.current.add(observed.challenge_id);
+      const accepted = observed
+        ? await submitDevOpsRun(productId, projectId, request, observed.receipt, observed.challenge_id)
+        : await submitDevOpsRun(productId, projectId, request, receipt);
       if (generationAtStart !== generation.current) return;
       if (!matches(accepted.value)) throw { status: 403 };
+      if (observed) setEvidenceRun(accepted.value.run_id);
       setUncertain(null); setMessage(`Run ${accepted.value.run_id}: ${accepted.value.state}. Refresh for provider readback.`);
       setRuns(current => [accepted.value, ...current]);
     } catch (requestError) {
       if (generationAtStart !== generation.current) return;
       if (denied(requestError)) fail(requestError);
       else if (stale(requestError)) { setReadbackFailed(true); setDetail(null); setError('Run admission changed. Refresh configuration and binding before acting.'); }
-      else { setUncertain({ kind: 'run', receipt, request }); setError('Run submission not confirmed. Retry only with its original receipt.'); }
+      else { setUncertain({ kind: 'run', receipt: observed ? observed.receipt : receipt, request, ...(observed ? { observationChallenge: observed.challenge_id } : {}) }); setError(observed ? 'Read the original observation effect receipts before further action. Do not repeat an uncertain UI submission.' : 'Run submission not confirmed. Retry only with its original receipt.'); }
     } finally { if (generationAtStart === generation.current) setBusy(false); }
   }
 
@@ -143,13 +156,23 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     if (!detail || !ready('native_ui') || busy) return;
     setBusy(true); setError('');
     const request = generation.current;
+    const observed = evidence?.subject === 'native_ui' ? evidence : null;
     try {
-      const response = await launchDevOpsBrowser(productId, projectId, detail.value.binding_id, configuration.value.revision);
+      if (observed && (evidenceAttempts.current.has(observed.challenge_id) || evidenceLaunch || Date.parse(observed.expires_at) <= Date.now())) throw new Error('Read the original launch receipt');
+      if (observed) evidenceAttempts.current.add(observed.challenge_id);
+      const response = observed
+        ? await launchDevOpsBrowser(productId, projectId, detail.value.binding_id, configuration.value.revision, observed.challenge_id)
+        : await launchDevOpsBrowser(productId, projectId, detail.value.binding_id, configuration.value.revision);
       if (request !== generation.current || detail.value.binding_id !== selection.current) return;
       if (response.binding_id !== detail.value.binding_id || !response.launch_url.startsWith('https://signin.aws.amazon.com/federation?')
         || Date.parse(response.expires_at) <= Date.now()) throw new Error();
-      window.location.assign(response.launch_url);
-    } catch (launchError) { if (request === generation.current) { if (denied(launchError)) fail(launchError); else setError('Native launch is unavailable. Check your session and binding, then retry.'); } }
+      if (observed) {
+        if (!response.observation_receipt_id) throw new Error('Launch receipt unavailable');
+        setEvidenceLaunch(response.observation_receipt_id);
+        setIssuedLaunchUrl({ url: response.launch_url, expiresAt: response.expires_at });
+        setMessage('Your SSO launch is ready. Continue to the native UI, then return here to record your arrival.');
+      } else window.location.assign(response.launch_url);
+    } catch (launchError) { if (request === generation.current) { if (denied(launchError)) fail(launchError); else setError(observed ? 'Read the original observation launch receipts before further action. Do not repeat an uncertain SSO launch.' : 'Native launch is unavailable. Check your session and binding, then retry.'); } }
     finally { if (request === generation.current) setBusy(false); }
   }
 
@@ -187,7 +210,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     <button type="button" onClick={() => void refresh()} disabled={loading || busy}>Refresh DevOps readback</button>
     <p>{bindings.length ? `${bindings.length} bindings` : 'No DevOps bindings. Create one only after reviewing this configuration.'}</p>
     <button type="button" disabled={loading || readbackFailed || busy || Boolean(uncertain) || configuration.value.state === 'disabled'} onClick={() => void startBinding({ action: 'create', configuration_revision: configuration.value.revision })}>Create provider binding</button>
-    {uncertain && <button type="button" disabled={busy} onClick={() => {
+    {uncertain && !uncertain.observationChallenge && <button type="button" disabled={busy} onClick={() => {
       const pending = uncertain;
       setUncertain(null);
       void (pending.kind === 'binding' ? startBinding(pending.request as BindingRequest, pending.receipt, true) : startRun(pending.request as DevOpsRunInput, pending.receipt, true));
@@ -197,6 +220,8 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     </div>}
     <label>Existing DevOps bindings <select value={bindingId} onChange={event => void inspectBinding(event.target.value)}><option value="">Select a binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} ({item.state})</option>)}</select></label>
     {detail && <div>
+      {issuedLaunchUrl && <button type="button" onClick={() => { if (evidence && Date.parse(evidence.expires_at) > Date.now() && Date.parse(issuedLaunchUrl.expiresAt) > Date.now()) window.open(issuedLaunchUrl.url, '_blank', 'noopener,noreferrer'); else setError('The issued SSO launch expired. Read its original receipt before further action.'); }}>Continue with issued SSO launch</button>}
+      <DevOpsReleaseEvidence productId={productId} projectId={projectId} bindingId={detail.value.binding_id} configurationId={configuration.value.configuration_id} revision={configuration.value.revision} runId={evidenceRun} launchReceipt={evidenceLaunch} onSelect={selectEvidence} />
       <p>Binding {detail.value.binding_id}: {detail.value.state}; ownership: {detail.value.ownership}; generation {detail.value.generation}.</p>
       <p>Binding gaps: {detail.value.gaps.join(', ') || 'none reported'}</p>
       <ul>{detail.value.readiness.map(item => <li key={item.capability}>{item.capability}: {item.state} ({item.reason_codes.join(', ') || 'no reason'}); {ready(item.capability) ? 'current' : 'stale or unverified'}</li>)}</ul>

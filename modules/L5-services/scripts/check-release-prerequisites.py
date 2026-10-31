@@ -83,6 +83,14 @@ def check(service, source_sha, environment, *, operation="release"):
         if fixture is not None and source_valid and not source_matches(fixture, source_sha):
             failures.append(blocker("fixture_source_mismatch", fixture_name,
                 "Review and authorize the fixture for the selected source revision, including every supplied source pin."))
+    if service == "devops" and operation == "release" and fixture is not None and source_valid and source_matches(fixture, source_sha):
+        selected = fixture.get("fixture", fixture) if "bundle_version" in fixture else fixture
+        if environment.get("L5_BROWSER_AUTOMATION", "disabled") != "allowed":
+            manual = selected.get("manual_ui", {})
+            if not isinstance(manual, dict) or manual.get("mode") != "authenticated-human":
+                failures.append(blocker("devops_human_evidence_required", fixture_name,
+                    "Select the original two human observers and UI receipt in manual_ui before release. "
+                    "Keep browser and AWS Console automation disabled; runtime preflight verifies the complete scope."))
     infrastructure = (object_input(environment, "ADP_L5_INFRA_CONFIG_JSON", "ADP_L5_INFRA_CONFIG_JSON", failures)
                       if operation != "publish" else None)
     if infrastructure is not None:

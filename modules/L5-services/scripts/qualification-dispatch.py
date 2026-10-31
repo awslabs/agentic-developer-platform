@@ -127,7 +127,7 @@ def check_console_policy(service, policy):
 def check_browser_policy(service, policy):
     """Keep first-party UI testing distinct from AWS management-console policy."""
     service = service_name(service)
-    if service in BROWSER_SERVICES - {"security"} and policy != "allowed":
+    if service in BROWSER_SERVICES - {"security", "devops"} and policy != "allowed":
         raise ValueError(
             f"browser_automation_disabled: {service} full qualification includes UI checks. "
             "The protected target does not allow browser automation. Run the separate "

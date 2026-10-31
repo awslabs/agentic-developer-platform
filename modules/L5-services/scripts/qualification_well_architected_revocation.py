@@ -7,7 +7,8 @@ from urllib.parse import quote
 
 from l5_services.adapters.well_architected.qualification import ProductReader
 from qualification_well_architected_observations import digest, selections
-from qualification_well_architected_reuse import human, timestamp
+from qualification_well_architected_reuse import canonical, human, timestamp
+from qualification_well_architected_denials import denied_reads, verify_baseline
 
 
 def selected_operations(value, cases):
@@ -118,22 +119,27 @@ def collect(case, native, prior, operation_id, baseline_at, connection):
 
         before = current()
         paths = ["results/" + quote(case["result_id"], safe=""), "runs/" + quote(case["run_id"], safe="") + "/source-manifest"]
+        baseline = prior.get("clients", {}).get("denial_baseline")
+        if baseline is not None:
+            if baseline.get("reader") != actor:
+                raise ValueError("source denial baseline belongs to another owner")
+            paths = verify_baseline(baseline, case, native["result"], native["source_manifest"])
+        else:
+            paths.append(paths[0] + "/findings")
         paths.append(paths[0] + "/publication-status")
         task_id = prior.get("clients", {}).get("usage", {}).get("task_id")
         if task_id is not None:
             if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task_id):
                 raise ValueError("retained later task identity is invalid")
             paths.append(paths[0] + "/design-usage/" + quote(task_id, safe=""))
-        for denied_path in paths:
-            response = client.get(reader.path + "/" + denied_path)
-            if response.status_code != 404 or response.json() != {"detail": {"code": "not_found"}}:
-                raise ValueError("the original reader received content or an unverified denial after unlink")
+        denied_reads(client, reader, paths)
         after = current()
         if stable_proof(before) != stable_proof(after) or human(client) != actor:
             raise ValueError("source transition or reader changed during denied-content readback")
     return {"source": "authenticated-product-api", "scope": case["scope"], "run_id": case["run_id"],
             "result_id": case["result_id"], "result_revision": case["result_revision"], "reader": actor,
             "proof": after, "proof_sha256": digest(after), "denied_paths": paths,
+            "baseline_digest": canonical(baseline) if baseline else None, "baseline_at": baseline_at.isoformat(),
             "status": 404, "derived_content_bytes": 0, "source_revocation_observed": True,
             "provider_effect_count": None, "execution_authorized": False}
 

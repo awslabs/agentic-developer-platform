@@ -564,3 +564,180 @@ async def test_real_save_then_fresh_human_observation_exports_returned_revision(
     assert human["release"] == before_effect["release"]
     assert human["challenge_id"] != before_effect["challenge_id"]
     assert exported["release_check_completed"] is exported["native_qualified"] is False
+
+
+@pytest.fixture
+async def submission_case(effect_case):
+    from l5_services.models.run import Run
+
+    from src.orchestration.l5_observation_contract import PrepareObservation
+
+    c = effect_case
+    request = PrepareObservation.model_validate({**c.request.model_dump(), "subject": "run_submission", "request_key": "devops-ui-submit-0001"})
+    c.challenge = await observations.prepare(c.db, flow_id=c.flow.id, human=c.human, request=request)
+    await c.db.commit()
+    c.inputs = {
+        "service_id": "devops",
+        "configuration_revision": 1,
+        "binding_id": c.binding.binding_id,
+        "capability": "investigation",
+        "devops_input": {"kind": "investigation", "question": "synthetic"},
+    }
+    c.receipt = "devops-ui-request-0001"
+    c.http_request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/runs",
+            "headers": [(effects.HEADER.lower().encode(), c.challenge["challenge_id"].encode()), (b"x-adp-observation-operation", b"submit")],
+        }
+    )
+
+    async def submit(product, project, service, inputs, key, *, replay_only):
+        assert not replay_only and key == c.receipt
+        run = Run(
+            tenant_id=ORG_A,
+            run_id="human-ui-run",
+            product_id=product,
+            project_id=project,
+            service_id=service,
+            configuration_id=c.config.configuration_id,
+            configuration_revision=1,
+            binding_id=c.binding.binding_id,
+            binding_generation=1,
+            trigger_id="manual",
+            input=inputs,
+            admission={"scope": {"tenant_id": ORG_A, "product_id": product, "project_id": project}},
+            deadline_at=c.now + timedelta(hours=1),
+        )
+        c.db.add(run)
+        await c.db.flush()
+        from l5_services.models.receipt import RunReceipt
+
+        c.db.add(
+            RunReceipt(
+                tenant_id=ORG_A,
+                product_id=product,
+                project_id=project,
+                service_id=service,
+                actor_id=APPROVER,
+                operation="submit",
+                idempotency_key=key,
+                run_id=run.run_id,
+                request_hash=effects.digest({"input": inputs, "event_id": None, "exclusions": []}),
+                expires_at=run.deadline_at,
+            )
+        )
+        await c.db.commit()
+        return run
+
+    c.backend.submit = AsyncMock(side_effect=submit)
+    c.wrapper = effects.EffectBackend(c.backend, c.http_request, Response())
+    return c
+
+
+async def test_fresh_ui_submit_needs_its_own_human_assertion_and_exact_canonical_effect(submission_case):
+    from src.orchestration.l5_observation_contract import RecordObservation
+
+    c = submission_case
+    run = await c.wrapper.submit(c.product.id, c.project.id, "devops", c.inputs, c.receipt)
+    body = RecordObservation(snapshot_sha256=c.challenge["snapshot_sha256"], observation="submitted", submitted_run_id=run.run_id)
+    recorded = await observations.record(c.db, flow_id=c.flow.id, challenge_id=c.challenge["challenge_id"], human=c.human, body=body)
+    assert recorded["observation_receipt"]["observed"]["submitted_run_id"] == run.run_id
+    assert recorded["native_qualified"] is recorded["release_check_completed"] is False
+    facts = await read_effect(c.db, flow_id=c.flow.id, challenge_id=c.challenge["challenge_id"], human=c.human)
+    assert facts["operation"] == "submit" and facts["events"][-1]["returned_run_id"] == run.run_id
+    assert facts["request_sha256"] == effects.digest({"input": c.inputs, "idempotency_key": c.receipt})
+    with pytest.raises(HTTPException) as duplicate:
+        await c.wrapper.submit(c.product.id, c.project.id, "devops", c.inputs, c.receipt)
+    assert duplicate.value.detail["code"] == "l5_effect_already_attempted"
+    c.backend.submit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("boundary", ["missing_effect", "wrong_run", "wrong_binding", "wrong_configuration"])
+async def test_ui_assertion_cannot_invent_or_rebind_submission(submission_case, boundary):
+    from l5_services.models.run import Run
+
+    from src.orchestration.l5_observation_contract import RecordObservation
+    from src.orchestration.l5_observation_scope import ObservationError
+
+    c = submission_case
+    if boundary != "missing_effect":
+        await c.wrapper.submit(c.product.id, c.project.id, "devops", c.inputs, c.receipt)
+    if boundary in {"wrong_binding", "wrong_configuration"}:
+        run = await c.db.get(Run, (ORG_A, "human-ui-run"))
+        if boundary == "wrong_binding":
+            run.binding_id = "another-binding"
+        else:
+            run.input = {**run.input, "configuration_revision": 2}
+        await c.db.commit()
+    body = RecordObservation(
+        snapshot_sha256=c.challenge["snapshot_sha256"],
+        observation="submitted",
+        submitted_run_id="foreign-run" if boundary == "wrong_run" else "human-ui-run",
+    )
+    with pytest.raises(ObservationError, match="unverifiable"):
+        await observations.record(c.db, flow_id=c.flow.id, challenge_id=c.challenge["challenge_id"], human=c.human, body=body)
+
+
+async def test_submit_is_rejected_before_effect_for_changed_original_binding(submission_case):
+    c = submission_case
+    with pytest.raises(HTTPException) as rejected:
+        await c.wrapper.submit(c.product.id, c.project.id, "devops", {**c.inputs, "binding_id": "foreign"}, c.receipt)
+    assert rejected.value.detail["code"] == "l5_effect_selection_mismatch"
+    c.backend.submit.assert_not_awaited()
+
+
+async def test_uncertain_ui_submit_keeps_original_effect_and_never_retries(submission_case):
+    c = submission_case
+    submit = c.backend.submit.side_effect
+
+    async def committed_then_lost(*args, **kwargs):
+        await submit(*args, **kwargs)
+        raise RuntimeError("Response lost")
+
+    c.backend.submit.side_effect = committed_then_lost
+    with pytest.raises(RuntimeError):
+        await c.wrapper.submit(c.product.id, c.project.id, "devops", c.inputs, c.receipt)
+    facts = await read_effect(c.db, flow_id=c.flow.id, challenge_id=c.challenge["challenge_id"], human=c.human)
+    assert facts["outcome"] == "unknown"
+    assert len(facts["events"]) == 2
+    with pytest.raises(HTTPException) as duplicate:
+        await c.wrapper.submit(c.product.id, c.project.id, "devops", c.inputs, c.receipt)
+    assert duplicate.value.detail["code"] == "l5_effect_already_attempted"
+    c.backend.submit.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "boundary", ["invalid_json", "list_payload", "wrong_contract", "naive_timestamp", "after_observation", "missing_submission", "receipt_mismatch"]
+)
+async def test_submission_assertion_rejects_malformed_or_late_effect(submission_case, boundary):
+    from src.orchestration.l5_observation_contract import RecordObservation
+    from src.orchestration.l5_observation_scope import ObservationError
+
+    c = submission_case
+    await c.wrapper.submit(c.product.id, c.project.id, "devops", c.inputs, c.receipt)
+    parent = await c.db.get(OrchestrationDecision, c.challenge["challenge_id"])
+    row = await c.db.get(OrchestrationDecision, effects.receipt_id(parent.id, "after"))
+    value = json.loads(row.reason)
+    observed_at = effects.datetime.now(effects.UTC)
+    if boundary == "wrong_contract":
+        value["contract"] = "other/v1"
+    elif boundary == "naive_timestamp":
+        value["recorded_at"] = observed_at.replace(tzinfo=None).isoformat()
+    elif boundary == "after_observation":
+        value["recorded_at"] = (observed_at + timedelta(seconds=1)).isoformat()
+    elif boundary == "missing_submission":
+        del value["submission"]
+    elif boundary == "receipt_mismatch":
+        value["submission"]["idempotency_key_sha256"] = "0" * 64
+    bad = SimpleNamespace(**{column.key: getattr(row, column.key) for column in row.__table__.columns})
+    bad.reason = "{bad" if boundary == "invalid_json" else "[]" if boundary == "list_payload" else json.dumps(value)
+
+    async def get(model, identity, **kwargs):
+        return bad if model is OrchestrationDecision and identity == row.id else await c.db.get(model, identity, **kwargs)
+
+    db = SimpleNamespace(get=get, scalars=c.db.scalars)
+    body = RecordObservation(snapshot_sha256=c.challenge["snapshot_sha256"], observation="submitted", submitted_run_id="human-ui-run")
+    with pytest.raises(ObservationError, match="l5_effect_unverifiable"):
+        await effects.verify_submission(db, parent=parent, data=json.loads(parent.reason), body=body, now=observed_at)

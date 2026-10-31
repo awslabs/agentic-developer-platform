@@ -1,3 +1,7 @@
+jest.mock('./operations-story-tools', () => ({
+  ...jest.requireActual('./operations-story-tools'),
+  invokeOperationsStoryTool: jest.fn().mockResolvedValue(JSON.stringify({ story_board: { state: 'absent' } })),
+}));
 jest.mock('@anthropic-ai/claude-agent-sdk', () => ({
   query: jest.fn(), createSdkMcpServer: jest.fn(({ tools }) => ({ tools })),
   tool: jest.fn((name) => ({ name })),
@@ -18,6 +22,9 @@ import { main } from './operations-story-entry';
 import { ENVELOPE_HEADER } from './control-listener';
 import { ENVELOPE_AUDIENCE, ENVELOPE_ISSUER, ENVELOPE_VERSION } from './control-envelope';
 import * as revalidation from './control-revalidation';
+import { invokeOperationsStoryTool } from './operations-story-tools';
+import { savedBoard } from './__tests__/operations-board-fixture';
+import { ExplanationEvents } from './explanation-events';
 import { ClaudeProgress } from './claude-progress';
 
 const TOKEN = 'operations-control-test-token';
@@ -300,3 +307,29 @@ it('records a signed abort as cancellation and never starts another SDK attempt'
     test.restore();
   }
 }, 10000);
+
+
+it('restores the saved plan before the first Claude model step and merges current task updates', async () => {
+  const test = await fixture();
+  process.env.TARGET_REPO = 'example/service';
+  process.env.FEATURE_AGENT_EXPLANATIONS_ENABLED = 'true';
+  (invokeOperationsStoryTool as jest.Mock).mockResolvedValueOnce(JSON.stringify({ story_board: savedBoard() }));
+  const events = jest.spyOn(ExplanationEvents.prototype, 'publish');
+  (query as jest.Mock).mockImplementation(({ prompt }) => Object.assign((async function* () {
+    expect(events.mock.calls.some(([text, detail]) => detail?.category === 'plan' && text.includes('AC-c1'))).toBe(true);
+    expect(JSON.stringify((await prompt[Symbol.asyncIterator]().next()).value)).toContain('Original completion evidence');
+    yield { type: 'assistant', message: { id: 'progress', content: [
+      { type: 'tool_use', id: 'generic', name: 'TodoWrite', input: { todos: [{ content: 'Replace with generic stages', status: 'pending' }] } },
+      { type: 'tool_use', id: 'update', name: 'TodoWrite', input: { todos: [{ content: 'AC-i1 [done] Deploy', status: 'completed' }] } },
+    ] } };
+    yield { type: 'result', subtype: 'success', result: 'Saved tasks continued.' };
+  })(), { close: jest.fn() }));
+  try {
+    await main();
+    const plans = events.mock.calls.filter(([, detail]) => detail?.category === 'plan').map(([text]) => text);
+    expect(plans).toHaveLength(2);
+    expect(plans[1]).toContain('☑ `infra` AC-i1');
+    expect(plans[1]).toContain('⛔ `test` AC-t1');
+    expect(plans[1]).not.toContain('generic stages');
+  } finally { test.restore(); }
+});

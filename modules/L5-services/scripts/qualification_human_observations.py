@@ -132,12 +132,18 @@ def collect(environment, selector, *, opener=None):
             or any(release.get(key) != value for key, value in expected.items())):
         raise ValueError("Export belongs to another release run, source or accepted contract")
     observed = facts["observed"]
-    if (not isinstance(observed, dict) or set(observed) != {
+    if (not isinstance(observed, dict) or set(observed) - {"submitted_run_id"} != {
                 "snapshot_sha256", "observation", "displayed_configuration_revision", "displayed_result_id",
                 "displayed_result_revision", "displayed_native_hostname", "launch_receipt_id",
             } or observed.get("snapshot_sha256") != selector["snapshot_sha256"]
-            or observed.get("observation") not in {"displayed", "denied", "mismatch"}):
+            or observed.get("observation") not in {"displayed", "denied", "mismatch", "submitted"}):
         raise ValueError("Export has no bounded human observation")
+    submitted = observed.get("submitted_run_id")
+    if (observed["observation"] == "submitted" and (
+            selector["selection"]["service_id"] != "devops" or selector["selection"]["subject"] != "run_submission"
+            or not isinstance(submitted, str) or not 1 <= len(submitted) <= 36)
+            or observed["observation"] != "submitted" and submitted is not None):
+        raise ValueError("Submission evidence needs its exact DevOps run and original human subject")
     return CollectedHumanObservation(json.dumps(document, sort_keys=True, separators=(",", ":")), _ISSUER)
 
 

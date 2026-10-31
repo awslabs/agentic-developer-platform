@@ -37,6 +37,11 @@ def timestamp(value):
 
 def task_identity(client, selection, task_id, run):
     task = get_json(client, "/api/v1/tasks/" + quote(task_id, safe=""))
+    return verify_task(task, selection, task_id, run)
+
+
+def verify_task(task, selection, task_id, run):
+    """Revalidate retained canonical task evidence without accepting a pass flag."""
     scope = selection["scope"]
     admission = run.get("admission") or {}
     causal = {run.get("run_id"), run.get("trigger_id"), admission.get("task_id"), (run.get("input") or {}).get("task_id")}
@@ -128,5 +133,7 @@ def collect_usage(client, product, path, selection, result, publication, *, read
         raise ValueError("later-task authority changed during collection")
     if consent is not None and retained_authorization(client, product.path + "/" + path, selection, actor, result, publication) != consent:
         raise ValueError("retained-result consent changed during collection")
-    return {**usage, "task_id": task_id, "actor_id": actor["user_id"], "task": task, "retained_authorization": consent,
+    origin = {key: run.get(key) for key in ("run_id", "trigger_id", "admission", "input")}
+    return {**usage, "task_id": task_id, "actor_id": actor["user_id"], "actor": actor,
+            "task": task, "origin": origin, "retained_authorization": consent,
             "source": "authenticated-product-api", "provider_effect_count": None}

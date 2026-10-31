@@ -90,6 +90,11 @@ class RetainedTransformObserver:
 
     async def verify_checks(self, *, intent, run, result, base_files, authority):
         checkpoint = await self._checkpoint(intent, authority)
+        trace = checkpoint["observation"].get("capability_trace")
+        if trace is not None:
+            from l5_services.adapters.transform.provider_trace import verify_provider_trace
+            verify_provider_trace(trace, native_id=run.native_job_ref["native_id"],
+                                  agent_minutes=run.admission["limits"]["agent_minutes"])
         checkpoints = [{"kind": "provider", "checkpoint": checkpoint}]
         observed = checkpoint["observation"]
         candidate = {name: base64.b64decode(content, validate=True)

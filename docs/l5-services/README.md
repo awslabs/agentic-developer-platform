@@ -25,6 +25,7 @@ in [modules/L5-services](../../modules/L5-services/README.md).
 - [Consistency and verification](verification.md): evidence limits and acceptance mapping.
 - [Well-Architected Agent architecture](well-architected/architecture.md): source-only native review design, seven-story backlog and current complete audit (design approved; live acceptance pending).
 - [DevOps Agent configuration manual](devopsagnent/configuration/README.md): AWS setup steps, existing CLI operations and the Product Profile configuration mapping.
+- [DevOps qualification with human UI observations](devopsagnent/manual-qualification.md): original user submission and ADP SSO evidence while browser automation remains disabled.
 - [DevOps Agent implementation backlog](devopsagnent/backlog.md): common architecture, 19 stories, shared Security dependencies, delivery waves and advisory file groups.
 - [Transform, Well-Architected and FinOps expansion](capability-expansion.md): proposed service epics, shared architecture, Profile ownership and grouped delivery.
 - [Transform architecture and backlog](transform/README.md): bounded modernization, shared execution and seven native stories.
