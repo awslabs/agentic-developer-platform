@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -282,6 +283,11 @@ def installed_gateway(snapshot, state=None):
         environment = {
             **os.environ,
             "HOME": str(home),
+            # The installer deliberately honors inherited deployment stores.
+            # Keep both legacy and named stores inside this run-owned fixture.
+            "ADP_HOME": str(home / ".adp"),
+            "BG_CONFIG_DIR": str(home / ".bedrock-gateway"),
+            "ADP_LEGACY_CONFIG_DIR": str(home / ".bedrock-gateway"),
             "AWS_CONFIG_FILE": "/dev/null",
             "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
             "AWS_EC2_METADATA_DISABLED": "true",
@@ -293,6 +299,9 @@ def installed_gateway(snapshot, state=None):
             "ADP_TENANT",
             "ADP_DEPLOYMENT",
             "ADP_DEPLOYMENT_ID",
+            "ADP_DEPLOYMENT_NAME",
+            "ADP_DEPLOYMENT_SOURCE",
+            "ADP_DEPLOYMENT_URL",
         ):
             environment.pop(name, None)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -729,6 +738,36 @@ def insights_cli_denial_coverage():
 
 
 class I23Scenarios(unittest.TestCase):
+    def test_installed_cli_does_not_use_inherited_operator_stores(self):
+        with tempfile.TemporaryDirectory(prefix="adp-foreign-fixture-") as temporary:
+            foreign = Path(temporary)
+            config = foreign / "config"
+            config.mkdir(mode=0o700)
+            (config / "config.json").write_text(json.dumps({
+                "gateway_url": "https://foreign.example/api",
+            }))
+            (config / "tokens.json").write_text('{"refresh_token":"fixture-only"}')
+            expected = {path.name: path.read_bytes() for path in config.iterdir()}
+            with patch.dict(os.environ, {
+                "ADP_HOME": str(foreign / "adp"),
+                "BG_CONFIG_DIR": str(config),
+                "ADP_LEGACY_CONFIG_DIR": str(config),
+                "ADP_DEPLOYMENT_ID": "foreign-id",
+                "ADP_DEPLOYMENT_NAME": "foreign",
+                "ADP_DEPLOYMENT_SOURCE": "inherited",
+                "ADP_DEPLOYMENT_URL": "https://foreign.example/api",
+            }):
+                snapshot = fixed_snapshot()[0]
+                with installed_gateway(snapshot) as (binary, environment, token, gateway_url):
+                    home = Path(environment["HOME"])
+                    self.assertEqual(environment["BG_CONFIG_DIR"], str(home / ".bedrock-gateway"))
+                    self.assertEqual(environment["ADP_LEGACY_CONFIG_DIR"], str(home / ".bedrock-gateway"))
+                    self.assertEqual(environment["ADP_HOME"], str(home / ".adp"))
+                    observed = read_result(binary, environment, token, gateway_url, registry.EVENT_TIME)
+                    self.assertEqual(observed["dataset_version"], snapshot["dataset_version"])
+            self.assertEqual({path.name: path.read_bytes() for path in config.iterdir()}, expected)
+            self.assertFalse((foreign / "adp").exists())
+
     def test_insights_cli_context_read(self):
         insights_cli_context_read()
 
