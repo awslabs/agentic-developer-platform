@@ -59,6 +59,22 @@ original evaluator can compare the exact admission pins across all surfaces.
 
 ## Recovery
 
+An authenticated original flow-policy owner or platform operator can read
+`GET /api/orchestration/flows/{flow_id}/security-evidence-rosters`, optionally
+filtered by `node_id`. Current workspace membership remains required. Follow
+`next_offset` with the same filters to inspect later pages. The response contains
+only the original frozen case identifiers, fixture hash/expiry and attributed
+release dispatch metadata. It retains paused, expired and superseded history and
+does not read tenant Product content or local human evidence.
+
+`no_roster_recorded` means this retained flow history has no roster record; it
+does not prove that no historical grant existed. An inaccessible flow returns a
+generic not-found response. Unverifiable records return
+`security_evidence_roster_unavailable`, so missing current configurations cannot
+be mistaken for an unfrozen fixture. A roster proves what the release requested,
+not local owner consent, native authority or acceptance. This lookup changes no
+fixture, grant, workflow, source or execution state.
+
 Use **Read request status** to locate the exact phase. An uncertain save must use
 **Reconcile original save**; do not click Save again. Reconciliation reads the
 canonical atomic edit receipt and can recover a committed save after its human

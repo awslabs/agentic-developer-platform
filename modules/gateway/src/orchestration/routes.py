@@ -126,6 +126,7 @@ from src.orchestration.pr_identity import PrIdentityError, resolve_pr_identity
 from src.orchestration.proposal import EpicMetadata, LoopProposal, NodeLineage, WaveMetadata, split_address
 from src.orchestration.repository import OrchestrationRepository, WaveAggregate
 from src.orchestration.run_report_read import MAX_REPORTS_PER_PAGE, FlowRunReportsResponse, load_flow_run_reports
+from src.orchestration.security_evidence_roster import router as security_evidence_roster_router
 from src.orchestration.shared_amendment_routes import router as shared_amendment_router
 from src.orchestration.shared_budget_routes import router as shared_budget_router
 from src.orchestration.shared_concurrency_routes import router as shared_concurrency_router
@@ -2528,6 +2529,7 @@ router.include_router(build_completion_router)
 router.include_router(external_completion_router)
 router.include_router(maintenance_adoption_router)
 router.include_router(l5_observation_router)
+router.include_router(security_evidence_roster_router)
 router.include_router(evaluation_waiver_router)
 
 router.include_router(draft_revision_router)
