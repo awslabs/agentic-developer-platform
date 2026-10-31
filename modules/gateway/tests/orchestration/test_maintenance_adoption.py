@@ -30,7 +30,7 @@ ROLE = "arn:aws:iam::123456789012:role/deployment"
 WORKFLOW = b"name: reviewed maintenance\n"
 
 
-async def arrange(session, monkeypatch):
+async def arrange(session, monkeypatch, *, repair_authority=False):
     async def configure(flow, node, plan, manifest, provider):
         from src.orchestration.delivery_contract import DeliveryContract
 
@@ -76,7 +76,7 @@ async def arrange(session, monkeypatch):
         )
         await session.flush()
 
-    fixture = await fixtures._dispatched_release(session, monkeypatch, retry=True, prepare_release=configure)
+    fixture = await fixtures._dispatched_release(session, monkeypatch, retry=True, repair_authority=repair_authority, prepare_release=configure)
     node = fixture.node
     report = await session.get(OrchestrationRunReport, fixture.first_pass.pending[0].envelope["message_id"])
     text = "Workflow drift blocked delivery before qualification."

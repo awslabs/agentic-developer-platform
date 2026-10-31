@@ -6,6 +6,7 @@ It never resumes a node, grants another attempt, or fabricates an agent merge.
 
 import copy
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Annotated
@@ -110,6 +111,7 @@ async def _authority(session, actor, flow, plan):
 async def prepare(session, *, flow_id, actor, request, provider, lock=False):
     from .deployment_manifest import load_packaged_manifest
     from .dispatch_pass import attempt_run_id, resolve_installation_id
+    from .maintenance_adoption_resolution import inherited_squash_proofs, prior_contract_for_adoption, verified_adoption
     from .operations_release_resolution import _release_source, operational_execution_pins
     from .operations_release_retry_contract import settled_retry_contract
     from .operations_repair import repair_revisions
@@ -146,7 +148,7 @@ async def prepare(session, *, flow_id, actor, request, provider, lock=False):
         and contract.node.executor.role == "operate",
         "generic_release_required",
     )
-    require(release.maintenance_adoption_id is None, "already_adopted")
+    prior_adoption = await verified_adoption(session, node, contract, appending=True)
     require(release.repository in policy.repository_ids and "operate" in policy.allowed_actions, "release_not_authorized")
     require(set(policy.repair_required_checks) <= set(request.required_checks), "required_checks_removed")
     old_role = release.delivery_contract.job_mutation_role_arn
@@ -190,11 +192,21 @@ async def prepare(session, *, flow_id, actor, request, provider, lock=False):
         )
         previous_plan = await ancestor_plan(session, plan, execution.accepted_plan_version, node_id=node.id)
         previous_contract = settled_retry_contract(contract, previous_plan) if previous_plan is not None else None
+        if previous_contract is None and prior_adoption is not None:
+            previous_contract = await prior_contract_for_adoption(session, node, contract, previous_plan)
         require(previous_contract is not None, "prior_contract_changed")
         pins = await operational_execution_pins(session, node=node, execution=execution, contract=previous_contract, run_id=run_id)
         require(pins is not None, "prior_release_unverified")
         pins = await repair_revisions(
-            session, node_id=node.id, org_id=node.org_id, plan_version=contract.plan_version, cycle=node.attempts, pins=pins, contract=contract
+            session,
+            node_id=node.id,
+            org_id=node.org_id,
+            plan_version=execution.accepted_plan_version,
+            cycle=node.attempts,
+            pins=pins,
+            # Replay the settled attempt's binding and ledger under the current
+            # verified lineage/policy context, not a newer checkpoint's pins.
+            contract=replace(previous_contract, plan_version=contract.plan_version),
         )
         require(pins is not None, "repair_chain_unverified")
         installation, repository_id = report.installation_id, report.provider_repository_id
@@ -205,6 +217,10 @@ async def prepare(session, *, flow_id, actor, request, provider, lock=False):
             else await resolve_installation_id(session, org_id=node.org_id)
         )
         repository_id = contract.node.provider_repository_id
+    if prior_adoption is not None and node.attempts == prior_adoption["checkpoint_cycle"]:
+        # No run has consumed this checkpoint yet. The old run is verified
+        # above; the next checkpoint must retain the already-adopted source.
+        pins = dict(prior_adoption["pins"])
     require(installation is not None and repository_id is not None, "repository_binding_missing")
     held = await session.scalar(
         select(OrchestrationWorkClaim.id)
@@ -278,6 +294,11 @@ async def prepare(session, *, flow_id, actor, request, provider, lock=False):
         "proof": proof,
         "reviewed_job_mutation_role_arn": request.job_mutation_role_arn,
         "request_digest": digest(request.model_dump(mode="json", exclude={"expected_snapshot"})),
+        **(
+            {"prior_adoption_digest": digest(prior_adoption), "inherited_squash_proofs": inherited_squash_proofs(prior_adoption)}
+            if prior_adoption is not None
+            else {}
+        ),
     }
     return flow, plan, node, data
 

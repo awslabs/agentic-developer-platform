@@ -140,7 +140,9 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
             if result is None:
                 return None
         receipt_policy = policy
-        if execution.accepted_plan_version != plan_version:
+        # A historical query may use the original execution version while its
+        # verified contract carries the current plan's authority context.
+        if execution.accepted_plan_version != plan_version or execution.accepted_plan_version != contract.plan_version:
             receipt_policy = await historical_repair_policy(session, node=node, execution=execution, action=row, contract=contract, current=policy)
             if receipt_policy is None:
                 return None

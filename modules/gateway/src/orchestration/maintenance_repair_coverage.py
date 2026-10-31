@@ -75,7 +75,7 @@ def covered_publication(adoption, *, repository, receipt_ref, pull_number, head)
     basis = "included_publication"
     # verified_adoption revalidates the exact publication IDs, repository,
     # tree equality and check identities in every retained squash receipt.
-    for proof in adoption["proof"].get("squashed_repair_history", []):
+    for proof in [*adoption["proof"].get("squashed_repair_history", []), *adoption.get("inherited_squash_proofs", [])]:
         if proof["pull_number"] == pull_number and proof["reviewed_head"] == head:
             ids, basis = proof["publication_ids"], "reviewed_squash"
             break
