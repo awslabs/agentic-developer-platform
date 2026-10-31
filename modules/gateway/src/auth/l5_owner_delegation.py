@@ -517,4 +517,16 @@ def create_owner_delegation_router(backend_dependency):
         response.headers.update({"Cache-Control": "no-store", "ETag": f'"{result["revision"]}"'})
         return result
 
+    from src.auth.l5_knowledge_native_consent import add_routes
+
+    add_routes(router, backend_dependency)
+    from src.l5_knowledge_cancel import add_routes as add_cancel_routes
+
+    add_cancel_routes(router, backend_dependency)
+    from src.l5_knowledge_abandon import add_routes as add_abandon_routes
+
+    add_abandon_routes(router, backend_dependency)
+    from src.knowledge_evidence_routes import add_routes as add_evidence_routes
+
+    add_evidence_routes(router, backend_dependency)
     return router

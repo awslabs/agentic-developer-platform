@@ -47,3 +47,24 @@ it('requires an entered native hostname and the actual retained launch receipt',
     snapshot_sha256: 'a'.repeat(64), observation: 'displayed', displayed_native_hostname: 'selected.aidevops.global.app.aws', launch_receipt_id: 'issued',
   }));
 });
+
+it('passes a recorded native arrival to knowledge review only after scoped independent readback', async () => {
+  const onNativeArrival = vi.fn();
+  const arrived = { ...challenge, subject: 'native_ui', observation_receipt: { provenance: 'authenticated-human-observation', observed: { observation: 'displayed' } } };
+  vi.mocked(apiClient.get).mockResolvedValueOnce({ ...challenge, subject: 'native_ui' }).mockResolvedValueOnce(arrived);
+  render(<DevOpsReleaseEvidence {...props} onNativeArrival={onNativeArrival} />); await attach();
+  fireEvent.change(screen.getByLabelText('Native hostname I saw after SSO'), { target: { value: 'selected.aidevops.global.app.aws' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record my native DevOps arrival' })); });
+  expect(apiClient.get).toHaveBeenCalledTimes(2);
+  expect(onNativeArrival).toHaveBeenLastCalledWith({ ...arrived, flowId: 'flow' });
+});
+
+it('does not forward a changed native arrival scope', async () => {
+  const onNativeArrival = vi.fn();
+  vi.mocked(apiClient.get).mockResolvedValueOnce({ ...challenge, subject: 'native_ui' }).mockResolvedValueOnce({ ...challenge, subject: 'native_ui', snapshot: { selection: { ...challenge.snapshot.selection, binding_id: 'foreign' } }, observation_receipt: { provenance: 'authenticated-human-observation', observed: { observation: 'displayed' } } });
+  render(<DevOpsReleaseEvidence {...props} onNativeArrival={onNativeArrival} />); await attach();
+  fireEvent.change(screen.getByLabelText('Native hostname I saw after SSO'), { target: { value: 'selected.aidevops.global.app.aws' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record my native DevOps arrival' })); });
+  expect(onNativeArrival).toHaveBeenCalledExactlyOnceWith(null);
+  expect(screen.getByRole('status')).toHaveTextContent('not confirmed');
+});

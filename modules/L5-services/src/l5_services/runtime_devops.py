@@ -65,8 +65,15 @@ def factory():
             service_id="devops", client_name="devops-agent")
         return verified, DevopsBindingAdapter(client, identity, intent)
 
+    from l5_services.devops.knowledge_runtime import knowledge_worker
+
+    async def execute_knowledge(intent, claim):
+        worker = await knowledge_worker(sessions, sources, transport, runtime_support.provider_session, intent, claim)
+        return await worker.execute(intent, claim)
+
     return ExecutionService(sessions, sources, adapter, publish, authorize,
                             archive_store=archive, service_id="devops", binding_authorize=binding_authorize,
+                            knowledge_execute=execute_knowledge,
                             devops_context_client=installed_publication_client(
                                 service_kind="devops", destination="product-context", transport=transport, sessions=sessions),
                             devops_insights_client=installed_publication_client(

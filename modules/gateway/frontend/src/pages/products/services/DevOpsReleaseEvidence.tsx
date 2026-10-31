@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/services/api';
+import type { NativeArrival } from '@/services/devopsKnowledgeEvidence';
 
 export interface DevOpsObservation {
   flowId: string; challenge_id: string; snapshot_sha256: string; subject: 'run_submission' | 'native_ui';
@@ -9,6 +10,7 @@ export interface DevOpsObservation {
 interface Props {
   productId: string; projectId: string; bindingId: string; configurationId: string; revision: number;
   runId: string | null; launchReceipt: string | null; onSelect: (value: DevOpsObservation | null) => void;
+  onNativeArrival?: (value: NativeArrival | null) => void;
 }
 
 export default function DevOpsReleaseEvidence(props: Props) {
@@ -19,9 +21,9 @@ export default function DevOpsReleaseEvidence(props: Props) {
   const [hostname, setHostname] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const { onSelect } = props;
+  const { onSelect, onNativeArrival } = props;
   const generation = useRef(0);
-  useEffect(() => { generation.current += 1; setSelected(null); setBusy(false); onSelect(null); return () => { generation.current += 1; }; }, [props.productId, props.projectId, props.bindingId, props.configurationId, props.revision, onSelect]);
+  useEffect(() => { generation.current += 1; setSelected(null); setBusy(false); onSelect(null); onNativeArrival?.(null); return () => { generation.current += 1; }; }, [props.productId, props.projectId, props.bindingId, props.configurationId, props.revision, onSelect, onNativeArrival]);
   const path = (id: string) => `/orchestration/flows/${encodeURIComponent(flow)}/l5-observations/${encodeURIComponent(id)}`;
   async function select() {
     const request = ++generation.current;
@@ -52,6 +54,17 @@ export default function DevOpsReleaseEvidence(props: Props) {
           : { observation: 'displayed', displayed_native_hostname: hostname.trim(), launch_receipt_id: props.launchReceipt }),
       });
       if (request !== generation.current) return;
+      if (selected.subject === 'native_ui' && onNativeArrival) {
+        const observed = await apiClient.get<NativeArrival>(`/orchestration/flows/${encodeURIComponent(selected.flowId)}/l5-observations/${encodeURIComponent(selected.challenge_id)}`);
+        if (request !== generation.current) return;
+        const scope = observed.snapshot?.selection;
+        if (observed.challenge_id !== selected.challenge_id || observed.service_id !== 'devops' || observed.subject !== 'native_ui'
+          || scope?.product_id !== props.productId || scope?.project_id !== props.projectId || scope?.binding_id !== props.bindingId
+          || scope?.configuration_id !== props.configurationId || scope?.configuration_revision !== props.revision
+          || observed.observation_receipt?.provenance !== 'authenticated-human-observation'
+          || observed.observation_receipt.observed?.observation !== 'displayed') throw new Error('Native arrival readback is unavailable');
+        onNativeArrival({ ...observed, flowId: selected.flowId });
+      }
       setMessage('Your observation was recorded. Native results and release acceptance are checked separately.');
       setSelected(null); onSelect(null);
     } catch { if (request === generation.current) setMessage('The observation was not confirmed. Read the existing challenge and its receipts before trying again; do not repeat the run or SSO launch.'); }

@@ -512,8 +512,18 @@ def source_ref_authorized(grant, binding, reference):
 
 
 async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDelegation) -> list[ProductSourceBinding]:
+    from src.auth.l5_devops_knowledge_scope import current_knowledge_scope, is_knowledge_scope
     from src.auth.l5_transform_branch_scope import OCCURRENCE
-    from src.shared.identity.product_scope import current_l5_parent
+    from src.shared.identity.product_scope import current_l5_parent, product_member
+
+    knowledge = is_knowledge_scope(grant)
+    knowledge_owner = None
+    if knowledge:
+        if not await current_knowledge_scope(db, grant, admitted=True):
+            return []
+        knowledge_owner = await product_member(db, user_id=grant.created_by, org_id=grant.tenant_id)
+        if knowledge_owner is None:
+            return []
 
     if isinstance(grant.execution_scope, dict) and OCCURRENCE in grant.execution_scope and not await current_l5_parent(db, grant):
         return []
@@ -544,8 +554,18 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
         if binding is None or allowed_source_ref(grant, binding) is None:
             continue
         if binding.credential_id is not None:
-            if binding.credential_id != grant.credential_id:
+            if binding.credential_id != grant.credential_id and not knowledge:
                 continue
+            if knowledge:
+                # The AWS connection and selected document connections differ.
+                # Only this explicit publication grant may use its current
+                # consenting owner's visibility, never worker attribution.
+                from types import SimpleNamespace
+
+                owner = SimpleNamespace(org_id=grant.tenant_id, user_id=knowledge_owner.id, team_id=knowledge_owner.team_id, is_admin=False)
+                visible = _visible_credential_filter(owner)
+                if not visible or not await db.scalar(select(UserCredential.id).where(UserCredential.id == binding.credential_id, or_(*visible))):
+                    continue
             credential = await db.scalar(
                 select(UserCredential).where(UserCredential.id == binding.credential_id).execution_options(populate_existing=True)
             )

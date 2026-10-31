@@ -54,3 +54,17 @@ run "transform_repair_has_schedule_admission_without_worker_credentials" {
     error_message = "Only Transform repair may request schedule admission; provider credentials stay worker-only."
   }
 }
+
+run "devops_worker_has_dedicated_knowledge_scope_without_repair_expansion" {
+  command = plan
+  variables {
+    service_id = "devops"
+  }
+  assert {
+    condition = (
+      jsondecode(aws_dynamodb_table_item.worker.item).credential_scopes.SS == ["l5:credential-session", "l5:knowledge-publication"] &&
+      jsondecode(aws_dynamodb_table_item.repair.item).credential_scopes.SS == ["l5:contribution-repair"]
+    )
+    error_message = "Native knowledge publication belongs only to the DevOps worker's separately authorized broker purpose."
+  }
+}

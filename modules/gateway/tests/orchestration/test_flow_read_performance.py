@@ -1354,24 +1354,49 @@ async def test_activity_long_history_uses_current_dispatch(activity_session, act
 @pytest.mark.asyncio
 async def test_activity_authorization_timeout_starts_no_provider_reads(activity_session, activity_app_with_router, monkeypatch):
     import asyncio
-    import time
     from unittest.mock import AsyncMock
+
+    from src.orchestration import routes
 
     flow = await activity_fixtures.seed_flow(activity_session)
     story = await activity_fixtures.seed_node(activity_session, flow, node_ref="story")
     loader = AsyncMock()
-    monkeypatch.setattr("src.orchestration.routes.load_bounded_story_execution", loader)
+    bindings = AsyncMock()
+    monkeypatch.setattr(routes, "load_bounded_story_execution", loader)
+    monkeypatch.setattr(routes, "_current_story_bindings", bindings)
+    monkeypatch.setattr(routes, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    timeouts = []
+    cancelled = False
+
+    def capture_timeout(deadline):
+        assert deadline == 105.0
+        # Keep asyncio's real cancellation/TimeoutError conversion, but expire
+        # only once authorization has started, independently of runner load.
+        timeout = asyncio.timeout_at(None)
+        timeouts.append(timeout)
+        return timeout
+
+    monkeypatch.setattr(routes, "asyncio", SimpleNamespace(timeout_at=capture_timeout))
 
     async def slow_selection(**_kwargs):
-        await asyncio.sleep(6)
+        nonlocal cancelled
+        timeouts[0].reschedule(asyncio.get_running_loop().time())
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
 
-    monkeypatch.setattr("src.orchestration.routes._authorize_story_selection", slow_selection)
-    before = time.monotonic()
+    monkeypatch.setattr(routes, "_authorize_story_selection", slow_selection)
     response = activity_fixtures.client_for(activity_app_with_router).get(
         f"{activity_fixtures.route(flow.id)}/activity", params={"node_ids": story.id}
     )
     assert response.status_code == 503, response.text
-    assert time.monotonic() - before <= 5.5
+    assert response.json()["detail"] == "story activity binding unavailable"
+    assert len(timeouts) == 1
+    assert timeouts[0].expired()
+    assert cancelled
+    bindings.assert_not_awaited()
     loader.assert_not_awaited()
 
 

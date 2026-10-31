@@ -103,6 +103,7 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/credential-assume-role", "POST"),
     ("/internal/v1/github-installation-token", "POST"),
     ("/internal/v1/l5/credential-session", "POST"),
+    ("/internal/v1/l5/knowledge-publication-session", "POST"),
     ("/internal/v1/l5/contribution-authority", "POST"),
     ("/internal/v1/l5/well-architected/schedule-admissions", "POST"),
     ("/internal/v1/l5/transform/schedule-admissions", "POST"),

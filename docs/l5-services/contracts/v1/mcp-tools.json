@@ -15927,7 +15927,9 @@
                 "succeeded",
                 "blocked",
                 "failed",
-                "outcome_unknown"
+                "outcome_unknown",
+                "cancelled",
+                "abandoned"
               ]
             },
             "binding_id": {
@@ -16166,7 +16168,9 @@
                 "succeeded",
                 "blocked",
                 "failed",
-                "outcome_unknown"
+                "outcome_unknown",
+                "cancelled",
+                "abandoned"
               ]
             },
             "binding_id": {
@@ -16431,7 +16435,9 @@
                 "succeeded",
                 "blocked",
                 "failed",
-                "outcome_unknown"
+                "outcome_unknown",
+                "cancelled",
+                "abandoned"
               ]
             },
             "binding_id": {

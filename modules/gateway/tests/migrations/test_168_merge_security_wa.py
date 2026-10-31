@@ -77,6 +77,7 @@ def test_join_preserves_pending_setup_from_either_parent(pg_url, initial_revisio
                 **before,
                 "lease_owner": None,
                 "fence": 0,
+                "dispatch_attempt_limit": None,
             }
             inspector = inspect(connection)
             assert "parent_delegation_id" in {column["name"] for column in inspector.get_columns("credential_service_delegations")}

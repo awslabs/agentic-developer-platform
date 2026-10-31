@@ -106,6 +106,7 @@ class SetupWork(Base):
     last_enqueued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     redeliver_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    dispatch_attempt_limit: Mapped[int | None] = mapped_column(Integer)
     last_error: Mapped[str | None] = mapped_column(String(1024))
 
 

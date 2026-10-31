@@ -37,12 +37,13 @@ def test_local_ledger_is_append_only_even_through_raw_sql():
 
 def test_postgres_head_retains_immutable_security_evidence(pg_url):
     from tests.migrations.conftest_postgres import upgrade
+    from tests.migrations.head_contract import GATEWAY_HEAD
 
     upgrade(pg_url, "head")
     engine = create_engine(pg_url)
     try:
         with engine.begin() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "178_security_manual_evidence"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             connection.execute(
                 text("INSERT INTO l5_security_evidence_events VALUES ('tenant','id','request','revoked','owner','human','{}','2026-10-31')")
             )

@@ -978,6 +978,16 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
 
 def get_l5_work_authorizer(db: AsyncSession = Depends(get_db)) -> WorkAuthorizer:
     async def authorize(grant: CredentialServiceDelegation, body: CredentialSessionRequest) -> L5WorkPermit:
+        from src.auth.l5_devops_knowledge_scope import is_knowledge_scope
+
+        if (grant.execution_scope or {}).get("purpose") == "devops_knowledge_native_publication":
+            from src.internal.l5_knowledge_work import verify_knowledge_native_work
+
+            return await verify_knowledge_native_work(db, grant, body)
+        if is_knowledge_scope(grant):
+            from src.internal.l5_knowledge_work import verify_knowledge_source_work
+
+            return await verify_knowledge_source_work(db, grant, body)
         if grant.parent_delegation_id is None and grant.operation_id is None:
             return await verify_l5_setup_work(db, grant, body)
         return await verify_l5_work(db, grant, body)
@@ -1064,15 +1074,29 @@ async def credential_session(
     secrets_manager: SecretsManagerHelper = Depends(get_secrets_manager),
     work_authorizer: WorkAuthorizer = Depends(get_l5_work_authorizer),
 ):
+    return await issue_credential_session(body, request, response, db, secrets_manager, work_authorizer)
+
+
+async def issue_credential_session(body, request, response, db, secrets_manager, work_authorizer, *, knowledge=False):
     actor = service_actor(request)
-    require_service_operation(request, "l5:credential-session")
+    require_service_operation(request, "l5:knowledge-publication" if knowledge else "l5:credential-session")
     grant = await db.get(CredentialServiceDelegation, body.delegation_id)
     if grant is None:
         raise HTTPException(403, detail={"code": "delegation_denied"})
     cleanup_only = is_cleanup_scope(grant)
     setup_only = is_devops_setup_scope(grant)
     resource_only = is_devops_resource_scope(grant)
-    if resource_only:
+    validate_active = active_grant
+    if knowledge:
+        from src.auth.l5_knowledge_native_consent import current_native_grant
+        from src.internal.l5_knowledge_work import native_active_grant
+
+        intent = await db.get(SetupIntent, (grant.tenant_id, body.operation_id), populate_existing=True)
+        if actor.agent_registry_id != grant.service_id:
+            raise HTTPException(403, detail={"code": "delegation_denied"})
+        await current_native_grant(db, grant, intent)
+        validate_active = native_active_grant
+    elif resource_only:
         if actor.agent_registry_id != grant.service_id or not await current_devops_resource_scope(db, grant, admitted=True):
             raise HTTPException(403, detail={"code": "delegation_denied"})
     elif setup_only:
@@ -1087,7 +1111,7 @@ async def credential_session(
         raise HTTPException(403, detail={"code": "delegation_denied"})
     if body.connection_ref.model_dump() not in (grant.sources or []):
         raise HTTPException(403, detail={"code": "delegation_denied"})
-    if not (cleanup_only or setup_only or resource_only):
+    if not (cleanup_only or setup_only or resource_only or knowledge):
         await scoped_product(db, actor, grant.product_id, grant.project_id, grant.id)
     credential = await db.get(UserCredential, grant.credential_id)
     if (
@@ -1123,7 +1147,7 @@ async def credential_session(
     permit = await work_authorizer(grant, body)
     if not isinstance(permit, L5WorkPermit):
         raise HTTPException(503, detail={"code": "work_authority_unavailable"})
-    deadline = active_grant(grant, body, permit, minimum_remaining=timedelta(0))
+    deadline = validate_active(grant, body, permit, minimum_remaining=timedelta(0))
     if not permit.session_policy or not body.lease_owner or body.lease_fence != permit.lease_fence:
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     selected_id = credential.id
@@ -1142,7 +1166,7 @@ async def credential_session(
             latest_permit = await work_authorizer(grant, body)
             if not isinstance(latest_permit, L5WorkPermit) or latest_permit != permit:
                 raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
-            active_grant(grant, body, latest_permit, minimum_remaining=timedelta(0))
+            validate_active(grant, body, latest_permit, minimum_remaining=timedelta(0))
             if body.connection_ref.model_dump() not in (grant.sources or []):
                 raise HTTPException(403, detail={"code": "delegation_denied"})
             current_member = await product_member(db, user_id=grant.created_by, org_id=grant.tenant_id)
@@ -1216,4 +1240,52 @@ async def credential_session(
         "operation_id": body.operation_id,
         "attempt_id": body.attempt_id,
         **({"setup_verified": setup_verified} if setup_verified is not None else {}),
+    }
+
+
+@router.post("/knowledge-publication-session", operation_id="getL5KnowledgePublicationSession")
+async def knowledge_publication_session(
+    body: CredentialSessionRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    secrets_manager: SecretsManagerHelper = Depends(get_secrets_manager),
+    work_authorizer: WorkAuthorizer = Depends(get_l5_work_authorizer),
+):
+    from src.auth.l5_knowledge_native_consent import NATIVE_PURPOSE, current_native_grant, native_scope, original_authority
+
+    actor = service_actor(request)
+    require_service_operation(request, "l5:knowledge-publication")
+    source = await db.get(CredentialServiceDelegation, body.delegation_id, populate_existing=True)
+    if source is None or actor.agent_registry_id != source.service_id:
+        raise HTTPException(403, detail={"code": "knowledge_native_consent_required"})
+    intent = await db.get(SetupIntent, (source.tenant_id, body.operation_id), populate_existing=True)
+    original = await original_authority(db, intent)
+    if original.id != source.id or original.revision != body.delegation_revision:
+        raise HTTPException(403, detail={"code": "knowledge_source_consent_required"})
+    expected = native_scope(intent, source)
+    candidates = (
+        await db.scalars(
+            select(CredentialServiceDelegation).where(
+                CredentialServiceDelegation.parent_delegation_id == source.id,
+                CredentialServiceDelegation.operation_id == body.operation_id,
+                CredentialServiceDelegation.revoked_at.is_(None),
+                CredentialServiceDelegation.expires_at > utcnow(),
+                CredentialServiceDelegation.execution_scope["purpose"].as_string() == NATIVE_PURPOSE,
+            )
+        )
+    ).all()
+    eligible = [grant for grant in candidates if grant.execution_scope == expected]
+    if len(eligible) != 1:
+        raise HTTPException(403 if not eligible else 409, detail={"code": "knowledge_native_consent_required"})
+    native = eligible[0]
+    await current_native_grant(db, native, intent)
+    native_body = body.model_copy(update={"delegation_id": native.id, "delegation_revision": native.revision})
+    result = await issue_credential_session(native_body, request, response, db, secrets_manager, work_authorizer, knowledge=True)
+    return {
+        **result,
+        "source_delegation_id": source.id,
+        "source_delegation_revision": source.revision,
+        "native_delegation_id": native.id,
+        "native_delegation_revision": native.revision,
     }
