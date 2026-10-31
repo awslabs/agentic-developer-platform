@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -118,6 +119,7 @@ async def test_changed_same_key_authority_remains_an_idempotency_conflict(select
         with pytest.raises(HTTPException) as conflict:
             await store.start(request, "same-key", changed)
         assert conflict.value.status_code == 409 and conflict.value.detail["code"] == "idempotency_conflict"
+        assert "reuse its original request" in conflict.value.detail["message"]
         assert await counts(session) == [1, 1, 1]
 
 
@@ -141,5 +143,23 @@ async def test_duplicate_request_race_preserves_original_rows_and_reports_confli
         with pytest.raises(HTTPException) as conflict:
             await store.start(request, "same-key", selected.verified)
         assert conflict.value.status_code == 409 and conflict.value.detail["code"] == "idempotency_conflict"
+        assert conflict.value.detail["operation_id"] == operation_id
         assert await counts(session) == [1, 1, 1]
         assert (await session.scalar(select(BindingOperation))).operation_id == operation_id
+
+
+@pytest.mark.parametrize("collision", ["intent_primary", "work_primary"])
+async def test_unrelated_unique_constraint_is_not_reported_as_request_key_conflict(selected, monkeypatch, collision):
+    async with selected.sessions() as session:
+        store = BindingStore(session, "tenant", "product", "project", "devops")
+        request = {"action": "create", "configuration_revision": 2}
+        original_id = (await store.start(request, "original-key", selected.verified)).operation_id
+        original_work_id = (await session.scalar(select(SetupWork))).work_id
+        generated = iter([original_id if collision == "intent_primary" else str(uuid4()),
+                          original_work_id if collision == "work_primary" else str(uuid4())])
+        monkeypatch.setattr("l5_services.api.bindings.uuid4", lambda: next(generated))
+        with pytest.raises(HTTPException) as failure:
+            await store.start(request, "different-key", selected.verified)
+        assert failure.value.status_code == 500 and failure.value.detail["code"] == "setup_persistence_failed"
+        assert await counts(session) == [1, 1, 1]
+        assert (await session.scalar(select(BindingOperation))).operation_id == original_id

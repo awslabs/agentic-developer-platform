@@ -28,6 +28,14 @@ def _digest(value):
     return sha256(rfc8785.dumps(value)).hexdigest()
 
 
+def _request_key_conflict(operation_id):
+    return HTTPException(409, detail={
+        "code": "idempotency_conflict", "operation_id": operation_id,
+        "message": "A setup request with this key is already retained. Read that operation and reuse its original request. "
+                   "Do not change the key to repair a failed request.",
+    })
+
+
 def native_agent_digest(provider_identity, native_resource_ref):
     if (not isinstance(provider_identity, dict) or not isinstance(native_resource_ref, dict)
             or native_resource_ref.get("record_type") != "finops_agent"
@@ -123,6 +131,8 @@ class BindingStore:
         # These mappers have no ORM relationships, so add_all does not order
         # their INSERTs by the database foreign keys. Keep the parent flush and
         # both children in one transaction; a child failure rolls back all of it.
+        request_key = {field: getattr(intent, field) for field in (
+            "tenant_id", "product_id", "project_id", "service_id", "actor_id", "idempotency_key")}
         self.session.add(intent)
         try:
             await self.session.flush()
@@ -133,7 +143,12 @@ class BindingStore:
             sqlstate = getattr(error.orig, "sqlstate", None) or getattr(error.orig, "pgcode", None)
             sqlite_code = getattr(error.orig, "sqlite_errorcode", None)
             if sqlstate == "23505" or sqlite_code in {1555, 2067}:
-                raise HTTPException(409, detail={"code": "idempotency_conflict"}) from None
+                # Other unique constraints protect primary IDs/work generations.
+                # Only an actually retained request key is an idempotency conflict.
+                original = await self.session.scalar(select(SetupIntent).where(*(
+                    getattr(SetupIntent, field) == value for field, value in request_key.items())))
+                if original is not None:
+                    raise _request_key_conflict(original.operation_id) from None
             constraint = (getattr(error.orig, "constraint_name", None)
                           or getattr(getattr(error.orig, "__cause__", None), "constraint_name", None)
                           or getattr(getattr(error.orig, "diag", None), "constraint_name", None))
@@ -314,7 +329,7 @@ class BindingStore:
                     or original.scope != verified["scope"]
                     or original.authorization["delegation_id"] != verified["authorization"]["delegation_id"]
                     or original.authorization["delegation_revision"] != verified["authorization"]["delegation_revision"]):
-                raise HTTPException(409, detail={"code": "idempotency_conflict"})
+                raise _request_key_conflict(original.operation_id)
             return await self.operation(original.operation_id)
 
         if self.service_id == "well_architected":
@@ -390,7 +405,7 @@ class BindingStore:
             SetupIntent.actor_id == verified["authorization"]["actor_id"], SetupIntent.idempotency_key == key))
         if original is not None:
             if original.request != request or original.configuration_id != verified["configuration_id"]:
-                raise HTTPException(409, detail={"code": "idempotency_conflict"})
+                raise _request_key_conflict(original.operation_id)
             return await self.operation(original.operation_id)
         if etag != f'"{binding.revision}"' or request["configuration_revision"] != verified["configuration_revision"]:
             raise HTTPException(412, detail={"code": "precondition_failed"})
