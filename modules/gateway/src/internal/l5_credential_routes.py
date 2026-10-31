@@ -23,7 +23,7 @@ from l5_services.models.event import EventReceipt
 from l5_services.models.run import Run
 from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
 from l5_services.models.work import Work
-from l5_services.security_registration import current_model, current_registration
+from l5_services.security_registration import current_model, current_registration, observed_registration
 from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select, update
@@ -151,13 +151,32 @@ def _security_setup_policy(
         if owned and operation.action == "cleanup":
             actions.append("securityagent:DeleteAgentSpace")
     statements.append({"Effect": "Allow", "Action": actions, "Resource": resource, "Condition": scoped_condition})
+    if operation.action == "create" and reference is None:
+        # CreateAgentSpace's tag-on-create authorization also checks TagResource.
+        # The provider ID is not known yet; constrain the tag to this setup intent.
+        statements.append(
+            {
+                "Effect": "Allow",
+                "Action": ["securityagent:TagResource"],
+                "Resource": resource,
+                "Condition": {
+                    **condition,
+                    "StringEquals": {"aws:RequestedRegion": region, "aws:RequestTag/adp-setup-operation": intent.operation_id},
+                    "ForAllValues:StringEquals": {"aws:TagKeys": ["adp-setup-operation"]},
+                },
+            }
+        )
     return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
 
 
 def _security_session_policy(binding: Binding, registration: dict, expires_at: datetime) -> str:
     identity = binding.provider_identity or {}
     resource = _security_space_arn(identity, binding.native_resource_ref)
-    if not registration:
+    if (
+        not isinstance(registration, dict)
+        or observed_registration({"iamRoles": [registration.get("service_role")], "s3Buckets": [registration.get("bucket")]}, identity["account_id"])
+        != registration
+    ):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
     policy = {
@@ -187,6 +206,12 @@ def _security_session_policy(binding: Binding, registration: dict, expires_at: d
                 "Action": ["s3:PutObject", "s3:GetObject"],
                 "Resource": f"arn:aws:s3:::{registration['bucket']}/security-agent/source/*",
                 "Condition": condition,
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["iam:PassRole"],
+                "Resource": registration["service_role"],
+                "Condition": {**condition, "StringEquals": {"iam:PassedToService": "securityagent.amazonaws.com"}},
             },
         ],
     }
