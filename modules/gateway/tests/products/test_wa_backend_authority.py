@@ -31,6 +31,7 @@ from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_credential_routes import ConnectionRef, CredentialSessionRequest, get_l5_work_authorizer
 from src.l5_backend_well_architected import gateway_backends
 from src.l5_integration import GatewayConfigurationBackend, backend
+from src.l5_wa_provider_selection import ProviderSelection, provider_selection
 from src.products.models import ProductProjectBinding, ProductSourceBinding, ProductSourceSnapshot
 from src.products.source_capture import canonical_repository
 from src.shared.models.budget import BudgetConfig
@@ -54,6 +55,7 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
     profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/example"
     monkeypatch.setenv("ADP_GATEWAY_ACCOUNT_ID", "999999999999")
     monkeypatch.setenv("PRODUCT_SOURCE_SNAPSHOT_BUCKET", "fictional-snapshots")
+    monkeypatch.setenv("L5_ARCHIVE_BUCKET", "fictional-wa-bucket")
     monkeypatch.setenv("L5_WELL_ARCHITECTED_WORK_QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/000000000000/wa-work")
     monkeypatch.delenv("L5_WA_PEER_CONTRACTS", raising=False)
     mapping = ChannelTenantMap(org_id=tenant, provider="github", provider_scope_id="example-team", installation_id="17", ownership_disputed=False)
@@ -89,7 +91,7 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
         "record_id": credential.id,
         "record_revision": "version-one",
     }
-    for native_id in (account, execution_role, "fictional-wa-bucket"):
+    for native_id in (account, region, execution_role, "fictional-wa-bucket"):
         db_session.add(
             ProductSourceBinding(
                 tenant_id=tenant,
@@ -232,6 +234,7 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
             return {
                 "Role": {
                     "Arn": execution_role,
+                    "RoleId": "source-reader-role-id",
                     "AssumeRolePolicyDocument": {
                         "Statement": [
                             {
@@ -260,6 +263,19 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
 
         def get_bucket_location(self, **kwargs):
             return {"LocationConstraint": state.region}
+
+        def get_bucket_versioning(self, **kwargs):
+            return {"Status": "Enabled"}
+
+        def get_public_access_block(self, **kwargs):
+            return {
+                "PublicAccessBlockConfiguration": {
+                    "BlockPublicAcls": True,
+                    "IgnorePublicAcls": True,
+                    "BlockPublicPolicy": True,
+                    "RestrictPublicBuckets": True,
+                }
+            }
 
         def describe_services(self):
             if not state.support:
@@ -401,7 +417,26 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
         setattr(app.state, name, dependency)
     incoming = Request({"type": "http", "app": app})
     state.backend = backend("well_architected", incoming, db_session, source_member, x_l5_delegation_id=None)
+    selected = await provider_selection(
+        state.backend,
+        project_id,
+        ProviderSelection(
+            connection_ref=connection_ref,
+            region=region,
+            execution_role_arn=execution_role,
+            source_bucket="fictional-wa-bucket",
+        ),
+    )
+    version.settings = {
+        **settings,
+        "well_architected": {
+            **settings["well_architected"],
+            **{field: selected[field] for field in ("execution_role_ref", "source_store_ref")},
+        },
+    }
+    await db_session.commit()
     state.calls.clear()
+    state.policies.clear()
     return state
 
 

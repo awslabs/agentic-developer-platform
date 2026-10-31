@@ -274,7 +274,7 @@ async def project_readiness(db, configuration, version, service_id, profile):
                 and re.fullmatch(r"[a-f0-9]{64}", binding.native_resource_ref["record_revision"]) is not None
                 and re.fullmatch(
                     rf"arn:aws:wellarchitected:{re.escape(settings['region'])}:"
-                    rf"{re.escape(binding.provider_identity['account_id'])}:profile/[A-Za-z0-9_-]+",
+                    rf"{re.escape(binding.provider_identity['account_id'])}:agent-profile/[A-Za-z0-9_-]+",
                     binding.native_resource_ref.get("record_id", ""),
                 )
                 is not None

@@ -22,6 +22,7 @@ from src.l5_integration import GatewayConfigurationBackend, incident_work_backen
 from src.shared.models.budget import BudgetConfig
 from src.shared.models.vault import CredentialServiceDelegation
 from tests.products import test_l5_owner_delegation_work as cases
+from tests.products.l5_devops_resource_fixtures import seed_verified_lambda
 
 consent_fixture = cases.consent_fixture
 l5_owner = cases.l5_owner
@@ -40,7 +41,8 @@ async def incident_fixture(test_client, db_session, work_fixture, l5_owner, app)
     await db_session.commit()
     assert (await test_client.delete(selected.path + "/delegations/" + selected.parent.id, headers={"If-Match": '"1"'})).status_code == 200
     config, version = fixture["configurations"]["devops"]
-    environment = {**fixture["reference"], "record_type": "resource", "record_id": "selected-environment"}
+    resources = await seed_verified_lambda(db_session, selected.binding, version)
+    environment = version.settings["source_refs"][0]
     incident_source = {**fixture["reference"], "record_type": "incident", "record_id": "selected-event-source"}
     policy_ref = {**fixture["reference"], "record_type": "policy", "record_id": str(uuid4())}
     trigger = {
@@ -49,8 +51,8 @@ async def incident_fixture(test_client, db_session, work_fixture, l5_owner, app)
         "kind": "native_event",
         "capability": "investigation",
         "binding_id": selected.binding.binding_id,
-        "resource_refs": [environment],
-        "telemetry_refs": [],
+        "resource_refs": resources["resource_refs"],
+        "telemetry_refs": resources["telemetry_refs"],
         "severities": ["high"],
         "environment_refs": [environment],
         "maintenance_windows": [],

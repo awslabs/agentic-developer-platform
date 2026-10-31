@@ -66,6 +66,7 @@ from src.internal.tools_l5 import available_l5_catalogue, dispatch_l5, l5_http_r
 from src.l5_queue_registry import publisher as service_publisher
 from src.l5_readiness import project_readiness
 from src.l5_service_identity import worker_id
+from src.l5_wa_provider_selection import create_provider_selection_router
 from src.l5_wa_qualification import create_router as create_wa_qualification_router
 from src.l5_wa_reuse_authorization import create_router as create_wa_reuse_router
 from src.product_onboarding.handoffs import link_l5_configuration
@@ -628,6 +629,8 @@ class GatewayConfigurationBackend:
             },
         }
         if service_id == "well_architected":
+            from src.l5_wa_provider_selection import verify_provider_references
+
             settings = version.settings.get("well_architected") or {}
             role = settings.get("execution_role_ref") or {}
             source_store = settings.get("source_store_ref") or {}
@@ -638,6 +641,7 @@ class GatewayConfigurationBackend:
                 or self.wa_qualify is None
             ):
                 raise HTTPException(409, detail={"code": "provider_unqualified"})
+            await verify_provider_references(self, project_id, version.settings)
             qualification = await self.wa_qualify(credential, version.settings)
             try:
                 ProfileSelection(
@@ -2195,7 +2199,7 @@ class GatewayConfigurationBackend:
         return await _product_call(permitted_source_refs(self.db, self.actor, project_id))
 
     async def authorize_sources(self, version, project_id):
-        await self.authorize_settings(version.settings, project_id, version.settings.get("service_id"))
+        await self.authorize_settings(version.settings, project_id, version.settings.get("service_id"), provider_readback=False)
 
     async def configuration_connections(self, project_id):
         connections = await _product_call(authorized_connections(self.db, self.actor))
@@ -2211,7 +2215,14 @@ class GatewayConfigurationBackend:
             scoped.append((descriptor, credential))
         return scoped
 
-    async def authorize_settings(self, settings, project_id, service_id=None):
+    async def authorize_settings(self, settings, project_id, service_id=None, *, provider_readback=True):
+        provider_refs = []
+        if service_id == "well_architected":
+            from src.l5_wa_provider_selection import stored_provider_references, verify_provider_references
+
+            provider_refs = (
+                await verify_provider_references(self, project_id, settings) if provider_readback else stored_provider_references(settings)
+            )
         allowed = await self.source_rights(project_id)
         for reference in settings.get("source_refs") or []:
             if (
@@ -2321,7 +2332,9 @@ class GatewayConfigurationBackend:
                     raise HTTPException(404, detail={"code": "not_found"})
                 if reference in resource_refs:
                     continue
-                if reference.get("record_type") == "connection":
+                if reference in provider_refs:
+                    permitted = True
+                elif reference.get("record_type") == "connection":
                     permitted = (
                         reference in connection_refs
                         if self.actor.account_type == "human"
@@ -2332,6 +2345,7 @@ class GatewayConfigurationBackend:
                     permitted = (reference.get("source_connection_id"), reference.get("record_id")) in allowed
                 if not permitted:
                     raise HTTPException(404, detail={"code": "not_found"})
+        return provider_refs
 
     async def devops_resources(self, product_id, project_id, binding_id):
         from src.l5_devops_resources import resource_options
@@ -2647,8 +2661,13 @@ class GatewayConfigurationBackend:
         _, current_ref, available = await self.profile_inputs(profile, product_id, project_id, service_id)
         if profile_ref != current_ref:
             raise HTTPException(412, detail={"code": "stale_profile_revision"})
-        if choices is not None and service_id in {"devops", "finops", "well_architected", "transform"}:
+        if choices is not None and service_id in {"devops", "finops", "transform"}:
             await self.authorize_settings({**previous.settings, **choices}, project_id, service_id)
+        if service_id == "well_architected":
+            from src.l5_wa_provider_selection import add_provider_resources
+
+            provider_refs = await self.authorize_settings({**previous.settings, **(choices or {})}, project_id, service_id)
+            add_provider_resources(available, provider_refs)
         configuration, version = await self.store.refresh(
             configuration,
             previous,
@@ -2679,7 +2698,11 @@ class GatewayConfigurationBackend:
             if "profile_ref" in settings and settings["profile_ref"] != profile_ref:
                 raise HTTPException(422, detail={"code": "invalid_profile_ref"})
             if service_id in {"devops", "finops", "well_architected", "transform"}:
-                await self.authorize_settings(settings, project_id, service_id)
+                provider_refs = await self.authorize_settings(settings, project_id, service_id)
+                if service_id == "well_architected":
+                    from src.l5_wa_provider_selection import add_provider_resources
+
+                    add_provider_resources(available, provider_refs)
             configuration, version = await self.store.create(
                 product_id,
                 project_id,
@@ -2709,7 +2732,11 @@ class GatewayConfigurationBackend:
             if pinned_ref != previous.settings["profile_ref"]:
                 raise HTTPException(409, detail={"code": "refresh_required"})
             if service_id in {"devops", "finops", "well_architected", "transform"}:
-                await self.authorize_settings(settings, project_id, service_id)
+                provider_refs = await self.authorize_settings(settings, project_id, service_id)
+                if service_id == "well_architected":
+                    from src.l5_wa_provider_selection import add_provider_resources
+
+                    add_provider_resources(available, provider_refs)
             configuration, version = await self.store.edit(
                 configuration,
                 previous,
@@ -2822,6 +2849,7 @@ def incident_work_backend():
 
 router = APIRouter()
 router.include_router(create_router(backend))
+router.include_router(create_provider_selection_router(backend))
 router.include_router(create_owner_delegation_router(backend))
 
 router.include_router(create_wa_reuse_router(backend))

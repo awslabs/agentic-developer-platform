@@ -25,12 +25,83 @@ from src.internal.l5_credential_routes import CredentialSessionRequest, get_l5_w
 from src.internal.sts_assume_service import AssumeRoleResult
 from src.l5_integration import GatewayConfigurationBackend
 from src.l5_service_identity import WORKER_IDS
+from src.l5_wa_provider_selection import ProviderSelection, provider_selection
 from src.products.models import ProductSourceBinding
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation
 from tests.products import test_l5_owner_delegation as consent_fixtures
 
 consent_fixture = consent_fixtures.consent_fixture
 l5_owner = consent_fixtures.l5_owner
+
+
+async def _wa_resources(db, owner, fixture, monkeypatch):
+    """Use real owner/environment validation and reference pins over AWS fakes."""
+    account = fixture["credential"].scopes["account_id"]
+    role = f"arn:aws:iam::{account}:role/SourceReader"
+    bucket = "fictional-source-bucket"
+    db.add(
+        ProductSourceBinding(
+            tenant_id=owner.org_id,
+            project_id=fixture["project_id"],
+            kind="environment",
+            provider="aws",
+            credential_id=fixture["credential"].id,
+            namespace=account,
+            native_id="us-east-1",
+            desired={},
+            observed={"source_revision": fixture["reference"]["record_revision"]},
+            status="healthy",
+        )
+    )
+    await db.flush()
+    iam, s3 = Mock(), Mock()
+    iam.get_role.return_value = {
+        "Role": {
+            "Arn": role,
+            "RoleId": "AROFIXTURE",
+            "AssumeRolePolicyDocument": {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Action": "sts:AssumeRole",
+                        "Principal": {"Service": "wellarchitected.amazonaws.com"},
+                        "Condition": {"StringEquals": {"aws:SourceAccount": account}},
+                    }
+                ],
+            },
+        }
+    }
+    iam.simulate_principal_policy.return_value = {
+        "EvaluationResults": [
+            {
+                "EvalActionName": "s3:GetObjectVersion",
+                "EvalResourceName": f"arn:aws:s3:::{bucket}/l5/well_architected/work/*",
+                "EvalDecision": "allowed",
+                "MissingContextValues": [],
+            }
+        ]
+    }
+    s3.get_bucket_location.return_value = {"LocationConstraint": None}
+    s3.get_bucket_versioning.return_value = {"Status": "Enabled"}
+    s3.get_public_access_block.return_value = {
+        "PublicAccessBlockConfiguration": {
+            "BlockPublicAcls": True,
+            "IgnorePublicAcls": True,
+            "BlockPublicPolicy": True,
+            "RestrictPublicBuckets": True,
+        }
+    }
+    clients = {"iam": iam, "s3": s3}
+    provider = SimpleNamespace(client=Mock(side_effect=lambda name, **_: clients[name]))
+    identity = {"account_id": account, "region": "us-east-1", "role_arn": fixture["credential"].scopes["role_arn"]}
+    monkeypatch.setenv("L5_ARCHIVE_BUCKET", bucket)
+    monkeypatch.setattr("src.l5_wa_provider_selection.WellArchitectedService.selected_provider", AsyncMock(return_value=(provider, identity)))
+    return await provider_selection(
+        GatewayConfigurationBackend(db, owner),
+        fixture["project_id"],
+        ProviderSelection(connection_ref=fixture["reference"], region="us-east-1", execution_role_arn=role, source_bucket=bucket),
+    )
 
 
 @pytest.fixture
@@ -73,6 +144,7 @@ async def work_fixture(consent_fixture, db_session, l5_owner, monkeypatch):
         AsyncMock(return_value={(source["source_connection_id"], source["record_id"]), (fixture["credential"].id, "us-east-1")}),
     )
     fixture["source"] = source
+    wa_resources = await _wa_resources(db_session, l5_owner, fixture, monkeypatch)
     for service, (configuration, version) in fixture["configurations"].items():
         settings = {**version.settings, "enabled": True, "source_refs": [] if service in {"devops", "finops"} else [source]}
         if service == "transform":
@@ -95,8 +167,8 @@ async def work_fixture(consent_fixture, db_session, l5_owner, monkeypatch):
         if service == "well_architected":
             settings[service] = {
                 "pillars": ["SECURITY"],
-                "execution_role_ref": {**fixture["reference"], "record_type": "role", "record_id": "arn:aws:iam::123456789012:role/SourceReader"},
-                "source_store_ref": {**fixture["reference"], "record_type": "artifact_store", "record_id": "fictional-source-bucket"},
+                "execution_role_ref": wa_resources["execution_role_ref"],
+                "source_store_ref": wa_resources["source_store_ref"],
             }
         if service == "finops":
             settings[service] = {
