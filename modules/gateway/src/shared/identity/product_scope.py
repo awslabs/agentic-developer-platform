@@ -58,9 +58,12 @@ def owner_scope(member: User, tenant_id: str):
 
 
 async def current_l5_parent(db: AsyncSession, grant: CredentialServiceDelegation) -> bool:
+    from src.auth.l5_devops_knowledge_scope import current_knowledge_scope, is_knowledge_scope
     from src.auth.l5_execution_scope import current_execution_scope
     from src.auth.l5_transform_branch_scope import occurrence_source, parent_scope
 
+    if is_knowledge_scope(grant):
+        return await current_knowledge_scope(db, grant)
     if not await current_execution_scope(db, grant):
         return False
     if grant.parent_delegation_id is None:

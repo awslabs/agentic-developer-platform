@@ -108,8 +108,25 @@ def schemas():
         {"if": {"properties": {"kind": {"const": "native_event"}}},
          "then": {"required": ["trigger_id", "binding_id", "resource_refs", "telemetry_refs", "severities", "environment_refs"]}},
     ]
+    definitions["DevopsKnowledgeAgentType"] = enum("GENERIC", "CHAT", "INCIDENT_TRIAGE", "INCIDENT_RCA", "INCIDENT_MITIGATION", "INCIDENT_UI", "PREVENTION", "RELEASE_READINESS_REVIEW", "RELEASE_TESTING")
+    definitions["DevopsSkillMetadata"] = obj({
+        "name": {"type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"},
+        "description": text(1024), "agent_types": {**array(ref("DevopsKnowledgeAgentType"), 9), "minItems": 1, "uniqueItems": True},
+        "status": enum("ACTIVE", "INACTIVE"), "skill_type": {"const": "USER"}}, optional=("status", "skill_type"))
+    definitions["DevopsKnowledgePublication"] = obj({
+        "source_ref": ref("RecordRef"), "kind": enum("instruction", "skill"), "scope": enum("global", "agent"),
+        "active": {"type": "boolean"}, "native_metadata": {"type": "object"}})
+    definitions["DevopsKnowledgePublication"]["allOf"] = [
+        {"if": {"properties": {"kind": {"const": "skill"}}},
+         "then": {"properties": {"native_metadata": ref("DevopsSkillMetadata")}},
+         "else": {"properties": {"active": {"const": True}, "native_metadata": obj({"agent_type": ref("DevopsKnowledgeAgentType")})}}},
+    ]
     definitions["DevopsKnowledgePolicy"] = obj({"source_refs": array(ref("RecordRef")), "visibility": ref("Visibility"),
-                                                  "publish_results": {"type": "boolean"}, "refresh": enum("manual", "on_change")})
+                                                  "publish_results": {"type": "boolean"}, "refresh": enum("manual", "on_change"),
+                                                  "publications": {**array(ref("DevopsKnowledgePublication"), 20), "minItems": 1}}, optional=("publications",))
+    definitions["DevopsKnowledgePolicy"]["allOf"] = [
+        {"if": {"required": ["publications"]}, "then": {"properties": {"visibility": {"const": "product_team"}, "refresh": {"const": "manual"}}}},
+    ]
     definitions["DevopsPreventionPolicy"] = obj({"goal_id": ref("Id"),
                                                     "expression": {"type": "string", "pattern": r"^rate\(([1-9]|[12][0-9]|30) days\)$"},
                                                     "timezone": {"const": "UTC"},
@@ -258,13 +275,17 @@ def schemas():
                            "then": {"properties": {"capabilities": {"items": ref("TransformCapability"), "maxItems": 2}}},
                            "else": {"properties": {"capabilities": {"items": ref("Capability"), "maxItems": 2}}}}}},
     ]
-    definitions["BindingAction"] = enum("create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup")
-    definitions["BindingInput"] = obj({"action": ref("BindingAction"), "configuration_revision": ref("Version"), "binding_id": ref("Id"), "native_resource_ref": ref("RecordRef"), "owned_cleanup_confirmed": {"const": True}}, optional=("binding_id", "native_resource_ref", "owned_cleanup_confirmed"))
+    definitions["BindingAction"] = enum("create", "link", "check", "update", "suspend", "resume", "unlink", "cleanup", "sync_knowledge")
+    definitions["BindingInput"] = obj({"action": ref("BindingAction"), "configuration_revision": ref("Version"), "binding_id": ref("Id"), "native_resource_ref": ref("RecordRef"), "owned_cleanup_confirmed": {"const": True}, "binding_revision": ref("Version"), "binding_generation": ref("Version")}, optional=("binding_id", "native_resource_ref", "owned_cleanup_confirmed", "binding_revision", "binding_generation"))
     definitions["BindingInput"]["allOf"] = [
         {"if": {"properties": {"action": {"const": "link"}}}, "then": {"required": ["native_resource_ref"]}},
-        {"if": {"properties": {"action": {"enum": ["check", "update", "suspend", "resume", "unlink", "cleanup"]}}}, "then": {"required": ["binding_id"]}},
+        {"if": {"properties": {"action": {"enum": ["check", "update", "suspend", "resume", "unlink", "cleanup", "sync_knowledge"]}}}, "then": {"required": ["binding_id"]}},
         {"if": {"properties": {"action": {"const": "cleanup"}}}, "then": {"required": ["owned_cleanup_confirmed"]}},
     ]
+    definitions["BindingInput"]["allOf"].append(
+        {"if": {"properties": {"action": {"const": "sync_knowledge"}}},
+         "then": {"required": ["binding_revision", "binding_generation"], "not": {"anyOf": [{"required": ["native_resource_ref"]}, {"required": ["owned_cleanup_confirmed"]}]}},
+         "else": {"not": {"anyOf": [{"required": ["binding_revision"]}, {"required": ["binding_generation"]}]}}})
     definitions["Binding"] = obj({"binding_id": ref("Id"), "scope": ref("Scope"), "configuration_id": ref("Id"), "revision": ref("Version"), "generation": ref("Version"), "state": enum("unconfigured", "checking", "provisioning", "ready", "blocked", "outcome_unknown", "suspended", "unlinking", "unlinked", "cleanup_pending", "cleaned", "cleanup_failed"), "ownership": enum("adp_created", "customer_linked"), "native_resource_ref": ref("RecordRef"), "connection_ref": ref("RecordRef"), "gaps": array(text(255))}, optional=("native_resource_ref",))
     definitions["Configuration"]["properties"]["service_id"] = ref("ServiceId")
     definitions["Binding"]["properties"].update({"service_id": ref("ServiceId"), "readiness": array(ref("CapabilityReadiness"))})
@@ -279,7 +300,7 @@ def schemas():
     ]
     definitions["Binding"]["properties"]["assets"] = array(ref("DevopsAsset"))
     definitions["Operation"] = obj({"operation_id": ref("Id"), "action": ref("BindingAction"), "state": enum("accepted", "running", "waiting", "succeeded", "blocked", "failed", "outcome_unknown"), "binding_id": ref("Id"), "revision": ref("Version"), "gaps": array(text(255))}, optional=("binding_id",))
-    definitions["Operation"]["properties"].update({"service_id": ref("ServiceId"), "readback_ref": ref("RecordRef")})
+    definitions["Operation"]["properties"].update({"service_id": ref("ServiceId"), "readback_ref": ref("RecordRef"), "next_action": text(1000)})
     definitions["Operation"]["allOf"] = [
         {"if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"},
                                                         "state": {"const": "succeeded"}}},
@@ -290,7 +311,7 @@ def schemas():
     definitions["SetupAuthorization"] = obj({"actor_id": ref("Id"), "delegation_id": ref("Id"), "delegation_revision": ref("Version"), "authorized_at": ref("Instant")})
     definitions["SetupIntent"] = obj({"operation_id": ref("Id"), "scope": ref("Scope"), "configuration_id": ref("Id"), "request": ref("BindingInput"), "binding_generation": ref("Version"), "authorization": ref("SetupAuthorization"), "owned_resource_receipt": ref("ArtifactRef"), "intent_hash": ref("Hash")}, optional=("binding_generation", "owned_resource_receipt"))
     definitions["SetupIntent"]["allOf"] = [
-        {"if": {"properties": {"request": {"properties": {"action": {"enum": ["check", "update", "suspend", "resume", "unlink", "cleanup"]}}}}}, "then": {"required": ["binding_generation"]}},
+        {"if": {"properties": {"request": {"properties": {"action": {"enum": ["check", "update", "suspend", "resume", "unlink", "cleanup", "sync_knowledge"]}}}}}, "then": {"required": ["binding_generation"]}},
         {"if": {"properties": {"request": {"properties": {"action": {"const": "cleanup"}}}}}, "then": {"required": ["owned_resource_receipt"]}},
     ]
     definitions["WorkerAttempt"] = obj({"attempt_id": ref("Id"), "lease_fence": ref("Version"), "generation": ref("Version"), "deadline_at": ref("Instant")})
@@ -705,7 +726,7 @@ OPERATIONS = [
     ("configureDevopsPrevention", "post", "/bindings/{binding_id}/prevention", "DevopsPreventionInput", "DevopsPreventionStatus", "conditional", "prevention configure", "Enable, pause or resume selected native goal"),
     ("launchNativeBrowser", "post", "/bindings/{binding_id}/browser-launch", "BrowserLaunchInput", "BrowserLaunch", "launch", "-", "Launch scoped native browser session (UI only)"),
     ("listBindingEvents", "get", "/bindings/{binding_id}/events", None, "DevopsEventList", "read", "binding events", "Native event receipts and reconciliation"),
-    ("startBindingOperation", "post", "/binding-operations", "BindingInput", "Operation", "binding", "binding create|link|check|update|suspend|resume|unlink|cleanup", "Create / link / verify / update / suspend / resume / unlink / owned cleanup; may provision billable resources"),
+    ("startBindingOperation", "post", "/binding-operations", "BindingInput", "Operation", "binding", "binding create|link|check|update|suspend|resume|unlink|cleanup|sync_knowledge", "Create / link / verify / update / suspend / resume / unlink / owned cleanup / explicit knowledge synchronization; may provision billable resources"),
     ("getBindingOperation", "get", "/binding-operations/{operation_id}", None, "Operation", "read", "binding status", "Setup progress and uncertain outcome"),
     ("reconcileBindingOperation", "post", "/binding-operations/{operation_id}/reconcile", "Reason", "Operation", "mutate", "binding reconcile", "Reconcile original setup without another create"),
     ("submitRun", "post", "/runs", "RunInput", "Run", "mutate", "run", "Submit selected revision; may incur paid provider work. Reuse the idempotency key to recover the original run"),
@@ -820,6 +841,10 @@ def artifacts():
         {"schema": "RunInput", "valid": False, "value": {"service_id": "finops", "capability": "cost_inquiry", "configuration_revision": 1, "binding_id": "binding-example", "question": "How much did January cost?", "query": {"start": "2026-01-01", "end": "2026-02-01", "metric": "UnblendedCost", "granularity": "MONTHLY", "group_by": ["SERVICE"], "currency": "USD", "billing_view_ref": "caller-selected-view"}}},
         {"schema": "BindingInput", "valid": False, "value": {"action": "cleanup", "configuration_revision": 1, "binding_id": "binding-example"}},
         {"schema": "BindingInput", "valid": True, "value": {"action": "cleanup", "configuration_revision": 1, "binding_id": "binding-example", "owned_cleanup_confirmed": True}},
+        {"schema": "BindingInput", "valid": True, "value": {"action": "sync_knowledge", "configuration_revision": 1, "binding_id": "binding-example", "binding_revision": 2, "binding_generation": 1}},
+        {"schema": "BindingInput", "valid": False, "value": {"action": "sync_knowledge", "configuration_revision": 1, "binding_id": "binding-example"}},
+        {"schema": "DevopsKnowledgePolicy", "valid": True, "value": {"source_refs": [record | {"record_type": "document"}], "visibility": "product_team", "publish_results": False, "refresh": "manual", "publications": [{"source_ref": record | {"record_type": "document"}, "kind": "instruction", "scope": "agent", "active": True, "native_metadata": {"agent_type": "CHAT"}}]}},
+        {"schema": "DevopsKnowledgePublication", "valid": False, "value": {"source_ref": record, "kind": "context", "scope": "agent", "active": True, "native_metadata": {"agent_type": "CHAT"}}},
         {"schema": "Publication", "valid": False, "value": {"publication_id": "publication-example", "result_id": "result-example", "state": "published", "contribution_hash": "0" * 64, "invalidation_watermark": 0}},
         {"schema": "Cost", "valid": True, "value": {"kind": "unknown", "currency": "USD"}},
         {"schema": "Cost", "valid": False, "value": {"kind": "unknown", "currency": "USD", "amount": "0"}},

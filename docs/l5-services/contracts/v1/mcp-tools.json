@@ -1805,6 +1805,14 @@
                 "manual",
                 "on_change"
               ]
+            },
+            "publications": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgePublication"
+              },
+              "maxItems": 20,
+              "minItems": 1
             }
           },
           "required": [
@@ -1812,6 +1820,151 @@
             "visibility",
             "publish_results",
             "refresh"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "publications"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "visibility": {
+                    "const": "product_team"
+                  },
+                  "refresh": {
+                    "const": "manual"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgePublication": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "instruction",
+                "skill"
+              ]
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "global",
+                "agent"
+              ]
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "native_metadata": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "source_ref",
+            "kind",
+            "scope",
+            "active",
+            "native_metadata"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "skill"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "native_metadata": {
+                    "$ref": "#/$defs/DevopsSkillMetadata"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "active": {
+                    "const": true
+                  },
+                  "native_metadata": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent_type": {
+                        "$ref": "#/$defs/DevopsKnowledgeAgentType"
+                      }
+                    },
+                    "required": [
+                      "agent_type"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgeAgentType": {
+          "type": "string",
+          "enum": [
+            "GENERIC",
+            "CHAT",
+            "INCIDENT_TRIAGE",
+            "INCIDENT_RCA",
+            "INCIDENT_MITIGATION",
+            "INCIDENT_UI",
+            "PREVENTION",
+            "RELEASE_READINESS_REVIEW",
+            "RELEASE_TESTING"
+          ]
+        },
+        "DevopsSkillMetadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "agent_types": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgeAgentType"
+              },
+              "maxItems": 9,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "INACTIVE"
+              ]
+            },
+            "skill_type": {
+              "const": "USER"
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "agent_types"
           ]
         },
         "DevopsIntegration": {
@@ -3771,6 +3924,14 @@
                 "manual",
                 "on_change"
               ]
+            },
+            "publications": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgePublication"
+              },
+              "maxItems": 20,
+              "minItems": 1
             }
           },
           "required": [
@@ -3778,6 +3939,151 @@
             "visibility",
             "publish_results",
             "refresh"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "publications"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "visibility": {
+                    "const": "product_team"
+                  },
+                  "refresh": {
+                    "const": "manual"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgePublication": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "instruction",
+                "skill"
+              ]
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "global",
+                "agent"
+              ]
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "native_metadata": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "source_ref",
+            "kind",
+            "scope",
+            "active",
+            "native_metadata"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "skill"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "native_metadata": {
+                    "$ref": "#/$defs/DevopsSkillMetadata"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "active": {
+                    "const": true
+                  },
+                  "native_metadata": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent_type": {
+                        "$ref": "#/$defs/DevopsKnowledgeAgentType"
+                      }
+                    },
+                    "required": [
+                      "agent_type"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgeAgentType": {
+          "type": "string",
+          "enum": [
+            "GENERIC",
+            "CHAT",
+            "INCIDENT_TRIAGE",
+            "INCIDENT_RCA",
+            "INCIDENT_MITIGATION",
+            "INCIDENT_UI",
+            "PREVENTION",
+            "RELEASE_READINESS_REVIEW",
+            "RELEASE_TESTING"
+          ]
+        },
+        "DevopsSkillMetadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "agent_types": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgeAgentType"
+              },
+              "maxItems": 9,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "INACTIVE"
+              ]
+            },
+            "skill_type": {
+              "const": "USER"
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "agent_types"
           ]
         },
         "DevopsIntegration": {
@@ -5713,6 +6019,14 @@
                 "manual",
                 "on_change"
               ]
+            },
+            "publications": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgePublication"
+              },
+              "maxItems": 20,
+              "minItems": 1
             }
           },
           "required": [
@@ -5720,6 +6034,151 @@
             "visibility",
             "publish_results",
             "refresh"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "publications"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "visibility": {
+                    "const": "product_team"
+                  },
+                  "refresh": {
+                    "const": "manual"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgePublication": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "instruction",
+                "skill"
+              ]
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "global",
+                "agent"
+              ]
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "native_metadata": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "source_ref",
+            "kind",
+            "scope",
+            "active",
+            "native_metadata"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "skill"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "native_metadata": {
+                    "$ref": "#/$defs/DevopsSkillMetadata"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "active": {
+                    "const": true
+                  },
+                  "native_metadata": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent_type": {
+                        "$ref": "#/$defs/DevopsKnowledgeAgentType"
+                      }
+                    },
+                    "required": [
+                      "agent_type"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgeAgentType": {
+          "type": "string",
+          "enum": [
+            "GENERIC",
+            "CHAT",
+            "INCIDENT_TRIAGE",
+            "INCIDENT_RCA",
+            "INCIDENT_MITIGATION",
+            "INCIDENT_UI",
+            "PREVENTION",
+            "RELEASE_READINESS_REVIEW",
+            "RELEASE_TESTING"
+          ]
+        },
+        "DevopsSkillMetadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "agent_types": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgeAgentType"
+              },
+              "maxItems": 9,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "INACTIVE"
+              ]
+            },
+            "skill_type": {
+              "const": "USER"
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "agent_types"
           ]
         },
         "DevopsIntegration": {
@@ -7560,6 +8019,14 @@
                 "manual",
                 "on_change"
               ]
+            },
+            "publications": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgePublication"
+              },
+              "maxItems": 20,
+              "minItems": 1
             }
           },
           "required": [
@@ -7567,6 +8034,151 @@
             "visibility",
             "publish_results",
             "refresh"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "publications"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "visibility": {
+                    "const": "product_team"
+                  },
+                  "refresh": {
+                    "const": "manual"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgePublication": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "instruction",
+                "skill"
+              ]
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "global",
+                "agent"
+              ]
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "native_metadata": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "source_ref",
+            "kind",
+            "scope",
+            "active",
+            "native_metadata"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "skill"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "native_metadata": {
+                    "$ref": "#/$defs/DevopsSkillMetadata"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "active": {
+                    "const": true
+                  },
+                  "native_metadata": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent_type": {
+                        "$ref": "#/$defs/DevopsKnowledgeAgentType"
+                      }
+                    },
+                    "required": [
+                      "agent_type"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgeAgentType": {
+          "type": "string",
+          "enum": [
+            "GENERIC",
+            "CHAT",
+            "INCIDENT_TRIAGE",
+            "INCIDENT_RCA",
+            "INCIDENT_MITIGATION",
+            "INCIDENT_UI",
+            "PREVENTION",
+            "RELEASE_READINESS_REVIEW",
+            "RELEASE_TESTING"
+          ]
+        },
+        "DevopsSkillMetadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "agent_types": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgeAgentType"
+              },
+              "maxItems": 9,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "INACTIVE"
+              ]
+            },
+            "skill_type": {
+              "const": "USER"
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "agent_types"
           ]
         },
         "DevopsIntegration": {
@@ -9438,6 +10050,14 @@
                 "manual",
                 "on_change"
               ]
+            },
+            "publications": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgePublication"
+              },
+              "maxItems": 20,
+              "minItems": 1
             }
           },
           "required": [
@@ -9445,6 +10065,151 @@
             "visibility",
             "publish_results",
             "refresh"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "publications"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "visibility": {
+                    "const": "product_team"
+                  },
+                  "refresh": {
+                    "const": "manual"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgePublication": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "instruction",
+                "skill"
+              ]
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "global",
+                "agent"
+              ]
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "native_metadata": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "source_ref",
+            "kind",
+            "scope",
+            "active",
+            "native_metadata"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "skill"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "native_metadata": {
+                    "$ref": "#/$defs/DevopsSkillMetadata"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "active": {
+                    "const": true
+                  },
+                  "native_metadata": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent_type": {
+                        "$ref": "#/$defs/DevopsKnowledgeAgentType"
+                      }
+                    },
+                    "required": [
+                      "agent_type"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgeAgentType": {
+          "type": "string",
+          "enum": [
+            "GENERIC",
+            "CHAT",
+            "INCIDENT_TRIAGE",
+            "INCIDENT_RCA",
+            "INCIDENT_MITIGATION",
+            "INCIDENT_UI",
+            "PREVENTION",
+            "RELEASE_READINESS_REVIEW",
+            "RELEASE_TESTING"
+          ]
+        },
+        "DevopsSkillMetadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "agent_types": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgeAgentType"
+              },
+              "maxItems": 9,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "INACTIVE"
+              ]
+            },
+            "skill_type": {
+              "const": "USER"
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "agent_types"
           ]
         },
         "DevopsIntegration": {
@@ -11952,6 +12717,14 @@
                 "manual",
                 "on_change"
               ]
+            },
+            "publications": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgePublication"
+              },
+              "maxItems": 20,
+              "minItems": 1
             }
           },
           "required": [
@@ -11959,6 +12732,151 @@
             "visibility",
             "publish_results",
             "refresh"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "publications"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "visibility": {
+                    "const": "product_team"
+                  },
+                  "refresh": {
+                    "const": "manual"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgePublication": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source_ref": {
+              "$ref": "#/$defs/RecordRef"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "instruction",
+                "skill"
+              ]
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "global",
+                "agent"
+              ]
+            },
+            "active": {
+              "type": "boolean"
+            },
+            "native_metadata": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "source_ref",
+            "kind",
+            "scope",
+            "active",
+            "native_metadata"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "skill"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "native_metadata": {
+                    "$ref": "#/$defs/DevopsSkillMetadata"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "active": {
+                    "const": true
+                  },
+                  "native_metadata": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent_type": {
+                        "$ref": "#/$defs/DevopsKnowledgeAgentType"
+                      }
+                    },
+                    "required": [
+                      "agent_type"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "DevopsKnowledgeAgentType": {
+          "type": "string",
+          "enum": [
+            "GENERIC",
+            "CHAT",
+            "INCIDENT_TRIAGE",
+            "INCIDENT_RCA",
+            "INCIDENT_MITIGATION",
+            "INCIDENT_UI",
+            "PREVENTION",
+            "RELEASE_READINESS_REVIEW",
+            "RELEASE_TESTING"
+          ]
+        },
+        "DevopsSkillMetadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "agent_types": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DevopsKnowledgeAgentType"
+              },
+              "maxItems": 9,
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ACTIVE",
+                "INACTIVE"
+              ]
+            },
+            "skill_type": {
+              "const": "USER"
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "agent_types"
           ]
         },
         "DevopsIntegration": {
@@ -14724,7 +15642,7 @@
   },
   {
     "name": "l5___start_binding_operation",
-    "description": "Create / link / verify / update / suspend / resume / unlink / owned cleanup; may provision billable resources",
+    "description": "Create / link / verify / update / suspend / resume / unlink / owned cleanup / explicit knowledge synchronization; may provision billable resources",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -14787,6 +15705,12 @@
             },
             "owned_cleanup_confirmed": {
               "const": true
+            },
+            "binding_revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "binding_generation": {
+              "$ref": "#/$defs/Version"
             }
           },
           "required": [
@@ -14818,7 +15742,8 @@
                       "suspend",
                       "resume",
                       "unlink",
-                      "cleanup"
+                      "cleanup",
+                      "sync_knowledge"
                     ]
                   }
                 }
@@ -14842,8 +15767,57 @@
                   "owned_cleanup_confirmed"
                 ]
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "sync_knowledge"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "binding_revision",
+                  "binding_generation"
+                ],
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "native_resource_ref"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "owned_cleanup_confirmed"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "else": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "binding_revision"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "binding_generation"
+                      ]
+                    }
+                  ]
+                }
+              }
             }
           ]
+        },
+        "Version": {
+          "type": "integer",
+          "minimum": 1
         },
         "RecordRef": {
           "type": "object",
@@ -14894,10 +15868,6 @@
           "minLength": 1,
           "maxLength": 255
         },
-        "Version": {
-          "type": "integer",
-          "minimum": 1
-        },
         "BindingAction": {
           "type": "string",
           "enum": [
@@ -14908,7 +15878,8 @@
             "suspend",
             "resume",
             "unlink",
-            "cleanup"
+            "cleanup",
+            "sync_knowledge"
           ]
         }
       }
@@ -14979,6 +15950,11 @@
             },
             "readback_ref": {
               "$ref": "#/$defs/RecordRef"
+            },
+            "next_action": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
             }
           },
           "required": [
@@ -15100,7 +16076,8 @@
             "suspend",
             "resume",
             "unlink",
-            "cleanup"
+            "cleanup",
+            "sync_knowledge"
           ]
         }
       }
@@ -15212,6 +16189,11 @@
             },
             "readback_ref": {
               "$ref": "#/$defs/RecordRef"
+            },
+            "next_action": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
             }
           },
           "required": [
@@ -15333,7 +16315,8 @@
             "suspend",
             "resume",
             "unlink",
-            "cleanup"
+            "cleanup",
+            "sync_knowledge"
           ]
         }
       }
@@ -15471,6 +16454,11 @@
             },
             "readback_ref": {
               "$ref": "#/$defs/RecordRef"
+            },
+            "next_action": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
             }
           },
           "required": [
@@ -15592,7 +16580,8 @@
             "suspend",
             "resume",
             "unlink",
-            "cleanup"
+            "cleanup",
+            "sync_knowledge"
           ]
         }
       }
