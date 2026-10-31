@@ -95,6 +95,9 @@ async def _verified_adoption(session, node, contract):
     cycle = data.get("checkpoint_cycle")
     require(type(cycle) is int and 0 <= cycle <= node.attempts, "receipt_cycle_changed")
     require(await repair_history(session, node, cycle) == data.get("repair_history"), "receipt_history_changed")
+    from .maintenance_squash_history import validate_squash_receipts
+
+    validate_squash_receipts(proof, data["repair_history"], release.repository)
     return data
 
 

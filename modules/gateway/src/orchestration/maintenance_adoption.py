@@ -11,12 +11,13 @@ from types import SimpleNamespace
 from typing import Annotated
 from uuid import NAMESPACE_URL, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 from sqlalchemy import select
 
 from .accepted_node import accepted_node_contract
 from .continuation import digest
 from .maintenance_adoption_provider import MaintenanceProvider, require, verify_maintenance
+from .maintenance_squash_history import SquashedRepairHistory
 from .models import OrchestrationAction, OrchestrationDecision, OrchestrationExecution, OrchestrationNode, OrchestrationWorkClaim
 from .run_reports import OrchestrationRunReport
 from .shared_amendment import current_plan, rows
@@ -42,6 +43,14 @@ class MaintenanceAdoptionRequest(BaseModel):
     review_ref: str = Field(min_length=8, max_length=2048)
     reason: str = Field(min_length=20, max_length=4000)
     expected_snapshot: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    squashed_repair_history: list[SquashedRepairHistory] = Field(default_factory=list, max_length=64)
+
+    @model_serializer(mode="wrap")
+    def preserve_existing_request_digest(self, handler):
+        value = handler(self)
+        if not self.squashed_repair_history:
+            value.pop("squashed_repair_history", None)
+        return value
 
 
 async def repair_history(session, node, cycle):
@@ -234,7 +243,7 @@ async def prepare(session, *, flow_id, actor, request, provider, lock=False):
     sources = {r.revision for r in receipts} | {release.delivery_contract.baseline_revision}
     if pins:
         sources.add(pins["source_revision"])
-    proof = await verify_maintenance(provider, binding, request, release, sources, published_heads)
+    proof = await verify_maintenance(provider, binding, request, release, sources, published_heads, publications)
     from .deployment_manifest import WorkflowRef
 
     checked = await provider.definition(
