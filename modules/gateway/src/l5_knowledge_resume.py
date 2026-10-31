@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from l5_services.devops.knowledge_admission import digest
+from l5_services.dispatcher import MAX_DISPATCH_ATTEMPTS
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration
 from l5_services.models.setup import BindingOperation, SetupWork
@@ -84,7 +85,7 @@ async def resume(backend, product_id, project_id, service_id, operation_id, reas
                 "message": "Publication work has completed. Inspect its retained native readback and qualify later native use.",
             },
         )
-    if work.lease_until is not None and work.lease_until.replace(tzinfo=work.lease_until.tzinfo or UTC) > now:
+    if any(deadline is not None and deadline.replace(tzinfo=deadline.tzinfo or UTC) > now for deadline in (work.lease_until, work.dispatch_until)):
         raise HTTPException(
             409,
             detail={
@@ -106,9 +107,14 @@ async def resume(backend, product_id, project_id, service_id, operation_id, reas
                 detail={
                     "code": "knowledge_source_receipt_unavailable",
                     "message": "The original captured source receipt is unavailable or expired. "
-                    "Explicit operator resolution is required; this operation cannot select fresh sources or extend retention.",
+                    "Cancel this operation if no native effect has started. After an effect starts, retain its history for recovery; "
+                    "this operation cannot select fresh sources or extend retention.",
                 },
             )
+    prior_limit = work.dispatch_attempt_limit or MAX_DISPATCH_ATTEMPTS
+    supplement = MAX_DISPATCH_ATTEMPTS if work.attempts >= prior_limit else 0
+    if supplement:
+        work.dispatch_attempt_limit = work.attempts + supplement
     db.add(
         AuditLog(
             org_id=intent.tenant_id,
@@ -127,10 +133,15 @@ async def resume(backend, product_id, project_id, service_id, operation_id, reas
                 "native_delegation_revision": native.revision,
                 "admission_hash": expected["admission_hash"],
                 "prior_state": operation.state,
+                "lifetime_dispatch_attempts": work.attempts,
+                "prior_dispatch_limit": prior_limit,
+                "dispatch_supplement": supplement,
+                "dispatch_attempt_limit": work.dispatch_attempt_limit or MAX_DISPATCH_ATTEMPTS,
             },
         )
     )
     work.blocked_at, work.last_error, work.due_at = None, None, now
+    work.redeliver_after = now
     work.lease_owner, work.lease_until = None, None
     operation.state, operation.gaps = "accepted", []
     operation.revision += 1

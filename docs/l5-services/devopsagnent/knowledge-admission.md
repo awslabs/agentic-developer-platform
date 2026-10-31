@@ -65,9 +65,29 @@ next worker claims the work. Replaying the same request does not recapture or
 duplicate work. A current lease, changed binding/selection, revoked source access,
 expired original consent or unavailable captured receipt prevents continuation.
 Native consent may be renewed while the original source authority and retention
-remain valid; renewal does not extend them. Expired original admission currently
-has no automatic retention-extension path and needs explicit operator resolution.
-Do not edit retained intent/receipt rows or create duplicate publication to bypass it.
+remain valid; renewal does not extend them. Expired original admission has no
+automatic retention-extension path. Do not edit retained intent/receipt rows or
+create duplicate publication to bypass it.
+
+The current rightful Product/configuration owner can cancel a publication before
+any native effect starts through `binding-operations/{operation_id}/cancel`.
+The request supplies `reason`, the quoted operation ETag and an `Idempotency-Key`.
+An expired or revoked source grant does not prevent this local cancellation.
+A current worker lease or any `started`, `outcome_unknown` or `ready` effect
+prevents cancellation. The cancelled operation, original snapshots, work ID,
+generation, fence, plan history and prior published ownership receipt remain
+retained. Cancellation makes no native call and no cleanup claim. Replaying the
+same key/body/ETag returns the original cancellation; a changed request conflicts.
+After cancellation the owner can review a new, explicit publication admission.
+Recovery or abandonment after an effect has started remains an unfinished task
+in the [completion design](knowledge-completion-design.md).
+
+An explicit resume after the transport dispatch allowance is exhausted grants
+at most ten additional dispatch attempts. The audit records the lifetime attempt
+count and prior/new limits; the original attempt count is never reset. Replaying
+the same resume does not add another allowance. Generic runs and other setup
+actions retain their existing ten-attempt limit. Automatic repair cannot grant
+more attempts.
 
 The worker rechecks current source rights, owner/native consent and the work
 claim before provider calls and durable transitions. Each call uses only the
@@ -89,7 +109,8 @@ needed for that later acceptance. Completion still requires evidence that a new
 native session uses the exact source/version, changes behavior as intended, and
 respects revocation and cross-Product isolation.
 
-Deploy the Gateway routes and `l5_knowledge_effects` database migration, roll out
+Deploy the Gateway routes and `179_l5_knowledge_effects` Alembic bridge (which
+installs the `l5_knowledge_effects` tables and dispatch allowance column), roll out
 the shared immutable L5 artifact with the DevOps factory, and update the DevOps
 registry with `l5:knowledge-publication` through the normal modular release path.
 Sibling and repair worker registry scopes remain unchanged. The selected Product
@@ -105,5 +126,10 @@ The policy therefore targets each selected exact space, without asset wildcards.
 Review and simulate the connection and session policies for those actions and
 space ARNs before live use; infrastructure installation and policy simulation
 are separate from successful publication/native-use qualification.
+
+There is currently no supported collector/endpoint that records native-use
+acceptance and completes this same operation. The existing release qualification
+rollup does not update its status. This is an explicit unfinished code task,
+specified in the [completion design](knowledge-completion-design.md).
 
 [authorization]: https://docs.aws.amazon.com/service-authorization/latest/reference/list_devops-agent.html

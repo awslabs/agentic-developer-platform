@@ -3,9 +3,10 @@
 import asyncio
 from unittest.mock import AsyncMock
 
+import pytest
 from l5_services.devops.knowledge_work import current_context, resolve_admitted
 from l5_services.models.knowledge_effect import KnowledgeEffect
-from sqlalchemy import event, select
+from sqlalchemy import event, inspect, select
 
 from tests.migrations.conftest_postgres import pg_server as pg_server
 from tests.migrations.conftest_postgres import pg_url as pg_url
@@ -17,6 +18,15 @@ from tests.products.test_l5_owner_delegation import l5_owner as l5_owner
 from tests.products.test_l5_setup_continuations_postgres import test_engine as test_engine
 
 __all__ = ["pg_server", "pg_url", "knowledge_fixture", "knowledge_worker", "claimed_knowledge", "consent_fixture", "l5_owner", "test_engine"]
+
+
+@pytest.fixture(autouse=True)
+async def require_migration_before_fixture_metadata(test_engine):
+    # consent_fixture also creates metadata for SQLite tests. Assert the real
+    # Gateway upgrade installed the tables before that helper can mask a gap.
+    async with test_engine.connect() as connection:
+        assert await connection.run_sync(lambda sync: inspect(sync).has_table("l5_devops_knowledge_effects"))
+        assert await connection.run_sync(lambda sync: inspect(sync).has_table("l5_devops_knowledge_ownership"))
 
 
 async def test_independent_sessions_allow_only_one_started_native_effect(db_session, test_engine, knowledge_worker):

@@ -14,7 +14,8 @@ MAX_SOURCE_BYTES = 1024 * 1024
 WORKER_GAP = "knowledge_worker_unqualified"
 WORKER_ACTION = ("Install the current DevOps worker package, review separate native knowledge consent for this "
                  "original operation, then use its reconcile action to resume the retained work. "
-                 "No native assets were changed by admission.")
+                 "No native assets were changed by admission. The owner may instead cancel this operation "
+                 "before any native effect starts, including after source consent expires.")
 REF_FIELDS = {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
 
 

@@ -123,6 +123,7 @@ def view_operation(operation):
         result["next_action"] = WORKER_ACTION
     if operation.action == "sync_knowledge":
         actions = {
+            "knowledge_publication_cancelled": "This publication was cancelled before native writes. Its original sources and history remain retained; review current consent before a new explicit admission. No native cleanup was performed.",
             "knowledge_native_outcome_unknown": "Reconcile this original operation and its retained asset identity. Do not start another publication; recovery performs readback only.",
             "knowledge_native_use_unqualified": "Content was written and independently read back. Verify that the selected native agent uses this exact source/version in a new session before completing acceptance.",
             "knowledge_native_consent_required": "The Product owner must review native asset publication consent for this original operation. Source-read consent alone cannot authorize native writes.",

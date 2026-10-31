@@ -33,7 +33,7 @@ from tests.migrations.conftest_postgres import pg_url as pg_url
 
 def test_execution_migrations_have_one_head():
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_wa_periodic_evidence"
+    assert scripts.get_current_head() == "l5_knowledge_effects"
     assert l5_setup_authority_continuations.down_revision == l5_wa_qualification.revision
     assert l5_wa_qualification.down_revision == l5_wa_reuse_authorization.revision
     assert l5_setup_wa_merge.down_revision == (l5_setup_work_fences.revision, l5_wa_usage.revision)
@@ -324,7 +324,7 @@ def test_migration_revisions_fit_alembic_version_column():
 
 def _assert_migration_round_trip(engine, initial_revision):
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_wa_periodic_evidence"
+    assert scripts.get_current_head() == "l5_knowledge_effects"
     assert l5_transform_cleanup.down_revision == l5_publication_prevention_merge.revision
     try:
         with engine.begin() as connection:
@@ -334,7 +334,7 @@ def _assert_migration_round_trip(engine, initial_revision):
                 })
                 with Operations.context(context):
                     context.run_migrations()
-            assert context.get_current_heads() == ("l5_wa_periodic_evidence",)
+            assert context.get_current_heads() == ("l5_knowledge_effects",)
             assert set(inspect(connection).get_table_names()) == {
                 *Base.metadata.tables, "alembic_version",
             }

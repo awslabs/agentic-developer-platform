@@ -6,13 +6,27 @@ from datetime import UTC, datetime, timedelta
 from math import ceil
 from uuid import uuid4
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, case, func, literal, or_, select, update
 
 from l5_services.models.work import Work
 
 
 MAX_DISPATCH_ATTEMPTS = 10
 LOGGER = logging.getLogger(__name__)
+
+
+def dispatch_limit(work_model):
+    """Only explicit knowledge continuations may supplement dispatch attempts."""
+    from l5_services.models.setup import SetupIntent, SetupWork
+
+    if work_model is not SetupWork:
+        return literal(MAX_DISPATCH_ATTEMPTS)
+    knowledge = select(SetupIntent.tenant_id).where(
+        SetupIntent.tenant_id == SetupWork.tenant_id, SetupIntent.operation_id == SetupWork.operation_id,
+        SetupIntent.service_id == "devops", SetupIntent.request["action"].as_string() == "sync_knowledge",
+    ).exists()
+    return case((knowledge, func.coalesce(SetupWork.dispatch_attempt_limit, MAX_DISPATCH_ATTEMPTS)),
+                else_=MAX_DISPATCH_ATTEMPTS)
 
 
 def _eligible(now, work_model=Work):
@@ -54,7 +68,9 @@ async def dispatch_work(sessions, tenant_id, work_id, publish, *, now=None, rede
             service_work_condition(work_model, service_id),
         )) is None:
             return False
-        if work.attempts >= MAX_DISPATCH_ATTEMPTS:
+        limit = await session.scalar(select(dispatch_limit(work_model)).where(
+            work_model.tenant_id == tenant_id, work_model.work_id == work_id))
+        if work.attempts >= limit:
             await session.execute(update(work_model).where(
                 work_model.tenant_id == tenant_id, work_model.work_id == work_id,
                 _eligible(now, work_model),
@@ -65,7 +81,7 @@ async def dispatch_work(sessions, tenant_id, work_id, publish, *, now=None, rede
         applied = await session.execute(
             update(work_model).where(
                 work_model.tenant_id == tenant_id, work_model.work_id == work_id, _eligible(now, work_model),
-                work_model.attempts < MAX_DISPATCH_ATTEMPTS,
+                work_model.attempts < dispatch_limit(work_model),
             ).values(dispatch_owner=claim, dispatch_until=now + timedelta(seconds=30),
                      attempts=work_model.attempts + 1),
             execution_options={"synchronize_session": False},
@@ -112,7 +128,7 @@ async def repair_owed_work(sessions, publish, *, now=None, limit=50, work_model=
     async with sessions() as session:
         await session.execute(update(work_model).where(
             scope,
-            _eligible(now, work_model), work_model.attempts >= MAX_DISPATCH_ATTEMPTS,
+            _eligible(now, work_model), work_model.attempts >= dispatch_limit(work_model),
         ).values(blocked_at=now, last_error="dispatch_attempt_limit"),
             execution_options={"synchronize_session": False})
         await session.commit()

@@ -140,3 +140,60 @@ async def test_dispatch_sanitizes_unstructured_errors(test_client, db_session, k
     )
     await db_session.refresh(row.operation)
     assert row.operation.state == "blocked" and row.operation.gaps == ["knowledge_publication_failed"]
+
+
+@pytest.mark.parametrize("repair", [False, True])
+async def test_explicit_resume_supplements_exhausted_dispatch_budget_without_reset(test_client, db_session, knowledge_worker, repair):
+    from l5_services.dispatcher import MAX_DISPATCH_ATTEMPTS, dispatch_work, repair_owed_work
+
+    row, worker, _ = knowledge_worker
+    await blocked(db_session, row)
+    row.work.attempts = MAX_DISPATCH_ATTEMPTS
+    row.work.last_error = "dispatch_attempt_limit"
+    row.work.last_enqueued_at = datetime.now(UTC)
+    row.work.redeliver_after = datetime.now(UTC) + timedelta(minutes=15)
+    await db_session.commit()
+    original = row.work.work_id, row.work.generation, row.work.fence
+    await native_consent(test_client, row)
+    response = await reconcile(test_client, row)
+    assert response.status_code == 202, response.text
+    assert (await reconcile(test_client, row)).status_code == 202
+    await db_session.refresh(row.work)
+    assert row.work.attempts == MAX_DISPATCH_ATTEMPTS and row.work.dispatch_attempt_limit == 2 * MAX_DISPATCH_ATTEMPTS
+    assert (row.work.work_id, row.work.generation, row.work.fence) == original
+    audit = await db_session.scalar(select(AuditLog).where(AuditLog.event_type == "l5_knowledge_resumed"))
+    assert audit.details["dispatch_supplement"] == MAX_DISPATCH_ATTEMPTS
+    assert audit.details["lifetime_dispatch_attempts"] == MAX_DISPATCH_ATTEMPTS
+    publish = AsyncMock()
+    if repair:
+        assert await repair_owed_work(worker.sessions, publish, work_model=SetupWork, service_id="devops") == 1
+    else:
+        assert await dispatch_work(worker.sessions, row.intent.tenant_id, row.work.work_id, publish, work_model=SetupWork, service_id="devops")
+    publish.assert_awaited_once()
+    await db_session.refresh(row.work)
+    assert row.work.attempts == MAX_DISPATCH_ATTEMPTS + 1 and row.work.blocked_at is None
+    row.work.attempts = row.work.dispatch_attempt_limit
+    row.work.redeliver_after = datetime.now(UTC) - timedelta(seconds=1)
+    await db_session.commit()
+    assert await repair_owed_work(worker.sessions, publish, work_model=SetupWork, service_id="devops") == 0
+    await db_session.refresh(row.work)
+    assert row.work.blocked_at is not None and row.work.attempts == row.work.dispatch_attempt_limit == 2 * MAX_DISPATCH_ATTEMPTS
+    assert publish.await_count == 1
+
+
+@pytest.mark.parametrize("change", ["service", "action"])
+async def test_dispatch_supplement_cannot_expand_other_service_or_action(test_client, db_session, knowledge_worker, change):
+    from l5_services.dispatcher import MAX_DISPATCH_ATTEMPTS, dispatch_work
+
+    row, worker, _ = knowledge_worker
+    await blocked(db_session, row)
+    row.work.blocked_at = None
+    row.work.attempts, row.work.dispatch_attempt_limit = MAX_DISPATCH_ATTEMPTS, 2 * MAX_DISPATCH_ATTEMPTS
+    if change == "service":
+        row.intent.service_id = "security"
+    else:
+        row.intent.request = {**row.intent.request, "action": "check"}
+    await db_session.commit()
+    publish = AsyncMock()
+    assert not await dispatch_work(worker.sessions, row.intent.tenant_id, row.work.work_id, publish, work_model=SetupWork)
+    publish.assert_not_awaited()

@@ -34,7 +34,7 @@ class KnowledgeEffects:
         if ownership is not None and (
             ownership.binding_id != context.binding.binding_id
             or ownership.operation_id != intent.operation_id
-            and ownership.state != "ready"
+            and ownership.state not in {"ready", "cancelled"}
         ):
             raise AuthorityRevoked("knowledge_owned_asset_busy")
         events = (

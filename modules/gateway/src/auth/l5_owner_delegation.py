@@ -520,4 +520,7 @@ def create_owner_delegation_router(backend_dependency):
     from src.auth.l5_knowledge_native_consent import add_routes
 
     add_routes(router, backend_dependency)
+    from src.l5_knowledge_cancel import add_routes as add_cancel_routes
+
+    add_cancel_routes(router, backend_dependency)
     return router
