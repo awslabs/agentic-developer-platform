@@ -124,7 +124,10 @@ async def test_database_permission_error_is_actionable_without_sql_or_secrets(ca
     assert result == {"batchItemFailures": [{"itemIdentifier": MESSAGE_ID}]}
     data = diagnostic(caplog)
     assert data["error_code"] == "database_permission_denied"
-    assert data["operator_action"] == "Reconcile worker database grants using the canonical database bootstrap procedure."
+    assert data["operator_action"] == (
+        "Run modules/L5-services/scripts/bootstrap-worker-db.sql as the database owner after L5 migrations. "
+        "Follow docs/l5-services/deployment-authority.md and verify worker database privileges."
+    )
     assert "private_table_canary" not in caplog.text
     assert [(frame["file"], frame["function"]) for frame in data["frames"]] == [
         ("l5_services/workers/execution.py", "process_batch"),

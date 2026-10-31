@@ -45,7 +45,10 @@ def _error_metadata(error):
             if type(sqlstate) is str and sqlstate == "42501":
                 return {
                     "error_code": "database_permission_denied",
-                    "operator_action": "Reconcile worker database grants using the canonical database bootstrap procedure.",
+                    "operator_action": (
+                        "Run modules/L5-services/scripts/bootstrap-worker-db.sql as the database owner after L5 migrations. "
+                        "Follow docs/l5-services/deployment-authority.md and verify worker database privileges."
+                    ),
                 }
         return {"error_code": "database_error"}
     if isinstance(error, json.JSONDecodeError):
