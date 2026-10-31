@@ -40,7 +40,7 @@ def catalog():
     return stories, "sha256:" + sha256(CATALOG.read_bytes()).hexdigest()
 
 
-def evaluate(cases, observations, context, integration=None):
+def evaluate(cases, observations, context, integration=None, installed=None):
     """Native cases have already passed independent source/provider verification.
 
     A current-state snapshot is deliberately insufficient evidence for a fault
@@ -54,6 +54,14 @@ def evaluate(cases, observations, context, integration=None):
                 or observed["scope"] != case["result"]["scope"]):
             raise ValueError("acceptance observations refer to another case")
     available = {"provider-eligibility-qualified", "source-only-profile", "exhaustive-source-coverage", "native-recommendations"}
+    if installed is not None:
+        from qualification_installed_artifacts import case_identity
+        if (installed.get("source") != "independent-installed-read"
+                or installed.get("source_revision") != context["source_revision"]
+                or installed.get("case_identities") != [case_identity(case) for case in cases]
+                or len(installed.get("snapshot_sha256", [])) != 3):
+            raise ValueError("installed artifact observations differ from the two selected native cases")
+        available.update({"same-artifacts", "runtime-revisions"})
     if all(item.get("runtime", {}).get("profile_claim_matches") is True for item in observations):
         available.add("native-profile-scope-claim")
     if (any(item.get("cleanup", {}).get("owned_absent") is True
@@ -132,6 +140,7 @@ def evaluate(cases, observations, context, integration=None):
         "epic_criteria": epic_rows, "story_criteria": story_rows, "scenarios": scenario_rows,
         "live_checks": checks, "cleanup": {"outcome": "passed" if "owned-cleanup" in available else "incomplete"},
         "unresolved": unresolved, "client_progress": progress, "runtime_progress": runtime_progress,
+        "installed_progress": installed,
     }
 
 

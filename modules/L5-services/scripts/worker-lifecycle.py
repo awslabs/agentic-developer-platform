@@ -13,6 +13,10 @@ import tempfile
 import time
 from pathlib import Path
 
+# Rollout runs before package installation. Resolve only this reviewed checkout.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from l5_services.runtime_names import functions
+
 
 def aws(*arguments):
     result = subprocess.run(
@@ -104,15 +108,6 @@ def manifest_for(bucket, source, wheel_digest, version):
         archive_version,
         base64.b64encode(bytes.fromhex(archive_digest)).decode(),
     )
-
-
-def functions(environment, service="security"):
-    if environment not in {"dev", "test", "prod"}:
-        raise ValueError("Unsupported protected environment")
-    if service not in {"security", "devops", "transform", "well_architected", "finops"}:
-        raise ValueError("Unsupported L5 service")
-    suffix = "" if service == "security" else "-" + service.replace("_", "-")
-    return (f"adp-{environment}-l5{suffix}-worker", f"adp-{environment}-l5{suffix}-repair")
 
 
 def mapping(worker, environment, account, service="security"):

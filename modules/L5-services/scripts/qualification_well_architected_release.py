@@ -16,6 +16,7 @@ import qualification_well_architected_bootstrap as bootstrap
 import qualification_well_architected_acceptance as acceptance
 import qualification_well_architected_cleanup as cleanup
 import qualification_well_architected_integrations as integrations
+import qualification_installed_artifacts as artifacts
 from qualification_well_architected_journal import Journal
 from release_context import release_identity
 
@@ -26,6 +27,7 @@ LIMITATIONS = ["provider_source_coverage_unverified", "full_live_acceptance_not_
 FAILURE_ACTIONS = {
     "selection": "Verify the private fixture digest and selected workflow identity before retrying.",
     "integration": "Inspect private integration-output.txt and integration-results.xml; fix the failed original criterion at the reviewed source before native submission.",
+    "installed-artifacts": "Restore the exact selected modular release and protected runtime reader. Retain original installed checkpoints; never create a retrospective baseline for completed native work.",
     "prerequisites": "Restore the selected Product configuration, source authority and provider delegation; no setup was submitted.",
     "bootstrap": "Inspect the private bootstrap-journal and original Product work. Preserve its request and idempotency key; do not submit a new generation.",
     "cleanup": "Inspect the private cleanup-journal and exact owned binding operation. Reconcile that operation; retain native observations and never replace its idempotency key.",
@@ -76,6 +78,8 @@ def main(argv=None):
     stage = "selection"
     try:
         selected, fixture, directory, context = selected_release(options)
+        series = (artifacts.SnapshotSeries(directory, selected["qualification_installed_artifacts"], fixture, context, driver)
+                  if "qualification_installed_artifacts" in selected else None)
         wants_cleanup = any("qualification_cleanup" in case for case in selected["cases"])
         for case in selected["cases"]:
             cleanup.validate(case)
@@ -100,8 +104,19 @@ def main(argv=None):
                 print("Well-Architected Product prerequisites checked; setup and generation wait for resumed consumers")
                 return 0
             stage = "bootstrap"
+            extra = {}
+            if series is not None:
+                stage = "installed-artifacts"
+                series.checkpoint("before-native-cases")
+                def after_case(index, case):
+                    nonlocal stage
+                    stage = "installed-artifacts"
+                    series.checkpoint("after-native-case-" + str(index), completed_case=artifacts.case_identity(case))
+                    stage = "bootstrap"
+                extra["after_case"] = after_case
+            stage = "bootstrap"
             resolved = bootstrap.run(selected["cases"], driver.product_connection,
-                                     journal=Journal(directory / "bootstrap-journal", context))
+                                     journal=Journal(directory / "bootstrap-journal", context), **extra)
             selection = {**selected, "cases": resolved}
         else:
             resolved = None
@@ -111,6 +126,9 @@ def main(argv=None):
             cases, evaluations = driver.observe_release(selection, fixture, read_only=options.action == "preflight",
                                                         preflight=options.action == "preflight")
         if options.action == "run" and not resume_cleanup:
+            if series is not None:
+                stage = "installed-artifacts"
+                series.verify(cases)
             stage = "output"
             driver.write_private(destination, {
                 "schema_version": 1, "context": context, "observed_at": datetime.now(UTC).isoformat(),
@@ -184,7 +202,13 @@ def emit(argv=None):
                 raise ValueError("runtime/client observations changed; collect them again without repeating native work")
         stage = "acceptance"
         integration = integrations.read(directory, context, driver) if selected.get("qualification_source_checks") is True else None
-        report = acceptance.evaluate(current_cases, evaluations, context, integration)
+        installed = None
+        if "qualification_installed_artifacts" in selected:
+            stage = "installed-artifacts"
+            installed = artifacts.SnapshotSeries(directory, selected["qualification_installed_artifacts"],
+                                                  fixture, context, driver).verify(current_cases)
+        stage = "acceptance"
+        report = acceptance.evaluate(current_cases, evaluations, context, integration, installed)
         report["native_observation_sha256"] = sha256(observation_path.read_bytes()).hexdigest()
         report["cases"] = current_cases
         stage = "output"

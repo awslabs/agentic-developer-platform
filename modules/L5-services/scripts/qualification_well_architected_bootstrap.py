@@ -118,7 +118,7 @@ def completed_selection(case, reader, run, binding, deadline, interval, clock, s
     return selected
 
 
-def run(cases, product_factory, *, journal, clock=None, sleep=None):
+def run(cases, product_factory, *, journal, clock=None, sleep=None, after_case=None):
     clock = clock or time.monotonic
     sleep = sleep or time.sleep
     preflight(cases, product_factory)
@@ -144,6 +144,8 @@ def run(cases, product_factory, *, journal, clock=None, sleep=None):
             work = wait_for(reader, "runs/" + quote(run_id, safe=""), work,
                             deadline, setup["poll_seconds"], identifier="run_id", expected=run_id, clock=clock, sleep=sleep)
             selections.append(completed_selection(case, reader, work, binding, deadline, setup["poll_seconds"], clock, sleep))
+        if after_case is not None:
+            after_case(len(selections), selections[-1])
     return selections
 
 
