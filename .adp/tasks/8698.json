@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8698,
-  "updated_at": "2026-10-31T09:11:43.469842+00:00",
+  "updated_at": "2026-10-31T11:40:31.030709+00:00",
   "node_address": "l5-security-8682/epic-8682/w04-release-qualification/security-working-release",
   "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
   "plan": [
@@ -880,7 +880,7 @@
         "SEC-c1"
       ],
       "files": [],
-      "note": "Hash repair PR9392 merged at58384a008f0555d228e38c06d26ae743890560c0. Final maintenance candidate is Security PR9391 merge2c1996a5b2b1565f9966aad6c64a69a062efc5ba with66 reviewed paths, green exact-head checks and unchanged workflow SHA256. Branch reconciled preserving47 tasks and original29 done entries. Await Gateway deployments41187265998/41187618827, then supported fresh maintenance preview/accept, bounded retry6-to7, and same-node resume. Preserve original hashes, attempts, costs and limits.",
+      "note": "Attempt7 ran on the retained agent/issue-8698 branch under accepted plan13 and stopped at error_max_turns on31Oct11:33UTC. Functional scheduling fixes are saved atdf908581e; minimal formatting/manual-selector correction b59e1024 passed12Gateway and27frontend tests. Board remains47tasks/31done. Do not duplicate restart: verify reviewed deployment and remaining prerequisites, then use pause/maintenance/retry/guidance/resume/unpause in the supported order. Preserve attempts, costs, accepted requirements and existing limits.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -889,7 +889,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Source/board reconciliation complete. Await deployed fix, fresh maintenance adoption, bounded retry6-to7 and same-node resume. Keep main maintenance pin separate from story workspace merge; preserve original limits and history."
+      "checkpoint_note": "Attempt7 ran on the retained agent/issue-8698 branch under accepted plan13 and stopped at error_max_turns on31Oct11:33UTC. Functional scheduling fixes are saved atdf908581e; minimal formatting/manual-selector correction b59e1024 passed12Gateway and27frontend tests. Board remains47tasks/31done. Do not duplicate restart: verify reviewed deployment and remaining prerequisites, then use pause/maintenance/retry/guidance/resume/unpause in the supported order. Preserve attempts, costs, accepted requirements and existing limits."
     },
     {
       "id": "SEC-t2",
@@ -903,7 +903,7 @@
         "AC-01-c3"
       ],
       "files": [],
-      "note": "Depends on SEC-i1 and the reviewed source deployment. Record actual installed artifact identities and compatibility evidence; a package upload or load probe is insufficient.",
+      "note": "Gateway recovery deployment41195879673 succeeded with verified writer/engine image convergence. Its smoke job skipped the underlying authenticated HTTP steps, so it is not full acceptance. New retained-board worker image built; rollout still waits in normal shared deployment queue. PR9394 scheduling deployment and unified installed Gateway/worker/client/schema readback remain required; retain exact artifact identities.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -912,19 +912,19 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Depends on SEC-i1 and the reviewed source deployment. Record actual installed artifact identities and compatibility evidence; a package upload or load probe is insufficient."
+      "checkpoint_note": "Gateway recovery deployment41195879673 succeeded with verified writer/engine image convergence. Its smoke job skipped the underlying authenticated HTTP steps, so it is not full acceptance. New retained-board worker image built; rollout still waits in normal shared deployment queue. PR9394 scheduling deployment and unified installed Gateway/worker/client/schema readback remain required; retain exact artifact identities."
     },
     {
       "id": "SEC-i2",
       "kind": "infra",
       "criterion": "AC-03",
-      "title": "Prepare both original Product fixtures with usable pinned sources and current owner authority",
+      "title": "Prepare two eligible Product fixtures with pinned sources and current human owner authority",
       "status": "blocked",
       "covers": [
         "SEC-c1"
       ],
       "files": [],
-      "note": "Requires genuine current owner sessions, exact repository/document source access, ready provider bindings and current native consent. Automated fixture sessions cannot supply human UI observations. Keep private identities and credentials outside this board.",
+      "note": "Prepare two legitimate human-owned Product cases in distinct tenants with pinned repository/document sources, current provider bindings and explicit current owner consent. Audit of accepted plans1\u201313 and original story finds no fixed synthetic Product IDs. Exact original-node DB query found zero frozen Security evidence rosters; temporary synthetic Products were created14hours after all earlier dispatches, which did not complete native qualification. Preserve those preparation records, but no synthetic credential transfer is required for this task. Discover existing eligible real-user cases and confirm exact source selections before native work. Keep private identities/credentials outside this board.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -933,7 +933,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Requires genuine current owner sessions, exact repository/document source access, ready provider bindings and current native consent. Automated fixture sessions cannot supply human UI observations. Keep private identities and credentials outside this board."
+      "checkpoint_note": "Prepare two legitimate human-owned Product cases in distinct tenants with pinned repository/document sources, current provider bindings and explicit current owner consent. Audit of accepted plans1\u201313 and original story finds no fixed synthetic Product IDs. Exact original-node DB query found zero frozen Security evidence rosters; temporary synthetic Products were created14hours after all earlier dispatches, which did not complete native qualification. Preserve those preparation records, but no synthetic credential transfer is required for this task. Discover existing eligible real-user cases and confirm exact source selections before native work. Keep private identities/credentials outside this board."
     },
     {
       "id": "SEC-t3",
@@ -999,7 +999,7 @@
         "modules/L5-services/scripts/worker-lifecycle.py",
         "modules/gateway/frontend/src/pages/products/services/SecurityConfiguration.tsx"
       ],
-      "note": "Read-only audit at Security PR9391 head 57d21e64c proves these implementation gaps. Reuse existing cron/cursors/events/admission/queues; do not replace the Security event identity.\n1. events/schedules.py: validate UTC cron, due/missed tick and pinned capability/source/binding generation. Normal saves persist needs_input even after consent; do not require a forged stored ready state. Structural receipt creation and current authorization are separate checks.\n2. Add Security schedule authority using the l5_wa_schedule.py pattern: resolve retained receipt, current config/binding/native registration/model/source rights and explicit active owner consent; issue only a scoped child grant. The worker remains a service actor. The manual human-only _security_work_target is not a scheduled-work authority.\n3. Add /internal/v1/l5/security/schedule-admissions and narrow Security mediation in auth/l5_schedule_scope.py and products/l5_admission_capture.py. Revalidate replay; persist actor_type and event_kind/lineage for both capabilities.\n4. Supply runtime.factory admit_event/verify_event_target, include Security in events/periodic.py, and grant only the specific endpoint IAM plus l5:schedule-admission registration scope in worker-runtime/service-registration/worker-lifecycle. Reuse existing one-minute repair invocation.\n5. In events/recovery.py retain actionable disabled/stale/revoked/expired/binding-change/missed-tick refusals. Retry transport failures; do not loop forever on permanent 403 authorization denials.\n6. Add two explicit schedule rows to SecurityConfiguration.tsx: stable trigger ID, capability, binding, pinned sources, UTC time and enable/disable. Preserve manual triggers. Display consent expiry and rejection status.\nPreserve original trigger+scheduled UTC instant receipt identity, including replay after policy edits; do not copy revision-suffixed WA/Transform identities. Current explicit owner consent expires within 24h. Show that limit and require legitimate renewal for continued nightly operation; never silently extend consent. No browser/console automation.",
+      "note": "Scheduling implementation is published in PR9394 on the original story branch. Independent review verified read-only code-review refresh, distinct binding readiness, exact-scope consent filtering and actual backend readiness rendering atdf908581e (20Gateway/141L5 plus3independent frontend regressions). Final formatting is AST-equivalent; b59e1024 passes12Gateway and27published frontend tests. Required current-head CI, final review and merge remain pending. No native scheduling acceptance is claimed; SEC-t5 remains required.",
       "planStep": {
         "id": "security-completion",
         "title": "Complete Product threat modeling and code scanning with scheduled runs and retained results"
@@ -1008,7 +1008,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Implement Security schedule authority and installed producer/callback/route/source mediation; fix saved-readiness and finite-denial handling; add narrow IAM/registry and UI schedule rows. Preserve trigger+UTC tick identity and pinned sources. Display 24h consent expiry; no silent renewal. SEC-t5 verifies the actual installed path."
+      "checkpoint_note": "Scheduling implementation is published in PR9394 on the original story branch. Independent review verified read-only code-review refresh, distinct binding readiness, exact-scope consent filtering and actual backend readiness rendering atdf908581e (20Gateway/141L5 plus3independent frontend regressions). Final formatting is AST-equivalent; b59e1024 passes12Gateway and27published frontend tests. Required current-head CI, final review and merge remain pending. No native scheduling acceptance is claimed; SEC-t5 remains required."
     },
     {
       "id": "SEC-t5",
