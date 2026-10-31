@@ -77,7 +77,13 @@ class TransformConversation:
         elif decision == "approve":
             control = "allowed_source_write" if writes else "allowed_source_read"
         else:
-            control = "denied_source_write" if writes else "denied_source_read"
+            without_execute = {**event, "parameters": {**parameters, "executable": False}}
+            if (not isinstance(parameters.get("path"), str)
+                    or name == "editor" and parameters.get("command") not in {"view", "find_line", "str_replace", "insert", "create"}
+                    or writes and self._permission(without_execute)):
+                control = "denied_other_tool"
+            else:
+                control = "denied_source_write" if writes else "denied_source_read"
         # Never retain content, arbitrary command text, or an attacker-chosen
         # path/name. The source-owned mediator records its actual decision and
         # a digest of only the permission inputs.

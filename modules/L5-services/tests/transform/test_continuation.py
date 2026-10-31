@@ -153,6 +153,19 @@ def test_capability_trace_keeps_policy_inputs_without_provider_contents(selectio
     assert "private-provider" not in json.dumps(trace)
 
 
+@pytest.mark.parametrize("name,parameters,control", [
+    ("file_write", {"path": "src/app.py", "executable": True}, "denied_other_tool"),
+    ("editor", {"path": "src/app.py", "command": "execute"}, "denied_other_tool"),
+    ("file_read", {}, "denied_other_tool"),
+    ("file_write", {"path": "src/outside.py"}, "denied_source_write"),
+    ("file_read", {"path": "/proc/self/environ"}, "denied_source_read"),
+])
+def test_tool_control_classification_distinguishes_scope_from_other_denials(selection, name, parameters, control):
+    _, _, _, conversation, _ = selection
+    conversation.feed(frame(type="tool_permission_required", toolCallId="a", name=name, parameters=parameters))
+    assert conversation.capability_trace()["frames"][-1]["control"] == control
+
+
 @pytest.mark.parametrize("fault", ["different_native", "reset_usage", "no_resume_ack", "different_checkpoint", "second_start", "changed_limit", "extra_frame", "copied_continuation"])
 def test_retained_trace_refuses_fabricated_or_incomplete_session_history(selection, fault):
     original, metadata, _, conversation, args = selection
