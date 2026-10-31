@@ -211,7 +211,7 @@ async def test_tool_roundtrip(monkeypatch, valid_token_context):
     normalization = AsyncMock(side_effect=normalized_actor)
     monkeypatch.setattr(l5_integration, "l5_actor", normalization)
 
-    def selected(service_id, *, request, db, actor, x_l5_delegation_id):
+    def selected(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert service_id == "security"
         assert request.app is application
         if actor.account_type == "human":
@@ -648,7 +648,7 @@ async def test_tool_authority(monkeypatch):
                 404, detail={"code": "private_leak", "message": "private-source.py", "count": 17, "source_ref": "confidential-repository"}
             )
 
-    def select_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+    def select_backend(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert service_id == "security"
         assert request.app is app
         selected.append(x_l5_delegation_id)

@@ -11450,6 +11450,7 @@
       "operation": "service.read",
       "flags": [
         "--json",
+        "--observation-effect",
         "--product",
         "--project",
         "--service"
@@ -11591,6 +11592,7 @@
         "--if-none-match",
         "--input",
         "--json",
+        "--observation-effect",
         "--product",
         "--project",
         "--service"
@@ -12100,6 +12102,7 @@
         "--idempotency-key",
         "--input",
         "--json",
+        "--observation-effect",
         "--product",
         "--project",
         "--service"
