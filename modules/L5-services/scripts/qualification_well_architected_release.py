@@ -17,6 +17,7 @@ import qualification_well_architected_acceptance as acceptance
 import qualification_well_architected_cleanup as cleanup
 import qualification_well_architected_integrations as integrations
 import qualification_installed_artifacts as artifacts
+import qualification_well_architected_revocation as revocation
 from qualification_well_architected_journal import Journal
 from release_context import release_identity
 
@@ -32,6 +33,7 @@ FAILURE_ACTIONS = {
     "bootstrap": "Inspect the private bootstrap-journal and original Product work. Preserve its request and idempotency key; do not submit a new generation.",
     "cleanup": "Inspect the private cleanup-journal and exact owned binding operation. Reconcile that operation; retain native observations and never replace its idempotency key.",
     "observations": "Read the selected run, source retention, publication debt and client scope. Collect readbacks again after resolving drift; do not rerun native work.",
+    "source-revocation": "Retain the original source selection and same-release native evidence, then select the actual successful Product unlink operation. Never repeat native work or recreate source access to manufacture evidence.",
     "retained-evidence": "Verify the private observation belongs to this exact release and is still fresh; recollect readbacks without repeating setup.",
     "acceptance": "Resolve the original criterion's missing installed evidence before issuing delivery evidence.",
     "output": "Use a private evidence directory and retain previous artifacts; do not overwrite accepted observations.",
@@ -49,7 +51,8 @@ def failure(stage, error):
 def arguments(argv, *, emitter=False):
     parser = argparse.ArgumentParser(description=__doc__)
     if not emitter:
-        parser.add_argument("action", choices=("preflight", "run"))
+        parser.add_argument("action", choices=("preflight", "run", "observe-source-revocation"))
+        parser.add_argument("--source-revocation-operations", help="private original run to existing Product unlink operation map")
     parser.add_argument("source_sha")
     parser.add_argument("fixture_path")
     parser.add_argument("evidence_dir")
@@ -78,6 +81,13 @@ def main(argv=None):
     stage = "selection"
     try:
         selected, fixture, directory, context = selected_release(options)
+        if options.action == "observe-source-revocation":
+            stage = "source-revocation"
+            source_revocation_observations(options, selected, directory, context)
+            print("Well-Architected source unlink and denied reads observed; remaining acceptance evidence is still required")
+            return 0
+        if options.source_revocation_operations is not None:
+            raise ValueError("source unlink operation selection requires the read-only source revocation action")
         series = (artifacts.SnapshotSeries(directory, selected["qualification_installed_artifacts"], fixture, context, driver)
                   if "qualification_installed_artifacts" in selected else None)
         wants_cleanup = any("qualification_cleanup" in case for case in selected["cases"])
@@ -155,6 +165,54 @@ def main(argv=None):
         return failure(stage, error)
 
 
+def resolved_cases(selected, observation):
+    return (bootstrap.validate_resolved(selected["cases"], observation.get("resolved_selection"))
+            if any("bootstrap" in case for case in selected["cases"]) else selected["cases"])
+
+
+def staged_prior(selected_cases, directory, context, baseline, baseline_path):
+    if not any("qualification_cleanup" in case for case in selected_cases):
+        return baseline["evaluations"], None
+    path = directory / "cleanup-observations.json"
+    retained = driver.private_json(path)
+    if (retained.get("schema_version") != 1 or retained.get("context") != context
+            or retained.get("native_observation_sha256") != sha256(baseline_path.read_bytes()).hexdigest()):
+        raise ValueError("the other case's cleanup observations differ from this release")
+    return retained["evaluations"], sha256(path.read_bytes()).hexdigest()
+
+
+def source_revocation_observations(options, selected, directory, context):
+    if options.source_revocation_operations is None:
+        raise ValueError("select a private map of original runs to already completed Product unlink operations")
+    destination = driver.private_output(directory / "source-revocation-observations.json")
+    baseline_path = directory / "native-observations.json"
+    baseline = read_observation(baseline_path, context, historical=True)
+    cases = resolved_cases(selected, baseline)
+    operations = revocation.selected_operations(driver.private_json(options.source_revocation_operations), cases)
+    prior, cleanup_digest = staged_prior(cases, directory, context, baseline, baseline_path)
+    evaluations = revocation.observe(cases, baseline["cases"], prior, operations,
+                                     datetime.fromisoformat(baseline["observed_at"].replace("Z", "+00:00")), driver)
+    driver.write_private(destination, {"schema_version": 1, "context": context,
+        "native_observation_sha256": sha256(baseline_path.read_bytes()).hexdigest(),
+        "cleanup_observation_sha256": cleanup_digest,
+        "operations": operations, "evaluations": evaluations, "observed_at": datetime.now(UTC).isoformat()})
+
+
+def source_revocation_readback(selected, directory, context, baseline, baseline_path):
+    retained = driver.private_json(directory / "source-revocation-observations.json")
+    if (retained.get("schema_version") != 1 or retained.get("context") != context
+            or retained.get("native_observation_sha256") != sha256(baseline_path.read_bytes()).hexdigest()):
+        raise ValueError("staged source observations differ from this release's retained native evidence")
+    prior, cleanup_digest = staged_prior(selected["cases"], directory, context, baseline, baseline_path)
+    if retained.get("cleanup_observation_sha256") != cleanup_digest:
+        raise ValueError("the other case's retained cleanup evidence changed")
+    evaluations = revocation.observe(selected["cases"], baseline["cases"], prior, retained["operations"],
+                                     datetime.fromisoformat(baseline["observed_at"].replace("Z", "+00:00")), driver)
+    if revocation.stable_evaluations(evaluations) != revocation.stable_evaluations(retained["evaluations"]):
+        raise ValueError("the retained source transition or denied-content facts changed")
+    return baseline["cases"], evaluations
+
+
 def read_observation(path, context, *, historical=False):
     observation = driver.private_json(path)
     now = datetime.now(UTC)
@@ -182,12 +240,16 @@ def emit(argv=None):
         observation_path = directory / "native-observations.json"
         stage = "retained-evidence"
         wants_cleanup = any("qualification_cleanup" in case for case in selected["cases"])
-        observation = read_observation(observation_path, context, historical=wants_cleanup)
+        wants_revocation = (directory / "source-revocation-observations.json").exists()
+        observation = read_observation(observation_path, context, historical=wants_cleanup or wants_revocation)
         if any("bootstrap" in case for case in selected["cases"]):
             resolved = bootstrap.validate_resolved(selected["cases"], observation.get("resolved_selection"))
             selected = {**selected, "cases": resolved}
         stage = "observations"
-        if wants_cleanup:
+        if wants_revocation:
+            stage = "source-revocation"
+            current_cases, evaluations = source_revocation_readback(selected, directory, context, observation, observation_path)
+        elif wants_cleanup:
             current_cases = observation["cases"]
             evaluations = cleanup.observe(selected["cases"], current_cases, observation["evaluations"], driver)
             retained = driver.private_json(directory / "cleanup-observations.json")
@@ -198,7 +260,7 @@ def emit(argv=None):
             current_cases, evaluations = driver.observe_release(selected, fixture, read_only=True)
             if observation.get("cases") != json.loads(json.dumps(current_cases, default=str)):
                 raise ValueError("native observations differ from current Product and provider readbacks")
-            if observation.get("evaluations") != json.loads(json.dumps(evaluations, default=str)):
+            if revocation.stable_evaluations(observation.get("evaluations")) != revocation.stable_evaluations(json.loads(json.dumps(evaluations, default=str))):
                 raise ValueError("runtime/client observations changed; collect them again without repeating native work")
         stage = "acceptance"
         integration = integrations.read(directory, context, driver) if selected.get("qualification_source_checks") is True else None
