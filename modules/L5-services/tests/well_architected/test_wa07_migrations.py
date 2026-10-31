@@ -8,7 +8,7 @@ from alembic.operations import Operations
 from l5_services.migrations.versions import (
     l5_source_retention, l5_wa_collection_details, l5_wa_collection_exclusions,
     l5_wa_generation_collection, l5_wa_generation_request, l5_wa_profile_claims,
-    l5_wa_usage, l5_wa_reuse_authorization,
+    l5_wa_usage, l5_wa_reuse_authorization, l5_wa_qualification,
 )
 
 
@@ -21,6 +21,7 @@ from l5_services.migrations.versions import (
     (l5_wa_collection_exclusions, "l5_service_generation_collections", "tenant_id"),
     (l5_wa_usage, "l5_service_wa_usage", "tenant_id"),
     (l5_wa_reuse_authorization, "l5_service_wa_reuse_authorizations", "tenant_id"),
+    (l5_wa_qualification, "l5_service_wa_qualification", "tenant_id"),
 ])
 def test_rollback_retains_provider_and_reuse_records(revision, table_name, column_name):
     engine = sa.create_engine("sqlite:///:memory:")
