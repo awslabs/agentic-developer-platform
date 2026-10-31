@@ -1,11 +1,12 @@
 # Explicit knowledge publication admission
 
 The shared `startBindingOperation` API accepts the DevOps-only `sync_knowledge`
-action. Saving configuration does not publish native assets. The current runtime
-retains this operation as `blocked`, with `knowledge_worker_unqualified` and a
-specific `next_action`; it does not enqueue the blocked work or request provider
-credentials. A worker guard also rejects accidental dispatch before authorization.
-This source slice establishes admission, not production publication qualification.
+action. Saving configuration does not publish native assets. Admission retains
+the operation as `blocked`, with `knowledge_worker_unqualified` and a specific
+`next_action`; it does not enqueue work or request provider credentials. The
+owner must separately authorize native publication and explicitly resume the
+original operation. Installed DevOps workers handle that continuation; deployments
+without the worker keep the retained operation blocked.
 
 The selected `devops.knowledge_policy.publications` contains one explicit entry
 per `source_refs` reference: `source_ref`, `kind`, `scope`, `active` and
@@ -40,17 +41,69 @@ policy hashes, binding/native identity, connection revision and current consent
 identity/revision/expiry. The existing Product capture boundary checks each
 source's entitlement before and after connector I/O. The final setup intent
 retains the exact original snapshot IDs, versioned content and manifest hashes,
-mapping version and targeting. No worker repinning or content read is authorized
-by this addition. Source count is bounded at twenty, capture at 1 MiB per source,
+mapping version and targeting. Workers read only these admitted snapshots and
+cannot repin newer content. Source count is bounded at twenty, capture at 1 MiB per source,
 and instruction admission at 25,000 bytes. Retention is bounded by the original
 consent expiry.
 
-The remaining worker/broker slice must consume only these admitted snapshots,
-recheck current source rights and consent, enforce lease and binding fencing at
-each native effect and receipt, reconcile uncertain writes on the original asset,
-and provide exact owned cleanup. It needs a separate narrow native asset broker
-purpose; the capture grant cannot be reused to obtain provider credentials. An
-explicit continuation must preserve the admitted source set and original
-operation. Until that path is installed and qualified, reconciliation returns the
-same actionable gap without dispatch. Live acceptance still requires later
-native use, changed behavior, revocation and cross-Product evidence.
+The owner reads and creates separate consent at
+`binding-operations/{operation_id}/knowledge-native-consent`, under the same
+Product/project/DevOps API prefix. The preview identifies the original operation,
+intent hash, source grant, snapshot IDs, native space and exactly five native
+actions: `CreateAsset`, `UpdateAsset`, `GetAsset`, `GetAssetContent` and
+`ListAssets`. Creation requires the preview's `scope_digest`, quoted operation
+ETag, an `Idempotency-Key` and an expiry within the original source grant's
+deadline. Saving this consent does not dispatch work. It grants no task execution,
+UI session, deletion, integration mutation or IAM authority. It cannot be used
+at the generic credential-session endpoint.
+
+After native consent, the owner calls the existing
+`binding-operations/{operation_id}/reconcile` endpoint with a reason and a fresh
+idempotency key. It resumes the same SetupWork ID and generation, preserves the
+intent, sources, effect history and fence, and advances the fence only when the
+next worker claims the work. Replaying the same request does not recapture or
+duplicate work. A current lease, changed binding/selection, revoked source access,
+expired original consent or unavailable captured receipt prevents continuation.
+Native consent may be renewed while the original source authority and retention
+remain valid; renewal does not extend them. Expired original admission currently
+has no automatic retention-extension path and needs explicit operator resolution.
+Do not edit retained intent/receipt rows or create duplicate publication to bypass it.
+
+The worker rechecks current source rights, owner/native consent and the work
+claim before provider calls and durable transitions. Each call uses only the
+selected space and accepted publication metadata/content. The configuration,
+binding and SetupWork locks fence append-only effect records. `planned`,
+`started`, `outcome_unknown` and `ready` events retain the original asset plan,
+stable client token, work owner and fence in a hash chain. An uncertain create or
+update is reconciled by readback only; missing or changed readback remains blocked
+and never authorizes another write. The native API has no atomic compare-and-swap
+parameter: ADP checks the expected version before update and verifies the result
+independently afterwards. Unrelated assets and occupied instruction targets are
+preserved. Cleanup remains outside this action, with an empty removal set.
+
+Successful content publication returns `waiting` with
+`knowledge_native_use_unqualified`, `content_written=true` and
+`native_use_qualified=false`. Installing and authorizing the worker does not
+require earlier native-use proof; controlled publication produces the content
+needed for that later acceptance. Completion still requires evidence that a new
+native session uses the exact source/version, changes behavior as intended, and
+respects revocation and cross-Product isolation.
+
+Deploy the Gateway routes and `l5_knowledge_effects` database migration, roll out
+the shared immutable L5 artifact with the DevOps factory, and update the DevOps
+registry with `l5:knowledge-publication` through the normal modular release path.
+Sibling and repair worker registry scopes remain unchanged. The selected Product
+connection role must independently allow the five asset actions. The operator-owned
+`infra/provider-access` root offers `devops.knowledge_agent_space_arns` as an
+explicit opt-in set; its empty default adds no permission to existing DevOps
+selections. This source option does not itself apply live IAM changes.
+
+The official [AWS service authorization table][authorization] lists all five
+actions with required resource type `agentspace` and defines that ARN as
+`arn:${Partition}:aidevops:${Region}:${Account}:agentspace/${AgentSpaceId}`.
+The policy therefore targets each selected exact space, without asset wildcards.
+Review and simulate the connection and session policies for those actions and
+space ARNs before live use; infrastructure installation and policy simulation
+are separate from successful publication/native-use qualification.
+
+[authorization]: https://docs.aws.amazon.com/service-authorization/latest/reference/list_devops-agent.html

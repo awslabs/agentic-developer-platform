@@ -193,7 +193,7 @@ async def test_admits_original_receipts_once_with_actionable_block_and_no_provid
         json={"reason": "Inspect original admission"},
         headers={"Idempotency-Key": "knowledge_reconcile_001"},
     )
-    assert reconcile.status_code == 409 and reconcile.json()["detail"]["code"] == "knowledge_worker_unqualified"
+    assert reconcile.status_code == 403 and reconcile.json()["detail"]["code"] == "knowledge_native_consent_required"
     work = await db_session.scalar(select(SetupWork).where(SetupWork.operation_id == intent.operation_id))
     assert work.blocked_at is not None and work.last_enqueued_at is None
     # Even an erroneously unblocked/redelivered envelope cannot reach credentials.

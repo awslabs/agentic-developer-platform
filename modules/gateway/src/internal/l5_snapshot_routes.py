@@ -43,7 +43,15 @@ async def authorized_snapshot(
         grant = await service_product_scope(db, actor, body.delegation_id, product_id, project_id, "source:read")
         if grant is None:
             raise HTTPException(404, detail={"code": "not_found"})
-        if (
+        from src.auth.l5_devops_knowledge_scope import is_knowledge_scope
+
+        # Knowledge uses a retained parent source grant and a separately fenced
+        # SetupWork claim. The work verifier below must prove exact admission;
+        # ordinary Run grants retain their existing operation/attempt checks.
+        knowledge = is_knowledge_scope(grant)
+        if knowledge and (grant.revision != body.delegation_revision or not body.lease_owner or body.lease_fence < 1):
+            raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+        if not knowledge and (
             grant.revision != body.delegation_revision
             or grant.operation_id != body.operation_id
             or grant.attempt_id is None
@@ -109,6 +117,7 @@ async def authorized_snapshot(
             or permit.operation_id != body.operation_id
             or permit.attempt_id != body.attempt_id
             or permit.lease_fence != body.lease_fence
+            or (body.lease_owner is not None and permit.lease_owner != body.lease_owner)
             or permit.binding_generation != grant.binding_generation
             or _aware(permit.expires_at) <= utcnow()
         ):

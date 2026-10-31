@@ -121,6 +121,22 @@ def view_operation(operation):
         from l5_services.devops.knowledge_admission import WORKER_ACTION
 
         result["next_action"] = WORKER_ACTION
+    if operation.action == "sync_knowledge":
+        actions = {
+            "knowledge_native_outcome_unknown": "Reconcile this original operation and its retained asset identity. Do not start another publication; recovery performs readback only.",
+            "knowledge_native_use_unqualified": "Content was written and independently read back. Verify that the selected native agent uses this exact source/version in a new session before completing acceptance.",
+            "knowledge_native_consent_required": "The Product owner must review native asset publication consent for this original operation. Source-read consent alone cannot authorize native writes.",
+            "knowledge_publication_failed": "Inspect this original operation and its retained effect history. Restore source/native authority before reconciling; do not submit another publication.",
+            "knowledge_work_authority_changed": "Review the original operation, current owner/source access and binding generation. Resume only with a current work claim and unchanged selection.",
+            "knowledge_source_access_revoked": "The original source is no longer available to the consenting owner. Restore authorized access to that exact source before resuming this operation.",
+            "knowledge_native_authority_denied": "Review this operation's source/native consent, connection and work claim. Renew native consent if needed, then explicitly resume the original operation.",
+            "knowledge_native_session_expired": "The bounded native session ended. Review current consent and explicitly resume the same operation; uncertain writes will be read back only.",
+            "knowledge_instruction_target_occupied": "The selected native agent already has instructions owned by another source. Review that target with its owner; this operation will not replace it.",
+        }
+        for gap in operation.gaps:
+            if gap.startswith("knowledge_") and gap != "knowledge_worker_unqualified":
+                result["next_action"] = actions.get(gap, actions["knowledge_publication_failed"])
+                break
     return result
 
 

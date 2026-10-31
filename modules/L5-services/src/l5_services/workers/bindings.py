@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select, update
 
 from l5_services.api.bindings import BindingStore
-from l5_services.models.setup import SetupIntent, SetupWork
+from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
 from l5_services.workers.execution import AuthorityRevoked
 
 
@@ -34,7 +34,7 @@ async def block_claim(session, claim, reason, now):
     await session.commit()
 
 
-async def execute_setup_work(sessions, envelope, authorize, *, now=None, clock=None):
+async def execute_setup_work(sessions, envelope, authorize, *, now=None, clock=None, knowledge_execute=None):
     now = now or datetime.now(UTC)
     clock = clock or (lambda: now)
     if (not isinstance(envelope, dict) or set(envelope) != {"schema_version", "work_id", "generation"}
@@ -69,6 +69,41 @@ async def execute_setup_work(sessions, envelope, authorize, *, now=None, clock=N
         store = BindingStore(session, intent.tenant_id, intent.product_id, intent.project_id, intent.service_id)
         await store.operation(intent.operation_id)
         if intent.service_id == "devops" and intent.request.get("action") == "sync_knowledge":
+            if knowledge_execute is not None:
+                # The installed callback owns separate source/native authority;
+                # generic setup authorization must never handle this action.
+                await session.commit()
+                try:
+                    await knowledge_execute(intent, claim)
+                except Exception as error:
+                    await session.rollback()
+                    changed = await session.execute(update(SetupWork).where(
+                        SetupWork.tenant_id == claim.tenant_id, SetupWork.work_id == claim.work_id,
+                        SetupWork.generation == claim.generation, SetupWork.lease_owner == claim.owner,
+                        SetupWork.fence == claim.fence, SetupWork.lease_until > clock(),
+                        SetupWork.completed_at.is_(None), SetupWork.blocked_at.is_(None),
+                    ).values(blocked_at=clock(), lease_owner=None, lease_until=None), execution_options={"synchronize_session": False})
+                    if changed.rowcount == 1:
+                        operation = await session.get(BindingOperation, (claim.tenant_id, claim.operation_id),
+                                                      with_for_update=True, populate_existing=True)
+                        from l5_services.devops.knowledge import KnowledgeAccessDenied
+
+                        code = str(error) if isinstance(error, (AuthorityRevoked, KnowledgeAccessDenied)) else "knowledge_publication_failed"
+                        if isinstance(error, HTTPException) and isinstance(error.detail, dict):
+                            code = error.detail.get("code", code)
+                        if operation.state == "outcome_unknown":
+                            code = "knowledge_native_outcome_unknown"
+                        if not isinstance(code, str) or not code.startswith("knowledge_") or len(code) > 100 or not code.replace("_", "").isalnum():
+                            code = "knowledge_publication_failed"
+                        operation.state, operation.gaps = "blocked", [code]
+                        operation.revision += 1
+                        await session.execute(update(SetupWork).where(SetupWork.tenant_id == claim.tenant_id,
+                            SetupWork.work_id == claim.work_id).values(last_error=code))
+                        await session.commit()
+                    else:
+                        await session.rollback()
+                    return False
+                return True
             # An envelope or repair cannot activate an uninstalled publication
             # worker. This guard precedes authorization/provider construction.
             from l5_services.devops.knowledge_admission import WORKER_GAP

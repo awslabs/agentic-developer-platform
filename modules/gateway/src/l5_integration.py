@@ -796,16 +796,9 @@ class GatewayConfigurationBackend:
     async def reconcile_binding(self, product_id, project_id, service_id, operation_id, reason, key):
         intent = await self.db.get(SetupIntent, (self.store.tenant_id, operation_id), populate_existing=True)
         if intent is not None and intent.request.get("action") == "sync_knowledge":
-            from l5_services.devops.knowledge_admission import WORKER_ACTION, WORKER_GAP
+            from src.l5_knowledge_resume import resume
 
-            from src.auth.l5_owner_delegation import _owner
-
-            if (intent.product_id, intent.project_id, intent.service_id, intent.actor_id) != (
-                product_id, project_id, service_id, self.actor.user_id
-            ) or service_id != "devops":
-                raise HTTPException(404, detail={"code": "not_found"})
-            await _owner(self, product_id, project_id, service_id)
-            raise HTTPException(409, detail={"code": WORKER_GAP, "operation_id": operation_id, "message": WORKER_ACTION})
+            return await resume(self, product_id, project_id, service_id, operation_id, reason, key)
         if intent is not None and intent.request.get("action") == "cleanup" and service_id in CLEANUP_SERVICES:
             if (intent.product_id, intent.project_id, intent.service_id, intent.actor_id) != (product_id, project_id, service_id, self.actor.user_id):
                 raise HTTPException(404, detail={"code": "not_found"})

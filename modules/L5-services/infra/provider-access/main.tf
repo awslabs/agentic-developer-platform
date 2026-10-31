@@ -85,7 +85,16 @@ locals {
       Condition = local.region_condition
     }
   ] : statement if length(var.devops.agent_space_arns) > 0]
-  statements = concat(local.security_statements, local.finops_statements, local.devops_statements)
+  devops_knowledge_statements = [for statement in [
+    {
+      Sid       = "DevOpsSelectedKnowledgeAssets"
+      Effect    = "Allow"
+      Action    = [for operation in ["CreateAsset", "UpdateAsset", "GetAsset", "GetAssetContent", "ListAssets"] : "aidevops:${operation}"]
+      Resource  = sort(tolist(var.devops.knowledge_agent_space_arns))
+      Condition = local.region_condition
+    }
+  ] : statement if length(var.devops.knowledge_agent_space_arns) > 0]
+  statements = concat(local.security_statements, local.finops_statements, local.devops_statements, local.devops_knowledge_statements)
 }
 
 resource "aws_iam_role_policy" "native_services" {

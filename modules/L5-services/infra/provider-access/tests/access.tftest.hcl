@@ -86,10 +86,39 @@ run "selected_devops_space_only" {
   }
   assert {
     condition = alltrue([for action in jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[0].Action :
-      !contains(["aidevops:CreateAgentSpace", "aidevops:DeleteAgentSpace", "aidevops:AssociateService", "aidevops:UpdateGoal"], action)
+      !contains(["aidevops:CreateAgentSpace", "aidevops:DeleteAgentSpace", "aidevops:AssociateService", "aidevops:UpdateGoal", "aidevops:CreateAsset", "aidevops:UpdateAsset"], action)
     ])
     error_message = "Selected-space adoption must not grant creation, deletion, integration mutation or preventive-goal changes."
   }
+}
+
+run "knowledge_requires_explicit_selected_spaces" {
+  command = plan
+  variables {
+    devops = {
+      agent_space_arns           = []
+      knowledge_agent_space_arns = ["arn:aws:aidevops:us-east-1:000000000000:agentspace/knowledge-example"]
+    }
+  }
+  assert {
+    condition = length(jsondecode(aws_iam_role_policy.native_services[0].policy).Statement) == 1 && jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[0].Resource == [
+      "arn:aws:aidevops:us-east-1:000000000000:agentspace/knowledge-example"
+      ] && toset(jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[0].Action) == toset([
+        "aidevops:CreateAsset", "aidevops:UpdateAsset", "aidevops:GetAsset", "aidevops:GetAssetContent", "aidevops:ListAssets"
+    ]) && jsondecode(aws_iam_role_policy.native_services[0].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == var.aws_region
+    error_message = "Knowledge grants require explicit exact-space selection and only the five publication/readback actions."
+  }
+}
+
+run "foreign_knowledge_space_is_rejected" {
+  command = plan
+  variables {
+    devops = {
+      agent_space_arns           = []
+      knowledge_agent_space_arns = ["arn:aws:aidevops:us-east-1:000000000001:agentspace/knowledge-example"]
+    }
+  }
+  expect_failures = [var.devops]
 }
 
 run "foreign_devops_space_is_rejected" {

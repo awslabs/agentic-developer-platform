@@ -192,11 +192,17 @@ async def delegation_scope(
             knowledge_selection = knowledge_binding_selection(binding, configuration, version, credential)
         except (ValueError, TypeError, KeyError) as error:
             raise _error(422, "knowledge_scope_invalid", str(error)) from None
-    sources = ([item["source_ref"] for item in knowledge_selection["publications"]] if knowledge
-               else [] if cleanup or setup or resource else settings.get("source_refs") or [])
+    sources = (
+        [item["source_ref"] for item in knowledge_selection["publications"]]
+        if knowledge
+        else []
+        if cleanup or setup or resource
+        else settings.get("source_refs") or []
+    )
     operations = (
-        KNOWLEDGE_OPERATIONS if knowledge else
-        RESOURCE_OPERATIONS
+        KNOWLEDGE_OPERATIONS
+        if knowledge
+        else RESOURCE_OPERATIONS
         if resource
         else SETUP_OPERATIONS
         if setup
@@ -229,8 +235,11 @@ async def delegation_scope(
             else {}
         ),
         **({"purpose": "devops_setup", "control_action": "devops_setup"} if setup else {}),
-        **({"purpose": "devops_knowledge_publication", "control_action": "devops_knowledge_publication",
-            "knowledge_selection": knowledge_selection} if knowledge else {}),
+        **(
+            {"purpose": "devops_knowledge_publication", "control_action": "devops_knowledge_publication", "knowledge_selection": knowledge_selection}
+            if knowledge
+            else {}
+        ),
         **({"purpose": "owned_cleanup", "control_action": "cleanup", "owned_resource": proof} if cleanup else {}),
     }
     if service_id == "transform" and not for_control:
@@ -300,7 +309,10 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
         raise _error(412, "delegation_scope_changed", "The configuration changed. Read delegation-scope again.")
     _, version = await _owner(backend, product_id, project_id, service_id)
     if version.settings.get("enabled") is not True and body.control_action not in {
-        "cleanup", "devops_setup", "devops_resource_verification", "devops_knowledge_publication"
+        "cleanup",
+        "devops_setup",
+        "devops_resource_verification",
+        "devops_knowledge_publication",
     }:
         raise _error(
             409,
@@ -505,4 +517,7 @@ def create_owner_delegation_router(backend_dependency):
         response.headers.update({"Cache-Control": "no-store", "ETag": f'"{result["revision"]}"'})
         return result
 
+    from src.auth.l5_knowledge_native_consent import add_routes
+
+    add_routes(router, backend_dependency)
     return router

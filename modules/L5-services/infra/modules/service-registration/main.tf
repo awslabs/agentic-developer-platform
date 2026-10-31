@@ -35,7 +35,7 @@ resource "aws_dynamodb_table_item" "worker" {
     team_id           = { S = "__agents__" }
     owner             = { S = "platform" }
     scope             = { S = "internal" }
-    credential_scopes = { SS = ["l5:credential-session"] }
+    credential_scopes = { SS = concat(["l5:credential-session"], var.service_id == "devops" ? ["l5:knowledge-publication"] : []) }
     status            = { S = "active" }
   })
 }
