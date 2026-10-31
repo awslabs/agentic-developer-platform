@@ -82,8 +82,12 @@ Archive transport sends only the reviewed Git archive to the builder. Docker/SSH
 subprocesses receive a small environment containing the selected endpoint and
 local SSH authentication references, without AWS, registry or GitHub credentials.
 The inspected image ID is streamed through `docker image save` into a temporary
-local file with mode `0600`. Its single-image manifest and config digest must
-match before ECR authorization is requested. Local Skopeo receives the ECR
+local file with mode `0600`. Older Docker engines identify images by their config
+digest. Containerd-backed engines can identify the image by a manifest digest;
+the publisher verifies that exact manifest's raw hash and size, then its config
+and layer digests against the archive. Index or ambiguous descriptors are refused.
+Both paths establish the actual config digest before ECR authorization is
+requested. Local Skopeo receives the ECR
 password through stdin and writes a separate private auth file, then copies the
 archive into the selected ECR repository. Docker never receives that password
 or runs a registry login/push in this mode. Temporary archive and authentication

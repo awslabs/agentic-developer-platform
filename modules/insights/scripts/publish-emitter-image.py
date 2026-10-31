@@ -131,13 +131,13 @@ class Publisher:
             )
         return configuration
 
-    def export_image(self, workspace, docker_config, config_digest, log):
+    def export_image(self, workspace, docker_config, image_id, descriptor, log):
         archive = workspace / "image.tar"
-        descriptor = os.open(
+        archive_fd = os.open(
             archive, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
         )
         try:
-            with os.fdopen(descriptor, "wb") as image:
+            with os.fdopen(archive_fd, "wb") as image:
                 # stdout is a LOCAL file descriptor, including when DOCKER_HOST
                 # selects an SSH daemon. Export the inspected ID, not a mutable tag.
                 self.run(
@@ -147,7 +147,7 @@ class Publisher:
                         str(docker_config),
                         "image",
                         "save",
-                        config_digest,
+                        image_id,
                     ],
                     stdout=image,
                     stderr=log,
@@ -185,10 +185,66 @@ class Publisher:
                     "Export must contain exactly the inspected image; no image was pushed.",
                 )
                 raw = read_entry(manifest[0]["Config"], 1048576)
-                require(
-                    "sha256:" + hashlib.sha256(raw).hexdigest() == config_digest,
-                    "Exported image config differs from the inspected image; no image was pushed.",
-                )
+                config_digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+                if descriptor is None:
+                    require(
+                        config_digest == image_id,
+                        "Exported image config differs from the inspected image; no image was pushed.",
+                    )
+                else:
+                    # Containerd-backed Docker reports the single manifest as
+                    # Id. Bind the exported config to that exact manifest; the
+                    # legacy Docker archive entry alone is not this proof.
+                    manifest_raw = read_entry(
+                        "blobs/sha256/" + image_id.removeprefix("sha256:"), 65536
+                    )
+                    selected = json.loads(manifest_raw)
+                    require(
+                        len(manifest_raw) == descriptor["size"]
+                        and "sha256:" + hashlib.sha256(manifest_raw).hexdigest()
+                        == image_id
+                        and isinstance(selected, dict)
+                        and selected.get("schemaVersion") == 2
+                        and selected.get("mediaType") == descriptor["mediaType"]
+                        and isinstance(selected.get("config"), dict)
+                        and selected.get("config", {}).get("digest") == config_digest
+                        and selected["config"].get("size") == len(raw),
+                        "Exported manifest/config chain differs from the inspected image; no image was pushed.",
+                    )
+                    layers = selected.get("layers")
+                    require(
+                        isinstance(layers, list)
+                        and all(
+                            isinstance(layer, dict)
+                            and re.fullmatch(DIGEST, layer.get("digest", ""))
+                            and type(layer.get("size")) is int
+                            and layer["size"] > 0
+                            for layer in layers
+                        )
+                        and manifest[0].get("Layers")
+                        == [
+                            "blobs/sha256/" + layer["digest"].removeprefix("sha256:")
+                            for layer in layers
+                        ],
+                        "Exported archive layers differ from the inspected manifest; no image was pushed.",
+                    )
+                    for layer, name in zip(layers, manifest[0]["Layers"]):
+                        entry = saved.getmember(name)
+                        require(
+                            entry.isfile()
+                            and entry.size == layer["size"]
+                            and "sha256:"
+                            + hashlib.file_digest(
+                                saved.extractfile(entry), "sha256"
+                            ).hexdigest()
+                            == layer["digest"],
+                            "Exported layer digest differs from the inspected manifest; no image was pushed.",
+                        )
+                    annotation = descriptor.get("annotations", {}).get("config.digest")
+                    require(
+                        annotation is None or annotation == config_digest,
+                        "Docker config annotation differs from the verified archive; no image was pushed.",
+                    )
         except (
             OSError,
             subprocess.SubprocessError,
@@ -200,12 +256,9 @@ class Publisher:
             raise PublishError(
                 "Image export failed; inspect the private .build.log and local archive transport prerequisites. No image was pushed; use a new receipt for retry."
             ) from None
-        return archive
+        return archive, config_digest
 
-    def push_command(self, workspace, docker_config, config_digest, log):
-        archive = None
-        if self.transport == "archive":
-            archive = self.export_image(workspace, docker_config, config_digest, log)
+    def push_command(self, workspace, docker_config, archive):
         password = self.command(
             [
                 "aws",
@@ -594,10 +647,10 @@ class Publisher:
                     isinstance(built, list) and len(built) == 1,
                     "Docker did not identify exactly one built image.",
                 )
-                config_digest = built[0].get("Id", "")
+                image_id = built[0].get("Id", "")
                 labels = built[0].get("Config", {}).get("Labels", {})
                 require(
-                    re.fullmatch(DIGEST, config_digest)
+                    re.fullmatch(DIGEST, image_id)
                     and built[0].get("Os") == "linux"
                     and built[0].get("Architecture") == "amd64"
                     and labels.get("org.opencontainers.image.revision")
@@ -605,10 +658,32 @@ class Publisher:
                     and labels.get("adp.source-context") == context_digest,
                     "Built image config, platform or source labels differ from the reviewed source; no image was pushed.",
                 )
-                push, push_environment = self.push_command(
-                    workspace, docker_config, config_digest, log
+                descriptor = built[0].get("Descriptor")
+                require(
+                    descriptor is None
+                    or isinstance(descriptor, dict)
+                    and descriptor.get("mediaType") in MANIFEST_TYPES
+                    and descriptor.get("digest") == image_id
+                    and type(descriptor.get("size")) is int
+                    and 0 < descriptor["size"] <= 65536
+                    and isinstance(descriptor.get("annotations", {}), dict),
+                    "Docker image descriptor must identify one exact supported manifest, without an index; no image was pushed.",
                 )
-                pending = binding | {"config_digest": config_digest}
+                config_digest = image_id
+                archive = None
+                if self.transport == "archive" or descriptor is not None:
+                    archive, config_digest = self.export_image(
+                        workspace, docker_config, image_id, descriptor, log
+                    )
+                push, push_environment = self.push_command(
+                    workspace,
+                    docker_config,
+                    archive if self.transport == "archive" else None,
+                )
+                pending = binding | {
+                    "config_digest": config_digest,
+                    "build_image_id": image_id,
+                }
                 write_new(self.pending, pending)
                 # A failed/lost push response is reconciled by the independent ECR read.
                 try:

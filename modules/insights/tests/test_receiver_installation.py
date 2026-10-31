@@ -59,6 +59,30 @@ class FakeRuntime:
         self.archive_fault = None
         self.login_failure = False
         self.public_auth = False
+        self.descriptor = None
+        self.build_manifest = None
+        self.build_layer = None
+
+    def use_manifest_image_id(self):
+        self.build_layer = b"reviewed layer bytes"
+        layer_digest = "sha256:" + hashlib.sha256(self.build_layer).hexdigest()
+        self.build_manifest = json.dumps(
+            {
+                "schemaVersion": 2,
+                "mediaType": publisher.MANIFEST_TYPES[0],
+                "config": {"digest": CONFIG_DIGEST, "size": len(CONFIG_RAW)},
+                "layers": [{"digest": layer_digest, "size": len(self.build_layer)}],
+            }
+        ).encode()
+        self.inspected_config = (
+            "sha256:" + hashlib.sha256(self.build_manifest).hexdigest()
+        )
+        self.descriptor = {
+            "mediaType": publisher.MANIFEST_TYPES[0],
+            "digest": self.inspected_config,
+            "size": len(self.build_manifest),
+            "annotations": {"config.digest": CONFIG_DIGEST},
+        }
 
     def push(self, argv):
         pending = Path(str(self.args.output) + ".pending.json")
@@ -177,7 +201,7 @@ class FakeRuntime:
                 self.context = kwargs["stdin"].read()
             elif action == "image":
                 if argv[4] == "save":
-                    assert argv[5] == CONFIG_DIGEST
+                    assert argv[5] == self.inspected_config
                     if self.archive_fault == "save":
                         raise subprocess.CalledProcessError(1, argv)
                     output = kwargs["stdout"]
@@ -189,12 +213,39 @@ class FakeRuntime:
                         manifest = [
                             {"Config": "config.json", "RepoTags": None, "Layers": []}
                         ]
+                        layer_name = None
+                        if self.build_layer is not None:
+                            layer_name = (
+                                "blobs/sha256/"
+                                + hashlib.sha256(self.build_layer).hexdigest()
+                            )
+                            manifest[0]["Layers"] = [layer_name]
                         if self.archive_fault == "multiple":
                             manifest *= 2
-                        for name, data in (
+                        elif self.archive_fault == "layers":
+                            manifest[0]["Layers"] = ["unattributed-layer"]
+                        entries = [
                             ("manifest.json", json.dumps(manifest).encode()),
                             ("config.json", config),
-                        ):
+                        ]
+                        if layer_name:
+                            entries.append(
+                                (
+                                    layer_name,
+                                    b"x" * len(self.build_layer)
+                                    if self.archive_fault == "layer-digest"
+                                    else self.build_layer,
+                                )
+                            )
+                        if self.build_manifest is not None:
+                            entries.append(
+                                (
+                                    "blobs/sha256/"
+                                    + self.inspected_config.removeprefix("sha256:"),
+                                    self.build_manifest,
+                                )
+                            )
+                        for name, data in entries:
                             entry = tarfile.TarInfo(name)
                             entry.size = len(data)
                             if name == "config.json" and self.archive_fault == "link":
@@ -223,6 +274,8 @@ class FakeRuntime:
                         },
                     }
                 ]
+                if self.descriptor is not None:
+                    value[0]["Descriptor"] = self.descriptor
             elif action == "login":
                 assert "--password-stdin" in argv
                 assert kwargs["input"] == "fixture-token-never-log\n"
@@ -535,6 +588,82 @@ class ReceiverInstallationTest(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             reader.configuration("dev", REGION, ACCOUNT, run=run)
+
+
+class ManifestImageIdentityTest(unittest.TestCase):
+    @cases("transport", ["docker", "archive"])
+    def test_containerd_manifest_id_binds_actual_config_before_auth(self, transport):
+        root, args, runtime = fixture(self)
+        args.push_transport = transport
+        runtime.use_manifest_image_id()
+        receipt = publisher.Publisher(args, root=root, run=runtime).publish()
+        assert receipt["build_image_id"] == runtime.inspected_config
+        assert receipt["config_digest"] == CONFIG_DIGEST
+        assert receipt["build_image_id"] != receipt["config_digest"]
+        save_at = next(
+            i
+            for i, argv in enumerate(runtime.calls)
+            if argv[0] == "docker" and argv[3:5] == ["image", "save"]
+        )
+        auth_at = next(
+            i
+            for i, argv in enumerate(runtime.calls)
+            if argv[:3] == ["aws", "ecr", "get-login-password"]
+        )
+        assert save_at < auth_at
+
+    @cases(
+        "fault",
+        [
+            "index",
+            "wrong-id",
+            "size",
+            "annotation",
+            "manifest-hash",
+            "config-chain",
+            "missing-manifest",
+            "config",
+            "layers",
+            "layer-digest",
+        ],
+    )
+    def test_ambiguous_or_inconsistent_manifest_identity_stops_before_auth(self, fault):
+        root, args, runtime = fixture(self)
+        args.push_transport = "archive"
+        runtime.use_manifest_image_id()
+        if fault == "index":
+            runtime.descriptor["mediaType"] = "application/vnd.oci.image.index.v1+json"
+        elif fault == "wrong-id":
+            runtime.descriptor["digest"] = CONFIG_DIGEST
+        elif fault == "size":
+            runtime.descriptor["size"] += 1
+        elif fault == "annotation":
+            runtime.descriptor["annotations"]["config.digest"] = "sha256:" + "a" * 64
+        elif fault == "manifest-hash":
+            runtime.build_manifest += b" "
+            runtime.descriptor["size"] += 1
+        elif fault == "config-chain":
+            manifest = json.loads(runtime.build_manifest)
+            manifest["config"]["digest"] = "sha256:" + "b" * 64
+            runtime.build_manifest = json.dumps(manifest).encode()
+            runtime.inspected_config = (
+                "sha256:" + hashlib.sha256(runtime.build_manifest).hexdigest()
+            )
+            runtime.descriptor.update(
+                digest=runtime.inspected_config, size=len(runtime.build_manifest)
+            )
+        elif fault == "missing-manifest":
+            runtime.build_manifest = None
+        else:
+            runtime.archive_fault = fault
+        with self.assertRaises(publisher.PublishError):
+            publisher.Publisher(args, root=root, run=runtime).publish()
+        assert not runtime.pushed
+        assert not any(
+            argv[0] == "skopeo" or argv[:3] == ["aws", "ecr", "get-login-password"]
+            for argv in runtime.calls
+        )
+        assert not Path(str(args.output) + ".pending.json").exists()
 
 
 class ArchivePublicationTest(unittest.TestCase):
