@@ -16,7 +16,7 @@ from l5_services.adapters.transform.verification import _receipt, _submission_or
 
 
 class TransformQualificationEvaluator:
-    def __init__(self, collector, results_client, detached_runner, *, clock=None):
+    def __init__(self, collector, results_client, detached_runner, *, clock=None, on_verified=None):
         if (not isinstance(collector, TransformQualificationCollector)
                 or not isinstance(results_client, httpx.AsyncClient)
                 or not callable(getattr(detached_runner, "read_log", None))):
@@ -25,6 +25,7 @@ class TransformQualificationEvaluator:
         self.results_client = results_client
         self.detached_runner = detached_runner
         self.clock = clock or (lambda: datetime.now(UTC))
+        self.on_verified = on_verified
 
     async def _get(self, path):
         response = await asyncio.wait_for(
@@ -160,7 +161,7 @@ class TransformQualificationEvaluator:
                 or result.get("limitations") != []):
             blockers.append("published result is not independently verified")
         authority.assert_current()
-        return {
+        report = {
             "schema": "transform-qualification/v1", "story": "9296",
             "status": "evaluated" if not blockers else "unresolved", "live_accepted": False,
             "run_sha256": sha256(run.run_id.encode()).hexdigest(),
@@ -169,6 +170,11 @@ class TransformQualificationEvaluator:
             "original_patch_sha256": observation["original_patch"]["sha256"],
             "blockers": blockers,
         }
+        # Code-owned collector hook receives the actual independently verified
+        # result; fixtures cannot supply a callback or a purported verdict.
+        if not blockers and self.on_verified is not None:
+            await self.on_verified(run, attempt, result, report)
+        return report
 
     async def emit(self, run, attempt, result_id, revision, expected_patch_ref, authority, output):
         report = await self.evaluate(run, attempt, result_id, revision, expected_patch_ref, authority)

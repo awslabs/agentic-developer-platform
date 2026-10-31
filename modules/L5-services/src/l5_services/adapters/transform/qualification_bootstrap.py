@@ -74,7 +74,8 @@ def _run_matches(run, selected, run_id=None):
             and run.get("input") == selected["input"])
 
 
-async def prepare(fixture, client, directory, *, allow_submit=True, clock=time.time, sleep=asyncio.sleep):
+async def prepare(fixture, client, directory, *, allow_submit=True, clock=time.time, sleep=asyncio.sleep,
+                  on_selected=None):
     """Start each selected request once; resume only its acknowledged run.
 
     Lost submission acknowledgments replay the same Product idempotency key and
@@ -207,4 +208,6 @@ async def prepare(fixture, client, directory, *, allow_submit=True, clock=time.t
             if not any(row["state"] == "selected" and row.get("selection") == selection for row in records):
                 record("selected", selection=selection)
             selections.append(selection)
+            if on_selected is not None:
+                await on_selected(selection, len(selections))
     return {"source_sha": fixture["source_sha"], "runs": selections}

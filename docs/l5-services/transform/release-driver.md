@@ -32,7 +32,10 @@ For an acknowledged failed or blocked run, inspect that run's blocker and repair
 its existing work. Result collection failures do not require native resubmission.
 An exhausted polling allowance leaves the original run intact for observation.
 
-This journey establishes selected-run observations only. Original release
-acceptance still requires the installed release, scope and isolation denials,
-real recovery traces, client journeys, later-task reuse, cleanup and costs.
-The driver cannot turn missing observations into a completed release.
+The [acceptance harness](acceptance-harness.md) binds these observations to the
+exact release attempt and original criterion catalog. With installed selectors,
+it also reads the pinned installation and verifies retained patch/test bytes
+after receipt-owned scratch resources are absent. Original release acceptance
+still requires scope and isolation denials, real recovery traces, client
+journeys, later-task reuse, adopted-resource/SCM preservation and portability.
+Every missing original criterion remains explicit in the emitted report.

@@ -46,6 +46,7 @@ from l5_services.profile_handoff import link_configuration
 from l5_services.publication.client import WellArchitectedConsumerClient
 from l5_services.run_access import RunStore
 from l5_services.security_registration import current_model, current_registration
+from l5_services.setup_authority import setup_authorization
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -66,6 +67,7 @@ from src.internal.tools_l5 import available_l5_catalogue, dispatch_l5, l5_http_r
 from src.l5_queue_registry import publisher as service_publisher
 from src.l5_readiness import project_readiness
 from src.l5_service_identity import worker_id
+from src.l5_setup_continuations import create_router as create_setup_continuation_router
 from src.l5_wa_provider_selection import create_provider_selection_router
 from src.l5_wa_qualification import create_router as create_wa_qualification_router
 from src.l5_wa_reuse_authorization import create_router as create_wa_reuse_router
@@ -697,7 +699,8 @@ class GatewayConfigurationBackend:
                 )
             )
         ).all()
-        if any(item.idempotency_key != key or item.authorization.get("delegation_id") != grant.id for item in existing):
+        authorities = [await setup_authorization(self.db, item) for item in existing]
+        if any(item.idempotency_key != key or authority.get("delegation_id") != grant.id for item, authority in zip(existing, authorities)):
             raise HTTPException(
                 409,
                 detail={
@@ -803,7 +806,8 @@ class GatewayConfigurationBackend:
             raise HTTPException(404, detail={"code": "not_found"})
         if is_devops_setup_scope(grant):
             await require_devops_setup_scope(self.db, grant, action=intent.request.get("action"), binding_generation=intent.binding_generation)
-            if intent.authorization.get("delegation_id") != grant.id or intent.authorization.get("purpose") != "devops_setup":
+            authority = await setup_authorization(self.db, intent)
+            if authority.get("delegation_id") != grant.id or authority.get("purpose") != "devops_setup":
                 raise HTTPException(403, detail={"code": "setup_consent_required"})
         else:
             await require_execution_scope(
@@ -814,6 +818,32 @@ class GatewayConfigurationBackend:
         return operation
 
     async def launch_browser(self, product_id, project_id, binding_id, configuration_revision, request):
+        from src.l5_observation_launch import start
+        from src.orchestration.l5_observation_scope import ObservationError
+
+        observation = await start(self, request, product_id, project_id, binding_id, configuration_revision)
+        try:
+            result = await self._launch_browser(product_id, project_id, binding_id, configuration_revision, request, observation)
+        except ObservationError as error:
+            receipt = await observation.finish(status=error.status, error_code=error.code) if observation is not None else None
+            raise HTTPException(
+                error.status, detail={"code": error.code}, headers={"X-ADP-Observation-Receipt": receipt} if receipt else None
+            ) from None
+        except HTTPException as error:
+            if observation is not None:
+                code = error.detail.get("code") if isinstance(error.detail, dict) else None
+                receipt = await observation.finish(status=error.status_code, error_code=code)
+                error.headers = {**(error.headers or {}), "X-ADP-Observation-Receipt": receipt}
+            raise
+        except Exception:
+            if observation is not None:
+                await observation.finish(status=503)
+            raise
+        if observation is not None:
+            result = {**result, "observation_receipt_id": await observation.finish(status=200)}
+        return result
+
+    async def _launch_browser(self, product_id, project_id, binding_id, configuration_revision, request, observation=None):
         if (
             self.actor.account_type != "human"
             or self.actor.auth_source != "jwt"
@@ -974,6 +1004,8 @@ class GatewayConfigurationBackend:
             or re.fullmatch(r"[A-Za-z0-9-]{3,128}", receipt.native_space_id) is None
         ):
             raise HTTPException(503, detail={"code": "launch_configuration_unavailable"})
+        if observation is not None:
+            await observation.before_provider()
         session = await self._devops_connection_session(credential, selection, receipt.operation_id, purpose="browser-launch")
         async with httpx.AsyncClient() as client:
             return await federation.mint_browser_launch(
@@ -2851,6 +2883,7 @@ router = APIRouter()
 router.include_router(create_router(backend))
 router.include_router(create_provider_selection_router(backend))
 router.include_router(create_owner_delegation_router(backend))
+router.include_router(create_setup_continuation_router(backend))
 
 router.include_router(create_wa_reuse_router(backend))
 router.include_router(create_wa_qualification_router(backend))
