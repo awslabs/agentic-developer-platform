@@ -373,6 +373,9 @@ def create_router(backend_dependency):
     from src.l5_wa_periodic_observations import add_routes
 
     add_routes(router, backend_dependency)
+    from src.l5_wa_reuse_observations import add_routes as add_reuse_routes
+
+    add_reuse_routes(router, backend_dependency)
 
     @router.post("/preview")
     async def preview_route(

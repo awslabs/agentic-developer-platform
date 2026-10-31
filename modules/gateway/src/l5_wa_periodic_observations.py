@@ -195,7 +195,12 @@ def view(row):
 async def retained(backend, product_id, project_id, service_id, checkpoint_id):
     await owner(backend, product_id, project_id, service_id)
     row = await backend.db.get(WAPeriodicCheckpoint, (backend.actor.org_id, checkpoint_id), populate_existing=True)
-    if row is None or row.actor_id != backend.actor.user_id or row.snapshot_digest != _digest(row.snapshot):
+    if (
+        row is None
+        or row.actor_id != backend.actor.user_id
+        or row.snapshot.get("contract") != CONTRACT
+        or row.snapshot_digest != _digest(row.snapshot)
+    ):
         raise _error(404, "not_found", "Periodic checkpoint not found.")
     snapshot = row.snapshot
     if snapshot["scope"]["product_id"] != product_id or snapshot["scope"]["project_id"] != project_id:

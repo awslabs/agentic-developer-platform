@@ -157,7 +157,49 @@ async def cleanup_proof(db, run, binding):
     }
 
 
-async def selection(backend, product_id, project_id, result_id):
+async def ready_observation_proof(db, run, binding):
+    """Read-only provenance for a still-owned Profile; never retained-copy consent."""
+    receipt = binding.creation_receipt
+    creation = await db.get(SetupIntent, (run.tenant_id, receipt.get("operation_id")), populate_existing=True) if isinstance(receipt, dict) else None
+    native = binding.native_resource_ref or {}
+    if (
+        creation is None
+        or binding.state != "ready"
+        or binding.ownership != "adp_created"
+        or binding.generation != run.binding_generation
+        or binding.gaps
+        or (binding.product_id, binding.project_id, binding.service_id, binding.configuration_id)
+        != (run.product_id, run.project_id, "well_architected", run.configuration_id)
+        or binding.scope != run.admission.get("scope")
+        or creation.scope != binding.scope
+        or (creation.product_id, creation.project_id, creation.service_id, creation.configuration_id, creation.actor_id)
+        != (run.product_id, run.project_id, "well_architected", run.configuration_id, run.scope.get("owner_id"))
+        or creation.request.get("action") != "create"
+        or creation.intent_hash != _intent_hash(creation)
+        or receipt.get("intent_hash") != creation.intent_hash
+        or receipt.get("native_resource_ref") != native
+        or receipt.get("provider_identity") != binding.provider_identity
+        or native.get("record_type") != "agent_profile"
+        or native.get("record_id") != (run.native_job_ref or {}).get("profile_arn")
+        or any(
+            native.get(key) != value
+            for key, value in {
+                "tenant_id": run.tenant_id,
+                "project_id": run.project_id,
+                "source_connection_id": binding.connection_ref.get("source_connection_id"),
+            }.items()
+        )
+    ):
+        raise error(409, "owned_profile_unverified", "The original ready owned Profile provenance could not be verified.")
+    return {
+        "state": "ready",
+        "creation_operation_id": creation.operation_id,
+        "creation_intent_digest": creation.intent_hash,
+        "creation_receipt_digest": digest(receipt),
+    }
+
+
+async def selection(backend, product_id, project_id, result_id, *, allow_ready_observation=False):
     run, result = await owner(backend, product_id, project_id, result_id)
     # Uses real Product membership, relationship and current pinned-source rights.
     visible = await backend.get_run(product_id, project_id, "well_architected", run.run_id)
@@ -199,7 +241,11 @@ async def selection(backend, product_id, project_id, result_id):
         )
     ):
         raise error()
-    proof = await cleanup_proof(backend.db, run, binding)
+    proof = (
+        await ready_observation_proof(backend.db, run, binding)
+        if allow_ready_observation and binding.state == "ready"
+        else await cleanup_proof(backend.db, run, binding)
+    )
     publications = (
         await backend.db.scalars(
             select(Publication)

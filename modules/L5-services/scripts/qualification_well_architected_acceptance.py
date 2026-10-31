@@ -93,6 +93,14 @@ def evaluate(cases, observations, context, integration=None, installed=None):
                       for case, observed in zip(cases, observations, strict=True)]
     if any(progress["outcome"] == "passed" for progress in reuse_progress):
         passed_stories.add("WA05/AC-03")
+    reuse_effect_progress = []
+    for case, observed, reuse in zip(cases, observations, reuse_progress, strict=True):
+        if "reuse_interval" in observed:
+            from qualification_well_architected_reuse_intervals import evaluate as evaluate_reuse_interval
+            progress = evaluate_reuse_interval(observed["reuse_interval"], case, observed.get("clients", {}), context, installed)
+            reuse_effect_progress.append(progress)
+            if reuse["outcome"] == "passed" and progress["outcome"] == "passed":
+                available.add("context-reuse")
     periodic_progress = []
     for case, observed in zip(cases, observations, strict=True):
         if "periodic" in observed:
@@ -181,6 +189,7 @@ def evaluate(cases, observations, context, integration=None, installed=None):
         "installed_progress": installed,
         "periodic_progress": periodic_progress,
         "reuse_progress": reuse_progress,
+        "reuse_effect_progress": reuse_effect_progress,
     }
 
 
