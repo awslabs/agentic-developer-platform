@@ -58,16 +58,8 @@ class CollectedHumanObservation:
         return sha256(self._document.encode()).hexdigest()
 
 
-def collect(environment, selector, *, opener=None):
-    identity = release_identity(environment)
-    if not identity["correlation"] or not identity["contract_digest"]:
-        raise ValueError("Human observations require the original engine-owned release")
-    if (not isinstance(selector, dict) or set(selector) != {"challenge_id", "snapshot_sha256", "selection"}
-            or not isinstance(selector["challenge_id"], str) or not UUID.fullmatch(selector["challenge_id"])
-            or not isinstance(selector["snapshot_sha256"], str) or not HEX.fullmatch(selector["snapshot_sha256"])
-            or not isinstance(selector["selection"], dict) or set(selector["selection"]) != SELECTION_FIELDS
-            or selector["selection"].get("service_id") != identity["service"]):
-        raise ValueError("Select the exact original human challenge and fixture scope, never fixture verdicts")
+
+def request_export(environment, identity, selector, *, path, opener=None):
     gateway = urlsplit(environment["ADP_GATEWAY_BASE_URL"])
     oidc = urlsplit(environment["ACTIONS_ID_TOKEN_REQUEST_URL"])
     if (gateway.scheme != "https" or not gateway.hostname
@@ -85,9 +77,9 @@ def collect(environment, selector, *, opener=None):
     token = token_result.get("value") if isinstance(token_result, dict) else None
     if not isinstance(token, str) or not token or len(token) > 8192 or any(c.isspace() for c in token):
         raise ValueError("Current workflow OIDC credential is invalid")
-    document = _response(opener, Request(
+    return _response(opener, Request(
         environment["ADP_GATEWAY_BASE_URL"].rstrip("/")
-        + ("" if gateway.path.rstrip("/") == "/api" else "/api") + PATH,
+        + ("" if gateway.path.rstrip("/") == "/api" else "/api") + path,
         data=json.dumps({**selector, "job": {
             "correlation": identity["correlation"], "source_revision": identity["source_revision"],
             "dispatch_revision": identity["definition_revision"], "workflow": "l5-services-release.yml",
@@ -95,6 +87,18 @@ def collect(environment, selector, *, opener=None):
             "contract_digest": identity["contract_digest"],
         }}).encode(), headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"}, method="POST",
     ))
+
+def collect(environment, selector, *, opener=None):
+    identity = release_identity(environment)
+    if not identity["correlation"] or not identity["contract_digest"]:
+        raise ValueError("Human observations require the original engine-owned release")
+    if (not isinstance(selector, dict) or set(selector) != {"challenge_id", "snapshot_sha256", "selection"}
+            or not isinstance(selector["challenge_id"], str) or not UUID.fullmatch(selector["challenge_id"])
+            or not isinstance(selector["snapshot_sha256"], str) or not HEX.fullmatch(selector["snapshot_sha256"])
+            or not isinstance(selector["selection"], dict) or set(selector["selection"]) != SELECTION_FIELDS
+            or selector["selection"].get("service_id") != identity["service"]):
+        raise ValueError("Select the exact original human challenge and fixture scope, never fixture verdicts")
+    document = request_export(environment, identity, selector, path=PATH, opener=opener)
     if (not isinstance(document, dict)
             or set(document) != {"contract", "observation", "export_receipt", "release_check_completed", "native_qualified"}
             or document["contract"] != CONTRACT

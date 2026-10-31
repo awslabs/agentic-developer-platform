@@ -99,8 +99,8 @@ class KubernetesBoundary:
         return deepcopy(self.objects.get(path))
 
 
-def prepared():
-    client, manifest, projection_authority, contents = source_fixture()
+def prepared(*, source_contents=b"original\n"):
+    client, manifest, projection_authority, contents = source_fixture(source_contents)
     run, _, attempt = admitted()
     run.admission = deepcopy(run.admission)
     run.input = {**run.input, "sources": manifest["sources"]}
@@ -117,7 +117,7 @@ def prepared():
         capture_limits=projection_authority.capture_limits, credentials={"access_key_id": "fixture-access",
             "secret_access_key": "fixture-secret", "session_token": "fixture-token"},
         identity={"region": "us-east-1"}, expires_at=datetime.now(UTC) + timedelta(minutes=15),
-        clock=lambda: datetime.now(UTC))
+        clock=lambda: datetime.now(UTC), provider_deadline_seconds=intent["provider_job"]["active_deadline_seconds"])
     api, s3 = KubernetesBoundary(), S3Boundary()
     artifacts = TransformArtifacts(s3, "example-artifacts")
     control = TransformPodControl(api, namespace="transform-provider", node_name="isolated-example",

@@ -18,8 +18,7 @@ SOURCE = {"tenant_id": "tenant-a", "project_id": "project-a", "source_connection
 SCOPE = {"tenant_id": "tenant-a", "product_id": "product-a", "project_id": "project-a"}
 
 
-def fixture():
-    data = b"original\n"
+def fixture(data=b"original\n"):
     path = "src/example.py"
     entry = {"path": path, "sha256": sha256(data).hexdigest(), "bytes": len(data), "source_ref": SOURCE}
     inventory = {"files": [entry], "source_ref": SOURCE, "exclusions": []}

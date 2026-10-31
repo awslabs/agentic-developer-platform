@@ -190,3 +190,81 @@ verifies the original definition against the accepted contract; the driver
 compares `dispatch_revision` with its actual `GITHUB_WORKFLOW_SHA`. The existing
 release journal calls that actual dispatch pin `definition_revision`; it must
 not overwrite or be equated to the original accepted pin in the exported facts.
+
+## Canonical request effects and current-run discovery
+
+An optional `X-ADP-Observation-Effect: <challenge-id>` header records a canonical
+configuration update, readiness check, or replay of an **existing** submission
+receipt. The original `ui-cli-mcp-parity` check must be accepted. The selected
+observer's current authenticated session and ordinary service permissions still
+apply. The effect has `authenticated-canonical-request-effect` provenance; it
+never establishes that a human operated or saw a UI.
+
+Use a configuration challenge for `save`/`check`, or a result challenge for
+`replay`. Updates require an existing configuration; replay requires the exact
+selected result's run, original input, and original idempotency key. Replay cannot
+capture sources, create a new run, or republish existing work. Header-free calls
+retain their normal behavior. The installed CLI accepts `--observation-effect`
+on `service check`, `service config update`, and `service run`. The installed MCP
+HTTP endpoint accepts the header for those same canonical operations.
+
+A separately committed `before` event precedes the operation. A second committed
+`after` event retains an independent configuration readback, sanitized HTTP
+status/error, response hash, and operation-specific identity. No settings,
+credential, or raw error body is copied into the effect. A `before` event alone
+means **unknown outcome**. HTTP errors retain `returned_error` and the actual
+after-state; a failed handoff may follow a committed configuration change. Neither
+case permits blind retry. A successful response is `returned`, not release
+acceptance. Configuration display after an update requires a fresh human
+observation of the new revision; the original snapshot equality is unchanged.
+
+`GET /orchestration/flows/{flow_id}/l5-observations/{challenge_id}/effects`
+lets an authorized current human inspect historical effect facts after its
+collection window or configuration revision has changed. It validates the
+original accepted scope, collection-time endorsement and immutable versions,
+separately from the reader's current Product and policy authority.
+
+The current GitHub workflow can export its own exact effect with
+`POST /orchestration/operations-release-job/l5-observations/effects/export`.
+Its strict body is the human export body plus `operation` (`save`, `check`, or
+`replay`) and `request_sha256`. The digest covers the canonical object:
+
+- `save`: `settings`, `idempotency_key`, `if_none_match`, and `if_match`.
+- `check`: an empty object.
+- `replay`: `input` and `idempotency_key`.
+
+The `l5-request-effect-export/v1` response contains `effect`, `export_receipt`, and
+both partial flags. `qualification_request_effects.collect_into` records a fresh
+OIDC-authenticated export in the release journal without sealing any criterion.
+
+A frozen fixture must not contain future current-run challenge IDs. Instead,
+`POST /orchestration/operations-release-job/l5-observations/discover` accepts
+`job`, exact runtime-readback `selection`, stable `preparer_id` and `observer_id`,
+and `evidence` (`human` or `effect`). Effect discovery also requires `operation`
+and `request_sha256`. It searches only the caller's exact dispatch/run/attempt
+and original accepted check. It returns a unique completed selector or `pending`
+with current matching prepared challenge IDs. Duplicate completed observations
+are ambiguous, never resolved by choosing the newest. Old-run evidence is never
+reused.
+
+The source-owned `qualification_observation_wait.wait_for_preparation` waits for
+one real owner-prepared effect challenge before a canonical operation. It refuses
+an already attempted effect, including an unknown result. The caller then passes
+the returned ID to the installed CLI/MCP/canonical operation. The companion
+`collect_by_scope` waits for human or effect evidence and invokes the protected
+export, journaling the wait and timeout. Both waits are bounded; neither rewrites
+the fixture, operates a UI, submits a human observation, or repeats native work.
+
+To relate an update to what a human saw, keep the saved effect's
+`returned_configuration` (`configuration_id`, `revision`, `sha256`) and original
+release identity. Prepare a new configuration challenge after the update, and
+require its snapshot revision/hash to match that returned state. Only that fresh
+challenge may receive the human `displayed` observation. Its separate export must
+name the same configuration revision and exact release. Recording the saved
+revision against the old pre-update challenge is rejected.
+
+This shared path is intentionally scoped to the delivery flow's tenant. It does
+not authorize a second tenant's Product or export that tenant's observations.
+Security's original two-tenant qualification therefore requires a separate,
+explicitly authorized cross-tenant evidence path before its full UI acceptance
+can complete. The chat sandbox qualification policy is not L5 Product authority.
