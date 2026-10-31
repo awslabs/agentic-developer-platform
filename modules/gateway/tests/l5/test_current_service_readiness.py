@@ -292,7 +292,7 @@ async def test_readiness_requires_every_admission_operation(readiness, service_i
         ("revoked", "execution_delegation"),
         ("expired", "execution_delegation"),
         ("foreign_service", "execution_delegation"),
-        ("changed_binding", "binding_or_delegation_unavailable"),
+        ("changed_binding", "execution_delegation"),
         ("changed_connection", "connection_revision_unavailable"),
         ("capability_removed", "capability_not_selected"),
         ("profile_changed", "profile_revision_stale"),

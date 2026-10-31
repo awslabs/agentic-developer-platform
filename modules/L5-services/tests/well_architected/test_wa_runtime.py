@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from botocore.hooks import HierarchicalEmitter
 from sqlalchemy import select
 
 from l5_services.adapters.well_architected.execution import build_execution
@@ -24,6 +25,17 @@ from test_wa04_repairs import CollectionProvider
 async def assembled_worker(tmp_path):
     engine, sessions = await _database(tmp_path)
     provider = CollectionProvider([NOW])
+    native_start = provider.start_agent_recommendation_generation
+
+    def observed_start(**request):
+        provider.meta.events.emit("before-send.wellarchitected.StartAgentRecommendationGeneration", request=None)
+        response = native_start(**request)
+        provider.meta.events.emit("after-call.wellarchitected.StartAgentRecommendationGeneration",
+                                  http_response=SimpleNamespace(status_code=200),
+                                  parsed={**response, "ResponseMetadata": {"RequestId": "fixture-native-request"}})
+        return response
+
+    provider.start_agent_recommendation_generation = observed_start
     region = "us-east-1"
     account = "000000000000"
     role = f"arn:aws:iam::{account}:role/broker-example"
@@ -96,7 +108,7 @@ async def assembled_worker(tmp_path):
 
         def client(self, service, *, config=None):
             assert service == "wellarchitected"
-            provider.meta = SimpleNamespace(config=config)
+            provider.meta = SimpleNamespace(config=config, events=HierarchicalEmitter())
             return provider
 
     async def authorize(run, claim, operation):

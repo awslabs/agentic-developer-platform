@@ -299,9 +299,10 @@ def test_post_selector_setup_parity_uses_fresh_product_and_client_readbacks(setu
             reader.verify_setup_readback(case, 3, driver)
 
 
-@pytest.mark.parametrize("fault", ["accepted", "redirect", "wrong_client", "missing_token"])
-def test_setup_readback_uses_served_browser_and_read_only_clients(setup_readback, monkeypatch, fault):
+@pytest.mark.parametrize("fault", ["accepted", "wrong_client", "missing_token", "mismatch"])
+def test_setup_readback_uses_manual_evidence_and_read_only_clients(setup_readback, monkeypatch, fault):
     from clients_setup import LiveSetupDriver
+    import security_manual_setup as manual
 
     case, records, sample = setup_readback
     case.update(api_url="https://api.example.invalid", ui_url="https://ui.example.invalid",
@@ -313,46 +314,27 @@ def test_setup_readback_uses_served_browser_and_read_only_clients(setup_readback
         credentials.pop(case["api_token_env"])
     calls = []
 
-    class FakePage:
-        url = None
-
-        def set_default_navigation_timeout(self, timeout):
-            assert timeout == 20000
-
-        def goto(self, destination):
-            self.url = destination if fault != "redirect" else "https://other.example.invalid"
-            calls.append("ui-get")
-
-    class FakeContext:
-        def add_init_script(self, *, script):
-            assert "cognito_access_token" in script
-
-        def new_page(self):
-            return FakePage()
-
-        def close(self):
-            calls.append("context-close")
-
-    class FakeBrowser:
-        def new_context(self):
-            return FakeContext()
-
-        def close(self):
-            calls.append("browser-close")
-
-    class FakePlaywright:
-        def __enter__(self):
-            return SimpleNamespace(chromium=SimpleNamespace(launch=lambda **kwargs: FakeBrowser()))
-
-        def __exit__(self, *_):
-            pass
+    def forbidden(*args, **kwargs):
+        pytest.fail("independent readback entered browser or mutation code")
 
     monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
-    monkeypatch.setitem(sys.modules, "playwright.sync_api", SimpleNamespace(sync_playwright=FakePlaywright))
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", SimpleNamespace(sync_playwright=forbidden))
+    monkeypatch.setattr(LiveSetupDriver, "ui_observations", forbidden)
+    monkeypatch.setattr(manual.ManualSetupDriver, "ui_edit", forbidden)
+    monkeypatch.setattr(manual.ManualSetupDriver, "mcp_submit", forbidden)
+    limits = {"max_attempts": 3, "deadline_seconds": 60}
+    fixture = {"cases": [case], "limits": limits}
+    monkeypatch.setattr(reader, "load_live_fixture", lambda path: fixture)
+    # This is adapter/readback unit coverage. The actual protected import and
+    # two-tenant SQL authorization are exercised by Gateway exchange tests.
+    monkeypatch.setattr(manual, "verify_fixture", lambda *args: ({}, "a" * 64, datetime.now(UTC) + timedelta(minutes=5)))
+    monkeypatch.setattr(manual, "private_events", lambda path: [])
+    monkeypatch.setenv("PRIVATE_FIXTURE", "/offline/fixture.json")
 
     class FakeHttpClient:
         def __init__(self, **kwargs):
             assert kwargs["base_url"] == case["api_url"]
+            assert kwargs["follow_redirects"] is False
             calls.append("client-open")
 
         def get(self, path, **kwargs):
@@ -361,20 +343,28 @@ def test_setup_readback_uses_served_browser_and_read_only_clients(setup_readback
         def close(self):
             calls.append("client-close")
 
+    def collect(self, selected):
+        assert self.readback is True and selected == {"phase": "display", "run_id": "run-example"}
+        calls.append("fresh-import")
+        snapshot = copy.deepcopy(records)
+        if fault == "wrong_client":
+            snapshot["configuration"]["revision"] = 4
+        return {"events": [{"document": {"observation": {
+            "observation": "mismatch" if fault == "mismatch" else "displayed"}}}],
+            "grant": {"snapshot": snapshot}}
+
     monkeypatch.setattr(reader.httpx, "Client", FakeHttpClient)
     monkeypatch.setattr(LiveSetupDriver, "cli_observations", lambda self, binding, run: copy.deepcopy(records))
     monkeypatch.setattr(LiveSetupDriver, "mcp_observations", lambda self, binding, run: copy.deepcopy(records))
-    monkeypatch.setattr(LiveSetupDriver, "ui_observations", lambda self, binding, run: {
-        **copy.deepcopy(records), "configuration": {**records["configuration"],
-        "revision": 4 if fault == "wrong_client" else 3}})
+    monkeypatch.setattr(manual.ManualSetupDriver, "selected", lambda self, phase, run_id: {"phase": phase, "run_id": run_id})
+    monkeypatch.setattr(manual.ManualSetupDriver, "collect", collect)
     if fault == "accepted":
-        assert reader.read_setup(case, {"max_attempts": 3, "deadline_seconds": 60}, credentials)["run_id"] == "run-example"
-        assert calls == ["ui-get", "client-open", "client-open", "client-close", "client-close",
-                         "context-close", "browser-close"]
+        assert reader.read_setup(case, limits, credentials)["run_id"] == "run-example"
+        assert calls == ["client-open", "client-open", "fresh-import", "client-close", "client-close"]
     else:
         with pytest.raises((KeyError, ValueError, AssertionError)):
-            reader.read_setup(case, {"max_attempts": 3, "deadline_seconds": 60}, credentials)
-        assert calls[-2:] == ["context-close", "browser-close"] or fault == "missing_token"
+            reader.read_setup(case, limits, credentials)
+        assert calls[-2:] == ["client-close", "client-close"] or fault == "missing_token"
     assert not any(key in reader.os.environ for key in credentials)
 
 

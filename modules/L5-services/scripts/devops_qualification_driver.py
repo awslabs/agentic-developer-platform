@@ -40,6 +40,12 @@ def preflight(source_sha, manifest_path, evidence_dir, *, observations=None):
     manifest = materialize_clients(manifest, manifest_path)
     for name in SELECTORS:
         authorize(manifest, source_sha, evidence_dir, scenario=name)
+    from manual_ui import validate_manual
+    manual = validate_manual(manifest)
+    if os.environ.get("L5_BROWSER_AUTOMATION", "disabled") != "allowed" and manual is None:
+        raise ValueError("devops_human_evidence_required: select original human observers and receipt; do not enable browser automation")
+    if manual is not None and (not identity["correlation"] or not identity["contract_digest"]):
+        raise ValueError("DevOps manual evidence requires the original engine-owned release")
     validate_driver(manifest)
     validate_setup(manifest)
     authorize_recovery(manifest, source_sha, evidence_dir)
@@ -90,7 +96,11 @@ def run_all(source_sha, manifest_path, evidence_dir, *, observations=None):
                 snapshot = directory / "manifest-observed.json"
                 write_private(snapshot, manifest)
         except Exception as error:
-            failures.append({"selector": name, "error_type": type(error).__name__})
+            failure = {"selector": name, "error_type": type(error).__name__}
+            from manual_ui import ManualEvidencePending
+            if isinstance(error, ManualEvidencePending):
+                failure.update(code=error.code, next_action=error.next_action)
+            failures.append(failure)
             write_private(directory / f"{name}.json", {"status": "failed", "run_id": run_id})
     write_private(directory / "driver.json", {"release_identity": identity, "run_id": run_id,
                                              "attempted_selectors": list(SELECTORS), "failures": failures})

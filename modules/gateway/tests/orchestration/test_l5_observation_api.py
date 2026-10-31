@@ -17,7 +17,7 @@ from tests.orchestration.test_policy_admission import APPROVER, ORG_A, TEAM_A
 
 
 @pytest.fixture
-def observation_actor(app, monkeypatch):
+def observation_actor(app, monkeypatch, test_client):
     actor = TokenContext(
         user_id=APPROVER,
         org_id=ORG_A,
@@ -28,6 +28,7 @@ def observation_actor(app, monkeypatch):
         token_use="access",
         expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
+    test_client.headers["Authorization"] = "Bearer observation-interactive-fixture"
     app.dependency_overrides[get_current_user] = lambda: actor
     monkeypatch.setattr(routes, "require_native_launch_session", AsyncMock())
     return actor

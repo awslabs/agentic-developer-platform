@@ -27,6 +27,11 @@ export default function ConnectAws() {
         If your agents need access to platform resources, ask your ADP platform administrator to arrange scoped access for the task.
       </p>
 
+      <p className="text-sm text-gray-700 mb-4">
+        Connecting makes this account available to you and agents on your Dev Box, within the AWS role’s permissions.
+        You can turn off agent access in the connection settings.
+      </p>
+
       <ConnectAwsForm
         showRoleName
         onLaunch={async ({ nickname, accountId, roleName }) => {

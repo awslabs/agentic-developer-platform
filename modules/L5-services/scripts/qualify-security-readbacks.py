@@ -141,53 +141,20 @@ def verify_setup_readback(case, max_attempts, driver):
 
 
 def read_setup(case, limits, credentials):
-    from playwright.sync_api import sync_playwright
-    from clients_setup import LiveSetupDriver
+    from security_manual_setup import ManualSetupDriver
 
-    required = {case[field] for field in ("api_token_env", "mcp_token_env", "ui_access_token_env",
-                                          "ui_id_token_env")}
+    # This is an independent pass through the same current protected import.
+    # It performs no save, initial submission, browser import or session injection.
     previous = os.environ.copy()
     try:
-        os.environ.update({name: credentials[name] for name in required})
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
-            try:
-                context = browser.new_context()
-                try:
-                    origin = urlsplit(case["ui_url"])
-                    origin = origin.scheme + "://" + origin.netloc
-                    context.add_init_script(script=(
-                        f"if (location.origin === {json.dumps(origin)}) {{"
-                        f"sessionStorage.setItem('cognito_access_token', {json.dumps(credentials[case['ui_access_token_env']])});"
-                        f"sessionStorage.setItem('cognito_id_token', {json.dumps(credentials[case['ui_id_token_env']])});"
-                        "sessionStorage.setItem('cognito_token_expiry', String(Date.now() + 3600000));}"))
-                    page = context.new_page()
-                    page.set_default_navigation_timeout(min(20000, limits["deadline_seconds"] * 1000))
-                    destination = (case["ui_url"].rstrip("/") + "/products/" +
-                                   quote(case["scope"]["product_id"], safe="") + "/projects/" +
-                                   quote(case["scope"]["project_id"], safe="") + "/services/security")
-                    page.goto(destination)
-                    if page.url != destination:
-                        raise ValueError("served UI differs from the selected target")
-                    driver = object.__new__(LiveSetupDriver)
-                    driver.case = {**case, "deadline_seconds": limits["deadline_seconds"]}
-                    driver.page, driver.deadline = page, time.monotonic() + limits["deadline_seconds"]
-                    driver.path = (f"/v1/products/{quote(case['scope']['product_id'], safe='')}/projects/"
-                                   f"{quote(case['scope']['project_id'], safe='')}/services/security")
-                    driver.api = httpx.Client(base_url=case["api_url"], timeout=20, follow_redirects=False,
-                                              headers={"Authorization": "Bearer " + credentials[case["api_token_env"]]})
-                    driver.mcp = httpx.Client(base_url=case["api_url"], timeout=20, follow_redirects=False,
-                                              headers={"Authorization": "Bearer " + credentials[case["mcp_token_env"]]})
-                    driver.read_api = api_reader(driver.api)
-                    driver.journal = AttemptJournal(case["journal_file"])
-                    try:
-                        return verify_setup_readback(case, limits["max_attempts"], driver)
-                    finally:
-                        driver.close()
-                finally:
-                    context.close()
-            finally:
-                browser.close()
+        os.environ.update(credentials)
+        filename = os.environ["PRIVATE_FIXTURE"]
+        fixture = load_live_fixture(filename)
+        driver = ManualSetupDriver(case, fixture, filename, readback=True)
+        try:
+            return verify_setup_readback(case, limits["max_attempts"], driver)
+        finally:
+            driver.close()
     finally:
         os.environ.clear()
         os.environ.update(previous)

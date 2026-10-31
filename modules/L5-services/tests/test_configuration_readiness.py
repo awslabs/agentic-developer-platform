@@ -45,12 +45,15 @@ class ConfigurationReadinessTests(unittest.TestCase):
         state, gaps, _ = self.assess([self.binding])
         self.assertEqual((state, gaps), ("ready", []))
         for binding in ({**self.binding, "configuration_id": "configuration-other"},
-                        {**self.binding, "state": "suspended"},
                         {**self.binding, "connection_ref": {"record_id": "other"}}):
             with self.subTest(binding=binding), self.assertRaises(ValueError):
                 self.assess([binding])
-        with self.assertRaises(ValueError):
-            self.assess([self.binding], delegation_active=False)
+        # Editing configuration must remain possible when a revision change
+        # invalidates consent or a provider binding is not ready for execution.
+        state, gaps, _ = self.assess([{**self.binding, "state": "suspended"}])
+        self.assertEqual((state, gaps), ("needs_input", ["binding_not_ready"]))
+        state, gaps, _ = self.assess([self.binding], delegation_active=False)
+        self.assertEqual((state, gaps), ("needs_input", ["execution_delegation"]))
         self.trigger["source_refs"] = [self.repository]
         with self.assertRaises(ValueError):
             self.assess([self.binding])

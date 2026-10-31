@@ -45,6 +45,13 @@ def read_selector_receipts(directory, release, now):
     previous_observed = None
     for scenario in SCENARIOS:
         name = f"security-{run_id}-{attempt}-{scenario}"
+        if scenario == "setup":
+            candidates = [directory / (name + ".json")]
+            candidates += list(directory.glob(name + "-reconcile-*.json"))
+            candidates = [path for path in candidates if path.exists()]
+            if len(candidates) != 1:
+                raise ValueError("Security setup requires exactly one passing original-run selector receipt")
+            name = candidates[0].stem
         log = private_bytes(directory / (name + ".log"), 262144)
         # Pytest appends H:MM:SS when a selector lasts at least one minute.
         # That display suffix changes neither the result nor receipt freshness.

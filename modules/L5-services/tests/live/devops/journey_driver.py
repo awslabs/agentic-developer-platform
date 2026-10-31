@@ -92,7 +92,9 @@ def validate_driver(manifest, *, entries=ENTRIES):
         raise ValueError("installed CLI differs from the reviewed private pin")
     private_path(driver.get("cli_home"), directory=True)
     if "ui" in entries:
-        private_path(driver.get("browser_storage_state"))
+        from manual_ui import validate_manual
+        if validate_manual(manifest) is None:
+            private_path(driver.get("browser_storage_state"))
     if "ui" in entries and manifest["ingress_policy"]["launch_path"] != (
             f"/api/v1/products/{scope['product_id']}/projects/{scope['project_id']}"
             f"/services/devops/bindings/{scope['binding_id']}/browser-launch"):
@@ -244,6 +246,12 @@ class FirstPartyDriver:
         return response["structuredContent"].get("data")
 
     def run_ui(self):
+        if self.manifest.get("manual_ui") is not None:
+            from manual_ui import ManualDevops
+            configuration = self.request("GET", self.path + "/configuration", token_env="api_token_env")
+            return ManualDevops(self.manifest, self.directory, deadline=self.deadline).submission(configuration)
+        if os.environ.get("L5_BROWSER_AUTOMATION", "disabled") != "allowed":
+            raise ValueError("DevOps UI requires authenticated human evidence while browser automation is disabled")
         command = ["node", str(Path(__file__).with_name("browser.mjs"))]
         payload = {"url": self.driver["gateway_url"], "scope": self.driver["scope"],
                    "storage_state": self.driver["browser_storage_state"],

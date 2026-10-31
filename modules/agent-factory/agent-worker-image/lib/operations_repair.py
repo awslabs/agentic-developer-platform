@@ -25,9 +25,13 @@ def invoke(name, args):
     if os.getenv("ADP_ENGINE_OPERATIONS_STORY") != "true" or os.getenv("AGENT_TYPE") not in {"operations", "agent-codex-operations"}:
         raise github.MediatedRefused("not an operations story")
     # These gateway operations already reauthorize the current run. An extra
-    # provider read spends quota and prevents progress reporting during outages.
+    # provider read is optional enrichment only; it must not discard repair history.
     if name == "repair_tasks":
-        return github._request({"operation": "read_repair_tasks"})
+        result = github._request({"operation": "read_repair_tasks"})
+        if isinstance(result.get("operations_tasks"), dict):
+            from lib.operations_task_board import read_story_board
+            result = {**result, "story_board": read_story_board()}
+        return result
     if name == "repair_progress":
         if args.get("diagnosis_code") is not None and args["stage"] != "diagnose":
             raise WorkspaceError("diagnosis_code is only accepted for stage diagnose; omit it for other stages")

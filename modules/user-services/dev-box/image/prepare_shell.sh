@@ -93,7 +93,9 @@ fi
 
 cat > /etc/profile.d/adp-dev-box-tools.sh <<'PROFILE'
 if [ "$(id -un)" = ec2-user ]; then
-  export PATH="/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:$PATH"
+  export AWS_CONFIG_FILE=/run/adp-crew-aws/config AWS_EC2_METADATA_DISABLED=true
+  export AWS_SHARED_CREDENTIALS_FILE=/dev/null
+  export PATH="/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:$PATH"
   adp_dev_box_model() {
     local directory=/run/adp-dev-box-shell
     local settings="$directory/model.env"

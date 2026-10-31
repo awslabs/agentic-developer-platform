@@ -282,9 +282,12 @@ The Context selector can read one native knowledge asset without an asset
 readback server. In the private manifest, select `context.installed_asset` and
 omit `asset` from `context.readback_channels`. The selection names `token_env`
 (an independent Product read credential), `agent_space_id`, `binding_revision`,
-`kind` (`instruction`, `skill` or `context`), `publication_scope` (`global` or
-`agent`) and `visibility` (`only_me` or `product_team`). Context assets use
-`agent` publication scope. The existing journey configuration selects the
+`kind` (`instruction` or `skill`), `publication_scope` (`global` or `agent`),
+`visibility` (`product_team`) and the exact `native_metadata` selection described
+in the [native knowledge contract](native-knowledge-contract.md). The installed
+reader verifies provider agent targeting and skill activation independently of
+ADP provenance. Private visibility and a generic native `context` type have no
+qualified mapping and are rejected before external calls. The existing journey configuration selects the
 Gateway, Product/project/binding and provider connection; no additional AWS
 connection or assertion service is introduced.
 

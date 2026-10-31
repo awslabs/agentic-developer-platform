@@ -64,6 +64,9 @@ async function main() {
     try {
       controls = await startCodexPersonaControls(reporter.log, deadline);
       const signal = AbortSignal.any([deadline, controls.signal]);
+      const storyBoard = operational
+        ? await (await shared('operations-story-board')).restoreOperationsStoryBoard(controls.explain)
+        : undefined;
       const storyContext = process.env.ADP_OPERATIONS_STORY_CONTEXT || '';
       if (operational && Buffer.byteLength(storyContext) > 8192) throw new Error('Operations context exceeds bound');
       const input = operational ? {
@@ -105,7 +108,7 @@ async function main() {
       const reportProgress = (text, detail) => { reporter.progress(text, detail); controls.explain(text, detail); };
       let analysisStarted = false;
       const tools = githubTools({ persona, repository: context.repository, revision,
-        capabilities: context.capabilities },
+        capabilities: context.capabilities, ...(storyBoard ? { storyProgress: storyBoard.update } : {}) },
         (name, args, work, active) => controls.operation(async () => {
           // PreToolUse already owns the active effect ticket. A nested pause
           // checkpoint here could park the effect that pause is waiting to drain.
@@ -140,7 +143,7 @@ async function main() {
           capabilityLayers: layers, limits: { ...definition.limits, maxTurns: context.maxTurns }, deadlineMs: context.deadlineMs },
         repository: { provider: 'github', repositoryId: context.repositoryId, sourceRevision: revision },
         source: { kind: 'github', eventId: initial.runId }, prompt: JSON.stringify(operational
-          ? { task: { title: input.title, workflows: input.workflows, issue: input.number }, correction,
+          ? { task: { title: input.title, workflows: input.workflows, issue: input.number }, correction, saved_story_board: storyBoard?.context,
             output_contract: 'Own diagnosis, repair publication, CI verification, merge and deployment recovery until runtime verification passes. Use repair tools and Actions tools; observe automatic deployment before dispatching. Continue fixing when tests or runtime fail. Report PRs, revisions, runs, evidence and actual blockers. Do not claim engine acceptance.' }
           : { task: planningIssueContext(input, artifactComment, artifactBlock),
             source_refs: [...refs], previous_artifact: previousArtifact, backlog, correction, output_contract: planningContract(planner, true) }),
@@ -151,6 +154,7 @@ async function main() {
         ...(tools.definitions.length ? { toolBroker: { definitions: tools.definitions,
           repositoryCapabilities: operational ? context.capabilities.filter(capability => capability !== 'artifacts.publish') : ['repository.read'], execute: async (name, args, active) => {
             const result = await tools.execute(name, args, active);
+            if (!result.isError) storyBoard?.observeToolResult(name, result.content);
             if (!result.isError) {
               const ref = `${operational ? 'actions' : 'repository'}.${createHash('sha256').update(JSON.stringify({revision, name, args})).digest('hex')}`;
               refs.add(ref);

@@ -37,7 +37,7 @@ class DiscoverObservation(BaseModel):
     preparer_id: str = Field(min_length=1, max_length=255)
     observer_id: str = Field(min_length=1, max_length=255)
     evidence: Literal["human", "effect"]
-    operation: Literal["save", "check", "replay"] | None = None
+    operation: Literal["save", "check", "replay", "submit"] | None = None
     request_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
     @model_validator(mode="after")

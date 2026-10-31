@@ -86,11 +86,12 @@ export async function invokeOperationsStoryTool(operation: typeof operationsStor
   });
 }
 
-export function operationsStoryTools() {
+export function operationsStoryTools(observe?: (operation: string, text: string) => void) {
   const call = async (operation: typeof operationsStoryToolNames[number], args: object) => {
     try {
       let text = await invokeOperationsStoryTool(operation, args);
       const result = JSON.parse(text);
+      if (operation === 'repair_tasks') observe?.(operation, text);
       const rejectedMerge = operation === 'repair_merge' && !result.error && result.merge?.merged !== true;
       if (rejectedMerge) text = JSON.stringify({ ...result,
         error: 'repair_merge_not_completed',

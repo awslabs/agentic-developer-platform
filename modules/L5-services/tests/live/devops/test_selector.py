@@ -16,6 +16,7 @@ RUN_ID = "devops-offline-run-example"
 
 @pytest.fixture
 def selector_case(tmp_path, monkeypatch):
+    monkeypatch.setenv("L5_BROWSER_AUTOMATION", "allowed")
     manifest, prior_reader = release_fixture.__wrapped__()
     manifest["authorization"] = {"source_sha": manifest["release"]["source_sha"],
                                  "run_id": RUN_ID, "scenarios": ["journeys"],

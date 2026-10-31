@@ -15,6 +15,13 @@ role="$(jq -r '.Arn' <<<"$identity")"
 test "$account" = "$TARGET_ACCOUNT_ID"
 [[ "$role" == "$EXPECTED_ASSUMED_ROLE_PREFIX"/* ]]
 
+# Discover under the selected account credentials, never the runner's identity.
+export TF_VAR_sts_endpoint_security_group_ids
+TF_VAR_sts_endpoint_security_group_ids="$(adp-cred assume --service aws --label "$ADP_CONNECTION_LABEL" --exec \
+  aws ec2 describe-vpc-endpoints --region "$TF_VAR_region" \
+  --filters "Name=vpc-id,Values=${TF_VAR_vpc_id:?target VPC required}" "Name=service-name,Values=com.amazonaws.$TF_VAR_region.sts" \
+  --query 'VpcEndpoints[?PrivateDnsEnabled && State == `available`].Groups[].GroupId' --output json)"
+
 module="$(dirname "$0")/infra"
 adp-cred assume --service aws --label "$ADP_CONNECTION_LABEL" --exec terraform -chdir="$module" init -input=false \
   -backend-config="bucket=$ADP_STATE_BUCKET" \

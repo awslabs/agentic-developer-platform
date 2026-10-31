@@ -59,7 +59,10 @@ def test_clean_operations_exit_keeps_blocker_when_delivery_failed(persona):
     result = project_insight(item, may_read_board=True)
     assert result.outcome == "complete"
     assert result.failure.code == "runtime_unverified"
-    assert "console" in result.failure.suggested_fix
+    assert "historical agent report" in result.failure.reported_blocker
+    assert "current qualification implementation" in result.failure.suggested_fix
+    assert "human-observation path" in result.failure.suggested_fix
+    assert "keeping browser and AWS Console automation disabled" in result.failure.suggested_fix
     assert "qualification not produced" in result.failure.report_text
     restricted = project_insight(item, may_read_board=False)
     assert restricted.failure.report_text is None

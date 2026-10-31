@@ -82,6 +82,7 @@ UNIT_MODULES = [
     "src.usage.conversations_routes",  # #9026: my conversations, newest first
     "src.crew.host_tools",  # #8380: Dev Box Crew tools under the host's signed model identity.
     "src.crew.host_github",  # #8555: the owner's GitHub token for the Dev Box's gh/git, same host proof.
+    "src.crew.host_aws",  # Owner connections through the same host proof and existing STS broker.
     "src.agentauth.installation_ui",
     "src.agentauth.chat_cancellation",
     "src.agentauth.work_routes",  # Producer signature and protected invocation; no worker-selected ownership.
@@ -123,6 +124,7 @@ UNIT_MODULES = [
     "src.orchestration.deployment_credentials",
     "src.orchestration.operations_release_job",
     "src.orchestration.l5_observation_export_routes",
+    "src.orchestration.security_evidence_release",
     "src.orchestration.tool_adapter_release",
     # #5223: mediated GitHub operations. A separate module from
     # registration_routes even though it shares the /self prefix, because this is

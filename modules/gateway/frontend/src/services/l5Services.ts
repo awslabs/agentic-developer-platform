@@ -240,9 +240,9 @@ export const configureDevOpsPrevention = (
 ) => apiClient.request<DevOpsPrevention>(`${devOpsBindingPath(productId, projectId, bindingId)}/prevention`, {
   method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Match': etag }, body: { configuration_revision: configurationRevision, action },
 });
-export const launchDevOpsBrowser = (productId: string, projectId: string, bindingId: string, configurationRevision: number) =>
-  apiClient.request<{ binding_id: string; launch_url: string; expires_at: string }>(`${devOpsBindingPath(productId, projectId, bindingId)}/browser-launch`, {
-    method: 'POST', body: { configuration_revision: configurationRevision },
+export const launchDevOpsBrowser = (productId: string, projectId: string, bindingId: string, configurationRevision: number, observationId?: string) =>
+  apiClient.request<{ binding_id: string; launch_url: string; expires_at: string; observation_receipt_id?: string }>(`${devOpsBindingPath(productId, projectId, bindingId)}/browser-launch`, {
+    method: 'POST', headers: observationId ? { 'X-ADP-Observation-ID': observationId } : {}, body: { configuration_revision: configurationRevision },
   });
 export interface DevOpsRunInput {
   service_id: 'devops'; configuration_revision: number; binding_id: string;
@@ -253,9 +253,9 @@ export const listDevOpsRuns = (productId: string, projectId: string) =>
   apiClient.get<{ items: DevOpsRun[] }>(`${devOpsPath(productId, projectId)}/runs`);
 export const getDevOpsRun = (productId: string, projectId: string, runId: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
-export const submitDevOpsRun = (productId: string, projectId: string, input: DevOpsRunInput, receipt = productReceipt()) =>
+export const submitDevOpsRun = (productId: string, projectId: string, input: DevOpsRunInput, receipt = productReceipt(), observationId?: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs`, {
-    method: 'POST', headers: { 'Idempotency-Key': receipt }, body: input,
+    method: 'POST', headers: { 'Idempotency-Key': receipt, ...(observationId ? { 'X-ADP-Observation-Effect': observationId, 'X-ADP-Observation-Operation': 'submit' } : {}) }, body: input,
   });
 export const listDevOpsResults = (productId: string, projectId: string) =>
   apiClient.get<{ items: DevOpsResult[] }>(`${devOpsPath(productId, projectId)}/results`);
@@ -279,10 +279,11 @@ export const getSecurityConfiguration = (productId: string, projectId: string) =
 
 export const saveSecurityConfiguration = (
   productId: string, projectId: string, settings: Partial<Omit<SecuritySettings, 'profile_ref'>>,
-  etag?: string, receipt = productReceipt(),
+  etag?: string, receipt = productReceipt(), evidenceChallenge?: string,
 ) => apiClient.requestWithEtag<SecurityConfiguration>(`${securityPath(productId, projectId)}/configuration`, {
   method: 'PUT',
-  headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) },
+  headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }),
+    ...(evidenceChallenge ? { 'X-ADP-Security-Evidence': evidenceChallenge } : {}) },
   body: settings,
 });
 

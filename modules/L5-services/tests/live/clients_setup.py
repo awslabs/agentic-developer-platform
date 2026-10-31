@@ -30,8 +30,18 @@ def fixture_cli_environment(case):
     return environment
 
 
+class CliOperationError(AssertionError):
+    def __init__(self, status_code):
+        self.status_code = status_code
+        super().__init__("Selected CLI operation failed; inspect its private attempt and canonical receipt")
+
+
+class McpOperationError(AssertionError):
+    """A delivered MCP response rejected the operation, not a journal check."""
+
+
 class LiveSetupDriver:
-    def __init__(self, case, page):
+    def __init__(self, case, page, *, existing_journal=False):
         self.case = case
         self.page = page
         self.deadline = time.monotonic() + case["deadline_seconds"]
@@ -47,7 +57,7 @@ class LiveSetupDriver:
                                 headers={"Authorization": "Bearer " + os.environ[case["mcp_token_env"]]})
         self.read_api = api_reader(self.api)
         self.journal = AttemptJournal(case["journal_file"])
-        if self.journal.path.exists():
+        if self.journal.path.exists() and not existing_journal:
             raise AssertionError("setup journal already exists; reconcile previous attempts before a new run")
 
     def close(self):
@@ -80,7 +90,11 @@ class LiveSetupDriver:
         response = subprocess.run(command, env=environment, capture_output=True, text=True,
                                   timeout=self.remaining(), check=False)
         if response.returncode != 0:
-            raise AssertionError("selected CLI operation failed; inspect private attempt record")
+            try:
+                status = json.loads(response.stdout).get("error", {}).get("http_status")
+            except (ValueError, AttributeError):
+                status = None
+            raise CliOperationError(status)
         envelope = json.loads(response.stdout)
         if envelope["status"] != "ok":
             raise AssertionError("selected CLI operation did not succeed")
@@ -108,6 +122,15 @@ class LiveSetupDriver:
 
     def cli_binding(self, binding_id):
         return self.cli("binding", "show", resource=("binding_id", binding_id))["detail"]
+
+    def verify_provider_authority(self, provider):
+        result = self.read_api(self.path + "/release-evidence/provider/"
+                               + quote(self.case["selected"]["binding_id"], safe=""))
+        expected = {key: provider[key] for key in ("account_id", "role_arn", "region")}
+        if (result.get("provider_identity") != expected
+                or result.get("configuration_id") != self.case["selected"]["configuration_id"]
+                or result.get("binding_id") != self.case["selected"]["binding_id"]):
+            raise AssertionError("Product-authorized provider identity differs from the selected fixture")
 
     def cli_update(self, settings_path, etag, receipt):
         self.record(receipt, "cli_update", "prepared")
@@ -156,7 +179,7 @@ class LiveSetupDriver:
         payload = response.json()
         detail = payload["structuredContent"]
         if payload.get("isError") or detail["http_status"] != status:
-            raise AssertionError("selected MCP operation failed")
+            raise McpOperationError("selected MCP operation failed")
         return detail["data"]
 
     def mcp_submit(self, run_input, receipt):

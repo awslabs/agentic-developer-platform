@@ -106,4 +106,7 @@ def observe_case(selection, case, prior, driver):
             evidence["adopted_profile_unchanged"] = observed["product"]["binding"].get("ownership") == "customer_linked"
     if "qualification_clients" in selection:
         evidence["clients"] = clients.collect(selection, driver.product_connection, read_only=True)
+    if "qualification_periodic" in selection:
+        import qualification_well_architected_periodic as periodic
+        evidence["periodic"] = periodic.collect(selection, driver.product_connection)
     return evidence

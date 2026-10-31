@@ -19,6 +19,7 @@ SOURCE = "a" * 40
 
 def environment(service="devops", fixture=None):
     return {
+        "L5_BROWSER_AUTOMATION": "allowed",
         "PRIVATE_FIXTURE_JSON": json.dumps(fixture or {"source_sha": SOURCE}),
         "ADP_L5_INFRA_CONFIG_JSON": json.dumps({"services": {service: {"worker_factory": "example:factory"}}}),
     }
@@ -147,3 +148,12 @@ def test_install_cli_accepts_operation_without_native_fixture(tmp_path):
         cwd=tmp_path, env=selected, capture_output=True, text=True, check=False)
     assert result.returncode == 0 and "remain to be verified" in result.stdout
     assert list(tmp_path.iterdir()) == []
+
+
+def test_devops_disabled_browser_requires_explicit_human_path_before_publication():
+    selected = environment()
+    selected["L5_BROWSER_AUTOMATION"] = "disabled"
+    report = prerequisites.check("devops", SOURCE, selected)
+    assert [item["code"] for item in report["blockers"]] == ["devops_human_evidence_required"]
+    selected["PRIVATE_FIXTURE_JSON"] = json.dumps({"source_sha": SOURCE, "manual_ui": {"mode": "authenticated-human"}})
+    assert prerequisites.check("devops", SOURCE, selected)["outcome"] == "configured"

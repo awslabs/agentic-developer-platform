@@ -39,6 +39,8 @@ def parser():
 
     for name in ("list", "options", "check"):
         command(groups, name)
+    command(groups, "evidence-register", target="request_id")
+    command(groups, "evidence-receipt", target="receipt_id")
     config = groups.add_parser("config").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
     for name, opts in (("show", {}), ("history", {}), ("version", {"target": "revision"}),
                        ("update", {"input_file": True, "key": True, "match": True, "none_match": True}),
@@ -333,6 +335,15 @@ def execute(args, client):
     method, body = "GET", None
     if args.category == "options":
         path += "/configuration/options"
+    elif args.category == "evidence-register":
+        if args.service != "security":
+            raise common.CliError("Evidence registration requires --service security.", "usage_error", 2)
+        path += "/release-evidence/requests/" + identifier(args.request_id) + "/credentials"
+        method, body = "POST", {"slot": "cli"}
+    elif args.category == "evidence-receipt":
+        if args.service != "security":
+            raise common.CliError("Evidence receipts require --service security.", "usage_error", 2)
+        path += "/release-evidence/edits/" + identifier(args.receipt_id)
     elif args.category == "check":
         path += "/configuration/check"
         method = "POST"

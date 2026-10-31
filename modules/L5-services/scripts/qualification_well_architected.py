@@ -273,6 +273,7 @@ def observe_release(selected, fixture, *, read_only=False, preflight=False):
     import qualification_well_architected_clients as clients
     import qualification_well_architected_observations as experiments
     import qualification_well_architected_portability as portability
+    import qualification_well_architected_periodic as periodic
 
     native = {}
 
@@ -291,6 +292,8 @@ def observe_release(selected, fixture, *, read_only=False, preflight=False):
             evidence["portability"] = portability.collect(case, observed, native[case["run_id"]], product_connection)
         if "qualification_experiments" in case:
             evidence["qualification_observations"] = experiments.collect(case, product_connection)
+        if "qualification_periodic" in case:
+            evidence["periodic"] = periodic.collect(case, product_connection)
         if "qualification_clients" in case:
             client_case = case
             if preflight:

@@ -7666,6 +7666,12 @@
         "monitoring_policy": {
           "$ref": "#/$defs/EffectiveMonitoringPolicy"
         },
+        "configuration_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "configuration_revision": {
+          "$ref": "#/$defs/Version"
+        },
         "source_snapshots": {
           "type": "array",
           "items": {

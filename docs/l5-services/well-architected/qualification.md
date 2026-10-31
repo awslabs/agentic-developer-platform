@@ -394,6 +394,20 @@ not repeat the usage write.
 An independently selected denied token proves only the returned content denial.
 It cannot establish source revocation or zero provider effects. Those facts
 require their own observed revocation and independent native call-count traces.
+Before source unlink, the collector also reads the selected result query and
+every admitted source snapshot's receipt, manifest and content as the owner.
+It verifies immutable versions, sizes and hashes, then tests the same paths
+with a different authenticated reader. The staged unlink collector repeats
+those exact denial reads as the original owner. Generic artifact routes, which
+are unsupported for this service, never count as successful artifact evidence.
+With both consumer receipts, a distinct completed later task, the frozen source
+transition and unchanged installed artifacts, this composition can complete
+`WA05/AC-03` and `WA05/SCN-03`. Missing older snapshot evidence remains listed in
+`reuse_progress`; it cannot be inferred from a generic not-found response.
+This does not complete `context-reuse`, publication fault recovery or the full
+client journeys: independent provider effects and their other evidence remain
+due. Collection observes existing source authority and does not unlink a source.
+
 The acceptance report lists the remaining evidence under each unresolved
 original check and keeps all original story, scenario and epic criteria. Manual
 UI, installed fault recovery, retention, schedule and two-project provenance
@@ -605,3 +619,54 @@ remain required; offline tests and migration success do not complete delivery.
 | `budget_exhausted` | Review the selected hard budget and existing reservations before scheduling more work. |
 | `native_unqualified` | Check the selected Profile's architecture-generation eligibility, source-only settings and pinned identity. |
 | `native_readback_unavailable` | Verify native API support and selected connection permissions; dependency failures remain retryable within the tick window. |
+
+### Periodic acceptance observations
+
+The installed generation adapter commits `wa-start-transport/v1` at the SDK's
+actual `before-send` hook and appends the response's request/generation identity
+at `after-call`. A missing response remains uncertain. A pre-send record alone
+does not prove that AWS received or accepted a generation, and cannot authorize
+another Start. These records begin with the installed instrumentation; no earlier
+send counts are reconstructed.
+
+Under the owner-only `qualification-experiments` API, `POST periodic-checkpoints`
+records a current, immutable observation selected by `binding_id` and `trigger_id`.
+It requires the configuration ETag and its own idempotency key. It exports the
+actual schedule cursor, event arrival/decision history, runs, outbox work, transport
+records, and independent Profile/generation readbacks. It does not tick a schedule,
+enable a trigger, grant consent, or start native work. `GET periodic-checkpoints/{id}`
+rechecks current membership, owner, source and connection rights, including for
+retained observations of an earlier trigger revision or an owned cleaned Profile.
+
+Use a fresh configuration revision for each bounded case. Record a checkpoint
+after repair initializes its cursor and before the selected future due tick; record
+the second checkpoint after the actual occurrence has settled. The disabled case
+must span a due tick with no event, run or outbox work. The enabled and duplicate
+cases need one admitted run and one independently correlated native Start; duplicate
+arrival must be present in the append-only journal. Revoked-consent and hard-budget
+cases need their actual admission refusal and no work or send. Existing uncertain
+work cannot be erased to obtain a clean baseline.
+
+`POST periodic-intervals/read` takes the two retained checkpoint IDs. Explicit
+`read_native_audit: true` requests filtered CloudTrail readback only when
+`L5_WA_PERIODIC_AUDIT_READS_ENABLED=true`. No IAM policy is installed or enlarged.
+Missing selected-role read access remains an actionable incomplete observation.
+LookupEvents has no resource-level IAM scope; the temporary session is limited to
+that read API and selected Region. Only events matching the selected role,
+Profile and interval are projected; unrelated records and credentials never leave
+the reader. AWS documents [Well-Architected API logging](https://docs.aws.amazon.com/wellarchitected/latest/userguide/logging-using-cloudtrail.html).
+
+CloudTrail delivery is delayed: an empty result alone never proves no effect.
+For a negative case the verified claim is only that the selected ADP occurrence
+created no run/outbox work and made no sends under the exact installed mandatory
+instrumentation. No account-wide absence claim is made. Positive cases require
+the matching independent CloudTrail request ID and native generation Get/List
+identity; missing or ambiguous observations remain incomplete.
+
+The private fixture's `qualification_periodic` selects exactly `enabled`,
+`disabled`, `duplicate`, `revoked`, and `budget`, each with only `before_id` and
+`after_id`; fixture-authored counts or pass flags are rejected. Collection and
+emission read the retained evidence again under current authority. Checkpoints
+must fall within the same release's independently observed installed-artifact
+interval. Only the complete five-case proof promotes original `WA06/AC-02`,
+`WA06/SCN-02`, and `periodic-admission`; other required criteria remain independent.

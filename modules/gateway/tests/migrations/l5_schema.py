@@ -37,6 +37,8 @@ def upgrade_l5_gateway_schema(connection, *, through_revision=None, after_revisi
             "174_l5_wa_owner_records",
             "175_l5_setup_authority",
             "176_l5_schedule_dispatch",
+            "177_l5_wa_periodic_evidence",
+            "178_security_manual_evidence",
         )
         start = revisions.index(after_revision) + 1 if after_revision is not None else 0
         for revision in revisions[start:]:

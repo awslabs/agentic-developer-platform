@@ -295,8 +295,9 @@ async def perform_github_operation(
             if await authorize() != authorized:
                 raise OperationRefusedError("repair authority changed before recording PR")
             async with get_session_factory()() as session:
-                await record_repair_pr(session, authorized.assignment, result["repair"])
+                observation = await record_repair_pr(session, authorized.assignment, result["repair"])
                 await session.commit()
+            result["repair"].update(observation)
         if authorized.operations_repair and body.operation is GitHubOperation.MERGE_PULL_REQUEST:
             from src.orchestration.operations_repair import record_repair_merge
 

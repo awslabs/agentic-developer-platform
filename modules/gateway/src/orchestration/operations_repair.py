@@ -55,6 +55,7 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
     release = contract.node.operational_release_binding if contract is not None else None
     if release is not None and release.maintenance_adoption_id is not None:
         from .maintenance_adoption_resolution import verified_adoption
+        from .maintenance_repair_coverage import covered_publication
         from .review_cycle import CycleBlockedError
 
         try:
@@ -63,7 +64,21 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
             return None
         if adoption is None or cycle <= adoption["checkpoint_cycle"] or pins != adoption["pins"]:
             return None
-        rows = [(action, execution) for action, execution in rows if execution.cycle > adoption["checkpoint_cycle"]]
+        rows = [
+            (action, execution)
+            for action, execution in rows
+            if execution.cycle > adoption["checkpoint_cycle"]
+            and not (
+                action.kind == "operations_repair_pr"
+                and covered_publication(
+                    adoption,
+                    repository=(action.detail or {}).get("repository", release.repository),
+                    receipt_ref=action.receipt_ref,
+                    pull_number=(action.detail or {}).get("pull_number"),
+                    head=(action.detail or {}).get("head"),
+                )
+            )
+        ]
     # A PR can have several recorded heads as CI repairs are published. Only
     # its latest published head needs a merge receipt; progress reports and
     # checks_verified never substitute for the protected merge journal.

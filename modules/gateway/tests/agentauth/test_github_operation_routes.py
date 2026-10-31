@@ -849,7 +849,8 @@ def test_real_worker_review_payload_is_accepted_by_the_route(harness, monkeypatc
     assert StubProvider.instances[0].calls == [f"review:7:{event}"]
 
 
-def test_operations_status_journals_pr_identity_after_reauthorization(harness, stubs, monkeypatch):
+@pytest.mark.parametrize("covered", [False, True])
+def test_operations_status_journals_pr_identity_after_reauthorization(harness, stubs, monkeypatch, covered):
     observed = []
     repair = {"pull_number": 7, "head": HEAD, "base": "b" * 40, "checks_verified": True}
 
@@ -874,6 +875,11 @@ def test_operations_status_journals_pr_identity_after_reauthorization(harness, s
 
     async def record(_session, assignment, status):
         observed.append((assignment, status))
+        return (
+            {"publication_recorded": False, "covered_by_adoption": {"adoption_id": "verified-adoption"}, "next_action": "Continue unfinished work."}
+            if covered
+            else {"publication_recorded": True, "publication_id": "publication"}
+        )
 
     monkeypatch.setattr(gor, "authorize_operation", authorize_operation)
     monkeypatch.setattr(gor, "_perform", perform)
@@ -882,5 +888,7 @@ def test_operations_status_journals_pr_identity_after_reauthorization(harness, s
     client = TestClient(client.app, raise_server_exceptions=True)
     response = client.post(PATH, json={"operation": "read_repository", "pull_number": 7}, headers=headers())
     assert response.status_code == 200
+    assert response.json()["repair"]["publication_recorded"] is not covered
+    assert ("covered_by_adoption" in response.json()["repair"]) is covered
     assert observed == [(stubs.assignment, repair), "committed"]
     assert stubs.authorizations == 2

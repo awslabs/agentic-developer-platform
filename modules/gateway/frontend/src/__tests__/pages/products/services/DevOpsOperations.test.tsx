@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { apiClient } from '@/services/api';
 import DevOpsOperations from '@/pages/products/services/DevOpsOperations';
 import { configureDevOpsPrevention, getDevOpsBinding, getDevOpsPrevention, getDevOpsPublication, launchDevOpsBrowser, listDevOpsBindings, listDevOpsEvents, listDevOpsFindings, listDevOpsResults, listDevOpsRuns, startDevOpsBindingOperation, submitDevOpsRun } from '@/services/l5Services';
+
+vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 
 vi.mock('@/services/l5Services', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/l5Services')>(),
@@ -129,4 +132,57 @@ describe('DevOps operations', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Native launch is unavailable');
     expect(screen.queryByText(/private-ticket/)).not.toBeInTheDocument();
   });
+  async function attachEvidence(subject: 'native_ui' | 'run_submission') {
+    vi.mocked(apiClient.get).mockResolvedValue({ service_id: 'devops', challenge_id: 'challenge-original', snapshot_sha256: 'a'.repeat(64), subject,
+      expires_at: '2100-01-01T00:00:00Z', observation_receipt: null,
+      snapshot: { selection: { product_id: 'product-one', project_id: 'project-one', binding_id: 'binding-one', configuration_id: 'config-one', configuration_revision: 4 } } });
+    fireEvent.click(screen.getByText('Release qualification observation'));
+    fireEvent.change(screen.getByLabelText('Delivery flow ID'), { target: { value: 'flow' } });
+    fireEvent.change(screen.getByLabelText('Prepared observation ID'), { target: { value: 'challenge-original' } });
+    fireEvent.change(screen.getByLabelText('Original UI run receipt'), { target: { value: 'original-ui-receipt-0001' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Attach prepared observation' }));
+    await screen.findByRole('button', { name: subject === 'native_ui' ? 'Record my native DevOps arrival' : 'Record that I submitted this run in ADP' });
+  }
+
+  it('preserves the original observed submission and provides no uncertain replay button', async () => {
+    vi.mocked(submitDevOpsRun).mockRejectedValueOnce(new Error('Lost response'));
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    await selectBinding(); await attachEvidence('run_submission');
+    fireEvent.change(screen.getByLabelText('Typed run input (JSON)'), { target: { value: JSON.stringify({ kind: 'investigation', question: 'Check this workload', resource_refs: [reference], telemetry_refs: [] }) } });
+    await userEvent.click(screen.getByRole('button', { name: 'Submit DevOps run' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Do not repeat an uncertain UI submission');
+    expect(submitDevOpsRun).toHaveBeenCalledWith('product-one', 'project-one', expect.any(Object), 'original-ui-receipt-0001', 'challenge-original');
+    expect(screen.queryByRole('button', { name: 'Retry original receipt' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeDisabled();
+    expect(submitDevOpsRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not repeat an uncertain observed native launch', async () => {
+    vi.mocked(launchDevOpsBrowser).mockRejectedValue(new Error('Lost response'));
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    await selectBinding(); await attachEvidence('native_ui');
+    await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Do not repeat an uncertain SSO launch');
+    await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
+    expect(launchDevOpsBrowser).toHaveBeenCalledTimes(1);
+    expect(launchDevOpsBrowser).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 4, 'challenge-original');
+    expect(screen.getByRole('button', { name: 'Record my native DevOps arrival' })).toBeDisabled();
+  });
+
+  it('opens the retained issued launch on a human click without requesting another federation', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const launchUrl = 'https://signin.aws.amazon.com/federation?SigninToken=private-ticket';
+    vi.mocked(launchDevOpsBrowser).mockResolvedValue({ binding_id: 'binding-one', launch_url: launchUrl, expires_at: '2100-01-01T00:00:00Z', observation_receipt_id: 'issued' });
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    await selectBinding(); await attachEvidence('native_ui');
+    await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
+    const continueLaunch = await screen.findByRole('button', { name: 'Continue with issued SSO launch' });
+    expect(open).not.toHaveBeenCalled();
+    await userEvent.click(continueLaunch);
+    expect(open).toHaveBeenCalledWith(launchUrl, '_blank', 'noopener,noreferrer');
+    expect(launchDevOpsBrowser).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/private-ticket/)).not.toBeInTheDocument();
+    open.mockRestore();
+  });
+
 });

@@ -44,8 +44,10 @@ def materialize_clients(manifest, manifest_path):
         return manifest
     selected = {name: value for name, value in manifest.items() if name != "private_clients"}
     driver = selected["journey_driver"]
+    from manual_ui import validate_manual
+    manual = validate_manual(selected) is not None
     if (not isinstance(supplied, dict)
-            or set(supplied) != {"version", "environment", "cli_config", "cli_tokens", "browser_state", "recovery_browser_states"}
+            or set(supplied) != {"version", "environment", "cli_config", "cli_tokens"} | (set() if manual else {"browser_state", "recovery_browser_states"})
             or supplied["version"] != 1):
         raise ValueError("private client transport requires the versioned Product session bundle")
     environment = supplied["environment"]
@@ -58,10 +60,11 @@ def materialize_clients(manifest, manifest_path):
         raise ValueError("private transport may populate only referenced DEVOPS_ Product tokens")
     gateway = driver["gateway_url"].rstrip("/")
     address = urlsplit(gateway)
-    config, tokens, browser = (supplied[name] for name in ("cli_config", "cli_tokens", "browser_state"))
-    recovery_states = supplied["recovery_browser_states"]
+    config, tokens = supplied["cli_config"], supplied["cli_tokens"]
+    browser = supplied.get("browser_state")
+    recovery_states = supplied.get("recovery_browser_states", {})
     users = {user["id"] for user in selected.get("recovery", {}).get("users", [])}
-    if not isinstance(recovery_states, dict) or set(recovery_states) != users:
+    if not isinstance(recovery_states, dict) or set(recovery_states) != (set() if manual else users):
         raise ValueError("private transport needs a separate browser state for each recovery identity")
     if (address.scheme != "https" or not address.hostname or address.path
             or address.username or address.password or address.query or address.fragment
@@ -72,7 +75,7 @@ def materialize_clients(manifest, manifest_path):
                    or any(not isinstance(origin, dict) or origin.get("origin") != gateway for origin in state["origins"])
                    or any(not isinstance(cookie, dict) or cookie.get("domain", "").lstrip(".") != address.hostname
                           or cookie.get("secure") is not True for cookie in state["cookies"])
-                   for state in [browser, *recovery_states.values()])):
+                   for state in ([] if manual else [browser, *recovery_states.values()]))):
         raise ValueError("maintained client sessions must belong to the selected HTTPS Gateway")
     if any(os.environ.get(name, value) != value for name, value in environment.items()):
         raise ValueError("private Product token conflicts with the current process")
@@ -84,7 +87,7 @@ def materialize_clients(manifest, manifest_path):
     home = directory / "home"
     executable = home / ".adp/bin/adp"
     browser_path = directory / "browser.json"
-    recovery_paths = {user: directory / ("browser-" + hashlib.sha256(user.encode()).hexdigest() + ".json") for user in users}
+    recovery_paths = {user: directory / ("browser-" + hashlib.sha256(user.encode()).hexdigest() + ".json") for user in ([] if manual else users)}
     marker = directory / "prepared.json"
     if directory.exists() or directory.is_symlink():
         private_path(str(directory), directory=True)
@@ -116,19 +119,21 @@ def materialize_clients(manifest, manifest_path):
             raise ValueError("CLI session resolved outside its isolated deployment")
         write_private(session_dir / "config.json", config)
         write_private(session_dir / "tokens.json", tokens)
-        write_private(browser_path, browser)
+        if not manual:
+            write_private(browser_path, browser)
         for user, state in recovery_states.items():
             write_private(recovery_paths[user], state)
         write_private(marker, expected)
     private_path(str(home), directory=True)
-    private_path(str(browser_path))
+    if not manual:
+        private_path(str(browser_path))
     for path in recovery_paths.values():
         private_path(str(path))
     if hashlib.sha256(private_path(str(executable), executable=True).read_bytes()).hexdigest() != driver["cli_sha256"]:
         raise ValueError("installed private CLI differs from its reviewed pin")
     os.environ.update(environment)
-    if "recovery" in selected:
+    if "recovery" in selected and not manual:
         selected = {**selected, "recovery": {**selected["recovery"], "browser": {
             **selected["recovery"]["browser"], "storage_states": {user: str(path) for user, path in recovery_paths.items()}}}}
     return {**selected, "journey_driver": {**driver, "cli_home": str(home), "cli_executable": str(executable),
-                                           "browser_storage_state": str(browser_path)}}
+                                           **({} if manual else {"browser_storage_state": str(browser_path)})}}

@@ -42,7 +42,7 @@ AFTER_FIELDS = {"after", "http_status", "error_code", "response_sha256", "outcom
 
 
 class ExportEffect(ExportObservation):
-    operation: Literal["save", "check", "replay"]
+    operation: Literal["save", "check", "replay", "submit"]
     request_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
@@ -64,9 +64,12 @@ async def historical_effect(db, *, parent, expected, dispatch, now):
         db, parent=parent, expected=expected, dispatch=dispatch, now=now
     )
     require(
-        request.check_id == "ui-cli-mcp-parity" and request.subject == ("result" if expected.operation == "replay" else "configuration"),
+        request.check_id == "ui-cli-mcp-parity"
+        and request.subject
+        == ("result" if expected.operation == "replay" else "run_submission" if expected.operation == "submit" else "configuration"),
         "l5_effect_selection_mismatch",
     )
+    before_fields = BEFORE_FIELDS | ({"submission"} if expected.operation == "submit" else set())
     events = []
     references = [decision_reference(parent)]
     for phase in ("before", "after"):
@@ -101,7 +104,7 @@ async def historical_effect(db, *, parent, expected, dispatch, now):
             )
             if phase == "before":
                 require(
-                    set(value) == BEFORE_FIELDS
+                    set(value) == before_fields
                     and created <= recorded < expired
                     and (value["before"]["configuration_id"], value["before"]["revision"], value["before"]["sha256"])
                     == (selected["configuration_id"], selected["configuration_revision"], selected["configuration_sha256"]),
@@ -127,12 +130,14 @@ async def historical_effect(db, *, parent, expected, dispatch, now):
                     require(value["replay"] is None, "l5_effect_unverifiable")
             else:
                 before = events[0]
-                extra = {"save": "returned_configuration", "check": "readiness", "replay": "returned_run_id"}[expected.operation]
+                extra = {"save": "returned_configuration", "check": "readiness", "replay": "returned_run_id", "submit": "returned_run_id"}[
+                    expected.operation
+                ]
                 require(
                     value["outcome"] in {"returned", "returned_error", "unknown"}
-                    and set(value) == BEFORE_FIELDS | AFTER_FIELDS | ({extra} if value["outcome"] == "returned" else set())
+                    and set(value) == before_fields | AFTER_FIELDS | ({extra} if value["outcome"] == "returned" else set())
                     and recorded >= datetime.fromisoformat(before["recorded_at"])
-                    and all(value[key] == before[key] for key in BEFORE_FIELDS - {"phase", "recorded_at"})
+                    and all(value[key] == before[key] for key in before_fields - {"phase", "recorded_at"})
                     and value["after"]["configuration_id"] == selected["configuration_id"],
                     "l5_effect_unverifiable",
                 )
@@ -141,7 +146,7 @@ async def historical_effect(db, *, parent, expected, dispatch, now):
                     require(
                         isinstance(value["response_sha256"], str)
                         and re.fullmatch(r"[a-f0-9]{64}", value["response_sha256"]) is not None
-                        and value["http_status"] == (202 if expected.operation == "replay" else 200)
+                        and value["http_status"] == (202 if expected.operation in {"replay", "submit"} else 200)
                         and value["error_code"] is None,
                         "l5_effect_unverifiable",
                     )
@@ -158,6 +163,14 @@ async def historical_effect(db, *, parent, expected, dispatch, now):
                             set(value["readiness"]) == {"ready", "provider_contacted"}
                             and all(type(item) is bool for item in value["readiness"].values()),
                             "l5_effect_unverifiable",
+                        )
+                    elif expected.operation == "submit":
+                        from types import SimpleNamespace
+
+                        from src.l5_observation_effects import verify_submission
+
+                        await verify_submission(
+                            db, parent=parent, data=data, body=SimpleNamespace(submitted_run_id=value["returned_run_id"], observation="submitted")
                         )
                     else:
                         require(value["returned_run_id"] == selected["result"]["run_id"], "l5_effect_unverifiable")

@@ -28,7 +28,7 @@ def build_execution(sessions, source_client, archive_store,
 
     return ExecutionService(
         sessions, source_client, None, publish, authorize, archive_store=archive_store,
-        binding_authorize=binding_authorize, well_architected_adapter=GenerationAdapter(None),
+        binding_authorize=binding_authorize, well_architected_adapter=GenerationAdapter(None, observation_sessions=sessions),
         well_architected_verifier=verifier, well_architected_preflight=preflight,
         well_architected_context_client=context_client,
         well_architected_insights_client=insights_client, service_id="well_architected", clock=clock,

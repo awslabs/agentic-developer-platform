@@ -1,5 +1,6 @@
 """Opt-in durable canonical API effects; these are never UI attestations."""
 
+import json
 import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from fastapi import HTTPException
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run, view_run
+from sqlalchemy import select
 
 from src.orchestration.l5_observation_contract import PREPARED
 from src.orchestration.l5_observation_routes import human_session
@@ -69,7 +71,7 @@ class Effect:
                 }
             if self.prepared["operation"] == "check" and response is not None:
                 payload["readiness"] = {"ready": response.get("ready"), "provider_contacted": response.get("provider_contacted")}
-            if self.prepared["operation"] == "replay" and response is not None:
+            if self.prepared["operation"] in {"replay", "submit"} and response is not None:
                 payload["returned_run_id"] = response["run_id"]
             append(
                 db,
@@ -99,7 +101,7 @@ async def start(backend, request, *, operation, product_id, project_id, service_
         require(
             scope.observer_id == human.user_id
             and scope.check_id == "ui-cli-mcp-parity"
-            and scope.subject == ("result" if operation == "replay" else "configuration")
+            and scope.subject == ("result" if operation == "replay" else "run_submission" if operation == "submit" else "configuration")
             and (scope.product_id, scope.project_id, scope.service_id) == (product_id, project_id, service_id),
             "not_found",
             404,
@@ -117,6 +119,15 @@ async def start(backend, request, *, operation, product_id, project_id, service_
             # intentionally records edits, without changing creation semantics.
             require(payload["if_none_match"] is None, "l5_effect_existing_configuration_required", 422)
         replay = None
+        if operation == "submit":
+            require(service_id == "devops" and request.url.path.endswith("/runs"), "l5_effect_operation_unsupported", 422)
+            key = (row.org_id, product_id, project_id, service_id, human.user_id, "submit", payload["idempotency_key"])
+            require(await db.get(RunReceipt, key) is None, "l5_effect_already_attempted")
+            require(
+                payload["input"].get("binding_id") == selection["binding_id"]
+                and payload["input"].get("configuration_revision") == selection["configuration_revision"],
+                "l5_effect_selection_mismatch",
+            )
         if operation == "replay":
             key = (row.org_id, product_id, project_id, service_id, human.user_id, "submit", payload["idempotency_key"])
             receipt = await db.get(RunReceipt, key)
@@ -143,6 +154,11 @@ async def start(backend, request, *, operation, product_id, project_id, service_
             "recorded_at": datetime.now(UTC).isoformat(),
             "before": before,
             "replay": replay,
+            **(
+                {"submission": {"input_sha256": digest(payload["input"]), "idempotency_key_sha256": digest(payload["idempotency_key"])}}
+                if operation == "submit"
+                else {}
+            ),
             "provenance": "authenticated-canonical-request-effect",
             "release_check_completed": False,
             "native_qualified": False,
@@ -151,6 +167,104 @@ async def start(backend, request, *, operation, product_id, project_id, service_
         await db.commit()
         identity = SimpleNamespace(id=row.id, org_id=row.org_id, flow_id=row.flow_id, node_id=row.node_id)
     return Effect(factory, identity, data, prepared)
+
+
+async def verify_submission(db, *, parent, data, body, now=None):
+    """Bind a human assertion to successful canonical effects and admission."""
+    if body.observation == "mismatch":
+        return
+    now = now or datetime.now(UTC)
+    selected = data["snapshot"]["selection"]
+    try:
+        events = []
+        for phase in ("before", "after"):
+            row = await db.get(OrchestrationDecision, receipt_id(parent.id, phase), populate_existing=True)
+            require(
+                row is not None
+                and row.kind == KIND
+                and row.actor_kind == "service"
+                and row.actor_id == "system:l5-request-effect"
+                and (row.org_id, row.flow_id, row.node_id) == (parent.org_id, parent.flow_id, parent.node_id),
+                "l5_effect_unverifiable",
+            )
+            value = json.loads(row.reason)
+            require(isinstance(value, dict), "l5_effect_unverifiable")
+            recorded = datetime.fromisoformat(value["recorded_at"])
+            require(
+                value["contract"] == CONTRACT
+                and value["operation"] == "submit"
+                and value["phase"] == phase
+                and value["challenge_id"] == parent.id
+                and value["snapshot_sha256"] == data["snapshot_sha256"]
+                and value["actor_id"] == data["request"]["observer_id"]
+                and value["provenance"] == "authenticated-canonical-request-effect"
+                and value["release_check_completed"] is False
+                and value["native_qualified"] is False
+                and recorded.tzinfo is not None
+                and recorded <= now,
+                "l5_effect_unverifiable",
+            )
+            events.append(value)
+        before, after = events
+        submission = before["submission"]
+        require(
+            isinstance(submission, dict)
+            and set(submission) == {"input_sha256", "idempotency_key_sha256"}
+            and all(isinstance(item, str) and re.fullmatch(r"[a-f0-9]{64}", item) for item in submission.values())
+            and before["replay"] is None
+            and after["outcome"] == "returned"
+            and after["http_status"] == 202
+            and after["error_code"] is None
+            and after["returned_run_id"] == body.submitted_run_id
+            and all(after[key] == before[key] for key in ("request_sha256", "submission", "before", "replay"))
+            and (before["before"]["configuration_id"], before["before"]["revision"], before["before"]["sha256"])
+            == (selected["configuration_id"], selected["configuration_revision"], selected["configuration_sha256"])
+            and datetime.fromisoformat(data["created_at"])
+            <= datetime.fromisoformat(before["recorded_at"])
+            < datetime.fromisoformat(data["expires_at"])
+            and datetime.fromisoformat(before["recorded_at"]) <= datetime.fromisoformat(after["recorded_at"]),
+            "l5_effect_unverifiable",
+        )
+        run = await db.get(Run, (parent.org_id, body.submitted_run_id), populate_existing=True)
+        require(
+            run is not None
+            and run.service_id == "devops"
+            and (run.product_id, run.project_id, run.binding_id, run.configuration_id, run.configuration_revision)
+            == (
+                selected["product_id"],
+                selected["project_id"],
+                selected["binding_id"],
+                selected["configuration_id"],
+                selected["configuration_revision"],
+            )
+            and digest(run.input) == submission["input_sha256"],
+            "l5_effect_unverifiable",
+        )
+        receipts = (
+            await db.scalars(
+                select(RunReceipt).where(
+                    RunReceipt.tenant_id == parent.org_id,
+                    RunReceipt.product_id == run.product_id,
+                    RunReceipt.project_id == run.project_id,
+                    RunReceipt.service_id == "devops",
+                    RunReceipt.actor_id == data["request"]["observer_id"],
+                    RunReceipt.operation == "submit",
+                    RunReceipt.run_id == run.run_id,
+                )
+            )
+        ).all()
+        matching = [receipt for receipt in receipts if digest(receipt.idempotency_key) == submission["idempotency_key_sha256"]]
+        require(
+            len(matching) == 1
+            and matching[0].request_hash == digest({"input": run.input, "event_id": None, "exclusions": run.admission.get("exclusions", [])})
+            and before["request_sha256"] == digest({"input": run.input, "idempotency_key": matching[0].idempotency_key}),
+            "l5_effect_unverifiable",
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        if isinstance(error, ObservationError):
+            raise
+        raise ObservationError("l5_effect_unverifiable") from None
+    return after
 
 
 class EffectBackend:
@@ -182,10 +296,10 @@ class EffectBackend:
             self.response.headers[RECEIPT_HEADER] = before_id
         try:
             result = await call()
-            document = view_run(result) if operation == "replay" else result
+            document = view_run(result) if operation in {"replay", "submit"} else result
             if operation == "replay":
                 require(document["run_id"] == effect.prepared["replay"]["run_id"], "l5_effect_replay_changed")
-            completed = await effect.finish(response=document, status=202 if operation == "replay" else 200)
+            completed = await effect.finish(response=document, status=202 if operation in {"replay", "submit"} else 200)
             if self.response is not None:
                 self.response.headers[RECEIPT_HEADER] = completed
             return result
@@ -217,11 +331,12 @@ class EffectBackend:
         return await self.invoke("check", product_id, project_id, service_id, {}, lambda: self.backend.check(product_id, project_id, service_id))
 
     async def submit(self, product_id, project_id, service_id, run_input, idempotency_key):
+        fresh = self.request.headers.get("X-ADP-Observation-Operation") == "submit"
         return await self.invoke(
-            "replay",
+            "submit" if fresh else "replay",
             product_id,
             project_id,
             service_id,
             {"input": run_input, "idempotency_key": idempotency_key},
-            lambda: self.backend.submit(product_id, project_id, service_id, run_input, idempotency_key, replay_only=True),
+            lambda: self.backend.submit(product_id, project_id, service_id, run_input, idempotency_key, replay_only=not fresh),
         )
