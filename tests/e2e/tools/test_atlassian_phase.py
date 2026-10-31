@@ -4,6 +4,9 @@ import base64
 import hashlib
 import io
 import json
+import os
+import subprocess
+import sys
 import tarfile
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
@@ -19,6 +22,30 @@ PINS = dict(
     source=SOURCE, definition=DEFINITION, gateway=SOURCE, run_id="314", attempt="2"
 )
 REPOSITORY, ACCOUNT = "aws-e/adp", "000000000000"
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_extracted_identity_driver_reports_only_after_every_selected_test_succeeds(tmp_path, failed):
+    log = tmp_path / "commands.jsonl"
+    runner = tmp_path / "python"
+    runner.write_text(
+        f"#!{sys.executable}\nimport json,os,sys\n"
+        "with open(os.environ['COMMAND_LOG'], 'a') as output: output.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "raise SystemExit(1 if os.environ['FAIL_TESTS'] == 'true' and sys.argv[1:3] == ['-m', 'pytest'] else 0)\n"
+    )
+    runner.chmod(0o700)
+    result = subprocess.run(
+        ["bash", str(Path(__file__).with_name("atlassian_identity_ci.sh")), "run"],
+        env={**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": str(tmp_path),
+             "COMMAND_LOG": str(log), "FAIL_TESTS": str(failed).lower()}, capture_output=True, timeout=10,
+    )
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert (result.returncode == 0) is not failed
+    assert calls[0][:2] == ["-m", "pytest"]
+    assert len([arg for arg in calls[0] if arg.startswith("tests/e2e/tools/test_atlassian_")]) == 10
+    assert len(calls) == (1 if failed else 2)
+    if not failed:
+        assert calls[1][:3] == ["-m", "tests.e2e.tools.atlassian_phase", "report"]
 
 
 def junit(*, omit=None, fail=None, cleanup=None):
@@ -279,8 +306,11 @@ def test_workflow_runs_generated_phase_separately_and_reads_private_result():
         and '-z "$MANUAL_SOURCE"' in bound["run"]
     )
     assert ".github/workflows/gateway-deploy.yml" in bound["run"]
+    assert suite["run"] == "bash tests/e2e/tools/atlassian_identity_ci.sh run"
+    assert "tests/e2e/tools/atlassian_*" in bound["run"]
+    driver = Path(__file__).with_name("atlassian_identity_ci.sh").read_text()
     assert all(
-        name in suite["run"]
+        name in driver
         for name in (
             "test_atlassian_lifecycle_procedure.py",
             "test_atlassian_capability_procedure.py",
