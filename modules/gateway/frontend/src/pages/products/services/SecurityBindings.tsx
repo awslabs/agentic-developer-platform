@@ -5,6 +5,7 @@ import { getSecurityBinding, getSecurityBindingOperation, listSecurityBindings, 
 interface Props { productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void }
 
 const controls: BindingAction[] = ['check', 'update', 'suspend', 'resume', 'unlink', 'cleanup'];
+const sourceRegistrationGuidance = 'The source bucket and execution role registration could not be verified. Ask an authorized AWS operator to verify or register one approved source bucket and one approved execution role on this binding’s existing Security space, then run check on this binding. Check, update and resume do not register these resources.';
 
 export default function SecurityBindings({ productId, projectId, configuration, onAccessDenied }: Props) {
   const [bindings, setBindings] = useState<SecurityBinding[]>([]);
@@ -125,12 +126,14 @@ export default function SecurityBindings({ productId, projectId, configuration, 
         <p>Binding state: {detail.value.state} · {detail.value.ownership} · revision {detail.value.revision}</p>
         <p>Readiness: {securityReadinessSummary(detail.value.readiness) || 'Not yet verified'}</p>
         <p>Gaps: {detail.value.gaps.join(', ') || 'None reported'}</p>
+        {detail.value.gaps.includes('source_readiness_unverified') && <p>{sourceRegistrationGuidance}</p>}
         <div className="flex flex-wrap gap-2">{controls.filter(action => action !== 'cleanup' || detail.value.ownership === 'adp_created').map(action =>
           <button type="button" key={action} disabled={busy || stale || !readyForSetup} onClick={() => void control(action)}>{action === 'cleanup' ? 'Delete owned resource (confirm)' : action}</button>)}</div>
       </div>}
     </>}
     {operation && <div aria-label="Binding operation" className="space-y-2">
       <p>{operation.action} operation {operation.operation_id}: {operation.state}. {operation.gaps.join(', ')}</p>
+      {operation.gaps.includes('source_readiness_unverified') && <p>{sourceRegistrationGuidance}</p>}
       {operation.state === 'outcome_unknown' && <><label>Reason to reconcile <input value={reconcileReason} onChange={event => setReconcileReason(event.target.value)} /></label>
         <button type="button" disabled={busy || !reconcileReason.trim()} onClick={async () => {
           setBusy(true);
