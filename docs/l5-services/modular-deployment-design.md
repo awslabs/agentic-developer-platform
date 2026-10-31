@@ -173,6 +173,15 @@ evidence. After preparing the installed runtime and authorized fixtures, use the
 default `release` operation for full qualification. An installation run succeeding
 does not complete a service flow.
 
+Use operation `publish` when immutable artifacts or Transform images are needed
+before the executor configuration can be assembled. It uses the same reviewed
+main source, protected target, OIDC identity and publication receipts, but skips
+infrastructure installation and every qualification job. Runtime configuration
+and native fixture sessions are not required; Transform still requires its real
+protected image-build inputs. The resulting image digests can then be used in
+the reviewed executor bootstrap and private installation configuration. Publication
+rejects engine delivery transport and cannot emit delivery completion evidence.
+
 For a grouped campaign, publish once and use the same immutable coordinates with:
 
 ```sh

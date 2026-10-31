@@ -66,13 +66,13 @@ def check(service, source_sha, environment, *, operation="release"):
     service = service.replace("-", "_")
     if service not in SERVICES:
         raise ValueError("Select a supported L5 service")
-    if operation not in {"release", "install"}:
-        raise ValueError("Select release or standalone installation")
+    if operation not in {"release", "install", "publish"}:
+        raise ValueError("Select release, standalone installation or artifact publication")
     failures = []
-    if operation == "install" and any(environment.get(key) for key in (
+    if operation != "release" and any(environment.get(key) for key in (
             "ADP_CORRELATION", "ADP_SOURCE_REVISION", "ADP_DEFINITION_REVISION", "ADP_CONTRACT_DIGEST")):
-        failures.append(blocker("installation_cannot_complete_delivery", "operation",
-            "Use full release qualification for engine delivery; standalone installation cannot emit delivery evidence."))
+        failures.append(blocker("installation_cannot_complete_delivery" if operation == "install" else "publication_cannot_complete_delivery", "operation",
+            "Use full release qualification for engine delivery; standalone installation or publication cannot emit delivery evidence."))
     source_valid = isinstance(source_sha, str) and re.fullmatch(r"[a-f0-9]{40}", source_sha)
     if not source_valid:
         failures.append(blocker("invalid_source_revision", "SOURCE_SHA",
@@ -83,7 +83,8 @@ def check(service, source_sha, environment, *, operation="release"):
         if fixture is not None and source_valid and not source_matches(fixture, source_sha):
             failures.append(blocker("fixture_source_mismatch", fixture_name,
                 "Review and authorize the fixture for the selected source revision, including every supplied source pin."))
-    infrastructure = object_input(environment, "ADP_L5_INFRA_CONFIG_JSON", "ADP_L5_INFRA_CONFIG_JSON", failures)
+    infrastructure = (object_input(environment, "ADP_L5_INFRA_CONFIG_JSON", "ADP_L5_INFRA_CONFIG_JSON", failures)
+                      if operation != "publish" else None)
     if infrastructure is not None:
         services = infrastructure.get("services")
         if not isinstance(services, dict) or not isinstance(services.get(service), dict) or not services[service]:
@@ -108,7 +109,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("service", choices=sorted(SERVICES | {"well-architected"}))
     parser.add_argument("source_sha")
-    parser.add_argument("--operation", choices=("release", "install"), default="release")
+    parser.add_argument("--operation", choices=("release", "install", "publish"), default="release")
     options = parser.parse_args()
     report = check(options.service, options.source_sha, os.environ, operation=options.operation)
     for issue in report["blockers"]:

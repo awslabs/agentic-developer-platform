@@ -26,10 +26,10 @@ class NoRedirect(HTTPRedirectHandler):
 
 def release_identity(environment):
     operation = environment.get("L5_RELEASE_OPERATION", "release")
-    if operation not in {"release", "install"}:
-        raise ValueError("Select release or standalone installation")
-    if operation == "install" and any(environment.get(key) for key in TRANSPORT):
-        raise ValueError("Standalone installation cannot use engine delivery authority or emit delivery evidence")
+    if operation not in {"release", "install", "publish"}:
+        raise ValueError("Select release, standalone installation or artifact publication")
+    if operation != "release" and any(environment.get(key) for key in TRANSPORT):
+        raise ValueError("Standalone installation or publication cannot use engine delivery authority or emit delivery evidence")
     service = environment.get("L5_SERVICE", "security").replace("-", "_")
     target = environment.get("L5_ENVIRONMENT")
     if service not in {"security", "devops", "finops", "transform", "well_architected"} or target not in {"dev", "test", "prod"}:

@@ -116,6 +116,22 @@ def test_install_still_requires_real_transform_image_inputs():
     assert [item["input"] for item in report["blockers"]] == ["ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON"]
 
 
+@pytest.mark.parametrize("service", sorted(prerequisites.SERVICES))
+def test_publication_needs_no_runtime_or_native_fixture(service):
+    selected = {"ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON": '{"selected":true}'} if service == "transform" else {}
+    report = prerequisites.check(service, SOURCE, selected, operation="publish")
+    assert report["outcome"] == "configured" and report["live_acceptance"] == "not_evaluated"
+    if service == "transform":
+        missing = prerequisites.check(service, SOURCE, {}, operation="publish")
+        assert [item["input"] for item in missing["blockers"]] == ["ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON"]
+
+
+@pytest.mark.parametrize("key", ["ADP_CORRELATION", "ADP_SOURCE_REVISION", "ADP_DEFINITION_REVISION", "ADP_CONTRACT_DIGEST"])
+def test_publication_rejects_each_engine_authority_field(key):
+    report = prerequisites.check("devops", SOURCE, {key: "supplied"}, operation="publish")
+    assert [item["code"] for item in report["blockers"]] == ["publication_cannot_complete_delivery"]
+
+
 @pytest.mark.parametrize("key", ["ADP_CORRELATION", "ADP_SOURCE_REVISION", "ADP_DEFINITION_REVISION", "ADP_CONTRACT_DIGEST"])
 def test_install_cannot_be_used_as_engine_delivery(key):
     report = prerequisites.check("devops", SOURCE, {**environment(), key: "supplied"}, operation="install")
