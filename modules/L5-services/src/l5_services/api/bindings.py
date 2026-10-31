@@ -123,6 +123,8 @@ def view_operation(operation):
         result["next_action"] = WORKER_ACTION
     if operation.action == "sync_knowledge":
         actions = {
+            "knowledge_owned_asset_busy": "An earlier operation still reserves this native Asset. Inspect that operation and its retained effects; an abandoned or uncertain publication does not release ownership. Native remediation needs separate authorization before another publication can use it.",
+            "knowledge_publication_abandoned": "This publication was abandoned by its current owner. Native changes may remain; retained ownership reservations prevent duplicate publication. Inspect the retained effects and use separately authorized remediation for native changes. No native cleanup was performed.",
             "knowledge_publication_cancelled": "This publication was cancelled before native writes. Its original sources and history remain retained; review current consent before a new explicit admission. No native cleanup was performed.",
             "knowledge_native_outcome_unknown": "Reconcile this original operation and its retained asset identity. Do not start another publication; recovery performs readback only.",
             "knowledge_native_use_unqualified": "Content was written and independently read back. Use this operation's knowledge evidence process to prepare a source-dependent scenario, record a real human-observed new native session, and review every selected source before completing the operation.",

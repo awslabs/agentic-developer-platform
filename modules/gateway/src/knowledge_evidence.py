@@ -282,10 +282,10 @@ async def inspect(backend, product, project, service, operation):
             select(KnowledgeUseEvidence)
             .where(KnowledgeUseEvidence.tenant_id == tenant, KnowledgeUseEvidence.operation_id == operation)
             .order_by(KnowledgeUseEvidence.created_at, KnowledgeUseEvidence.id)
-            .limit(387)
+            .limit(388)
         )
     )
-    require(len(rows) <= 386, "knowledge_evidence_limit_reached")
+    require(len(rows) <= 387, "knowledge_evidence_limit_reached")
     for row in rows:
         await store.read(backend.db, row.tenant_id, operation, row.evidence_id, row.kind)
     return {

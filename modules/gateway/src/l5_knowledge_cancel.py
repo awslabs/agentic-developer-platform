@@ -177,7 +177,8 @@ async def unstarted_effects(db, intent, binding):
             detail={
                 "code": "knowledge_cancel_not_available",
                 "message": "Cancellation is available only before any native effect starts. "
-                "Retain this operation and reconcile uncertain effects; cancellation cannot assert cleanup.",
+                "Reconcile this operation or explicitly acknowledge abandonment after its worker stops; "
+                "cancellation cannot assert cleanup.",
             },
         )
     return effects, ownership

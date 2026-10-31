@@ -304,7 +304,7 @@ export interface SecurityBinding {
 export interface SecurityBindingOperation {
   operation_id: string;
   action: BindingAction;
-  state: 'accepted' | 'running' | 'waiting' | 'succeeded' | 'blocked' | 'failed' | 'outcome_unknown';
+  state: 'accepted' | 'running' | 'waiting' | 'succeeded' | 'blocked' | 'failed' | 'outcome_unknown' | 'cancelled' | 'abandoned';
   revision: number;
   gaps: string[];
   binding_id?: string;

@@ -523,6 +523,9 @@ def create_owner_delegation_router(backend_dependency):
     from src.l5_knowledge_cancel import add_routes as add_cancel_routes
 
     add_cancel_routes(router, backend_dependency)
+    from src.l5_knowledge_abandon import add_routes as add_abandon_routes
+
+    add_abandon_routes(router, backend_dependency)
     from src.knowledge_evidence_routes import add_routes as add_evidence_routes
 
     add_evidence_routes(router, backend_dependency)

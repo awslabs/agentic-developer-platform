@@ -79,8 +79,13 @@ generation, fence, plan history and prior published ownership receipt remain
 retained. Cancellation makes no native call and no cleanup claim. Replaying the
 same key/body/ETag returns the original cancellation; a changed request conflicts.
 After cancellation the owner can review a new, explicit publication admission.
-Recovery or abandonment after an effect has started remains an unfinished task
-in the [completion design](knowledge-completion-design.md).
+After a native effect starts, the current human owner may explicitly acknowledge
+abandonment through `binding-operations/{operation_id}/abandon` once the worker
+lease ends. The request includes a reason, `native_effects_may_remain: true`, the
+operation ETag and an idempotency key. The local operation becomes `abandoned`;
+original effects, snapshots and native ownership reservations remain retained.
+No native cleanup or successful release acceptance is claimed. See the
+[completion design](knowledge-completion-design.md) for the exact boundary.
 
 An explicit resume after the transport dispatch allowance is exhausted grants
 at most ten additional dispatch attempts. The audit records the lifetime attempt

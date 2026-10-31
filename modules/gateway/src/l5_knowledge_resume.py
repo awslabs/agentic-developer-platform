@@ -107,7 +107,8 @@ async def resume(backend, product_id, project_id, service_id, operation_id, reas
                 detail={
                     "code": "knowledge_source_receipt_unavailable",
                     "message": "The original captured source receipt is unavailable or expired. "
-                    "Cancel this operation if no native effect has started. After an effect starts, retain its history for recovery; "
+                    "Cancel this operation if no native effect has started. After an effect starts, retain its history for recovery "
+                    "or explicitly acknowledge abandonment without cleanup; "
                     "this operation cannot select fresh sources or extend retention.",
                 },
             )

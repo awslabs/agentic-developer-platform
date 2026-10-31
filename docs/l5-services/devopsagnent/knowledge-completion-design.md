@@ -41,11 +41,12 @@ are not live acceptance.
   It transitions only the original operation to `succeeded`, preserving its IDs,
   snapshots, effects and lifetime dispatch accounting. Review and installed
   qualification remain required.
-- [ ] **DA07-K5 — Expired authority after an uncertain effect.** Define read-only
-  continuation of retained uncertain effects or explicit abandonment preserving
-  asset reservations. Never-started cancellation already exists. This evidence
-  endpoint only handles completed publication/readback; it does not make an
-  uncertain effect writable, replace expired source bytes, or claim cleanup.
+- [ ] **DA07-K5 — Expired authority after an uncertain effect.** The implementation
+  adds explicit current-human-owner abandonment after any native effect starts,
+  preserving immutable effects, original work/snapshots and Asset reservations.
+  Expired/revoked source or native consent does not prevent this local terminal
+  acknowledgement. Review and installation remain required. Abandonment neither
+  makes an uncertain effect writable nor replaces expired bytes or claims cleanup.
 
 ## Bounded manual evidence contract
 
@@ -119,3 +120,27 @@ load at the beginning of new sessions; existing sessions retain prior context.
 [Skills](https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-devops-agent-skills.html)
 load on demand. The manual contract uses these documented facts without inventing
 machine-readable provider receipts or enabling UI automation.
+
+## Abandonment after a native effect starts
+
+The current Product/configuration owner may POST to the original operation's
+`/abandon` action with `reason`, `native_effects_may_remain: true`, its quoted
+operation `If-Match` and an `Idempotency-Key`. The shared interactive human-session
+boundary is revalidated immediately before the terminal mutation, including after
+lock waits. No source bytes, source grant renewal, native session or provider call
+is needed. Never-started work uses `/cancel` instead.
+
+An active worker lease prevents abandonment. After the lease expires, the action
+validates complete retained effect chains, their original work/source/native-space
+pins and matching reservations under configuration → binding → work locks. It
+marks the original operation `abandoned`, never `succeeded`, and retains the same
+work ID, generation, fence, lifetime dispatch accounting, snapshots, effects and
+native receipts. The append-only evidence ledger records the acknowledgement.
+
+An expired lease does not prove a remote call stopped. Native effects may remain
+or their outcome may remain unknown. Ownership reservations remain `abandoned`,
+preventing a later publication from treating these Assets as free or safely
+reusable. Source/native permission expiry cannot bypass that reservation. Native
+remediation needs its own separately authorized, attributable process; this action
+adds no cleanup, delete, deactivation or ownership-release authority. The full
+DA19 release acceptance and real K2/K3 observations remain unfinished.
