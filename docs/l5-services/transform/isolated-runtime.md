@@ -262,6 +262,24 @@ successful completion.
 
 ## Verification and remaining integration
 
+After executor bootstrap and worker installation, invoke the deployed Transform
+worker with `{"l5_runtime_probe":1,"connectivity":"transform"}` to verify its own
+EKS transport and scoped read permissions. The ordinary
+`{"l5_runtime_probe":1}` remains a factory-only check. The optional probe makes
+at most three GET requests, each with a two-second transport timeout and a 64 KiB
+response bound: the protected node pin, then the named `deny-all` NetworkPolicy
+in each of the two protected namespaces. It checks the exact node UID, readiness,
+absence of deletion, and complete deny-all policy. It needs no namespace-list or
+cluster-admin permission and creates no Pods or provider jobs.
+
+Retain the Lambda invocation metadata with this result to establish which
+deployed identity and artifact were checked. Fixed diagnostic codes distinguish
+network timeouts, EKS authentication/RBAC refusal, replaced or retiring nodes,
+and missing or changed policies without returning endpoint, namespace, node or
+session values. A passing response always states `qualified: false` and
+`live_acceptance: not_evaluated`: ingress/egress enforcement, native acceptance
+and promotion still require their separate evidence.
+
 The normal-worker test is
 `modules/L5-services/tests/transform/test_runtime_transform.py`. With the shared
 runtime module installed, it constructs the real factory and drives durable

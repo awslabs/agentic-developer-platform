@@ -1,12 +1,14 @@
 """Transform worker assembly using the shared installed-resource interface."""
 
 import os
+from functools import partial
 
 import boto3
 
 from l5_services.adapters.transform.artifacts import TransformArtifacts
 from l5_services.adapters.transform.authority import TransformWorkAuthorizer
 from l5_services.adapters.transform.check_control import TransformCheckControl
+from l5_services.adapters.transform.connectivity import probe_connectivity
 from l5_services.adapters.transform.execution import TransformAdapter
 from l5_services.adapters.transform.executor import TransformExecutor
 from l5_services.adapters.transform.kubernetes import TransformKubernetesAPI
@@ -50,9 +52,12 @@ def factory():
         await resources.verify_source_receipts(run, claim, sources, "transform")
         return await work_authority(run, claim, operation)
 
-    return ExecutionService(sessions, sources, adapter, publish, authorize, archive_store=archive,
+    service = ExecutionService(sessions, sources, adapter, publish, authorize, archive_store=archive,
                             transform_context_client=installed_publication_client(service_kind="transform",
                                 destination="product-context", transport=transport, sessions=sessions),
                             transform_insights_client=installed_publication_client(service_kind="transform",
                                 destination="engineering-insights", transport=transport, sessions=sessions),
                             transform_adapter=adapter, service_id="transform")
+    service.runtime_connectivity_probe = partial(probe_connectivity, api, **identity,
+        provider_namespace=pods.namespace, check_namespace=checks.namespace)
+    return service
