@@ -342,3 +342,23 @@ second control plane. The operation matrix, OpenAPI paths and MCP declarations
 must agree on operation IDs and declared input/output schema names. A matching
 matrix is contract evidence only: installed gateway/worker and live provider
 access remain separately qualified by WA07.
+
+
+The installed readback collector accepts an optional
+`qualification_clients.design_task_id`. It resolves the authenticated human and
+the canonical completed task, verifies a later creation time and the same
+Product/project, then checks both consumer receipts against that user, task,
+result revision and each other. Collection rechecks identity and task after the
+read. Set `qualification_clients.retained_reuse=true` only when an existing
+explicit owner authorization is expected after owned cleanup; the collector
+reads its exact scope and receipt before and after reuse and never issues or
+renews consent. Evidence emission reads an existing usage receipt, so it does
+not repeat the usage write.
+
+An independently selected denied token proves only the returned content denial.
+It cannot establish source revocation or zero provider effects. Those facts
+require their own observed revocation and independent native call-count traces.
+The acceptance report lists the remaining evidence under each unresolved
+original check and keeps all original story, scenario and epic criteria. Manual
+UI, installed fault recovery, retention, schedule and two-project provenance
+remain due until their actual observations are collected at the selected release.

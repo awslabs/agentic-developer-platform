@@ -10,6 +10,7 @@ import sys
 from urllib.parse import quote
 
 from l5_services.adapters.well_architected.qualification import ProductReader
+from qualification_well_architected_reuse import collect_usage, human
 
 
 def canonical(value):
@@ -80,8 +81,10 @@ def collect(selection, connection, *, run=subprocess.run, read_only=False):
     forwarded to a peer service.
     """
     selected = selection.get("qualification_clients", {})
-    if not isinstance(selected, dict) or set(selected) - {"cli", "mcp_token_env", "design_task_id", "denied_token_env"}:
+    if not isinstance(selected, dict) or set(selected) - {"cli", "mcp_token_env", "design_task_id", "denied_token_env", "retained_reuse"}:
         raise ValueError("unsupported qualification client selection")
+    if "retained_reuse" in selected and (selected["retained_reuse"] is not True or "design_task_id" not in selected):
+        raise ValueError("retained reuse needs an explicit later task and existing owner consent")
     observed = {"scope": selection["scope"], "run_id": selection["run_id"], "result_id": selection["result_id"],
                 "result_revision": selection["result_revision"], "clients": {}, "limitations": ["ui_not_exercised", "read_journey_only"]}
     path = "results/" + quote(selection["result_id"], safe="")
@@ -102,14 +105,8 @@ def collect(selection, connection, *, run=subprocess.run, read_only=False):
             task = selected["design_task_id"]
             if not isinstance(task, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task) or task == selection["run_id"]:
                 raise ValueError("later design task must be distinct and explicit")
-            response = (client.get(product.path + "/" + path + "/design-usage/" + quote(task, safe="")) if read_only
-                        else client.post(product.path + "/" + path + "/design-usage", json={"task_id": task}))
-            response.raise_for_status()
-            usage = response.json()
-            if canonical(usage.get("result")) != canonical(result):
-                raise ValueError("later task used another result revision")
-            observed["usage"] = {key: usage[key] for key in ("citation", "retrieval_receipt", "usage_receipt")}
-            observed["usage"]["task_id"] = task
+            observed["usage"] = collect_usage(client, product, path, selection, result,
+                                                observed["publication"], read_only=read_only)
     if "cli" in selected:
         observed["clients"]["cli"] = canonical(cli_result(selection, selected["cli"], run=run))
     if "mcp_token_env" in selected:
@@ -128,10 +125,12 @@ def collect(selection, connection, *, run=subprocess.run, read_only=False):
         if selected["denied_token_env"] == selection["token_env"]:
             raise ValueError("denied reader must be independently selected")
         with connection({**selection, "token_env": selected["denied_token_env"]}) as client:
+            reader = human(client)
             response = client.get(ProductReader(client, selection["scope"]).path + "/" + path)
             # Exact generic denial; a 200, redirect, authentication failure or
             # detailed forbidden response does not prove source confidentiality.
             if response.status_code != 404 or response.json() != {"detail": {"code": "not_found"}}:
                 raise ValueError("selected denied reader received content or an unverified denial")
-            observed["denial"] = {"status": 404, "derived_content_bytes": 0}
+            observed["denial"] = {"status": 404, "derived_content_bytes": 0, "reader": reader,
+                                  "kind": "selected_reader", "source_revocation_observed": False}
     return observed
