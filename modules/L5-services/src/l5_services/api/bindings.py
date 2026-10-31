@@ -125,7 +125,7 @@ def view_operation(operation):
         actions = {
             "knowledge_publication_cancelled": "This publication was cancelled before native writes. Its original sources and history remain retained; review current consent before a new explicit admission. No native cleanup was performed.",
             "knowledge_native_outcome_unknown": "Reconcile this original operation and its retained asset identity. Do not start another publication; recovery performs readback only.",
-            "knowledge_native_use_unqualified": "Content was written and independently read back. Verify that the selected native agent uses this exact source/version in a new session before completing acceptance.",
+            "knowledge_native_use_unqualified": "Content was written and independently read back. Use this operation's knowledge evidence process to prepare a source-dependent scenario, record a real human-observed new native session, and review every selected source before completing the operation.",
             "knowledge_native_consent_required": "The Product owner must review native asset publication consent for this original operation. Source-read consent alone cannot authorize native writes.",
             "knowledge_publication_failed": "Inspect this original operation and its retained effect history. Restore source/native authority before reconciling; do not submit another publication.",
             "knowledge_work_authority_changed": "Review the original operation, current owner/source access and binding generation. Resume only with a current work claim and unchanged selection.",

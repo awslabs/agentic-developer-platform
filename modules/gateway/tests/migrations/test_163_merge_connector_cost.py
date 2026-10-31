@@ -73,6 +73,7 @@ def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, pend
         "176_l5_schedule_dispatch",
         "177_l5_wa_periodic_evidence",
         "178_security_manual_evidence",
+        "179_l5_knowledge_effects",
         GATEWAY_HEAD,
     }
     revisions = list(scripts.iterate_revisions("head", previous_heads, implicit_base=True))

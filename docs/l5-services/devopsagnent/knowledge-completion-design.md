@@ -1,76 +1,111 @@
-# Knowledge publication completion — remaining contract
+# Knowledge publication completion and remaining checks
 
-Status: proposed follow-up work, not an installed completion API. Content write
-and independent Asset readback leave the original binding operation `waiting`.
-They do not prove later native use. The tasks below remain unfinished and must
-stay open on the DevOps delivery board.
+Content write and independent Asset readback leave the original binding operation
+`waiting`. They do not prove later native use. The Gateway evidence contract below
+can complete that same operation from attributed human evidence and explicit owner
+review. It never completes the whole DA19 release or grants a native action.
 
-- [ ] **DA07-K1 — Retain and inspect native-use evidence for the same operation.**
-  Add append-only, tenant/Product/project scoped evidence records and a bounded
-  owner-readable endpoint. Each record binds the original operation ID, intent
-  hash, binding/native-space identity, snapshot ID, source revision/content hash,
-  publication effect hash, exact native asset ID/version and mapping version.
-  Retain artifact bytes or a trusted immutable artifact reference with digest,
-  observer identity, observation time and evidence method. Do not accept arbitrary
-  URLs, a summary boolean or the publication worker's own success claim as proof.
-- [ ] **DA07-K2 — Verify a new native session and meaningful source use.**
-  Record a real session/investigation identity, native agent type, start time after
-  the selected publication and an independently observed transcript or task
-  result. Match a predeclared, non-secret behavioral assertion to the selected
-  source; the expected result must not be supplied in the test prompt. Retain
-  versioned Asset content readback before and after the session, and refuse
-  acceptance if it changed. For skills, require observed invocation/use of that
-  selected skill, because activation alone does not force selection. Missing
-  version/session correlation remains a gap, not an inferred pass.
-- [ ] **DA07-K3 — Record isolation and revocation evidence separately.**
-  Capture a real second principal/Product denial against the selected source and
-  a source/native-consent revocation denial before a later ADP provider call,
-  retaining the denied scope and provider-call count. Label this as ADP authority
-  revocation: it does not prove that already published native content disappeared
-  or that existing native sessions forgot it. If acceptance requires native
-  removal/deactivation and later non-use, implement and authorize exact owned
-  cleanup separately, and collect new-session evidence after that action.
-- [ ] **DA07-K4 — Complete the original operation from verified evidence.**
-  Add a reviewed completion action with current rightful-owner authorization,
-  ETag/idempotency, immutable evidence references and configuration → binding →
-  work locking. Require all selected publications to have complete evidence,
-  reject mismatched/replayed/foreign/expired evidence and retain original IDs,
-  snapshots, effect history and dispatch accounting. Transition only that
-  operation to `succeeded`; changing a source/version requires separate explicit
-  admission. Native consent/source retention validity at completion must be
-  specified independently from authority to perform another native write.
-- [ ] **DA07-K5 — Resolve expired authority after an effect starts.**
-  Define either explicit read-only continuation over the same retained snapshots
-  and native effect, or owner acknowledgement of abandonment that retains asset
-  ownership reservations and does not claim cleanup. Missing/expired retained
-  bytes cannot be silently replaced. Never-started work already has a supported
-  cancellation endpoint; that endpoint deliberately refuses started/unknown
-  effects. Do not make ambiguous recovery writable to avoid this gap.
+The original DA07 acceptance requires exact source publication, refresh/recovery
+and revocation. DA19 additionally requires meaningful later use of the correct
+source and excludes revoked/irrelevant material. Neither requires an undocumented
+provider-attested session-to-asset-version receipt. A genuine human observation,
+unchanged pinned Asset readbacks and source-dependent behavior may establish the
+manual part of that evidence, with its provenance retained.
 
-The provider contract supports some of this work today. [Asset APIs][assets]
-expose exact asset IDs, versions and content. [Agent instructions][instructions]
-are injected at the beginning of a new session; existing sessions retain their
-original instructions. [Skills][skills] are selected on demand. These contracts
-support version readback and test design, but do not establish a documented
-machine-readable session-to-asset-version receipt.
+## Original delivery-board tasks
 
-The existing ADP native access boundary can provide a human an authenticated
-DevOps Operator Web App session. A human can observe a new conversation or
-investigation through that supported entry point and retain its actual native
-record/transcript. This proposal does not authorize browser automation. A bounded
-manual evidence record must identify who observed it and how; it must not be
-relabeled as provider-attested data. Independent review can validate the observed
-behavior and artifacts, while unresolved exact version/usage correlation remains
-explicit. Any machine collector for native journals must first qualify actual
-observed provider fields; do not invent a journal schema.
+These task IDs remain unfinished on the original story until their implementation,
+review, installation and actual qualification evidence are complete. Source tests
+are not live acceptance.
 
-Existing `qualification_devops.py` and the context selector validate private
-release observations and emit delivery evidence. They neither collect the above
-knowledge-specific proof nor complete a `sync_knowledge` binding operation. The
-same-operation evidence ledger, verification and completion action can be
-implemented without inventing provider fields; the native usage parser and
-native revocation semantics require the concrete observations described above.
+- [ ] **DA07-K1 — Same-operation evidence ledger and inspection.** The implementation
+  adds append-only tenant/operation records, current-owner inspection, versioned
+  private artifacts, source/effect/native-version pins, and shared human identity
+  checks. Review, installation and real evidence collection remain required.
+- [ ] **DA07-K2 — New native session and meaningful source use.** Use a real person's
+  ADP-to-DevOps SSO observation from the existing bounded human framework. Prepare
+  the scenario before a new conversation, then retain the actual transcript and
+  exact before/after Asset readbacks. The expected source-dependent behavior must
+  be absent from every user prompt. Record the source citation and actual selected
+  skill invocation when applicable. Native behavior must still be observed; an
+  active skill is not proof of use.
+- [ ] **DA07-K3 — Isolation, revocation and non-use.** Real second-principal/Product
+  denial, ADP authority revocation before a later provider call and owned native
+  cleanup/non-use remain separate evidence. Revoking ADP consent does not remove
+  published assets or existing native session context. Inactive skills require
+  non-use evidence; they cannot be qualified through the positive-use endpoint.
+  This change adds no delete, deactivation or cleanup authority.
+- [ ] **DA07-K4 — Qualified completion of the original operation.** The implementation
+  adds current-owner human review, ETag/idempotency, complete selected-source
+  coverage, immutable evidence references and configuration → binding → work locks.
+  It transitions only the original operation to `succeeded`, preserving its IDs,
+  snapshots, effects and lifetime dispatch accounting. Review and installed
+  qualification remain required.
+- [ ] **DA07-K5 — Expired authority after an uncertain effect.** Define read-only
+  continuation of retained uncertain effects or explicit abandonment preserving
+  asset reservations. Never-started cancellation already exists. This evidence
+  endpoint only handles completed publication/readback; it does not make an
+  uncertain effect writable, replace expired source bytes, or claim cleanup.
 
-[assets]: https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-managing-assets.html
-[instructions]: https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-agent-instructions.html
-[skills]: https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-devops-agent-skills.html
+## Bounded manual evidence contract
+
+All paths extend the original owner route:
+`/v1/products/{product}/projects/{project}/services/devops/binding-operations/{operation}/knowledge-evidence`.
+
+| Action | Path | Meaning |
+| --- | --- | --- |
+| POST | `/prepare` | Select a source, existing native UI challenge and predeclared scenario. |
+| POST | `/{evidence}/observe` | The same selected human records actual native artifacts. |
+| GET | the base path | Inspect bounded immutable evidence metadata. |
+| GET | `/{evidence}/artifacts/{prepared-or-observed-or-completed}` | Read private bytes with current source access and retention. |
+| POST | `/complete` | Current Product/configuration owner reviews each selected source's evidence. |
+
+Every route uses the shared interactive human-session boundary: current JWT and
+workspace membership, logout revocation, and fixture/automation-credential refusal.
+The observer must be the current legitimate Product/configuration owner and the
+same person on the selected existing native UI challenge. That challenge supplies
+its original release, Product, binding and actual SSO launch/arrival provenance;
+this API neither invents a parallel human identity nor starts a browser.
+
+Preparation requires `Idempotency-Key` and the original operation's `If-Match`.
+It binds the exact intent, configuration, native space, selected source snapshot,
+source revision/hash, mapping, publication effect and native Asset ID/version.
+The human declares the prompt, source excerpt and distinctive expected behavior
+before the new session. The window is at most 30 minutes and no longer than the
+human session, original challenge or source retention. Store the real readback
+contents and transcript, not an arbitrary URL or a boolean success claim.
+
+Observation retains the session identity, actual agent type, start time, transcript,
+source citation and response quote. Both observed Asset versions, metadata and
+content must match the worker's independently verified publication receipt. The
+session must start after preparation and publication. Global instructions may be
+used by any supported concrete agent type; scoped skills must target that agent.
+All quoted behavior/citations must occur in the retained assistant transcript.
+These checks establish consistent artifacts; semantic correctness requires the
+owner's explicit explanation of how the selected source affected the decision.
+The records retain `authenticated-human-native-use-observation`, never provider
+attestation. The original native UI evidence keeps its partial flags unchanged.
+
+Completion requires a reviewed observation hash for every selected publication,
+exact retained source/effect pins and current owner/source access. It rereads the
+versioned artifacts and validates collection at its historical time. Expiry of a
+human collection window does not erase a fact recorded within that window; the
+reviewer must authenticate anew. Source retention expiry still prevents content
+review/completion. Current human local read authority is separate from the expired
+service/native write grant: completion does not renew that grant or call AWS.
+A source change, revocation, foreign evidence or incomplete coverage is actionable
+failure, never inferred success.
+
+The resulting operation records `native_use_qualified: true` with method
+`authenticated-human-observation-and-owner-review`, while retaining
+`provider_attested_native_use: false` and `release_check_completed: false`.
+The release's independent evaluator still checks all original criteria, including
+isolation, source refresh/revocation, native cleanup and both real Products/users.
+
+[Asset APIs](https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-managing-assets.html)
+expose exact IDs, versions and content.
+[Instructions](https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-agent-instructions.html)
+load at the beginning of new sessions; existing sessions retain prior context.
+[Skills](https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-devops-agent-skills.html)
+load on demand. The manual contract uses these documented facts without inventing
+machine-readable provider receipts or enabling UI automation.

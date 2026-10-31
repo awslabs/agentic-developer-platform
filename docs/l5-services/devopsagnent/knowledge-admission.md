@@ -127,9 +127,11 @@ Review and simulate the connection and session policies for those actions and
 space ARNs before live use; infrastructure installation and policy simulation
 are separate from successful publication/native-use qualification.
 
-There is currently no supported collector/endpoint that records native-use
-acceptance and completes this same operation. The existing release qualification
-rollup does not update its status. This is an explicit unfinished code task,
-specified in the [completion design](knowledge-completion-design.md).
+The bounded human evidence API records actual native-use artifacts and current
+owner review against this same operation. It preserves manual provenance and
+requires every selected publication before completion. The release qualification
+rollup remains separate; full DA19 acceptance still needs its original live checks.
+The contract and outstanding task IDs are specified in the
+[completion design](knowledge-completion-design.md).
 
 [authorization]: https://docs.aws.amazon.com/service-authorization/latest/reference/list_devops-agent.html
