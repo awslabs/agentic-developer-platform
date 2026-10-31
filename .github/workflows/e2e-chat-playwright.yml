@@ -64,6 +64,18 @@ jobs:
 
     if: github.ref == 'refs/heads/main'
     steps:
+      - name: Require explicit live browser authorization
+        id: live-browser-policy
+        shell: bash
+        env:
+          LIVE_BROWSER_AUTHORIZED: ${{ vars.ADP_LIVE_BROWSER_AUTOMATION_ENABLED }}
+        run: |
+          if [ "$LIVE_BROWSER_AUTHORIZED" != true ]; then
+            echo "::error::live_browser_not_authorized: browser checks were not run. The target owner must explicitly authorize live browser automation in the selected protected GitHub environment."
+            echo 'BLOCKED: live browser automation is not authorized for this target. No browser acceptance evidence was produced. After target-owner authorization, set ADP_LIVE_BROWSER_AUTOMATION_ENABLED=true in the selected protected GitHub environment and rerun. Keep it false when automation is prohibited.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v7
 
@@ -128,7 +140,7 @@ jobs:
           ENVIRONMENT: dev
 
       - name: Require enabled conversation coverage for regression
-        if: ${{ always() && inputs.require_interactions }}
+        if: ${{ always() && steps.live-browser-policy.outcome == 'success' && inputs.require_interactions }}
         env:
           CHAT_MODE: ${{ env.E2E_CHAT_EXPECTED_FLAG }}
         run: |
@@ -138,7 +150,7 @@ jobs:
           fi
 
       - name: Verify complete scenario evidence
-        if: always()
+        if: always() && steps.live-browser-policy.outcome == 'success'
         run: >-
           python .github/scripts/regression_report.py junit
           --suite chat --junit test-results/chat.xml
@@ -146,7 +158,7 @@ jobs:
           --output test-results/chat-result.json
 
       - name: Upload test results
-        if: always()
+        if: always() && steps.live-browser-policy.outcome == 'success'
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: e2e-chat-results
@@ -154,7 +166,7 @@ jobs:
           retention-days: 14
 
       - name: Upload failure screenshots
-        if: failure()
+        if: failure() && steps.live-browser-policy.outcome == 'success'
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: e2e-chat-screenshots
