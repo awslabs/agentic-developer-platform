@@ -168,8 +168,10 @@ async def current_selection(backend, receipt):
         raise denied
     try:
         readiness, gaps, _ = assess_readiness(
-            settings, configuration.configuration_id,
-            [view_binding(item) for item in scoped_bindings], delegation_active=True,
+            settings,
+            configuration.configuration_id,
+            [view_binding(item) for item in scoped_bindings],
+            delegation_active=True,
         )
     except ValueError:
         raise HTTPException(409, detail={"code": "configuration_disabled"}) from None
@@ -349,11 +351,15 @@ async def _refresh_native_rights(backend, binding, credential, parent, verified,
         raise HTTPException(409, detail={"code": "native_unqualified"})
     # The code-scan refresh observes no threat model, so the owner's selected
     # model entry is retained rather than dropped from the stored readiness.
-    retained = [] if capability == "threat_model" else [
-        item for item in binding.readiness or []
-        if isinstance(item, dict) and item.get("kind") in {
-            "threat_model", "threat_model_outcome_unknown", "threat_model_selection_required"}
-    ][:1]
+    retained = (
+        []
+        if capability == "threat_model"
+        else [
+            item
+            for item in binding.readiness or []
+            if isinstance(item, dict) and item.get("kind") in {"threat_model", "threat_model_outcome_unknown", "threat_model_selection_required"}
+        ][:1]
+    )
     binding.state, binding.gaps = observed["state"], []
     binding.readiness = [*deepcopy(observed["readiness"]), *deepcopy(retained)]
     await backend.db.flush()
@@ -373,9 +379,7 @@ async def schedule_authority(backend, receipt):
     frozen_settings = deepcopy(version.settings)
     native_ref, provider_identity = deepcopy(binding.native_resource_ref), deepcopy(binding.provider_identity)
     capability = receipt.run_input["capability"]
-    registration, model = await _refresh_native_rights(
-        backend, binding, credential, parent, verified, capability, receipt.idempotency_key
-    )
+    registration, model = await _refresh_native_rights(backend, binding, credential, parent, verified, capability, receipt.idempotency_key)
     configuration, version, binding, credential, parent, current = await current_selection(backend, receipt)
     if (
         current != frozen
