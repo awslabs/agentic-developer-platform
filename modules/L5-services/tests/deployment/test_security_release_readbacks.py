@@ -37,7 +37,8 @@ def test_selected_receipt_nodes_match_the_live_runner_and_existing_tests():
         function.name for function in tests.body if isinstance(function, ast.FunctionDef)}
 
 
-@pytest.mark.parametrize("fault", ["accepted", "accepted_long_running", "missing", "foreign_source", "foreign_fixture",
+@pytest.mark.parametrize("fault", ["accepted", "accepted_long_running", "accepted_minute_summary", "accepted_hour_summary",
+                                   "accepted_warning_summary", "malformed_duration", "missing", "foreign_source", "foreign_fixture",
                                    "wrong_attempt", "wrong_node", "missing_node", "stale", "altered_log",
                                    "public_receipt", "symlink", "rehashed_failure_log", "rehashed_skip_log",
                                    "out_of_order"])
@@ -49,7 +50,13 @@ def test_native_reader_binds_all_selected_live_selector_receipts(tmp_path, fault
     for scenario in SCENARIOS:
         name = f"security-456-2-{scenario}"
         log = tmp_path / (name + ".log")
-        log.write_bytes(b"1 passed\n")
+        summaries = {
+            "accepted_minute_summary": b"1 passed in 61.24s (0:01:01)\n",
+            "accepted_hour_summary": b"1 passed in 3601.24s (1:00:01)\n",
+            "accepted_warning_summary": b"1 passed, 2 warnings in 94.01s (0:01:34)\n",
+            "malformed_duration": b"1 passed in 61.24s (0:61:01)\n",
+        }
+        log.write_bytes(summaries.get(fault, b"1 passed\n"))
         log.chmod(0o600)
         receipt = {"scenario": scenario, "run_id": "456", "run_attempt": "2",
                    "selector_node": SELECTOR_NODES[scenario],
@@ -89,7 +96,7 @@ def test_native_reader_binds_all_selected_live_selector_receipts(tmp_path, fault
             elif fault == "symlink":
                 path.unlink()
                 path.symlink_to(log)
-    if fault not in {"accepted", "accepted_long_running"}:
+    if not fault.startswith("accepted"):
         with pytest.raises((ValueError, OSError)):
             read_selector_receipts(tmp_path, environment, datetime.now(UTC))
     else:

@@ -46,7 +46,9 @@ def read_selector_receipts(directory, release, now):
     for scenario in SCENARIOS:
         name = f"security-{run_id}-{attempt}-{scenario}"
         log = private_bytes(directory / (name + ".log"), 262144)
-        if (not re.search(rb"^1 passed(?:, [0-9]+ warnings?)?(?: in [0-9]+(?:\.[0-9]+)?s)?$", log, re.MULTILINE)
+        # Pytest appends H:MM:SS when a selector lasts at least one minute.
+        # That display suffix changes neither the result nor receipt freshness.
+        if (not re.search(rb"^1 passed(?:, [0-9]+ warnings?)?(?: in [0-9]+(?:\.[0-9]+)?s(?: \([0-9]+:[0-5][0-9]:[0-5][0-9]\))?)?$", log, re.MULTILINE)
                 or re.search(rb"\b[0-9]+ (?:failed|errors?|skipped|deselected|xfailed|xpassed)\b", log)):
             raise ValueError("Security selector log does not establish one passing test")
         content = private_bytes(directory / (name + ".json"), 4096)
