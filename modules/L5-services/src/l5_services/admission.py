@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from l5_services.devops.release_prerequisites import release_eligible, selected_repository
+from l5_services.devops.test_profiles import require_qualified_test_profile, selected_test_profile
 from l5_services.devops.verification_targets import (
     verification_description,
     verify_target,
@@ -171,6 +172,8 @@ def _validate_target(run_input, verified):
     scope = verified.get("scope") or {}
     if verified.get("service_id") == "devops":
         options = run_input.get("devops_input") or {}
+        if run_input.get("capability") == "release_verification" and "test_profile_ref" in options:
+            selected_test_profile(options["test_profile_ref"], verified)
         if run_input.get("capability") == "release_readiness" and isinstance(trigger, dict):
             if (not selected_repository(trigger, options.get("repository_ref"))
                     or not release_eligible(options, verified.get("release_eligibility"), scope,
@@ -310,7 +313,7 @@ async def admit_run(
     """Admit a request after the caller has verified scope, binding and delegation."""
     verification_clock = None if now is not None else lambda: datetime.now(UTC)
     now = now or datetime.now(UTC)
-    validate_run_input(run_input)
+    validate_run_input(run_input, allow_historical=True)
     if run_input.get("service_id") == "finops":
         agent = verified.get("native_agent_ref") or {}
         billing = verified.get("billing_scope") or {}
@@ -366,6 +369,20 @@ async def admit_run(
         return run
 
     previous = await replay()
+    if previous is None:
+        if (run_input.get("capability") == "release_verification"
+                and "test_profile_ref" not in run_input["devops_input"]):
+            raise HTTPException(409, detail={"code": "native_test_profile_required",
+                "message": "Select the native API test profile and exact version in the manual trigger before creating a new verification run."})
+        validate_run_input(run_input)
+    elif run_input.get("capability") == "release_verification":
+        if (previous.input != run_input or previous.admission["scope"] != scope
+                or previous.configuration_id != verified["configuration_id"]
+                or verified.get("configuration_enabled") is not True
+                or verified.get("binding_state") != "ready"
+                or verified.get("delegation_active") is not True
+                or verified.get("actor_type") != "human" or actor_id != scope.get("owner_id")):
+            raise HTTPException(404, detail={"code": "not_found"})
     if replay_only and previous is None:
         raise HTTPException(409, detail={"code": "l5_effect_existing_replay_required"})
     preparation = await session.get(AdmissionPreparation, receipt_key)
@@ -396,9 +413,11 @@ async def admit_run(
         )
         try:
             verification_description(scope, verification, run_input["devops_input"]["scenarios"],
-                                     run_id=run_id, attempt_id=str(uuid4()), token="0" * 64)
+                                     run_id=run_id, attempt_id=str(uuid4()), token="0" * 64,
+                                     test_profile_ref=run_input["devops_input"]["test_profile_ref"])
         except ValueError:
             raise HTTPException(422, detail={"code": "verification_description_too_large"}) from None
+        require_qualified_test_profile()
     sources = _exact_sources(run_input, scope)
     if (run_input.get("configuration_revision") != verified["configuration_revision"]
             or run_input.get("binding_id") != verified["binding_id"]):

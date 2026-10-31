@@ -1348,6 +1348,7 @@ class GatewayConfigurationBackend:
                     capability in {"investigation", "release_verification"}
                     and trigger.get("resource_refs") == options.get("resource_refs", [])
                     and trigger.get("telemetry_refs") == options.get("telemetry_refs", [])
+                    and (capability != "release_verification" or trigger.get("test_profile_ref") == options.get("test_profile_ref"))
                     or capability == "release_readiness"
                     and selected_repository(trigger, options.get("repository_ref"))
                 )
@@ -1685,7 +1686,7 @@ class GatewayConfigurationBackend:
                 "delegation_version": grant.revision,
                 "delegation_active": True,
                 "trigger": trigger,
-                "adapter_revision": "devops-release-verification-v1"
+                "adapter_revision": "devops-release-verification-v2"
                 if trigger["capability"] == "release_verification"
                 else "devops-investigation-v1",
                 "limits": limits,
