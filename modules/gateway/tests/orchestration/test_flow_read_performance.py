@@ -450,6 +450,7 @@ async def test_postgres_snapshot_sets_read_only_isolation_before_projection(monk
 
 async def test_graph_ends_relational_snapshot_before_optional_activity(monkeypatch):
     from src.orchestration import routes
+    from src.orchestration.cost import AggregateCost, CostStatus
 
     active = False
     response = SimpleNamespace(nodes=[])
@@ -470,7 +471,8 @@ async def test_graph_ends_relational_snapshot_before_optional_activity(monkeypat
         return {}
 
     monkeypatch.setattr(routes, "_flow_read_snapshot", snapshot)
-    monkeypatch.setattr(routes, "_flow_graph_core", AsyncMock(return_value=response))
+    monkeypatch.setattr(routes, "_flow_graph_core", AsyncMock(return_value=(response, object(), [])))
+    monkeypatch.setattr(routes, "get_display_flow_cost", AsyncMock(return_value=AggregateCost(address="flow", status=CostStatus.UNKNOWN)))
     monkeypatch.setattr(routes, "current_story_run_insights", insights)
     monkeypatch.setattr(routes, "load_story_execution", provider)
     access = SimpleNamespace(check_permission=AsyncMock())

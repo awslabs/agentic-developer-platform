@@ -108,7 +108,7 @@ from src.orchestration.flow_controls import router as flow_controls_router
 from src.orchestration.l5_observation_routes import router as l5_observation_router
 from src.orchestration.legacy_binding_routes import router as legacy_binding_router
 from src.orchestration.maintenance_adoption_routes import router as maintenance_adoption_router
-from src.orchestration.models import DecisionKind, NodeState, OrchestrationAmendmentIssueBinding, OrchestrationNode
+from src.orchestration.models import DecisionKind, NodeState, OrchestrationAmendmentIssueBinding, OrchestrationFlow, OrchestrationNode
 from src.orchestration.node_activity import NodeActivity, StoryExecution, load_bounded_story_execution, load_story_execution
 from src.orchestration.node_files import NodeFileGroup, project_file_groups
 from src.orchestration.plan_lineage import PlanLineageResolver
@@ -997,6 +997,26 @@ def _flow_cost_response(flow_id: str, aggregate: AggregateCost) -> FlowCostRespo
     )
 
 
+def _unavailable_flow_cost(flow: OrchestrationFlow, nodes: list[OrchestrationNode]) -> AggregateCost:
+    costs = tuple(
+        NodeCost(
+            address=f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
+            status=CostStatus.UNKNOWN,
+            reason=UnknownReason.NOT_COSTABLE if node.kind in ("gate", "eval") else UnknownReason.REFRESH_UNAVAILABLE,
+        )
+        for node in nodes
+    )
+    return AggregateCost(
+        address=flow.slug,
+        status=CostStatus.UNKNOWN,
+        node_count=len(costs),
+        unknown_node_count=len(costs),
+        partial=bool(costs),
+        reason=UnknownReason.REFRESH_UNAVAILABLE,
+        nodes=costs,
+    )
+
+
 def _stalled_node_ids(decisions) -> set[str]:
     """Reduce the shared, timestamp/ID-ordered current-display evidence."""
     latest: dict[str, str] = {}
@@ -1755,7 +1775,7 @@ async def get_flow_graph(
     )
 
     async with _flow_read_snapshot(db) as read_db:
-        response = await _flow_graph_core(db=read_db, current_user=current_user, flow_id=flow_id)
+        response, flow, nodes = await _flow_graph_core(db=read_db, current_user=current_user, flow_id=flow_id)
         if include_activity:
             insights = await current_story_run_insights(read_db, current_user=current_user, flow_id=flow_id)
             for node in response.nodes:
@@ -1770,6 +1790,23 @@ async def get_flow_graph(
             if include_activity
             else {}
         )
+
+    # Optional spend must not hide the authorized graph. Finish its structural
+    # snapshot before a separate cost read, so a cancelled ledger query cannot
+    # invalidate the transaction used to assemble delivery progress.
+    try:
+        async with _flow_read_snapshot(db) as cost_db:
+            aggregate = await get_display_flow_cost(cost_db, org_id=current_user.org_id, flow=flow, nodes=nodes)
+    except DisplayCostRefreshUnavailable:
+        logger.warning(
+            "Flow display cost refresh unavailable; returning delivery progress",
+            extra={"event": "flow_display_cost_unavailable", "reason": UnknownReason.REFRESH_UNAVAILABLE.value, "flow_id": flow_id},
+        )
+    else:
+        response.cost = _flow_cost_response(flow_id, aggregate)
+        costs = {cost.address: cost for cost in response.cost.nodes}
+        for node in response.nodes:
+            node.cost = costs[node.cost.address]
 
     response.activity_included = include_activity
     if include_activity:
@@ -1794,7 +1831,9 @@ async def get_flow_graph(
     return response
 
 
-async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow_id: str) -> FlowGraphResponse:
+async def _flow_graph_core(
+    *, db: AsyncSession, current_user: TokenContext, flow_id: str
+) -> tuple[FlowGraphResponse, OrchestrationFlow, list[OrchestrationNode]]:
     lineage_resolver = PlanLineageResolver()
     repo = OrchestrationRepository(db, lineage_resolver=lineage_resolver)
 
@@ -1879,7 +1918,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
 
     window_view = await execution_window_view(db, flow=flow, nodes=nodes, inputs=policy_inputs, plan=accepted_plan)
     display_metadata = {flow.id: {field: accepted_document.get(field) or [] for field in ("wave_metadata", "epic_metadata")}}
-    aggregate = await get_display_flow_cost(db, org_id=current_user.org_id, flow=flow, nodes=nodes)
+    aggregate = _unavailable_flow_cost(flow, nodes)
     display_states = await repo.node_display_states(org_id=current_user.org_id, flow_id=flow.id)
     decisions = await repo.display_decisions(org_id=current_user.org_id, flow_id=flow.id, node_ids=[node.id for node in nodes])
     stalled_node_ids = _stalled_node_ids(decisions)
@@ -2222,7 +2261,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
             if graph_nodes[-1].delivery_progress.stage in {"awaiting_gate", "evidence_wait", "admission"}:
                 graph_nodes[-1].configuration_problem = None
 
-    return FlowGraphResponse(
+    response = FlowGraphResponse(
         flow_id=flow.id,
         product_id=flow.product_id,
         project_id=flow.project_id,
@@ -2245,6 +2284,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
         execution_policy=summarize_policy(policy_inputs.policy) if policy_inputs.policy is not None else None,
         execution_window=window_view,
     )
+    return response, flow, nodes
 
 
 # ---------------------------------------------------------------------------

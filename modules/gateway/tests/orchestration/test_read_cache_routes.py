@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import fakeredis.aioredis
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
@@ -142,3 +142,88 @@ async def test_cancelled_cost_query_rolls_back_without_hiding_flows(route_databa
     assert response.status_code == 200
     cost = response.json()["flows"][0]["delivery_cost"]
     assert cost["status"] == "known" and Decimal(cost["amount_usd"]) == Decimal("1.25")
+
+
+@pytest.mark.parametrize("include_activity", [False, True])
+@pytest.mark.parametrize("failure", ["lease_busy", "query_cancelled"])
+async def test_unavailable_cost_keeps_graph_and_recovers(route_database, monkeypatch, caplog, include_activity, failure):
+    from src.orchestration import cost_cache
+
+    db, client, app = route_database
+    flow = await seed_flow(db, slug="graph-cost-unavailable")
+    story = await seed_node(db, flow, node_ref="story", epic="epic", wave="wave", state="passed")
+    gate = await seed_node(db, flow, node_ref="gate", epic="epic", wave="wave", kind="gate")
+    db.add(_usage(org_id=ORG_A, address="graph-cost-unavailable/epic/wave/story", cost="1.25"))
+    await db.commit()
+    cache = cost_cache.DisplayCostCache(fakeredis.aioredis.FakeRedis(), "graph-cost-unavailable")
+    monkeypatch.setattr(cost_cache, "display_cost_cache", lambda: cache)
+    original = cost_cache.get_cost_by_address_prefixes
+    lease, _ = cache.keys(ORG_A, [flow.slug])
+    if failure == "lease_busy":
+        await cache.client.set(lease, "another-request", px=8000)
+        monkeypatch.setattr(cost_cache, "WAIT_SECONDS", 0.05)
+    else:
+        monkeypatch.setattr(cost_cache, "LOAD_SECONDS", 0.05)
+
+        async def slow_ledger(snapshot, **_kwargs):
+            await snapshot.execute(text("SELECT pg_sleep(1)"))
+            raise AssertionError("The ledger read should have timed out")
+
+        monkeypatch.setattr(cost_cache, "get_cost_by_address_prefixes", slow_ledger)
+
+    path = f"/orchestration/flows/{flow.id}?include_activity={str(include_activity).lower()}"
+    response = await client.get(path)
+    assert response.status_code == 200, response.text
+    graph = response.json()
+    assert graph["execution_paused"] is True
+    assert graph["activity_included"] is include_activity
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    assert nodes[story.id]["state"] == "passed"
+    assert nodes[gate.id]["state"] == "pending"
+    assert nodes[story.id]["cost"]["reason"] == "cost_refresh_unavailable"
+    assert nodes[gate.id]["cost"]["reason"] == "not_costable"
+    cost = graph["cost"]
+    assert cost["status"] == "unknown" and cost["amount_usd"] is None
+    assert cost["reason"] == "cost_refresh_unavailable"
+    assert cost["partial"] is True and cost["unknown_node_count"] == cost["node_count"] == 2
+    assert all(node["cost"]["amount_usd"] is None for node in graph["nodes"])
+    assert cost["nodes"] == [node["cost"] for node in graph["nodes"]]
+    diagnostic = next(record for record in caplog.records if getattr(record, "event", None) == "flow_display_cost_unavailable")
+    assert diagnostic.reason == "cost_refresh_unavailable" and diagnostic.flow_id == flow.id
+
+    # A display fallback cannot turn missing flow or permission into success.
+    client_for(app, org_id=ORG_B).close()
+    assert (await client.get(path)).status_code == 404
+    client_for(app, permitted=False).close()
+    assert (await client.get(path)).status_code == 403
+    client_for(app).close()
+
+    await cache.client.delete(lease)
+    monkeypatch.setattr(cost_cache, "get_cost_by_address_prefixes", original)
+    monkeypatch.setattr(cost_cache, "LOAD_SECONDS", 6)
+    async with asyncio.timeout(3):
+        recovered = await client.get(path)
+    assert recovered.status_code == 200, recovered.text
+    cost = recovered.json()["cost"]
+    assert cost["status"] == "known" and Decimal(cost["amount_usd"]) == Decimal("1.25")
+    assert {node["id"]: node["state"] for node in recovered.json()["nodes"]} == {story.id: "passed", gate.id: "pending"}
+    await cache.close()
+
+
+@pytest.mark.parametrize("source", ["structure", "cost"])
+async def test_graph_preserves_unrelated_service_errors(route_database, monkeypatch, source):
+    from unittest.mock import AsyncMock
+
+    from src.orchestration import routes
+
+    db, client, _app = route_database
+    flow = await seed_flow(db, slug="unrelated-failure")
+    await db.commit()
+    fail = AsyncMock(side_effect=HTTPException(503, detail={"code": "unrelated_dependency_unavailable"}))
+    if source == "structure":
+        monkeypatch.setattr(OrchestrationRepository, "get_flow", fail)
+    else:
+        monkeypatch.setattr(routes, "get_display_flow_cost", fail)
+    response = await client.get(f"/orchestration/flows/{flow.id}?include_activity=false")
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "unrelated_dependency_unavailable"}}
