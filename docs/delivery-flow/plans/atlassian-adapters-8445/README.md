@@ -1,15 +1,15 @@
 # Autonomous delivery flow: Atlassian and shared adapters #8445
 
-> **Current execution strategy (2026-10-25):** [Complete the remaining code, then qualify one release](batch-completion.md). It supersedes the per-story deployment sequence below. PR tests, review and CI remain required; all runtime acceptance moves to the combined final campaign. Earlier registration/status text below is historical.
+> **Current execution strategy:** [Complete code, then qualify one compatible release](batch-completion.md). The sequence below describes the original flow design, not the current deployment state. PR tests, review and CI precede the protected release; runtime acceptance belongs to the combined final campaign. For the two shared Jira identities, follow the [release and verification guide](shared-jira-release.md).
 
 Prepared for [epic #8445](https://github.com/aws-e/adp/issues/8445), revised
 2026-10-21 for autonomous execution based on the agents' actual capabilities.
-**Delivery plan registered as an inert draft on 2026-10-21. Initial acceptance
-is pending; no execution or deployment has started.**
-The full parallelism revision is registered as a **replacement inert draft**,
-with three concurrent actions and every verification definition retained. The
-obsolete two-action draft's acceptance was rejected and it was archived with its
-history preserved. See the [registration record](submission.json).
+The original replacement draft and archived two-action draft are historical
+registration records, not a statement that execution has not started. See the
+[registration record](submission.json). Shared Jira implementation is merged in
+[#9278](https://github.com/aws-e/adp/pull/9278) and
+[#9427](https://github.com/aws-e/adp/pull/9427); a merge alone does not prove
+that Forge, the adapter and the installed CLI serve the same release.
 Architecture remains [design v5](../../../tools/atlassian-mcp-contract.md).
 Engine/agent source was inspected at `c8c42938888bcec577965d517acaeb7ff86d4914`.
 
@@ -239,27 +239,28 @@ Uncertain writes are reconciled before retry. Required missing/skipped/unknown
 results stay incomplete. A repair outside the admitted file/workflow/authority
 scope is a named exception; no agent can widen its own grant.
 
-## Activation and bounds
+## Historical activation proposal and bounds
 
-The initial accepted policy covers routine code review, repair, merge, deployment
-and verification. The revised proposed bounds are **$10,000 shared, six attempts per
-lifecycle stage, three concurrent actions and seven days**. They are not active
-permission or a completion estimate. Refresh the expiry before acceptance;
-provider/Actions/infra resource lifetimes remain separately bounded.
+The 2026-10-21 proposal described routine review, repair, merge, deployment and
+verification and proposed **$10,000 shared, six attempts per lifecycle stage,
+three concurrent actions and seven days**. These figures are historical proposal
+bounds, not current permission or a completion estimate. Check the actual
+accepted policy and expiry before a protected action; provider, Actions and
+infrastructure lifetimes remain separately bounded.
 
-The existing draft-edit API rejects any inline runtime evaluation definition,
+At registration time, the draft-edit API rejected inline runtime evaluation definitions,
 including those already stored by draft creation. Its response is
 `invalid_draft_revision`: “Runtime evaluation specifications require the
 evaluation acceptance path.” That binding path requires an active execution
 policy and cannot edit an inert draft. The complete plan was therefore submitted
 through the supported draft-creation API under a replacement flow slug. Server
-preview and registration hashes matched; readback confirmed all 14 evaluation
-definitions, one unanswered initial gate, no active execution policy and zero
-executions. No verification definition was removed and no execution was accepted.
+preview and registration hashes matched; historical readback confirmed all 14
+evaluation definitions, one unanswered initial gate, no active execution policy
+and zero executions **at that time**. This is not a current status check.
 
 
 The public proposal deliberately uses `example-org`, `bind-*` targets and no real
-environment connections. Before activation, privately bind the actual tenant,
+environment connections. For a protected release, privately verify the actual tenant,
 registered connection/role delegation, manifests, workflow definitions,
 accountable owner, exact repair files and real CI checks. Verify the selected
 operations runtime and the automatic handoff/repair path described in the
@@ -269,9 +270,10 @@ Any unavoidable account-owner consent/policy step belongs to provider activation
 not a prerequisite for all development. Do not add routine stage approvals or
 manual test-data preparation.
 
-Verify the installed engine digest and preview the fully bound plan. Acceptance
-must show only the one initial gate. Design PR review and authenticated proof are
-not fabricated by the preview. Ordinary successful stage progression never waits
+Verify the installed engine digest and preview the fully bound plan. The original
+proposal called for one initial gate; do not infer current gate state from this
+archived record. Design PR review and authenticated proof are not fabricated by
+the preview. Ordinary successful stage progression never waits
 for the user; missing deployment credentials, new scope, revoked authority or
 exhausted bounds retain progress with a specific required action. Missing provider data only holds
 the dependent live checks and activation; independent work continues.
