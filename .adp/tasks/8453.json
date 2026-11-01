@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-11-01T18:47:43.684Z",
+  "updated_at": "2026-11-01T18:50:15.451Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/jira-shared-release-guide",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "plan": [
@@ -377,7 +377,7 @@
       "status": "blocked",
       "covers": [],
       "files": [],
-      "note": "Protected routing and gateway bindings exist; #8449 execution and grant parity remain outstanding for integrated handoff.",
+      "note": "Protected routing and gateway bindings exist; #8449 integrated execution and grant parity remain unconfirmed.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -389,7 +389,7 @@
       "finished_at": null,
       "run_id": "orch:b6fb489d-1bf2-5c58-98cd-471f1c641b37",
       "attempt": 2,
-      "checkpoint_note": "Protected routing and gateway bindings exist; #8449 execution and grant parity remain outstanding for integrated handoff."
+      "checkpoint_note": "Protected routing and gateway bindings exist; #8449 integrated execution and grant parity remain unconfirmed."
     },
     {
       "id": "AC-04-t1",
@@ -722,11 +722,7 @@
         "AC-03-c2",
         "AC-03-c3"
       ],
-      "files": [
-        "docs/delivery-flow/plans/atlassian-adapters-8445/README.md",
-        "docs/delivery-flow/plans/atlassian-adapters-8445/shared-jira-release.md",
-        "modules/tools/atlassian-forge/README.md"
-      ],
+      "files": [],
       "note": "Public-doc checker: 2,031 files, zero findings; links and diff passed; 57 Tools CI contract tests passed locally.",
       "planStep": {
         "id": "verify",
@@ -748,10 +744,8 @@
         "AC-03-c2",
         "AC-03-c3"
       ],
-      "files": [
-        "modules/tools/atlassian-forge/README.md"
-      ],
-      "note": "At PR #9444 head bf6e573e8, maintained Node 22 CI forge and verify check-runs both completed successfully; PR remains open and ready.",
+      "files": [],
+      "note": "At PR #9444 head bf6e573e8, maintained Node 22 CI forge and verify check-runs completed successfully; PR remains open and ready.",
       "planStep": {
         "id": "verify",
         "title": "Validate and publish the documentation without changing the deployment"
@@ -760,7 +754,7 @@
       "finished_at": "2026-11-01T18:47:43.684Z",
       "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
       "attempt": 1,
-      "checkpoint_note": "At PR #9444 head bf6e573e8, maintained Node 22 CI forge and verify check-runs both completed successfully; PR remains open and ready."
+      "checkpoint_note": "At PR #9444 head bf6e573e8, maintained Node 22 CI forge and verify check-runs completed successfully; PR remains open and ready."
     }
   ]
 }
