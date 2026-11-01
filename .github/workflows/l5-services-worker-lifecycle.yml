@@ -6,7 +6,16 @@ on:
       operation:
         required: true
         type: choice
-        options: [status, rollout, rollback, resume, teardown]
+        options: [status, rollout, rollback, resume, teardown, reconcile-wa-schedule-scope]
+      reconciliation_mode:
+        description: WA scope reconciliation only; plan inspects, apply verifies and applies one saved plan
+        type: choice
+        default: plan
+        options: [plan, apply]
+      reviewed_plan_digest:
+        description: WA apply only; digest from the reviewed plan-only reconciliation receipt
+        required: false
+        type: string
       service:
         type: choice
         default: security
@@ -16,7 +25,7 @@ on:
         type: choice
         options: [dev, test, prod]
       release_source_sha:
-        description: Reviewed main ancestor of the worker artifact; required for rollout, rollback and resume
+        description: Reviewed main ancestor of the worker artifact; required for rollout, rollback, resume and WA reconciliation
         required: false
         type: string
       gateway_wheel_sha256:
@@ -39,6 +48,7 @@ jobs:
   lifecycle:
     if: github.ref == 'refs/heads/main'
     runs-on: arc-runner-org
+    timeout-minutes: 30
     environment: adp-gateway-deploy-${{ inputs.environment }}
     permissions:
       contents: read
@@ -52,18 +62,28 @@ jobs:
         env:
           SOURCE_SHA: ${{ inputs.release_source_sha }}
           OPERATION: ${{ inputs.operation }}
+          SERVICE: ${{ inputs.service }}
         run: |
           set -euo pipefail
-          if [[ "$OPERATION" == rollout || "$OPERATION" == rollback || "$OPERATION" == resume ]]; then
+          if [[ "$OPERATION" == rollout || "$OPERATION" == rollback || "$OPERATION" == resume || "$OPERATION" == reconcile-wa-schedule-scope ]]; then
             [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
             git merge-base --is-ancestor "$SOURCE_SHA" HEAD
           fi
+          if [[ "$OPERATION" == reconcile-wa-schedule-scope ]]; then
+            test "$SERVICE" = well_architected
+          fi
+      - uses: hashicorp/setup-terraform@v4
+        if: inputs.operation == 'reconcile-wa-schedule-scope'
+        with:
+          terraform_wrapper: false
+          terraform_version: 1.14.0
       - id: identity
         uses: ./.github/actions/trusted-deployment
         with:
           role_arn: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN || vars.ADP_DEPLOY_ROLE_ARN }}
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Apply bounded worker operation
+        if: inputs.operation != 'reconcile-wa-schedule-scope'
         env:
           OPERATION: ${{ inputs.operation }}
           ENVIRONMENT: ${{ inputs.environment }}
@@ -80,6 +100,27 @@ jobs:
           TARGET_ACCOUNT="${BASH_REMATCH[1]}"
           python3 modules/L5-services/scripts/worker-lifecycle.py "$OPERATION" \
             --service "$SERVICE" --environment "$ENVIRONMENT" --account "$TARGET_ACCOUNT" --role-arn "$DEPLOY_ROLE" \
+            --bucket "$RELEASE_BUCKET" --source-sha "$SOURCE_SHA" \
+            --gateway-wheel-sha256 "$GATEWAY_WHEEL" --manifest-version "$MANIFEST_VERSION" \
+            --receipt "$RUNNER_TEMP/l5-worker-lifecycle-receipt.json"
+      - name: Reconcile only WA schedule admission permissions
+        if: inputs.operation == 'reconcile-wa-schedule-scope'
+        env:
+          RECONCILIATION_MODE: ${{ inputs.reconciliation_mode || 'plan' }}
+          REVIEWED_PLAN_DIGEST: ${{ inputs.reviewed_plan_digest }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          SOURCE_SHA: ${{ inputs.release_source_sha }}
+          GATEWAY_WHEEL: ${{ inputs.gateway_wheel_sha256 }}
+          MANIFEST_VERSION: ${{ inputs.manifest_version }}
+          RELEASE_BUCKET: ${{ vars.ADP_L5_RELEASE_BUCKET }}
+          DEPLOY_ROLE: ${{ vars.ADP_L5_DEPLOY_ROLE_ARN }}
+          TARGET_REGION: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          L5_INFRA_CONFIG_JSON: ${{ secrets.ADP_L5_INFRA_CONFIG_JSON }}
+        run: |
+          set -euo pipefail
+          python3 modules/L5-services/scripts/reconcile-wa-schedule-scope.py "$RECONCILIATION_MODE" \
+            --reviewed-plan-digest "$REVIEWED_PLAN_DIGEST" \
+            --environment "$ENVIRONMENT" --region "$TARGET_REGION" --role-arn "$DEPLOY_ROLE" \
             --bucket "$RELEASE_BUCKET" --source-sha "$SOURCE_SHA" \
             --gateway-wheel-sha256 "$GATEWAY_WHEEL" --manifest-version "$MANIFEST_VERSION" \
             --receipt "$RUNNER_TEMP/l5-worker-lifecycle-receipt.json"

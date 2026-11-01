@@ -651,6 +651,7 @@ async def test_gateway_lists_and_calls_all_pinned_multi_page_reads(authority, re
 
     catalogue_state = request.getfixturevalue(deployed.__name__)
     root = Path(__file__).resolve().parents[4]
+    monkeypatch.syspath_prepend(str(root / "modules/tools"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/facade"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/adapters"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/interceptor"))
@@ -1338,6 +1339,7 @@ async def test_cached_or_forged_atlassian_read_is_denied_before_provider(authori
     import httpx
 
     root = Path(__file__).resolve().parents[4]
+    monkeypatch.syspath_prepend(str(root / "modules/tools"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/facade"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/adapters"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/interceptor"))
