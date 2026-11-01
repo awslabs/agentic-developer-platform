@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.exc import DBAPIError
 
 from src.orchestration import operations_release_job as jobs
 from src.orchestration.deployment_manifest import EntryStatus, PhysicalTarget, TargetEvidence
@@ -289,6 +290,55 @@ async def test_native_job_requires_signed_run_and_held_release(job):
         "OrchestrationNode",
         "OrchestrationAction",
     ]
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+async def test_deadlock_reopens_transaction_and_rechecks_current_claim(job, monkeypatch, revoked):
+    class DeadlockError(Exception):
+        sqlstate = "40P01"
+
+    original = job.guard.factory
+    closed, checked = [], []
+
+    @asynccontextmanager
+    async def factory():
+        async with original() as session:
+            try:
+                yield session
+            finally:
+                closed.append(session)
+
+    async def check(session, *args, **kwargs):
+        checked.append(session)
+        if len(checked) == 1:
+            if revoked:
+                job.claim.state = "released"
+            raise DBAPIError(None, None, DeadlockError())
+        assert checked[0] in closed and checked[0] is not session
+
+    job.guard.factory = factory
+    monkeypatch.setattr(jobs, "_live_authority_conflict", check)
+    if revoked:
+        with pytest.raises(HTTPException) as error:
+            await job.guard.authorize(job.body, job.claims)
+        assert error.value.status_code == 403
+        assert "release_job" not in job.action.detail
+    else:
+        await job.guard.authorize(job.body, job.claims)
+        assert job.action.detail["release_job"] == {"run_id": "42", "run_attempt": "1"}
+    assert len(checked) == 2
+
+
+@pytest.mark.parametrize("sqlstate,calls", [("40P01", 2), ("08006", 1), ("40003", 1)])
+async def test_database_retry_is_bounded_and_never_replays_uncertain_outcomes(job, monkeypatch, sqlstate, calls):
+    original = Exception("database error")
+    original.sqlstate = sqlstate
+    check = AsyncMock(side_effect=DBAPIError(None, None, original))
+    monkeypatch.setattr(jobs, "_live_authority_conflict", check)
+    with pytest.raises(DBAPIError):
+        await job.guard.authorize(job.body, job.claims)
+    assert check.await_count == calls
+    assert "release_job" not in job.action.detail
 
 
 async def test_native_job_accepts_selected_descendant_of_manifest_baselines(job):
