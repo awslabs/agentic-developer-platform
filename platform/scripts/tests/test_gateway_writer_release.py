@@ -342,7 +342,8 @@ def test_missing_worker_configmap_allows_proven_inactive_gateway_bootstrap_witho
     assert not cluster.patches and cluster.data == before
 
 
-@pytest.mark.parametrize('key,value', [('AGENT_AUTHORITY_ENABLED', 'true'), ('ADP_WORK_CLAIMS_ENABLED', 'true'),
+@pytest.mark.parametrize('key,value', [('AGENT_AUTHORITY_ENABLED', 'true'), ('ADP_AGENT_AUTHORITY_ENABLED', 'true'),
+    ('ADP_WORK_CLAIMS_ENABLED', 'true'), ('ADP_TASK_API_READ_ENABLED', 'true'),
     ('ADP_TASK_API_WORKER_ENABLED', 'true'), ('AGENT_AUTHORITY_ENABLED', 'invalid'),
     ('AGENT_WORKER_IMAGE_DIGESTS', 'sha256:' + 'a' * 64), ('AGENT_TASK_SOURCE_ROLE_ARN', 'arn:example:worker'),
     ('AGENT_DISPATCH_QUEUE_URL', 'https://example.invalid/worker')])
