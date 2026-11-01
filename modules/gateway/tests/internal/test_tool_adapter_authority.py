@@ -834,7 +834,7 @@ async def test_gateway_lists_and_calls_all_pinned_multi_page_reads(authority, re
                     raise ProviderResponseError("provider_unavailable")
             return ProviderTransport.send(self, method, params, token)
 
-    def provider_read(token, alias, arguments, pins, *, deadline, reviewed_schemas):
+    def provider_read(token, alias, arguments, pins, *, deadline, reviewed_schemas=None):
         assert reviewed_schemas == config.observation.read_schemas
         transport = FaultTransport if fault_state["name"] is not None else ProviderTransport
         return read_tool(token, alias, arguments, pins, deadline=deadline, transport_factory=transport, reviewed_schemas=reviewed_schemas)
@@ -1396,7 +1396,7 @@ async def test_cached_or_forged_atlassian_read_is_denied_before_provider(authori
 
     provider_calls = []
 
-    def provider_read(token, alias, arguments, pins, *, deadline, reviewed_schemas):
+    def provider_read(token, alias, arguments, pins, *, deadline, reviewed_schemas=None):
         assert token == "fixture-transient-token" and alias == "get_jira_issue"
         assert arguments == {"cloudId": "site-1", "id": "fixture-id"}
         assert pins == config.observation.read_schemas_sha256 and deadline > time.monotonic()

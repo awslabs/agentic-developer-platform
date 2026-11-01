@@ -146,6 +146,15 @@ class WorkerRolloutTests(unittest.TestCase):
         self.assertFalse(any(e[:2] == ('patch', 'scaledjob') for e in r.events))
         self.assertFalse(any(e[:2] == ('put', r.release_name) for e in r.events))
 
+    def test_permission_preflight_failure_never_changes_trust_or_workers(self):
+        for error in (ValueError('Release identity lacks list replicasets'), RuntimeError('Unable to check release permission')):
+            with self.subTest(error=type(error).__name__):
+                r = Fake()
+                with patch.object(r, 'gateway_writers', side_effect=error):
+                    with self.assertRaises(type(error)):
+                        r.deploy(REVISION)
+                self.assertEqual(r.events, [])
+
     def test_worker_workflow_uses_protected_writer_inventory(self):
         workflow = Path(__file__).parents[3] / '.github/workflows/agent-worker-image.yml'
         source = workflow.read_text()
