@@ -110,6 +110,9 @@ class Cluster(script.Writers):
         self.before_patch = self.after_patch = self.after_exec = None
         self.keep_old = False
         self.hashes = copy.deepcopy(HASHES)
+        self.trust_config = {'metadata': {'name': 'adp-worker-authority-config', 'namespace': 'adp-gateway', 'uid': 'trust-uid'},
+            'data': {key: 'sha256:' + 'c' * 64 for key in script.TRUST_KEYS}}
+        self.runtime_trust_override = None
 
     def get(self, name):
         return next(d for d in self.data["deployments"] if d["metadata"]["name"] == name)
@@ -119,6 +122,8 @@ class Cluster(script.Writers):
         if args[:2] == ("auth", "can-i"):
             return "no" if args[2:4] == self.denied else "yes"
         if args[0] == "get":
+            if args[1] == 'configmap/adp-worker-authority-config':
+                return json.dumps(self.trust_config) if self.trust_config is not None else ''
             if args[1].startswith("deployment/"):
                 return json.dumps(self.get(args[1].split("/", 1)[1]))
             return json.dumps({"items": copy.deepcopy(self.data[args[1]])})
@@ -127,6 +132,15 @@ class Cluster(script.Writers):
             if self.after_exec:
                 action, self.after_exec = self.after_exec, None
                 action(self)
+            if args[-1] in (script.TRUST_READ, script.INACTIVE_BOOTSTRAP_READ):
+                pod = next(p for p in self.data['pods'] if p['metadata']['name'] == args[1].removeprefix('pod/'))
+                container = next(c for c in pod['spec']['containers'] if c['name'] == args[args.index('-c') + 1])
+                env = {e['name']: e.get('value', '') for e in container.get('env', [])}
+                if args[-1] == script.INACTIVE_BOOTSTRAP_READ:
+                    return subprocess.check_output([sys.executable, '-S', '-c', args[-1]], env=env, text=True)
+                defaults = self.trust_config['data'] if self.trust_config is not None else {}
+                trust = {key: env.get(key, defaults.get(key, '')) for key in script.TRUST_KEYS}
+                return json.dumps({'worker_trust_sha256': self.runtime_trust_override or script.digest(trust)})
             return json.dumps({"authority_enabled": True, "claims_enabled": True, "source_hashes": self.hashes})
         if args[0] == "patch":
             name = args[1].split("/", 1)[1]
@@ -145,10 +159,12 @@ class Cluster(script.Writers):
                 if op["op"] == "test" and value != op["value"]:
                     raise RuntimeError("JSON Patch test failed")
             writes = [op for op in patch if op["op"] != "test"]
-            assert len(writes) == 1 and writes[0]["op"] == "replace" and writes[0]["path"].endswith("/image")
+            assert len(writes) == 1
+            field = writes[0]['path'].rsplit('/', 1)[1]
+            assert (writes[0]['op'], field) in {('replace', 'image'), ('add', 'env')}
             self.patches.append(patch)
             index = int(writes[0]["path"].split("/")[-2])
-            dep["spec"]["template"]["spec"]["containers"][index]["image"] = writes[0]["value"]
+            dep["spec"]["template"]["spec"]["containers"][index][field] = writes[0]["value"]
             dep["metadata"]["resourceVersion"] = "11"
             for pod in list(self.data["pods"]):
                 if pod["metadata"]["name"] != name + "-pod":
@@ -163,6 +179,231 @@ class Cluster(script.Writers):
                 self.after_patch(dep)
             return "deployment.apps/" + name
         raise AssertionError(f"Unexpected command {args[:2]}")
+
+
+class TrustCluster(script.WorkerTrust):
+    def __init__(self, *, enrolled=True):
+        cluster = Cluster(enrolled=enrolled)
+        self.__dict__.update(cluster.__dict__)
+        for dep in self.data['deployments']:
+            if dep['metadata']['name'] not in (PRIMARY, CHAT, AUX):
+                continue
+            container = dep['spec']['template']['spec']['containers'][0]
+            container['image'] = NEW
+            # A inherited second key and two stale explicit values both occur
+            # in real clusters; do not assume every env entry already exists.
+            container['env'].append({'name': script.TRUST_KEYS[0], 'value': 'sha256:' + 'd' * 64})
+            if dep['metadata']['name'] == CHAT:
+                container['env'].append({'name': script.TRUST_KEYS[1], 'valueFrom': {'configMapKeyRef': {'name': 'obsolete', 'key': 'trust'}}})
+            for pod in self.data['pods']:
+                if pod['metadata']['name'] == dep['metadata']['name'] + '-pod':
+                    pod['spec'] = copy.deepcopy(dep['spec']['template']['spec'])
+                    pod['status']['containerStatuses'][0]['imageID'] = 'docker-pullable://' + NEW
+        super().__init__(namespace='adp-gateway', image=NEW, inventory=cluster.inventory, timeout=0)
+
+    get = Cluster.get
+    kubectl = Cluster.kubectl
+
+
+def test_trust_sync_covers_primary_chat_and_enrolled_auxiliary_preserving_every_other_field():
+    cluster = TrustCluster()
+    before = copy.deepcopy(cluster.data['deployments'])
+    result = cluster.run()
+    assert len(cluster.patches) == 3
+    assert all(p['worker_trust_matches'] for p in result['pods'])
+    for original, actual in zip(before, cluster.data['deployments'], strict=True):
+        expected = copy.deepcopy(original['spec'])
+        if original['metadata']['name'] in (PRIMARY, CHAT, AUX):
+            target = expected['template']['spec']['containers'][0]
+            untouched = [x for x in target['env'] if x['name'] not in script.TRUST_KEYS]
+            actual_env = actual['spec']['template']['spec']['containers'][0]['env']
+            assert [x for x in actual_env if x['name'] not in script.TRUST_KEYS] == untouched
+            target['env'] = actual_env
+            assert {x['name']: x['value'] for x in actual_env if x['name'] in script.TRUST_KEYS} == cluster.trust_config['data']
+        assert actual['spec'] == expected
+    assert all([(p['op'], p['path']) for p in patch[:3]] == [('test', '/metadata/uid'), ('test', '/metadata/generation'), ('test', '/spec')] for patch in cluster.patches)
+    assert all(patch[-1]['path'].endswith('/env') for patch in cluster.patches)
+
+
+def test_trust_sync_preview_reports_stale_values_without_mutation_and_replay_is_idempotent():
+    cluster = TrustCluster()
+    preview = cluster.run(preview=True)
+    assert not cluster.patches
+    assert not any(p['worker_trust_matches'] for p in preview['pods'])
+    cluster.run()
+    cluster.patches.clear()
+    assert cluster.run()['status'] == 'verified'
+    assert cluster.run(verify_only=True)['status'] == 'verified'
+    assert not cluster.patches
+
+
+def test_trust_sync_refuses_duplicate_explicit_keys_before_any_patch():
+    cluster = TrustCluster()
+    target = cluster.get(CHAT)['spec']['template']['spec']['containers'][0]
+    target['env'].append({'name': script.TRUST_KEYS[0], 'value': 'disabled'})
+    with pytest.raises(ValueError, match='Duplicate explicit'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_trust_verification_accepts_correct_inherited_values_without_patching():
+    cluster = TrustCluster()
+    for dep in cluster.data['deployments']:
+        for container in dep['spec']['template']['spec']['containers']:
+            container['env'] = [x for x in container.get('env', []) if x['name'] not in script.TRUST_KEYS]
+    for pod in cluster.data['pods']:
+        for container in pod['spec']['containers']:
+            container['env'] = [x for x in container.get('env', []) if x['name'] not in script.TRUST_KEYS]
+    result = cluster.run(verify_only=True)
+    assert all(p['worker_trust_matches'] for p in result['pods'])
+    assert not cluster.patches
+
+
+def test_trust_sync_refuses_unregistered_application_before_any_patch():
+    cluster = TrustCluster(enrolled=False)
+    with pytest.raises(ValueError, match='Unregistered or uncertain application writer'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_trust_sync_refuses_replaced_registered_uid_before_any_patch():
+    cluster = TrustCluster()
+    cluster.get(AUX)['metadata']['uid'] = 'replacement-uid'
+    with pytest.raises(ValueError, match='UID changed'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_trust_sync_fences_concurrent_configuration_update():
+    cluster = TrustCluster()
+    cluster.before_patch = lambda dep: dep['spec'].update(replicas=2)
+    with pytest.raises(RuntimeError, match='JSON Patch test failed'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_trust_sync_waits_for_old_terminating_processes_with_stale_trust():
+    cluster = TrustCluster()
+    cluster.keep_old = True
+    with pytest.raises(ValueError, match='including old terminating processes'):
+        cluster.run()
+
+
+def test_trust_sync_refuses_stale_runtime_even_if_pod_spec_is_current():
+    cluster = TrustCluster()
+    cluster.runtime_trust_override = 'f' * 64
+    with pytest.raises(ValueError, match='Running Gateway worker trust differs'):
+        cluster.run()
+
+
+def test_trust_sync_refuses_changed_authority_configmap_during_observation():
+    cluster = TrustCluster()
+    cluster.after_exec = lambda c: c.trust_config['data'].update({key: 'sha256:' + 'e' * 64 for key in script.TRUST_KEYS})
+    with pytest.raises(ValueError, match='ConfigMap changed'):
+        cluster.run()
+
+
+@pytest.mark.parametrize('values', [{}, {script.TRUST_KEYS[0]: 'disabled', script.TRUST_KEYS[1]: 'sha256:' + 'a' * 64},
+    {key: 'sha256:' + 'z' * 64 for key in script.TRUST_KEYS}, {key: ','.join(['sha256:' + 'a' * 64] * 2) for key in script.TRUST_KEYS}])
+def test_trust_sync_rejects_missing_inconsistent_or_invalid_authority_without_patching(values):
+    cluster = TrustCluster()
+    cluster.trust_config['data'] = values
+    with pytest.raises(ValueError, match='ConfigMap'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_trust_probe_reports_only_hash_without_environment_values():
+    values = {key: 'sha256:' + 'e' * 64 for key in script.TRUST_KEYS}
+    output = subprocess.check_output([sys.executable, '-S', '-c', script.TRUST_READ], env={**os.environ, **values}, text=True)
+    assert json.loads(output) == {'worker_trust_sha256': script.digest(values)}
+    assert all(value not in output for value in values.values())
+
+
+def bootstrap_cluster():
+    cluster = TrustCluster()
+    cluster.allow_inactive_bootstrap = True
+    cluster.trust_config = None
+    for spec in [d['spec']['template']['spec'] for d in cluster.data['deployments']] + [p['spec'] for p in cluster.data['pods']]:
+        for container in spec['containers']:
+            container['env'] = [{'name': 'AGENT_AUTHORITY_ENABLED', 'value': 'false'},
+                {'name': 'ADP_WORK_CLAIMS_ENABLED', 'value': 'false'},
+                *[{'name': key, 'value': 'disabled'} for key in script.TRUST_KEYS]]
+    return cluster
+
+
+def test_missing_worker_configmap_allows_proven_inactive_gateway_bootstrap_without_mutation():
+    cluster = bootstrap_cluster()
+    before = copy.deepcopy(cluster.data)
+    result = cluster.run()
+    assert result['status'] == 'inactive_bootstrap'
+    assert result['trust_mutations'] == 0 and not result['worker_authority_config_present']
+    assert len(result['pods']) == 3 and all(p['inactive_authority_proven'] for p in result['pods'])
+    assert not cluster.patches and cluster.data == before
+
+
+@pytest.mark.parametrize('key,value', [('AGENT_AUTHORITY_ENABLED', 'true'), ('ADP_AGENT_AUTHORITY_ENABLED', 'true'),
+    ('ADP_WORK_CLAIMS_ENABLED', 'true'), ('ADP_TASK_API_READ_ENABLED', 'true'),
+    ('ADP_TASK_API_WORKER_ENABLED', 'true'), ('AGENT_AUTHORITY_ENABLED', 'invalid'),
+    ('AGENT_WORKER_IMAGE_DIGESTS', 'sha256:' + 'a' * 64), ('AGENT_TASK_SOURCE_ROLE_ARN', 'arn:example:worker'),
+    ('AGENT_DISPATCH_QUEUE_URL', 'https://example.invalid/worker')])
+def test_missing_configmap_is_not_bootstrap_for_enabled_or_configured_writer(key, value):
+    cluster = bootstrap_cluster()
+    target = next(p for p in cluster.data['pods'] if p['metadata']['name'] == AUX + '-pod')['spec']['containers'][0]
+    target['env'] = [e for e in target['env'] if e['name'] != key] + [{'name': key, 'value': value}]
+    with pytest.raises(ValueError, match='enabled or configured Gateway'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_worker_rollout_never_uses_inactive_gateway_bootstrap_exception():
+    cluster = bootstrap_cluster()
+    cluster.allow_inactive_bootstrap = False
+    with pytest.raises(ValueError, match='ConfigMap is missing'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_bootstrap_still_refuses_duplicate_explicit_trust_keys():
+    cluster = bootstrap_cluster()
+    cluster.get(PRIMARY)['spec']['template']['spec']['containers'][0]['env'].append({'name': script.TRUST_KEYS[0], 'value': 'disabled'})
+    with pytest.raises(ValueError, match='Duplicate explicit'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_configmap_disappearance_never_becomes_inactive_bootstrap():
+    cluster = TrustCluster()
+    cluster.allow_inactive_bootstrap = True
+    cluster.after_exec = lambda c: setattr(c, 'trust_config', None)
+    with pytest.raises(ValueError, match='disappeared during rollout'):
+        cluster.run()
+
+
+def test_bootstrap_includes_old_terminating_writers_in_inactive_proof():
+    cluster = bootstrap_cluster()
+    old = copy.deepcopy(next(p for p in cluster.data['pods'] if p['metadata']['name'] == AUX + '-pod'))
+    old['metadata'].update(name=AUX + '-old', uid=AUX + '-old-uid', deletionTimestamp='2026-01-01T00:00:00Z')
+    old['spec']['containers'][0]['env'].append({'name': 'AGENT_WORKER_ROLE_ARN', 'value': 'arn:example:worker'})
+    cluster.data['pods'].append(old)
+    with pytest.raises(ValueError, match='enabled or configured Gateway'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_configmap_access_error_is_not_absence():
+    cluster = bootstrap_cluster()
+    original = cluster.kubectl
+
+    def denied(*args, **kwargs):
+        if args[:2] == ('get', 'configmap/adp-worker-authority-config'):
+            raise RuntimeError('read forbidden')
+        return original(*args, **kwargs)
+
+    cluster.kubectl = denied
+    with pytest.raises(RuntimeError, match='read forbidden'):
+        cluster.run()
+    assert not cluster.patches
 
 
 def test_updates_chat_and_explicit_auxiliary_images_preserving_every_other_spec_field():
@@ -832,7 +1073,8 @@ def test_cli_private_report_is_bound_to_selected_source_and_exact_local_hashes(c
     captured = {}
 
     def run(self, **kwargs):
-        captured.update(self.source_hashes)
+        if self.source_hashes is not None:
+            captured.update(self.source_hashes)
         return {"status": "verified", "deployments": [], "pods": []}
 
     monkeypatch.setattr(script.Writers, "run", run)
