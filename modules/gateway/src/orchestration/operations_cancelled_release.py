@@ -174,7 +174,15 @@ async def reconcile_cancelled_release(session, *, node, flow, execution, report,
 
 
 async def _reconcile(session, *, node, flow, execution, report, contract, policy, guard, resolver):
-    require(node.state == "failed" and execution.status == execution.phase == "concluded" and execution.pending_action_key is None)
+    require(node.state in {"failed", "ready"} and execution.status == execution.phase == "concluded" and execution.pending_action_key is None)
+    if node.state == "ready":
+        from .operations_resume_retry import retry_context
+
+        resumed = await retry_context(session, node, node.attempts)
+        require(
+            resumed is not None and resumed["reason"] == "operations_runtime_unverified" and resumed["execution_id"] == execution.id,
+            "resume_unverified",
+        )
     require(flow.org_id == node.org_id == execution.org_id == report.org_id and flow.id == node.flow_id == execution.flow_id == report.flow_id)
     require(node.id == execution.node_id == report.node_id and node.attempts == execution.cycle == report.attempt)
     require(flow.state in {"pending", "running"} and not flow.execution_paused and flow.archived_at is None)

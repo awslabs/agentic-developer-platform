@@ -268,7 +268,6 @@ async def _retry_release(session, node, contract, plan, *, installation_id, repo
     if (
         previous_plan is None
         or previous_contract is None
-        or unresolved is not None
         or report is None
         or report.persona != contract.node.executor.persona
         or report.installation_id != installation_id
@@ -280,6 +279,28 @@ async def _retry_release(session, node, contract, plan, *, installation_id, repo
     recorded = report.dispatch_metadata["orchestration"]["release_binding"]
     if recorded.get("accepted_plan_hash") != previous_plan.plan_hash:
         raise CycleBlockedError("operations_release_retry_plan_changed")
+    if unresolved is not None:
+        # Resume and automatic recovery must settle the same terminal external
+        # effect. A human failed->ready edge is not evidence that its workflow
+        # stopped; use the existing provider/lease reconciliation before admission.
+        from .operations_cancelled_release import reconcile_cancelled_release
+        from .policy_admission import load_in_force_policy
+
+        admission = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
+        if (
+            recovery.get("resume_decision_id") is None
+            or recovery["reason"] != "operations_runtime_unverified"
+            or admission.refusal is not None
+            or admission.policy is None
+            or admission.plan_version != contract.plan_version
+        ):
+            raise CycleBlockedError("operations_release_retry_evidence_unverified")
+        flow = await session.get(OrchestrationFlow, node.flow_id)
+        result = await reconcile_cancelled_release(
+            session, node=node, flow=flow, execution=execution, report=report, contract=previous_contract, policy=admission.policy
+        )
+        if result != "reconciled":
+            raise CycleBlockedError(result)
     return recorded, previous_contract
 
 

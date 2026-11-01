@@ -918,7 +918,15 @@ async def test_refused_ancestry_drains_sibling_reads():
     ],
 )
 async def test_settled_release_retries_with_identical_pins(  # noqa: F811
-    session, monkeypatch, governed_work_ownership, invalid, recovery_mode, terminal_outcome, initial_state="running", generic_role_change=None
+    session,
+    monkeypatch,
+    governed_work_ownership,
+    invalid,
+    recovery_mode,
+    terminal_outcome,
+    initial_state="running",
+    generic_role_change=None,
+    native_outcome=None,
 ):
     from src.orchestration.developer_recovery import recover_developer, recovery_id
     from src.orchestration.results import observe_results
@@ -1000,6 +1008,28 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
     recovery = await session.get(
         OrchestrationDecision, recovery_id(node.id, 1, operations=True) if recovery_mode == "automatic" else resumed.decision_id
     )
+    if native_outcome is not None:
+        pending = OrchestrationAction(
+            org_id=node.org_id,
+            execution_id=previous.id,
+            operation_key="native-release:pending",
+            kind="operations_native_release_dispatch",
+            status="prepared",
+            attempt=1,
+            detail={},
+        )
+        session.add(pending)
+
+        async def reconcile(database, **scope):
+            assert database is session and scope["node"].id == node.id and scope["execution"].id == previous.id
+            assert scope["report"].run_id == run_id and scope["node"].state == "ready"
+            if native_outcome == "reconciled":
+                pending.status = "failed"
+                await database.flush()
+            return native_outcome
+
+        reconciler = AsyncMock(side_effect=reconcile)
+        monkeypatch.setattr("src.orchestration.operations_cancelled_release.reconcile_cancelled_release", reconciler)
     if invalid == "missing_recovery":
         await session.delete(recovery)
     elif invalid in {"wrong_recovery_actor", "foreign_recovery"}:
@@ -1174,6 +1204,13 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
             fixture.provider.contains.side_effect = contains
     await session.commit()
     retried = await run_dispatch_pass(session, _config())
+    if native_outcome is not None:
+        reconciler.assert_awaited_once()
+        if native_outcome != "reconciled":
+            assert retried.dispatched == 0 and retried.pending == []
+            assert node.state == "ready" and node.attempts == 1 and pending.status == "prepared"
+            return
+        assert pending.status == "failed"
     if generic_role_change not in {None, "add"}:
         assert retried.dispatched == 0 and retried.pending == [], retried.per_org
         assert node.attempts == 1 and node.state == "ready"
@@ -1217,6 +1254,13 @@ async def test_settled_release_retries_with_identical_pins(  # noqa: F811
             session, node=node, execution=current, contract=await accepted_node_contract(session, node), run_id=second["message_id"]
         )
         == second["orchestration"]["deployment_revisions"]
+    )
+
+
+@pytest.mark.parametrize("outcome", ["reconciled", "native_cancel_recovery_jobs_unverified", "native_cancel_recovery_evidence_unavailable"])
+async def test_resumed_release_reconciles_before_dispatch(session, monkeypatch, governed_work_ownership, outcome):  # noqa: F811
+    await test_settled_release_retries_with_identical_pins(
+        session, monkeypatch, governed_work_ownership, None, "resume", "complete", native_outcome=outcome
     )
 
 
