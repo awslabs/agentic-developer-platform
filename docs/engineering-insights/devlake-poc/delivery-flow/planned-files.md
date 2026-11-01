@@ -1,5 +1,11 @@
 # Planned implementation files
 
+The 2026-11-01 [existing-connection refinement](../existing-connection-reuse.md#delivery-and-verification)
+adds the current repair's integration file plan. #9437 retains one implementation
+owner; the coordinator includes its reviewed source/component dependencies in
+the live launch amendment. The historical authored proposal below is not replayed
+over the running plan, and no per-story deployment is added.
+
 Future implementation ownership; these are not files implemented by this planning PR. `create` is new, `modify` already exists, and `modify_after` is ordered behind its creator. The proposal JSON is authoritative. Operations repair authority is the smaller explicit set in [repair scope](repair-scope.json); file plans alone grant none.
 
 ## S01 — #8888
@@ -221,3 +227,26 @@ the existing S03 branch helpers; integrate current authority, IAM and SQL APIs.
 | Fresh serving authorization and policy descriptors | create | `modules/insights/tests/devlake_poc/test_s13.py` |
 | Fresh serving authorization and policy descriptors | modify | `modules/insights/results.py` |
 | Fresh serving authorization and policy descriptors | modify | `modules/gateway/src/insights_results/routes.py` |
+
+## S14 — provider expansion
+
+Ordered after #9437's verified merge. Existing files below are extended;
+proposed files are created by S14. Exact schema paths follow the reviewed #9437
+contract. This list does not grant operations repair or deployment authority.
+
+| Group | Change | File |
+|---|---|---|
+| Three injected providers | create | `modules/connectors/devlake/patches/0003-provider-expansion.patch` |
+| Source/provenance | modify | `modules/connectors/devlake/source-lock.json`, `patches/series`, `README.md` |
+| Served discovery | modify after #9437 | `modules/connectors/devlake/cmd/connector-api/main.go`, `main_test.go` |
+| Current ADP authority | modify after #9437 | `modules/gateway/src/internal/connector_source_broker.py`, `modules/gateway/src/product_onboarding/discovery.py` |
+| Profile/capability types | modify | `modules/gateway/src/product_onboarding/source_discovery.py`, `modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx`; related versioned schema and installed CLI definitions |
+| Actual served process checks | create | `tests/e2e/product_onboarding/test_devlake_provider_expansion.py` |
+| Owned disposable lab | create | `modules/connectors/devlake/fixtures/manifest.schema.json`, `compose.yaml`, `lifecycle.py`, `test_lifecycle.py`; pinned Jenkins/Argo/sample workload configuration |
+| Bounded facts and cell handoff | modify | `modules/connectors/devlake/sourceapi/records.go`, `modules/insights/poc/devlake/cmd/collector-worker/internal/collection/normalize.go` |
+| Pilot and closure consumers | modify after #9437 | `modules/insights/poc/devlake/provider_profile_source.py`, `criterion_producers.py`, `verify_campaign.py`, `complete_campaign.py` |
+| Expansion evidence tests | create | `modules/insights/tests/devlake_poc/test_provider_expansion.py` |
+| Revised runtime contracts | modify | `docs/engineering-insights/devlake-poc/pilot-contract.json`, `source-field-map.json`, `delivery-flow/acceptance-mapping.json`, `delivery-flow/launch-contract.json` |
+| One campaign and cleanup | modify after #9437 | `.github/workflows/devlake-poc-qualify.yml`, `_devlake-poc-window.yml`, `insights-poc-finalize.yml`; module-local implementation helpers |
+
+Original S01–S13/repair file groups and stable acceptance IDs are retained.

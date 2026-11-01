@@ -8,13 +8,14 @@ broader capability. The POC informs that delivery without replacing its lineage,
 evidence or authorization contracts.
 
 This directory is the canonical home for the POC architecture, story designs and
-delivery flow. The flow is registered and inactive; implementation and live
-acceptance remain outstanding.
+delivery flow. The flow is active; implementation repair and the provider expansion precede
+the live campaign. Implementation progress is not live acceptance.
 
 | Start here | Purpose |
 |---|---|
+| [Selected providers](provider-expansion.md) | User-approved SonarQube/Jenkins/Argo CD expansion, disposable lab and acceptance amendment. |
 | [Architecture](architecture.md) | Shared design for Go connector reuse, Profile integration, tenant/Project isolation, normalization and evidence lineage. |
-| [S01 evaluation contract](evaluation-contract.md) | Proposed pilot boundaries, two-provider candidate field map, independent measurement plan and private-binding readiness inventory; source-owner verification is pending. |
+| [S01 evaluation contract](evaluation-contract.md) | Original pilot boundaries/field map, measurement plan and readiness inventory; S14 must migrate the runtime contract for the selected three providers before live admission. |
 | [Optional deployment](optional-deployment.md) | Default-off feature flags and separate connector/collection infrastructure. Connector-only onboarding needs no Insights database; collection uses separate cell databases and roles on the existing PostgreSQL instance with renewable IAM-only authentication. |
 | [Story designs and dependencies](backlog.md) | The 13 feature stories, their individual design contracts and implementation prerequisites. |
 | [Traceability](traceability.md) | Epic criteria and story acceptance/scenario mappings. |
