@@ -61,6 +61,7 @@ get ``None`` from :meth:`ReservationStore.reserve` to signal exactly that.
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -288,7 +289,9 @@ for i = 1, #KEYS do
             end
             if not retained and redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
             adjusted = adjusted + 1
-        else
+        elseif redis.call('HEXISTS', KEYS[i], '__initialized__') == 0 then
+            -- Strict accounting is not a disposable settlement-lag cache.
+            -- A late finalizer must not delete the only retained charge.
             redis.call('HDEL', KEYS[i], request_id)
         end
     end
@@ -456,6 +459,12 @@ class ReservationStore:
         """
         if not targets:
             return ReservationOutcome(admitted=True)
+
+        # Model callers can outlive a gateway rollout. Upgrade old deadlines at
+        # their actual spending boundary too, not only at node admission.
+        for target in targets:
+            if self._is_flow_meter(target) and not await self.extend_flow_retention(target):
+                return None
 
         now = self._clock()
 
@@ -645,6 +654,105 @@ class ReservationStore:
         except Exception:
             logger.warning("Policy budget snapshot unavailable")
             return None
+
+    @staticmethod
+    def _is_flow_meter(target: ReservationTarget) -> bool:
+        return (
+            target.require_initialization
+            and target.entity_type == "flow"
+            and target.entity_id.endswith(":models")
+            and target.period_type == "run"
+            and target.period_start == "lifetime"
+        )
+
+    async def extend_flow_retention(self, target: ReservationTarget, *, expected_entries: dict[str, str] | None = None) -> bool:
+        """Keep an existing flow's complete denominator through its policy window.
+
+        Older flows can still carry the former two-day field and key deadlines.
+        Extend amounts in place, atomically with concurrent finalizers. Receipt
+        deadlines and unknown-usage markers are deliberately unchanged: keeping
+        accounting must never turn an overdue request into a fresh pending one.
+        A missing or malformed meter is refused, never initialized from usage.
+        """
+        if not self._is_flow_meter(target):
+            return False
+        script = """
+        local key, now, ttl = KEYS[1], tonumber(ARGV[1]), tonumber(ARGV[2])
+        if ARGV[3] ~= '' then
+            local expected = cjson.decode(ARGV[3])
+            local count = 0
+            for field, value in pairs(expected) do
+                count = count + 1
+                if redis.call('HGET', key, field) ~= value then return 0 end
+            end
+            if redis.call('HLEN', key) ~= count then return 0 end
+        end
+        local anchor = redis.call('HGET', key, '__initialized__')
+        if not anchor then return 0 end
+        local function parse(value)
+            local a, d = string.match(value, '^([^:]+):([^:]+)$')
+            a, d = tonumber(a), tonumber(d)
+            if not a or not d or a ~= a or d ~= d or a < 0 or d < 0
+                or a == math.huge or d == math.huge then return nil end
+            return a, d
+        end
+        local a = parse(anchor)
+        if a ~= 0 then return 0 end
+        local entries = redis.call('HGETALL', key)
+        local latest = now + ttl
+        local renew = false
+        local renewal_floor = latest - math.min(86400, ttl / 10)
+        local retained = false
+        -- Validate the whole hash before the first write.
+        for i = 1, #entries, 2 do
+            local field, value = entries[i], entries[i + 1]
+            local amount, deadline = parse(value)
+            if not amount then return 0 end
+            local id = string.match(field, '^pending:(.+)$')
+                or string.match(field, '^bounded:(.+)$')
+                or string.match(field, '^unbounded:(.+)$')
+                or string.match(field, '^retained:(.+)$')
+            if id and (amount ~= 0 or redis.call('HEXISTS', key, id) == 0) then return 0 end
+            if string.sub(field, 1, 9) == 'retained:' then retained = true end
+            if not id or string.sub(field, 1, 8) == 'bounded:' then
+                latest = math.max(latest, deadline)
+                if deadline < renewal_floor then renew = true end
+            end
+        end
+        for i = 1, #entries, 2 do
+            local field, value = entries[i], entries[i + 1]
+            -- Preserve pending/unknown/retained marker times byte-for-byte.
+            if renew and string.sub(field, 1, 8) ~= 'pending:'
+                and string.sub(field, 1, 10) ~= 'unbounded:'
+                and string.sub(field, 1, 9) ~= 'retained:' then
+                local amount, deadline = string.match(value, '^([^:]+):([^:]+)$')
+                if tonumber(deadline) < latest then
+                    redis.call('HSET', key, field, amount .. ':' .. latest)
+                end
+            end
+        end
+        local current_ttl = redis.call('TTL', key)
+        if retained then
+            redis.call('PERSIST', key)
+        elseif current_ttl >= 0 and current_ttl < math.ceil(latest - now) then
+            redis.call('EXPIRE', key, math.ceil(latest - now))
+        end
+        return 1
+        """
+        try:
+            return bool(
+                await (await self._get_client()).eval(
+                    script,
+                    1,
+                    target.key(),
+                    self._clock(),
+                    self._ttl_for(target),
+                    json.dumps(expected_entries) if expected_entries is not None else "",
+                )
+            )
+        except Exception:
+            logger.warning("Flow accounting retention unavailable; existing amounts retained")
+            return False
 
     async def retain_failed_bound(self, request_id: str, target: ReservationTarget) -> bool:
         """Keep the entire admitted bound after HTTP 5xx or a stream interruption.

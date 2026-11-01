@@ -90,6 +90,8 @@ async def prepare_flow_meter(
             outcome = await store.reserve("__initialized__", Decimal(0), [replace(target, require_initialization=False)])
             if outcome is None or not outcome.admitted:
                 return False
+        if not await store.extend_flow_retention(target):
+            return False
         return await store.snapshot(target) is not None
     except Exception:
         return False
@@ -123,6 +125,10 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
         return None
     target = meter_target(org_id=org_id, flow_id=flow_id, policy=policy)
     try:
+        # Upgrade old field/key deadlines before any receipt can prune a charge.
+        # This retains existing accounting only; an absent meter stays refused.
+        if not await store.extend_flow_retention(target):
+            return None
         ids = await store.unresolved_requests(target)
         # Batch IDs rather than limit matching rows: legacy/untrusted receipts
         # must not starve a later recoverable request.

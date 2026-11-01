@@ -35,6 +35,36 @@ Preserve unresolved exposure conservatively and keep an attributed before/after
 record. Do not restore an entire shared cache over active flows, zero the meter,
 disable enforcement, or mark the code gate passed manually.
 
+Existing meters also need their old per-request deadlines extended. Merely
+changing the TTL used for new reservations leaves an idle or paused flow's
+earlier charges exposed to expiration. The model spending boundary and flow
+admission now extend the retained inventory atomically before using it. The
+extension preserves exact amounts, pending receipt deadlines, unknown markers
+and longer existing retention. A late finalizer cannot delete an expired charge
+from an initialized meter.
+
+For idle or paused flows, run the privileged
+`modules/gateway/scripts/extend-flow-meter-retention.py` with the selected AWS
+account, organization, flow and reason. Its default preview makes no changes.
+Apply with the preview's `--expected-digest` and `--apply`. An append-only
+decision captures the original inventory before the compare-and-swap update;
+another records completion. Concurrent accounting changes, a missing meter or
+malformed entries refuse the operation. The command changes no spending limits,
+work receipts, execution state or pause setting. Retention maintenance does not
+establish that an already partially lost inventory is complete.
+
+If a complete inventory cannot be recovered, the privileged
+`restore_exhausted_flow_meter` primitive can retain the entire enforced
+historical ceiling. Before using it, an operator must fence old workers, verify
+that ceiling over the historical execution window and record immutable recovery
+evidence. It preserves attributed receipts as actual spend and records the
+remaining amount as a separate unresolved exposure hold. The atomic write only
+accepts a missing meter; it neither overwrites surviving state nor changes the
+usage ledger. Its result has **zero available headroom**. Continuing then needs
+an explicit human-approved budget increase through the existing budget API;
+restoration itself grants no new allowance. This is a conservative bound, not a
+claim that the lost request inventory has been reconstructed exactly.
+
 ## Remaining live handoff
 
 The original launch contract deliberately contains unresolved private bindings.
