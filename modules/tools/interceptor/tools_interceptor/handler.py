@@ -24,6 +24,7 @@ AUDIT_FIELDS = frozenset({
 VENDOR_TOOL_SCOPES = {
     "github___get_user": "read:user",
     "jira___get_issue": "read:jira-work",
+    "atlassian___get_project_context": "read:jira:agent-interface",
     "atlassian___search_jira": "search:jira:agent-interface",
     "atlassian___get_jira_issue": "read:jira:agent-interface",
     "atlassian___search_confluence": "search:confluence:agent-interface",

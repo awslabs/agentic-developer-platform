@@ -11,7 +11,7 @@ from sqlalchemy.exc import DBAPIError
 
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
-from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_gateway_upgrade_installs_real_knowledge_tables_without_metadata_creation(pg_url):
@@ -78,7 +78,9 @@ def test_gateway_upgrade_installs_real_knowledge_tables_without_metadata_creatio
             for statement in ("UPDATE l5_devops_knowledge_effects SET phase='ready'", "DELETE FROM l5_devops_knowledge_effects"):
                 with pytest.raises(DBAPIError, match="append-only"), connection.begin_nested():
                     connection.execute(text(statement))
-            with pytest.raises(RuntimeError, match=HEAD_DOWNGRADE_REFUSAL):
+            with pytest.raises(
+                RuntimeError, match="The L5 release retains owner authorization and qualification history and cannot safely be reversed"
+            ):
                 bridge.module.downgrade()
             assert connection.scalar(select(KnowledgeEffect.phase)) == "planned"
     finally:

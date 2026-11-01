@@ -17,6 +17,7 @@ CATALOGUE_FIELDS = {
     "ADP_TOOLS_ATLASSIAN_READS_SHA256",
     "ADP_TOOLS_ATLASSIAN_WRITES_SHA256",
     "ADP_TOOLS_ATLASSIAN_WRITES_ENABLED",
+    "ADP_TOOLS_ATLASSIAN_SYSTEM_ENABLED",
 }
 RELEASE_FIELDS = {"ADP_TOOL_ADAPTER_RELEASE", "ADP_TOOL_ADAPTER_LEGACY_ENABLED"}
 
@@ -67,6 +68,7 @@ def desired(backend, release, configuration):
         "ADP_TOOL_ADAPTER_LEGACY_ENABLED": "true",
         "ADP_TOOLS_ATLASSIAN_WRITES_ENABLED": str(settings.write_enabled).lower(),
         "ADP_TOOLS_ATLASSIAN_WRITES_SHA256": "",
+        "ADP_TOOLS_ATLASSIAN_SYSTEM_ENABLED": str(getattr(settings, "system_context_enabled", False)).lower(),
     }
     for name in CONNECTORS:
         prefix = f"ADP_TOOLS_{name.upper()}_"
@@ -84,10 +86,16 @@ def desired(backend, release, configuration):
         )
     schemas = dict(settings.read_schemas)
     tools = [{"name": alias, "description": alias, "inputSchema": schemas[alias]} for alias in sorted(schemas)]
+    if getattr(settings, "system_context_enabled", False):
+        from adp_tools.jira_context import context_tool
+
+        tools = sorted([*tools, context_tool()], key=lambda item: item["name"])
     result["ADP_TOOLS_ATLASSIAN_READS_SHA256"] = hashlib.sha256(canonical(tools).encode()).hexdigest()
     if settings.write_enabled:
         schemas.update(settings.write_schemas)
         tools = [{"name": alias, "description": alias, "inputSchema": schemas[alias]} for alias in sorted(schemas)]
+        if getattr(settings, "system_context_enabled", False):
+            tools = sorted([*tools, context_tool()], key=lambda item: item["name"])
         result["ADP_TOOLS_ATLASSIAN_WRITES_SHA256"] = hashlib.sha256(canonical(tools).encode()).hexdigest()
     return result
 

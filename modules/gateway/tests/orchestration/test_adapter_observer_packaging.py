@@ -19,6 +19,7 @@ def staged(tmp_path):
     for relative in (
         "modules/gateway/scripts/stage-contracts.sh",
         "modules/tools/adapters/runtime_evidence.py",
+        "modules/tools/adp_tools/jira_context.py",
         "modules/harness/jobs/harness_jobs/identity.py",
         "modules/insights/projection.py",
         "modules/insights/results.py",

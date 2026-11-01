@@ -3,5 +3,5 @@
 Keep explicit historical parent/revision assertions in their owning tests.
 """
 
-GATEWAY_HEAD = "180_l5_knowledge_evidence"
-HEAD_DOWNGRADE_REFUSAL = "The L5 release retains owner authorization and qualification history and cannot safely be reversed"
+GATEWAY_HEAD = "181_atlassian_forge"
+HEAD_DOWNGRADE_REFUSAL = "Retain Jira Identity provider references during application rollback; revoke connections through the managed API."

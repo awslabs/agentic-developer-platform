@@ -62,3 +62,36 @@ resource "aws_iam_role_policy" "atlassian_mcp_identity" {
     }])
   })
 }
+
+# A shared Jira identity is distinct from the user-federated OAuth identity.
+# These are AgentCore-managed keys; no external Secrets Manager secret is read.
+resource "aws_iam_role_policy" "jira_system_identity" {
+  count = var.atlassian_mcp_identity_enabled ? 1 : 0
+  name  = "adp-tools-jira-system-identity"
+  role  = aws_iam_role.runtime.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "JiraSystemWorkloadToken"
+        Effect = "Allow"
+        Action = ["bedrock-agentcore:GetWorkloadAccessToken"]
+        Resource = [
+          "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:workload-identity-directory/default",
+          "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-atlassian-mcp-system"
+        ]
+      },
+      {
+        Sid    = "JiraSystemApiKey"
+        Effect = "Allow"
+        Action = ["bedrock-agentcore:GetResourceApiKey"]
+        Resource = [
+          "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:workload-identity-directory/default",
+          "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-atlassian-mcp-system",
+          "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:token-vault/default",
+          "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:token-vault/default/apikeycredentialprovider/adp-tools-${var.environment}-atlassian-mcp-system-*"
+        ]
+      }
+    ]
+  })
+}

@@ -76,6 +76,10 @@ done
 mkdir -p "${TARGET}/harness-operation"
 cp -f "${REPO_ROOT}/modules/harness/jobs/harness_jobs/identity.py" "${TARGET}/harness-operation/identity.py"
 
+# Share only the dependency-light wire contract, not the adapter distribution.
+mkdir -p "${TARGET}/jira-context"
+cp -f "${REPO_ROOT}/modules/tools/adp_tools/jira_context.py" "${TARGET}/jira-context/contract.py"
+
 # The paid-domain Gateway composes the canonical lease/fencing implementation.
 # Stage the package from its owner; never duplicate its SQL/claim algorithms.
 mkdir -p "${TARGET}/harness-jobs/harness_jobs"

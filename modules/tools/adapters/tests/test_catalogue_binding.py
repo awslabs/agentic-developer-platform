@@ -12,13 +12,15 @@ from test_prepare_handoff import cloud as modeled_cloud
 cloud = modeled_cloud
 
 
-def test_installs_real_target_ids_and_matches_adapter_catalogue(cloud, monkeypatch):
+@pytest.mark.parametrize("system_enabled", [False, True])
+def test_installs_real_target_ids_and_matches_adapter_catalogue(cloud, monkeypatch, system_enabled):
     import asyncio
 
     import catalogue_binding
     from tool_adapters import atlassian_route
     from tool_adapters.config import AdapterConfiguration
 
+    cloud.runtime_settings["observation"]["system_context_enabled"] = system_enabled
     prepared = cloud.preparer().prepare()
     backend = cloud.backend(prepared, cloud.env)
     release = prepared["plan"]["after"]["release"]
@@ -44,6 +46,7 @@ def test_installs_real_target_ids_and_matches_adapter_catalogue(cloud, monkeypat
     published = json.dumps(packets[0]["tools"], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     for values in cloud.catalogue_maps.values():
         assert values["ADP_TOOLS_ATLASSIAN_READS_SHA256"] == hashlib.sha256(published).hexdigest()
+        assert values["ADP_TOOLS_ATLASSIAN_SYSTEM_ENABLED"] == str(system_enabled).lower()
         assert values["ADP_TOOLS_ATLASSIAN_WRITES_ENABLED"] == "false"
         assert values["ADP_TOOLS_ATLASSIAN_WRITES_SHA256"] == ""
         for name, route in prepared["plan"]["after"]["routes"].items():

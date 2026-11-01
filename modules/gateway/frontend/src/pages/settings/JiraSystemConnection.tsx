@@ -1,0 +1,167 @@
+import { useEffect, useState } from 'react';
+import { listProducts, type ProductSummary } from '@/services/products';
+import { disconnectJiraSystemConnection, verifyJiraSystemConnection, listJiraSystemConnections, saveJiraSystemConnection, type JiraSystemConnection as Connection } from '@/services/jiraContext';
+import { startJiraForgePairing, updateJiraConnectionAccess, type ForgePairing } from '@/services/jiraContext';
+
+export default function JiraSystemConnection() {
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [products, setProducts] = useState<ProductSummary[]>([]);
+  const [selected, setSelected] = useState<Connection | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [label, setLabel] = useState('Shared Jira');
+  const [site, setSite] = useState('');
+  const [key, setKey] = useState('');
+  const [expiry, setExpiry] = useState('');
+  const [allowed, setAllowed] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [ready, setReady] = useState(false);
+  const [forgeAvailable, setForgeAvailable] = useState(false);
+  const [method, setMethod] = useState<'service_account' | 'forge_app'>('service_account');
+  const [pairing, setPairing] = useState<ForgePairing | null>(null);
+
+  async function reload() {
+    const page = await listJiraSystemConnections();
+    setConnections(page.connections);
+    setForgeAvailable(page.forge_available === true);
+    setReady(true);
+  }
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const page = await listJiraSystemConnections();
+        const choices: ProductSummary[] = [];
+        let cursor: string | undefined;
+        do {
+          const products = await listProducts(cursor);
+          choices.push(...products.items);
+          cursor = products.next_cursor ?? undefined;
+        } while (cursor && active);
+        if (active) { setConnections(page.connections); setForgeAvailable(page.forge_available === true); setProducts(choices); setReady(true); }
+      } catch { if (active) setMessage('Shared Jira setup is unavailable in this deployment.'); }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!pairing) return;
+    let active = true;
+    let running = false;
+    const timer = window.setInterval(async () => {
+      if (running) return;
+      if (new Date(pairing.expires_at) <= new Date()) {
+        setPairing(null); setMessage('The connection code expired. Reconnect the pending app connection to generate a new code.');
+        return;
+      }
+      running = true;
+      try {
+        const page = await listJiraSystemConnections();
+        if (!active) return;
+        setConnections(page.connections);
+        const connection = page.connections.find(item => item.id === pairing.connection.id);
+        if (connection?.status === 'ready') {
+          setPairing(null); setMessage('ADP app connected. Choose its Jira projects in Product connections.');
+        } else if (!connection || connection.status === 'revoked') setPairing(null);
+      } catch { /* Keep the code until expiry; never claim a failed poll is a successful connection. */ }
+      finally { running = false; }
+    }, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [pairing]);
+
+  function edit(connection: Connection | null) {
+    setSelected(connection); setEditing(true); setKey(''); setMessage('');
+    setLabel(connection?.label ?? 'Shared Jira'); setSite(connection?.site_id ?? '');
+    setAllowed(connection?.product_ids ?? []); setExpiry('');
+    setMethod(connection?.connection_method ?? (forgeAvailable ? 'forge_app' : 'service_account'));
+  }
+  async function save(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setMessage('');
+    const apiKey = key;
+    setKey('');
+    try {
+      if (method === 'forge_app') {
+        if (selected?.status === 'ready') {
+          await updateJiraConnectionAccess(selected.id, { label, product_ids: allowed, expected_revision: selected.revision });
+          setMessage('Product access updated.');
+        } else {
+          const result = await startJiraForgePairing({ label, product_ids: allowed,
+            ...(selected ? { connection_id: selected.id, expected_revision: selected.revision } : {}),
+          });
+          setPairing(result);
+          setMessage('Install or open the ADP app in Jira and enter the connection code below.');
+        }
+      } else {
+      await saveJiraSystemConnection({ label, site_id: site.trim(), api_key: apiKey,
+        expires_at: new Date(`${expiry}T00:00:00Z`).toISOString(), product_ids: allowed,
+        ...(selected ? { expected_revision: selected.revision } : {}),
+      }, selected?.id);
+      setMessage('Shared Jira connection verified. Choose its Jira projects in Product connections.');
+      }
+      setEditing(false); setSelected(null);
+    } catch {
+      setEditing(false); setSelected(null);
+      setMessage(method === 'forge_app' ? 'Could not prepare the app connection. Refresh its status before retrying.' : 'Could not verify the connection. Check the service account token, site ID, expiry and Atlassian MCP permissions. Refresh before retrying.');
+    } finally {
+      try { await reload(); } catch { setReady(false); }
+      setBusy(false);
+    }
+  }
+  async function verify(connection: Connection) {
+    setBusy(true); setMessage('');
+    try { await verifyJiraSystemConnection(connection.id); await reload(); setMessage('Shared Jira identity and current tools verified.'); }
+    catch { setMessage('Verification failed. Check the app or service account’s Jira access and connection status.'); }
+    finally { setBusy(false); }
+  }
+  async function disconnect(connection: Connection) {
+    setBusy(true); setMessage('');
+    try {
+      const result = await disconnectJiraSystemConnection(connection.id);
+      await reload();
+      setMessage(result.provider_cleanup_pending ? 'Access revoked. Credential cleanup is pending; use Retry cleanup.' : 'Shared Jira access revoked.');
+    } catch { setMessage('Could not confirm revocation. Refresh status before retrying.'); }
+    finally { setBusy(false); }
+  }
+  return <details className="mt-4 border-t pt-3">
+    <summary className="cursor-pointer font-medium">Shared Jira access for Products</summary>
+    <p className="mt-2 text-sm">Share Jira access with Product members and their agents through an installed app or a service account.</p>
+    {message && <p aria-live="polite" className="mt-2 text-sm">{message}</p>}
+    {connections.map(connection => <div className="mt-3 rounded border p-3" key={connection.id}>
+      <p>{connection.label} · {new Date(connection.expires_at) <= new Date() && connection.status === 'ready' ? 'expired' : connection.status}</p>
+      <p className="text-sm">{connection.connection_method === 'forge_app' ? 'ADP app · Automatic token refresh' : `Service account · Expires ${new Date(connection.expires_at).toLocaleDateString()}`} · {connection.product_ids.length} Products</p>
+      {connection.status === 'ready' && <button type="button" disabled={busy} className="mr-3 underline" onClick={() => void verify(connection)}>Verify again</button>}
+      <button type="button" disabled={busy} className="mr-3 underline" onClick={() => edit(connection)}>{connection.connection_method === 'forge_app' ? (connection.status === 'ready' ? 'Change Product access' : 'Reconnect app') : 'Replace token or change access'}</button>
+      <button type="button" disabled={busy} className="underline" onClick={() => void disconnect(connection)}>{connection.status === 'revoked' ? 'Retry cleanup' : 'Revoke shared access'}</button>
+    </div>)}
+    {pairing && <div className="mt-3 space-y-2 rounded border p-3">
+      <a href={pairing.install_url} target="_blank" rel="noreferrer" className="underline">Install or open ADP app in Jira</a>
+      <label className="block">Connection code<input readOnly autoComplete="off" value={pairing.pairing_code} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
+      <p className="text-sm">Enter this code in the app’s Configure page. It expires at {new Date(pairing.expires_at).toLocaleTimeString()}. Waiting for Jira verification…</p>
+      <button type="button" disabled={busy} className="underline" onClick={() => void disconnect(pairing.connection)}>Cancel setup</button>
+    </div>}
+    {ready && !editing && !pairing && <button type="button" disabled={busy} className="mt-3 rounded border px-3 py-1" onClick={() => edit(null)}>Set up shared Jira</button>}
+    {editing && <form onSubmit={save} className="mt-3 space-y-3">
+      {!selected && forgeAvailable && <fieldset><legend>Connection method</legend>
+        <label className="mr-4"><input type="radio" name="jira-method" checked={method === 'forge_app'} onChange={() => { setMethod('forge_app'); setKey(''); }} /> Install ADP app</label>
+        <label><input type="radio" name="jira-method" checked={method === 'service_account'} onChange={() => setMethod('service_account')} /> Connect service account</label>
+      </fieldset>}
+      {method === 'forge_app' ? <p className="text-sm">A Jira administrator installs the ADP app and approves its permissions. Jira supplies refreshed app tokens automatically.</p> : <>
+      <p className="text-sm">An Atlassian organization admin must enable API token access to Rovo MCP and create a scoped service account token. <a className="underline" href="https://developer.atlassian.com/cloud/rovo-mcp/guides/configuring-authentication-via-api-token/" target="_blank" rel="noreferrer">Atlassian setup guide</a></p>
+      </>}
+      <label className="block">Connection name<input required maxLength={200} value={label} onChange={e => setLabel(e.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
+      {method === 'service_account' && <>
+      <label className="block">Jira site ID<input required readOnly={!!selected} placeholder="Cloud ID (UUID)" value={site} onChange={e => setSite(e.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
+      <label className="block">Service account token<input required type="password" autoComplete="off" value={key} onChange={e => setKey(e.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
+      <p className="text-sm">The token is stored in AgentCore Identity. ADP does not display it again. Replace it here before it expires.</p>
+      <label className="block">Token expiry date (UTC)<input required type="date" value={expiry} onChange={e => setExpiry(e.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
+      </>}
+      <fieldset><legend>Products allowed to use this connection</legend>
+        <p className="text-sm">Members of these Products can select any Jira project or board this identity can read. Grant it access only to the information you intend to share.</p>
+        {products.map(product => <label className="block" key={product.id}><input type="checkbox" checked={allowed.includes(product.id)} onChange={e => setAllowed(current => e.target.checked ? [...current, product.id] : current.filter(id => id !== product.id))} /> {product.name}</label>)}
+        {!products.length && <p>Create a Product before setting up shared Jira.</p>}
+      </fieldset>
+      <button disabled={busy || !allowed.length} className="rounded border px-3 py-1" type="submit">{busy ? 'Verifying…' : method === 'forge_app' ? (selected?.status === 'ready' ? 'Save Product access' : 'Create connection code') : 'Verify and save'}</button>
+      <button disabled={busy} type="button" className="ml-3 underline" onClick={() => { setEditing(false); setKey(''); }}>Cancel</button>
+    </form>}
+  </details>;
+}

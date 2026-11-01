@@ -42,6 +42,8 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
     DEFAULT_EXCLUDED_HEADERS: set[str] = {
         "authorization",
         "x-api-key",
+        "x-forge-oauth-system",
+        "x-forge-oauth-user",
         "cookie",
         "set-cookie",
     }

@@ -155,7 +155,9 @@ def test_owner_records_upgrade_preserves_history_and_never_backfills_consent(req
             assert refused.returncode != 0 and HEAD_DOWNGRADE_REFUSAL in refused.stderr
         else:
             with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
-                with pytest.raises(RuntimeError, match=HEAD_DOWNGRADE_REFUSAL):
+                with pytest.raises(
+                    RuntimeError, match="The L5 release retains owner authorization and qualification history and cannot safely be reversed"
+                ):
                     bridge.module.downgrade()
         with engine.connect() as connection:
             for model, rows in {**before, **retained}.items():

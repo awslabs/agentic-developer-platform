@@ -488,6 +488,7 @@ jobs:
           # where k8s/ingress-internal.yaml has not produced its ALB yet: the
           # Terraform then falls back to the edge ALB, i.e. pre-#4010 behavior.
           TF_VAR_internal_plane_alb_arn: ${{ steps.alb_pre.outputs.INTERNAL_PLANE_ALB_ARN }}
+          TF_VAR_atlassian_forge: ${{ vars.ADP_ATLASSIAN_FORGE_CONFIG_JSON || 'null' }}
           TF_VAR_internal_plane_alb_dns: ${{ steps.alb_pre.outputs.INTERNAL_PLANE_ALB_DNS }}
           TF_VAR_internal_plane_alb_security_group_ids: ${{ steps.alb_pre.outputs.INTERNAL_PLANE_ALB_SG_IDS }}
           TF_VAR_internal_alb_arn: ${{ steps.alb_pre.outputs.ALB_ARN }}
@@ -723,6 +724,8 @@ jobs:
         id: converge
         if: steps.apply.outcome == 'success'
         working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          TF_VAR_atlassian_forge: ${{ vars.ADP_ATLASSIAN_FORGE_CONFIG_JSON || 'null' }}
         run: |
           set -uo pipefail
           EXIT_CODE=0

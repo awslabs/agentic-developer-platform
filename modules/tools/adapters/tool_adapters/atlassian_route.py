@@ -9,6 +9,7 @@ import time
 
 import httpx
 from adp_tools.adapter_contracts import Admission, AuthorizeRequest, OperationBinding, WireModel
+from adp_tools.jira_context import CONTEXT_OPERATION, context_tool
 from fastapi import HTTPException, Request
 from pydantic import Field
 from starlette.responses import JSONResponse, Response
@@ -195,6 +196,8 @@ async def publish_reads(configuration):
     if settings.write_enabled:
         schemas.update(settings.write_schemas)
     tools = [{"name": alias, "description": alias, "inputSchema": schemas[alias]} for alias in sorted(schemas)]
+    if settings.system_context_enabled:
+        tools = sorted([*tools, context_tool()], key=lambda item: item["name"])
     url = settings.core_authorize_url.removesuffix("/authorize") + "/catalogue"
     payload = canonical({"schema_version": "1.0", "release": configuration.release.model_dump(), "tools": tools})
     try:
@@ -206,6 +209,40 @@ async def publish_reads(configuration):
     except Exception:
         raise HTTPException(503, detail={"error": "catalogue_incomplete"}) from None
     return tools
+
+
+async def project_context(assertion, binding, arguments, deadline, configuration):
+    """The core verifies the signed call and resolves Product scope before reading."""
+    url = configuration.observation.core_authorize_url
+    payload = canonical(
+        {
+            "schema_version": "1.0",
+            "purpose": "tool_call",
+            "connector": "atlassian",
+            "operation": CONTEXT_OPERATION,
+            "binding": binding.model_dump(mode="json"),
+            "signed_assertion": assertion,
+            "deadline_at_ms": deadline,
+            "context_arguments": arguments,
+        }
+    )
+    headers = await asyncio.to_thread(_sign_dispatch, url, payload)
+    remaining = (deadline - int(time.time() * 1000)) / 1000
+    if remaining <= 0:
+        raise HTTPException(504, detail={"error": "jira_context_deadline_exceeded"})
+    async with httpx.AsyncClient(timeout=remaining, follow_redirects=False, trust_env=False) as client:
+        response = await client.post(url, content=payload, headers=headers)
+    if response.status_code != 200:
+        raise HTTPException(
+            response.status_code if response.status_code in {403, 404, 409, 422, 429} else 503,
+            detail={"error": "jira_context_unavailable"},
+        )
+    if len(response.content) > 4 * 1024 * 1024:
+        raise ValueError("oversized context")
+    result = response.json().get("jira_context_result")
+    if not isinstance(result, dict):
+        raise ValueError("invalid context result")
+    return {"structuredContent": result, "content": [{"type": "text", "text": canonical(result).decode()}]}
 
 
 async def atlassian_mcp(request: Request, configuration):
@@ -250,11 +287,13 @@ async def atlassian_mcp(request: Request, configuration):
             schemas = dict(configuration.observation.read_schemas)
             if configuration.observation.write_enabled:
                 schemas.update(configuration.observation.write_schemas)
+            if configuration.observation.system_context_enabled:
+                schemas[CONTEXT_OPERATION] = context_tool()["inputSchema"]
             result = {
                 "tools": [
                     {
                         "name": alias,
-                        "description": alias,
+                        "description": context_tool()["description"] if alias == CONTEXT_OPERATION else alias,
                         "inputSchema": {
                             **schema,
                             "properties": {**schema["properties"], "adp_assertion": {"type": "string"}},
@@ -265,10 +304,12 @@ async def atlassian_mcp(request: Request, configuration):
             }
         elif method == "tools/call" and type(params) is dict:
             alias, supplied = params.get("name"), params.get("arguments")
+            context = alias == CONTEXT_OPERATION and configuration.observation.system_context_enabled
             write = alias in WRITE_TOOLS and configuration.observation.write_enabled
             if (
                 alias not in READ_TOOLS
                 and not write
+                and not context
                 or type(supplied) is not dict
                 or type(supplied.get("adp_assertion")) is not str
             ):
@@ -310,6 +351,11 @@ async def atlassian_mcp(request: Request, configuration):
                 ):
                     raise ValueError("unbound write dispatch")
             deadline = min(int(time.time() * 1000) + 20_000, claims["expires_at"] * 1000)
+            if context:
+                result = await project_context(assertion, binding, arguments, deadline, configuration)
+                return JSONResponse(
+                    {"jsonrpc": "2.0", "id": packet["id"], "result": result}, headers={"Cache-Control": "no-store"}
+                )
             admission = await authorize_read(assertion, binding, alias, deadline, configuration)
             principal = claims.get("principal")
             connection = claims.get("connection")
