@@ -1,8 +1,8 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-10-28T23:49:06.472Z",
-  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/jira-mcp-relay-repair-9262",
+  "updated_at": "2026-11-01T18:36:37.706Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/jira-shared-release-guide",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "plan": [
     {
@@ -75,6 +75,28 @@
       ],
       "completed": 4,
       "total": 5
+    },
+    {
+      "id": "guide",
+      "title": "Explain how to release and verify both shared Jira identities",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "verify",
+      "title": "Validate and publish the documentation without changing the deployment",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 1,
+      "total": 2
     }
   ],
   "tasks": [
@@ -655,6 +677,99 @@
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
       "checkpoint_note": "Prior fail-closed fixture result retained; production transition remains unverified."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Correct historical draft status and document both shared Jira release journeys",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/delivery-flow/plans/atlassian-adapters-8445/README.md",
+        "docs/delivery-flow/plans/atlassian-adapters-8445/shared-jira-release.md"
+      ],
+      "note": "Published at bf6e573e8; separates merged source from served and live evidence.",
+      "planStep": {
+        "id": "guide",
+        "title": "Explain how to release and verify both shared Jira identities"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": "2026-11-01T18:36:37.706Z",
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "Published at bf6e573e8; separates merged source from served and live evidence."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Link Forge setup to the compatible release and verification guide",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/atlassian-forge/README.md"
+      ],
+      "note": "Published at bf6e573e8 with release and evidence table.",
+      "planStep": {
+        "id": "guide",
+        "title": "Explain how to release and verify both shared Jira identities"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": "2026-11-01T18:36:37.706Z",
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "Published at bf6e573e8 with release and evidence table."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run public-documentation, relative-link and source-fixture checks",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "files": [
+        "docs/delivery-flow/plans/atlassian-adapters-8445/README.md",
+        "docs/delivery-flow/plans/atlassian-adapters-8445/shared-jira-release.md",
+        "modules/tools/atlassian-forge/README.md"
+      ],
+      "note": "Public-doc checker: 2,031 files, zero findings; links and diff passed; 57 Tools CI contract tests passed locally.",
+      "planStep": {
+        "id": "verify",
+        "title": "Validate and publish the documentation without changing the deployment"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": "2026-11-01T18:36:37.706Z",
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "Public-doc checker: 2,031 files, zero findings; links and diff passed; 57 Tools CI contract tests passed locally."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Confirm maintained Tools CI Forge and verify jobs on the ready PR",
+      "status": "in_progress",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/tools/atlassian-forge/README.md"
+      ],
+      "note": "PR #9444 forge job passed in maintained Node 22 CI; verify job still running at last read. Controller owns final CI confirmation.",
+      "planStep": {
+        "id": "verify",
+        "title": "Validate and publish the documentation without changing the deployment"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": null,
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "PR #9444 forge job passed in maintained Node 22 CI; verify job still running at last read. Controller owns final CI confirmation."
     }
   ]
 }
