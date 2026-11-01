@@ -113,6 +113,8 @@ jobs:
       - name: Terraform Plan
         id: plan
         working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          TF_VAR_atlassian_forge: ${{ vars.ADP_ATLASSIAN_FORGE_CONFIG_JSON || 'null' }}
         run: |
           set -e
           PIN_ARGS=()

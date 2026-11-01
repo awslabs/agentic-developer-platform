@@ -76,6 +76,15 @@ out the gateway after updating or removing that configuration. Leaving the
 variable null creates no app configuration or additional fresh-install resource.
 The service-account method remains available independently.
 
+When using the gateway infrastructure workflows, save that same object as the
+protected `ADP_ATLASSIAN_FORGE_CONFIG_JSON` variable in the selected
+`adp-deploy-<environment>` GitHub environment. The plan, apply and convergence
+checks use it as Terraform's `atlassian_forge` input. Keep it configured for
+subsequent releases; an absent value requests the unconfigured state. Its app ID
+must match the app publication settings in `adp-tools-deploy-<environment>`, and
+its environment UUID must identify the Forge environment named there. Direct
+source upgrades retain the same object in private Terraform inputs.
+
 ## Connect a site and verify it
 
 1. An ADP admin selects **Install ADP app**, chooses Products and generates a
