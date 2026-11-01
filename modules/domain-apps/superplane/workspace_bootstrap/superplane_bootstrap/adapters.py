@@ -503,7 +503,11 @@ class KubectlClusterAccess:
     controller_image: str
     node_role: NodeRoleFacts
     manifests: Mapping[str, Path] = field(default_factory=dict)
-    request_timeout: str = "30s"
+    # client-go includes exec authentication in this deadline. The worker's
+    # credential process may spend 75s checking current authority before it can
+    # return credentials; 30s could expire before a write reached Kubernetes.
+    # Leave time for the API response within the runner's existing 120s bound.
+    request_timeout: str = "90s"
     imds_probe_image: str = ""
     tenant_identity_reader: object = None
     component_journal: object = field(default=None, repr=False)
