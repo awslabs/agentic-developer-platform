@@ -11,7 +11,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT
-from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
+from tests.migrations.head_contract import GATEWAY_HEAD
 from tests.migrations.l5_schema import upgrade_l5_gateway_schema
 
 
@@ -43,7 +43,9 @@ def test_periodic_evidence_upgrade_never_backfills_and_refuses_discarding_transp
                     facts={"native_effect_count": None},
                 )
             )
-            with pytest.raises(RuntimeError, match=HEAD_DOWNGRADE_REFUSAL):
+            with pytest.raises(
+                RuntimeError, match="The L5 release retains owner authorization and qualification history and cannot safely be reversed"
+            ):
                 bridge.module.downgrade()
             with (
                 Operations.context(MigrationContext.configure(connection)),

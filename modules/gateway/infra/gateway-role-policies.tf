@@ -20,11 +20,13 @@
 #                                      credentials.
 #   adp-<env>-policy-gateway-data      Vault secrets and their CMK, CFN template
 #                                      bucket, chat-log / PII / X-Ray sinks, RDS
-#                                      and ElastiCache IAM auth, ingestion queue.
+#                                      and ElastiCache IAM auth, ingestion queue,
+#                                      shared Jira credential workload setup.
 #   adp-<env>-policy-gateway-agents    Model invocation on the gateway's own
 #                                      credentials (mantle, pool roles), the tool
 #                                      catalogue, run transcripts, crew run
-#                                      bindings and checkpoints, AgentCore memory.
+#                                      bindings and checkpoints, AgentCore memory,
+#                                      shared Jira credential provider setup.
 #
 # Statement semantics are unchanged: every statement keeps its Sid, actions,
 # resources and conditions from the inline policy it came from. Two things are
@@ -214,7 +216,6 @@ locals {
     local.gateway_user_identity_index_statements,
     local.gateway_user_oauth_statements,
     local.gateway_atlassian_mcp_statements,
-    local.gateway_jira_system_statements,
   )
 
   # ---------------------------------------------------------------------------
@@ -420,12 +421,16 @@ locals {
     ] : [],
     local.gateway_oauth_app_replacement_statements,
     local.gateway_atlassian_mcp_secret_statements,
+    local.gateway_jira_system_workload_statements,
   )
 
   # ---------------------------------------------------------------------------
   # agents
   # ---------------------------------------------------------------------------
   gateway_role_agents_statements = concat(
+    # Split the new workload/provider grants across existing data and agents
+    # documents so all three policies retain their required growth room.
+    local.gateway_jira_system_provider_statements,
     [
       {
         Sid       = "ProductEvaluatorRoleIdentity"

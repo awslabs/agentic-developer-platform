@@ -12,7 +12,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from src.products.knowledge_evidence_model import KnowledgeUseEvidence
 from tests.migrations.conftest_postgres import upgrade
-from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def bridge():
@@ -43,7 +43,7 @@ def verify(connection):
     for statement in ("UPDATE l5_devops_knowledge_evidence SET kind='completed'", "DELETE FROM l5_devops_knowledge_evidence"):
         with pytest.raises(DBAPIError, match="append-only"), connection.begin_nested():
             connection.execute(text(statement))
-    with pytest.raises(RuntimeError, match=HEAD_DOWNGRADE_REFUSAL):
+    with pytest.raises(RuntimeError, match="The L5 release retains owner authorization and qualification history and cannot safely be reversed"):
         bridge().downgrade()
     assert connection.scalar(text("SELECT kind FROM l5_devops_knowledge_evidence")) == "observed"
 

@@ -1,7 +1,7 @@
 # Admin-managed Jira credentials stay in AgentCore Identity. Core may register
 # providers; only the separate adapter runtime may retrieve their API keys.
 locals {
-  gateway_jira_system_statements = [
+  gateway_jira_system_workload_statements = [
     {
       Sid    = "JiraSystemWorkloadSetup"
       Effect = "Allow"
@@ -10,7 +10,9 @@ locals {
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default",
         "arn:aws:bedrock-agentcore:${var.aws_region}:${data.aws_caller_identity.current.account_id}:workload-identity-directory/default/workload-identity/adp-tools-${var.environment}-atlassian-mcp-system"
       ]
-    },
+    }
+  ]
+  gateway_jira_system_provider_statements = [
     {
       Sid    = "JiraSystemProviderSetup"
       Effect = "Allow"
