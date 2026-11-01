@@ -28,6 +28,7 @@ on:
       - 'codebuild/bs-agent-runtime.yml'
       - '.github/workflows/agent-worker-image.yml'
       - 'platform/scripts/rollout-worker-image.py'
+      - 'modules/gateway/scripts/sync-gateway-writers.py'
       - 'platform/scripts/tests/test_worker_image_rollout.py'
       - 'modules/gateway/src/agentauth/task_runtime_routes.py'
       - 'modules/gateway/src/agentauth/task_model.py'
@@ -54,6 +55,7 @@ on:
       - 'codebuild/bs-agent-runtime.yml'
       - '.github/workflows/agent-worker-image.yml'
       - 'platform/scripts/rollout-worker-image.py'
+      - 'modules/gateway/scripts/sync-gateway-writers.py'
       - 'platform/scripts/tests/test_worker_image_rollout.py'
       # Documentation-only changes do not start this workflow.
       - '!docs/**'
@@ -426,6 +428,7 @@ jobs:
       - name: Authorize and roll out the built worker digest
         env:
           WORKER_REVISION: ${{ github.sha }}
+          ADP_GATEWAY_WRITER_INVENTORY: ${{ vars.ADP_GATEWAY_WRITER_INVENTORY || '[]' }}
         run: |
           set -euo pipefail
           export KUBECONFIG="${RUNNER_TEMP}/worker-rollout-kubeconfig"

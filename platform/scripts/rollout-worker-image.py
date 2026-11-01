@@ -5,14 +5,25 @@ No Terraform apply: only worker images and the gateway image-trust configuration
 are changed. The persisted release supplies subsequent webhook CI Terraform inputs.
 """
 import argparse
+import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 KEYS = ('AGENT_WORKER_IMAGE_DIGESTS', 'ADP_TASK_WORKER_IMAGE_DIGESTS')
+
+
+def writer_module():
+    path = Path(__file__).resolve().parents[2] / 'modules/gateway/scripts/sync-gateway-writers.py'
+    spec = importlib.util.spec_from_file_location('gateway_writer_sync', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def command(*args):
@@ -140,6 +151,18 @@ class Rollout:
             raise RuntimeError('Persisted worker image is missing from gateway trust')
         return {'agent_image': image, 'agent_authority_worker_image_digests': trust}
 
+    def gateway_writers(self, gateway):
+        module = writer_module()
+        primary = next(c for c in gateway['spec']['template']['spec']['containers'] if c['name'] == 'bedrockgateway')
+        writers = module.WorkerTrust(namespace='adp-gateway', image=primary['image'],
+            inventory=module.bindings(os.environ.get('ADP_GATEWAY_WRITER_INVENTORY', '[]')))
+        # Refuse missing enrollment, replaced UIDs, ambiguous processes, duplicate
+        # trust keys or insufficient privileges before changing shared trust.
+        writers.permissions()
+        managed, _ = writers.inspect(writers.snapshot())
+        writers.patch_permissions(managed)
+        return writers
+
     def deploy(self, revision):
         if not re.fullmatch(r'[0-9a-f]{40}', revision):
             raise ValueError('Full source commit SHA required')
@@ -168,6 +191,7 @@ class Rollout:
         container = next(c for c in gateway['spec']['template']['spec']['containers'] if c['name'] == 'bedrockgateway')
         if not any(e.get('configMapRef', {}).get('name') == 'adp-worker-authority-config' for e in container.get('envFrom', [])):
             raise RuntimeError('Gateway must consume the worker authority ConfigMap before worker rollout')
+        writers = self.gateway_writers(gateway)
         trust_name = self.prefix + '/gateway/agent-authority-worker-images'
         parameter = self.aws('ssm', 'get-parameter', '--name', trust_name, '--with-decryption')['Parameter']
         trust = {digest}
@@ -186,21 +210,11 @@ class Rollout:
             raise RuntimeError('Cannot resolve existing image-trust encryption key')
         self.put(trust_name, value, parameter['Type'], metadata[0].get('KeyId'))
         self.patch('adp-gateway', 'configmap', cm, [{'op': 'add', 'path': '/data/' + key, 'value': value} for key in KEYS])
-        # Explicit env entries override envFrom. Keep both sources consistent.
-        # Use a strategic merge by name to retain all other env and pod settings.
-        self.kube('adp-gateway', 'patch', 'deployment', 'bedrockgateway', '--type=strategic', '-p', json.dumps({
-            'spec': {'template': {'metadata': {'annotations': {'adp.dev/worker-image': digest}}, 'spec': {'containers': [{
-                'name': 'bedrockgateway', 'env': [{'name': key, 'value': value, 'valueFrom': None} for key in KEYS]
-            }]}}}}))
-        self.kube('adp-gateway', 'rollout', 'status', 'deployment/bedrockgateway', '--timeout=1200s')
-        selector = ','.join(f'{k}={v}' for k, v in gateway['spec']['selector']['matchLabels'].items())
-        pods = json.loads(self.kube('adp-gateway', 'get', 'pods', '-l', selector, '-o', 'json'))['items']
-        live = [p for p in pods if not p['metadata'].get('deletionTimestamp')]
-        if not live:
-            raise RuntimeError('No live gateway pods after rollout')
-        for pod in live:
-            self.kube('adp-gateway', 'exec', pod['metadata']['name'], '-c', 'bedrockgateway', '--', 'python', '-S', '-c',
-                      'import os,sys; assert all(sys.argv[1] in os.environ.get(k, "").split(",") for k in sys.argv[2:])', digest, *KEYS)
+        # Explicit env overrides envFrom in every application writer, including
+        # restricted chat and operator-enrolled gateways. The shared reconciler
+        # preserves their full specs and waits for old processes to leave.
+        writers.trust = {key: value for key in KEYS}
+        writers.run()
         self.image('daemonset', 'agent-image-prepull', 'prepull', image)
         self.image('deployment', 'agent-warm-pool', 'balloon', image)
         self.image('scaledjob', 'agent-scaledjob', 'agent-worker', image)

@@ -6,9 +6,10 @@ environment: [{"deployment": "operator-app", "uid": "observed-kubernetes-uid",
 "container": "gateway", "entrypoint": "gateway"}]. Entrypoint is gateway or
 chat-tls. Bindings are exact, durable identities, not image/name selectors.
 
---preview is read-only. Updates use image-only JSON Patch with UID, generation
-and complete spec tests. No Secrets, TLS resources, authority flags or schedules
-are read or changed. Unknown application processes fail closed, even if their
+--preview is read-only. Image and worker-trust updates use JSON Patch with UID,
+generation and complete spec tests. Trust is copied only from the existing worker
+authority ConfigMap; no Secrets, TLS resources, authority flags or schedules are
+read or changed. Unknown application processes fail closed, even if their
 current flags are disabled: a later configuration rollout can enable cleanup.
 --verify-only never patches and honors --timeout across initialization, HPA
 readiness and proven process turnover before attesting a stable full inventory.
@@ -38,6 +39,12 @@ MAINTAINED = {
 }
 NAME = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
 SOURCE_FILES = ("src/app.py", "src/orchestration/work_admission.py", "src/orchestration/work_claims.py")
+TRUST_KEYS = ("AGENT_WORKER_IMAGE_DIGESTS", "ADP_TASK_WORKER_IMAGE_DIGESTS")
+TRUST_READ = """import hashlib,json,os
+keys=('AGENT_WORKER_IMAGE_DIGESTS','ADP_TASK_WORKER_IMAGE_DIGESTS')
+print(json.dumps({'worker_trust_sha256':hashlib.sha256(json.dumps(
+ {k:os.environ.get(k,'') for k in keys},sort_keys=True,separators=(',',':')).encode()).hexdigest()}))
+"""
 RUNTIME_READ = """import hashlib,json,os
 from pathlib import Path
 print(json.dumps({
@@ -222,6 +229,8 @@ def source_blobs(gateway_root, revision):
 
 
 class Writers:
+    patch_primary = False
+
     def __init__(self, *, namespace, image, inventory, source_hashes, timeout=1200):
         self.namespace, self.image = namespace, image
         self.registry = image.split("@", 1)[0]
@@ -239,7 +248,7 @@ class Writers:
 
     def patch_permissions(self, managed):
         for name in managed:
-            if name != PRIMARY and self.kubectl("auth", "can-i", "patch", "deployment/" + name) != "yes":
+            if (name != PRIMARY or self.patch_primary) and self.kubectl("auth", "can-i", "patch", "deployment/" + name) != "yes":
                 raise ValueError(f"Release identity lacks patch deployment/{name} in the selected namespace")
 
     def snapshot(self):
@@ -490,7 +499,7 @@ class Writers:
                 raise ValueError("Primary gateway must already use the selected immutable release")
             self.patch_permissions(managed)
             for name, deployment in managed.items():
-                if name != PRIMARY:
+                if name != PRIMARY or self.patch_primary:
                     expected_specs[name] = self.patch(deployment)
         while True:
             try:
@@ -510,7 +519,7 @@ class Writers:
                         raise
                     time.sleep(min(5, max(0, deadline - time.monotonic())))
                     continue
-                if any(p["source_hashes"] != self.source_hashes for p in observations):
+                if self.source_hashes is not None and any(p["source_hashes"] != self.source_hashes for p in observations):
                     raise ValueError("Running claim-cleanup source differs from the selected release")
                 report["pods"] = observations
                 for plan in report["deployments"]:
@@ -519,6 +528,117 @@ class Writers:
             if time.monotonic() >= deadline:
                 raise ValueError("Writer release is incomplete, including old terminating processes")
             time.sleep(min(5, max(0, deadline - time.monotonic())))
+
+
+def approved_worker_trust(data):
+    values = {key: data.get(key) for key in TRUST_KEYS}
+    value = values[TRUST_KEYS[0]]
+    if not isinstance(value, str) or not value or len(value) > 8192 or any(v != value for v in values.values()):
+        raise ValueError("Worker authority ConfigMap trust keys are missing or inconsistent")
+    parts = value.split(",")
+    if value != "disabled" and (len(set(parts)) != len(parts) or any(not re.fullmatch(r"sha256:[0-9a-f]{64}", x) for x in parts)):
+        raise ValueError("Worker authority ConfigMap has invalid image trust")
+    return values
+
+
+class WorkerTrust(Writers):
+    """Reconcile explicit overrides for the same enrolled writer identities.
+
+    The source ConfigMap is reread throughout the rollout. Existing deployment
+    images and every setting except these two env entries remain unchanged.
+    Old terminating pods must also leave before worker promotion is safe.
+    """
+
+    patch_primary = True
+
+    def __init__(self, *, namespace, image, inventory, timeout=1200):
+        super().__init__(namespace=namespace, image=image, inventory=inventory, source_hashes=None, timeout=timeout)
+        self.trust = self.authority_uid = None
+        self.preview = False
+        self.verify_only = False
+
+    def run(self, *, preview=False, verify_only=False):
+        self.preview = preview
+        self.verify_only = verify_only
+        return super().run(preview=preview, verify_only=verify_only)
+
+    def permissions(self):
+        super().permissions()
+        if self.kubectl("auth", "can-i", "get", "configmap/adp-worker-authority-config") != "yes":
+            raise ValueError("Release identity lacks access to worker authority ConfigMap")
+
+    def snapshot(self):
+        cm = json.loads(self.kubectl("get", "configmap/adp-worker-authority-config", "-o", "json"))
+        trust = approved_worker_trust(cm.get("data", {}))
+        uid = cm.get("metadata", {}).get("uid")
+        if not uid or cm.get("metadata", {}).get("namespace") != self.namespace:
+            raise ValueError("Worker authority ConfigMap identity is unavailable")
+        if self.trust is None:
+            self.trust, self.authority_uid = trust, uid
+        if trust != self.trust or uid != self.authority_uid:
+            raise ValueError("Worker authority ConfigMap changed during writer rollout")
+        return super().snapshot()
+
+    def inspect(self, snapshot, *, allow_starting_init=False):
+        managed, pods = super().inspect(snapshot, allow_starting_init=allow_starting_init)
+        for name, deployment in managed.items():
+            target = next(c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == self.inventory[name]["container"])
+            if not self.preview and target["image"] != self.image:
+                raise ValueError("Complete the Gateway image rollout before synchronizing worker trust")
+            self.expected_env(target)
+        return managed, pods
+
+    def expected_env(self, container):
+        env = copy.deepcopy(container.get("env", []))
+        for key, value in self.trust.items():
+            indices = [i for i, entry in enumerate(env) if entry.get("name") == key]
+            if len(indices) > 1:
+                raise ValueError("Duplicate explicit worker image-trust environment key")
+            entry = {"name": key, "value": value}
+            if indices:
+                env[indices[0]] = entry
+            else:
+                env.append(entry)
+        return env
+
+    def patch(self, deployment):
+        meta, name = deployment["metadata"], deployment["metadata"]["name"]
+        original = deployment["spec"]["template"]["spec"]["containers"]
+        index = next(i for i, c in enumerate(original) if c["name"] == self.inventory[name]["container"])
+        env = self.expected_env(original[index])
+        expected = copy.deepcopy(deployment["spec"])
+        expected["template"]["spec"]["containers"][index]["env"] = env
+        if expected == deployment["spec"]:
+            return expected
+        patch = [
+            {"op": "test", "path": "/metadata/uid", "value": meta["uid"]},
+            {"op": "test", "path": "/metadata/generation", "value": meta["generation"]},
+            {"op": "test", "path": "/spec", "value": deployment["spec"]},
+            {"op": "add", "path": f"/spec/template/spec/containers/{index}/env", "value": env},
+        ]
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as file:
+            json.dump(patch, file)
+            file.flush()
+            self.kubectl("patch", "deployment/" + name, "--type=json", "--patch-file", file.name, "-o", "name")
+        after = json.loads(self.kubectl("get", "deployment/" + name, "-o", "json"))
+        if after["metadata"]["uid"] != meta["uid"] or after["spec"] != expected:
+            raise ValueError("Writer trust-only patch readback changed identity or spec")
+        return expected
+
+    def converged(self, managed, pods, expected_specs):
+        return super().converged(managed, pods, expected_specs) and all(
+            self.verify_only or container.get("env", []) == self.expected_env(container) for _, _, container in pods
+        )
+
+    def observe(self, name, pod, container):
+        observation = json.loads(self.kubectl("exec", "pod/" + pod["metadata"]["name"], "-c", container["name"], "--", "python", "-S", "-c", TRUST_READ))
+        if set(observation) != {"worker_trust_sha256"} or not isinstance(observation["worker_trust_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", observation["worker_trust_sha256"]):
+            raise ValueError("Invalid worker-trust runtime observation")
+        matches = observation == {"worker_trust_sha256": digest(self.trust)}
+        if not self.preview and not matches:
+            raise ValueError("Running Gateway worker trust differs from the authority ConfigMap")
+        return {"deployment": name, "pod": pod["metadata"]["name"], "pod_uid": pod["metadata"]["uid"],
+                "container": container["name"], "enrollment": self.inventory[name]["enrollment"], "worker_trust_matches": matches, **observation}
 
 
 def main():
@@ -565,6 +685,9 @@ def main():
         raise ValueError("Selected release lacks the bound delivery claim-retention guard")
     source_hashes = {p: hashlib.sha256(blob).hexdigest() for p, blob in blobs.items()}
     result = Writers(namespace=args.namespace, image=args.image, inventory=inventory, source_hashes=source_hashes, timeout=args.timeout).run(
+        preview=args.preview, verify_only=args.verify_only
+    )
+    result["worker_trust"] = WorkerTrust(namespace=args.namespace, image=args.image, inventory=inventory, timeout=args.timeout).run(
         preview=args.preview, verify_only=args.verify_only
     )
     result["source_revision"] = args.source_revision

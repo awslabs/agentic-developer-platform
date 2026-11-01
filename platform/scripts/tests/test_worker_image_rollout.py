@@ -51,6 +51,20 @@ class Fake(m.Rollout):
     def patch(self, namespace, kind, obj, changes):
         self.events.append(('patch', kind, changes))
 
+    def gateway_writers(self, gateway):
+        parent = self
+
+        class Writers:
+            trust = None
+
+            def run(self):
+                for name in ('gateway-pod', 'chat-pod', 'operator-pod'):
+                    parent.events.append(('kube', ('exec', name)))
+                    if parent.fail_gateway:
+                        raise RuntimeError('gateway unhealthy')
+
+        return Writers()
+
     def kube(self, namespace, *args):
         self.events.append(('kube', args))
         if args[:2] == ('rollout', 'status') and self.fail_gateway:
@@ -66,7 +80,9 @@ class WorkerRolloutTests(unittest.TestCase):
         r.deploy(REVISION)
         worker_index = next(i for i, e in enumerate(r.events) if e[:2] == ('patch', 'scaledjob'))
         trust_index = next(i for i, e in enumerate(r.events) if e[0] == 'put' and 'authority-worker-images' in e[1])
-        verify_index = next(i for i, e in enumerate(r.events) if e[0] == 'kube' and e[1][0] == 'exec')
+        verify_indices = [i for i, e in enumerate(r.events) if e[0] == 'kube' and e[1][0] == 'exec']
+        verify_index = max(verify_indices)
+        self.assertEqual(len(verify_indices), 3)
         self.assertLess(trust_index, verify_index)
         self.assertLess(verify_index, worker_index)
         trust = r.events[trust_index][2].split(',')
@@ -113,6 +129,35 @@ class WorkerRolloutTests(unittest.TestCase):
         r.saved = {'image': 'foreign/repository@' + NEW}
         with self.assertRaisesRegex(RuntimeError, 'target repository'):
             r.terraform_vars()
+
+    def test_auxiliary_verification_failure_prevents_worker_promotion(self):
+        r = Fake()
+
+        class Writers:
+            trust = None
+
+            def run(self):
+                r.events.append(('verified', 'primary'))
+                raise RuntimeError('auxiliary trust mismatch')
+
+        r.gateway_writers = lambda gateway: Writers()
+        with self.assertRaisesRegex(RuntimeError, 'auxiliary trust mismatch'):
+            r.deploy(REVISION)
+        self.assertFalse(any(e[:2] == ('patch', 'scaledjob') for e in r.events))
+        self.assertFalse(any(e[:2] == ('put', r.release_name) for e in r.events))
+
+    def test_worker_workflow_uses_protected_writer_inventory(self):
+        workflow = Path(__file__).parents[3] / '.github/workflows/agent-worker-image.yml'
+        source = workflow.read_text()
+        self.assertIn("ADP_GATEWAY_WRITER_INVENTORY: ${{ vars.ADP_GATEWAY_WRITER_INVENTORY || '[]' }}", source)
+        self.assertIn("'modules/gateway/scripts/sync-gateway-writers.py'", source)
+
+    def test_worker_loads_the_canonical_writer_identity_and_trust_implementation(self):
+        module = m.writer_module()
+        self.assertEqual(module.TRUST_KEYS, m.KEYS)
+        self.assertTrue(issubclass(module.WorkerTrust, module.Writers))
+        with self.assertRaisesRegex(ValueError, 'Writer binding requires'):
+            module.bindings('[{"deployment":"unbound"}]')
 
 
 if __name__ == '__main__':
