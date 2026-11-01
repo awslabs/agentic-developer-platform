@@ -194,6 +194,19 @@ def test_archive_conflicts_and_combined_size_bound(tmp_path, monkeypatch):
         uploader.collect_paths('one/\ntwo/', tmp_path, tmp_path)
 
 
+def test_service_receipt_glob_keeps_service_paths_and_excludes_private_inputs(tmp_path):
+    for service in ['foundation', 'security']:
+        directory = tmp_path / 'receipts' / service
+        directory.mkdir(parents=True)
+        (directory / 'receipt.json').write_text('{}')
+        (directory / 'inputs.tfvars.json').write_text('private input')
+        (directory / 'terraform.log').write_text('private log')
+    (tmp_path / 'receipts' / 'security' / 'failure-receipt.json').write_text('{}')
+    files, missing = uploader.collect_paths('receipts/*/*receipt.json', tmp_path, tmp_path)
+    assert missing == 0
+    assert [name for _, name in files] == ['foundation/receipt.json', 'security/failure-receipt.json', 'security/receipt.json']
+
+
 def test_uploader_uses_runner_irsa_without_changing_parent_credentials(tmp_path):
     env = dict(os.environ, AWS_ACCESS_KEY_ID='deployment-key', AWS_SECRET_ACCESS_KEY='deployment-secret',
                AWS_SESSION_TOKEN='deployment-session', AWS_PROFILE='deployment',
@@ -239,6 +252,16 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
             'adp-deployment-context-dev-box-deploy.yml-${{ github.run_attempt }}',
             'adp-release-dev-box-${{ github.run_attempt }}',
         },
+        # DevLake's finalized cleanup has an exact authenticated source_reader
+        # binding; the qualifier's two archives feed repository evaluation and
+        # ReleaseProvider. Intermediate source measurements use ordinary S3.
+        'devlake-poc-infrastructure-source.yml': {
+            'devlake-infrastructure-finalized-${{ github.run_id }}-${{ github.run_attempt }}',
+        },
+        'devlake-poc-qualify.yml': {
+            'devlake-pilot-${{ github.run_id }}-${{ github.run_attempt }}',
+            'devlake-pilot-delivery-${{ github.run_attempt }}',
+        },
         'eval-claude-desktop-gateway.yml': {
             'adp-deployment-context-eval-claude-desktop-gateway.yml-${{ github.run_attempt }}',
         },
@@ -268,12 +291,91 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
                 if uses.endswith('/upload-ci-evidence-s3'):
                     deploy_pool = path.name in DEPLOY_POOL_WORKFLOWS or job_name in DEPLOY_POOL_JOBS.get(path.name, [])
                     expected_pool = 'arc-runner-deploy' if deploy_pool else 'arc-runner-org'
-                    assert job['runs-on'] == expected_pool
+                    if path.name == 'l5-services-release.yml' and job_name == 'publish':
+                        assert job['runs-on'] == "${{ inputs.service == 'transform' && 'ubuntu-24.04' || 'arc-runner-org' }}"
+                        # The hosted branch has no IRSA. Its selected release
+                        # authority retains receipts through a separate step.
+                        assert step['if'] == "inputs.service != 'transform'"
+                    else:
+                        assert job['runs-on'] == expected_pool
                     assert str(step['with'].get('retention-days', 90)) in {'7', '14', '90'}
     assert actual == handoffs
     action = yaml.safe_load((ROOT / '.github/actions/upload-ci-evidence-s3/action.yml').read_text())
     # Composite's explicit shell retains IRSA while offline test shells scrub it.
     assert action['runs']['steps'][0]['shell'] == 'bash'
+
+
+@pytest.mark.parametrize('workflow_name,artifact_name,condition', [
+    ('devlake-poc-provider-profile.yml', 'devlake-provider-profile', None),
+    ('devlake-poc-native-source.yml', 'devlake-native-readback', None),
+    ('devlake-poc-infrastructure-source.yml', 'devlake-infrastructure-active', "inputs.phase == 'active'"),
+])
+def test_devlake_intermediate_measurements_use_scoped_s3(workflow_name, artifact_name, condition):
+    workflow = yaml.safe_load((ROOT / '.github/workflows' / workflow_name).read_text())
+    job = workflow['jobs']['observe']
+    assert job['runs-on'] == 'arc-runner-org'
+    upload = next(step for step in job['steps'] if step.get('uses') == './.github/actions/upload-ci-evidence-s3')
+    assert upload.get('if') == condition and not upload.get('continue-on-error')
+    assert upload['with'] == {
+        'name': artifact_name + '-${{ github.run_id }}-${{ github.run_attempt }}',
+        'path': '${{ runner.temp }}/observation.json', 'if-no-files-found': 'error', 'retention-days': 7,
+    }
+    # No publication token or new cloud authority is needed for runner evidence.
+    assert set(workflow['permissions']) <= {'contents', 'actions'}
+    assert set(workflow['permissions'].values()) == {'read'}
+    github_uploads = [step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@')]
+    if condition:
+        assert len(github_uploads) == 1 and github_uploads[0]['if'] == "inputs.phase == 'finalized'"
+    else:
+        assert github_uploads == []
+
+
+def test_devlake_retained_handoffs_match_the_authenticated_reader_contracts():
+    proposal = json.loads((ROOT / 'docs/engineering-insights/devlake-poc/delivery-flow/proposal.authored.json').read_text())
+
+    def objects(value):
+        if isinstance(value, dict):
+            yield value
+            for child in value.values():
+                yield from objects(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from objects(child)
+
+    declared = list(objects(proposal))
+    pilot = next(item for item in declared if item.get('criterion_id') == 'pilot.workflow')
+    delivery = next(item for item in declared if item.get('evidence_artifact') == 'devlake-pilot-delivery')
+    workflow = yaml.safe_load((ROOT / pilot['path']).read_text())
+    uploads = {step['with']['name']: step['with'] for step in workflow['jobs']['qualify']['steps']
+               if step.get('uses', '').startswith('actions/upload-artifact@')}
+    expected = pilot['artifacts'][0]
+    pilot_name = expected['name'].replace('{run_id}', '${{ github.run_id }}').replace('{run_attempt}', '${{ github.run_attempt }}')
+    assert expected['bind_workflow_provenance'] is True and pilot['required_jobs'] == ['qualify']
+    assert uploads[pilot_name]['path'] == '${{ runner.temp }}/' + expected['path']
+    assert uploads[delivery['evidence_artifact'] + '-${{ github.run_attempt }}']['path'] == '${{ runner.temp }}/delivery.json'
+    assert len(uploads) == 2 and all(item['retention-days'] == 7 and item['if-no-files-found'] == 'error' for item in uploads.values())
+    # Both reader contracts default to GitHub archives for this workflow. The
+    # diagnostic uploader must not silently opt these handoffs into S3 transport.
+    assert workflow.get('env', {}).get('ADP_REPOSITORY_EVIDENCE_STORE', 'github-artifact') == 'github-artifact'
+    assert workflow.get('env', {}).get('ADP_DELIVERY_EVIDENCE_STORE', 'github-artifact') == 'github-artifact'
+
+    source = ROOT / 'modules/insights/poc/devlake/source_reader.py'
+    spec = importlib.util.spec_from_file_location('devlake_source_reader', source)
+    reader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reader)
+    infrastructure = yaml.safe_load((ROOT / '.github/workflows/devlake-poc-infrastructure-source.yml').read_text())
+    step = next(step for step in infrastructure['jobs']['observe']['steps'] if step.get('uses', '').startswith('actions/upload-artifact@'))
+    name = step['with']['name'].replace('${{ github.run_id }}', '{run_id}').replace('${{ github.run_attempt }}', '{run_attempt}')
+    binding = {'workflow': '.github/workflows/devlake-poc-infrastructure-source.yml', 'job': 'observe', 'artifact': name}
+    bindings = {'native': {'workflow': '.github/workflows/approved-native.yml', 'job': 'observe', 'artifact': 'native-{run_id}-{run_attempt}'},
+                'delivery_cleanup': binding}
+    assert step['if'] == "inputs.phase == 'finalized'"
+    assert step['with']['path'] == '${{ runner.temp }}/observation.json' and step['with']['retention-days'] == 7
+    # Exercise the real reader's binding admission, including the phase fence.
+    assert callable(reader.approved_reader({'delivery_cleanup_receipt': {}}, {'criteria': []}, bindings))
+    bindings['delivery_cleanup'] = {**binding, 'artifact': name.replace('finalized', 'active')}
+    with pytest.raises(ValueError, match='finalized infrastructure source'):
+        reader.approved_reader({'delivery_cleanup_receipt': {}}, {'criteria': []}, bindings)
 
 
 @pytest.mark.parametrize('job_name,step_name,relative_path', [

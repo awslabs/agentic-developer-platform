@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import TransformRunsResults from '@/pages/products/services/TransformRunsResults';
 import parity from '@/__tests__/fixtures/transform-client-parity.json';
@@ -32,9 +32,13 @@ describe('Transform run and result evidence', () => {
     vi.mocked(readTransformPatch).mockResolvedValue('--- original\n+++ candidate\n');
   });
   it('uses current qualification instead of saved readiness and rechecks after configuration edits', async () => {
+    vi.mocked(listTransformBindings).mockImplementationOnce(() => new Promise(resolve => {
+      setTimeout(() => resolve({ items: [binding] } as never), 50);
+    }));
     const saved = { ...configuration, value: { ...configuration.value, state: 'needs_input', gaps: ['executor_unqualified'] } };
     const { rerender } = render(<TransformRunsResults {...props} configuration={saved} />);
-    await userEvent.selectOptions(await screen.findByLabelText('Ready Transform binding'), 'binding-one');
+    await screen.findByRole('option', { name: 'binding-one' });
+    await userEvent.selectOptions(screen.getByLabelText('Ready Transform binding'), 'binding-one');
     expect(await screen.findByText(/Current configuration readiness: ready/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start Transform run' })).toBeEnabled();
     vi.mocked(checkTransformConfiguration).mockResolvedValue({ ready: false, gaps: ['executor_qualification_stale'] });
@@ -113,13 +117,16 @@ describe('Transform run and result evidence', () => {
   });
   it('shows observed progress, independent failed tests, limitations and the verified original diff', async () => {
     render(<TransformRunsResults {...props} />);
-    await userEvent.click(await screen.findByRole('button', { name: /Run run-one: partial/ }));
+    const runs = screen.getByRole('region', { name: 'Runs & schedules' });
+    const results = screen.getByRole('region', { name: 'Results' });
+    await userEvent.click(await within(runs).findByRole('button', { name: /Run run-one: partial/ }));
     expect(await screen.findByText(/Progress: suspected_stalled/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /Result result-one: partial/ }));
+    await userEvent.click(within(results).getByRole('button', { name: /Result result-one: partial/ }));
     expect(await screen.findByText(/candidate: failed/)).toBeInTheDocument();
     expect(screen.getByText('test failed')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Inspect original diff' }));
-    expect(await screen.findByLabelText('Original provider diff')).toHaveTextContent('--- original');
+    expect(await within(results).findByLabelText('Original provider diff')).toHaveTextContent('--- original');
+    expect(within(runs).queryByLabelText('Original provider diff')).not.toBeInTheDocument();
     expect(readTransformPatch).toHaveBeenCalledWith('product-one', 'project-one', 'artifact-one', patch.sha256);
     expect(submitTransformRun).not.toHaveBeenCalled();
     expect(screen.getByText(/Repository PR publication is unavailable/)).toBeInTheDocument();

@@ -76,6 +76,10 @@ done
 mkdir -p "${TARGET}/harness-operation"
 cp -f "${REPO_ROOT}/modules/harness/jobs/harness_jobs/identity.py" "${TARGET}/harness-operation/identity.py"
 
+# Share only the dependency-light wire contract, not the adapter distribution.
+mkdir -p "${TARGET}/jira-context"
+cp -f "${REPO_ROOT}/modules/tools/adp_tools/jira_context.py" "${TARGET}/jira-context/contract.py"
+
 # The paid-domain Gateway composes the canonical lease/fencing implementation.
 # Stage the package from its owner; never duplicate its SQL/claim algorithms.
 mkdir -p "${TARGET}/harness-jobs/harness_jobs"
@@ -119,3 +123,6 @@ if [[ ! -f "${TARGET}/multi-repository-evaluation/v1/models.py" || ! -f "${TARGE
   exit 1
 fi
 echo "Staged ${staged} contract file(s) into ${TARGET}"
+
+# Exact stopped bootstrap qualification remains owned by the Superplane app.
+cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-worker-61fcfc.json" "${TARGET}/superplane-bootstrap-qualification.json"

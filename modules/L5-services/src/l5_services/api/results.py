@@ -68,6 +68,17 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return result
 
+    @router.get("/results/{result_id}/native-answer", operation_id="getFinOpsNativeAnswer")
+    async def native_answer(product_id: str, project_id: str, service_id: str, result_id: str,
+                            response: Response, revision: int = Query(..., ge=1),
+                            backend=Depends(backend_dependency)):
+        if service_id != "finops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
+        answer = await store.finops_answer(result_id, revision)
+        response.headers["Cache-Control"] = "no-store"
+        return answer
+
     @router.post("/results/{result_id}/design-usage", operation_id="useWellArchitectedResult")
     async def use_well_architected_result(product_id: str, project_id: str, service_id: str,
                                           result_id: str, body: dict, response: Response,
@@ -82,16 +93,38 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return result
 
-    @router.get("/results/{result_id}/publication-status", operation_id="getFinopsPublicationStatus")
-    async def get_finops_publication_status(product_id: str, project_id: str, service_id: str,
+    @router.get("/results/{result_id}/publication-status", operation_id="getResultPublicationStatus")
+    async def get_result_publication_status(product_id: str, project_id: str, service_id: str,
                                             result_id: str, response: Response,
                                             backend=Depends(backend_dependency)):
-        if service_id != "finops":
+        if service_id not in {"finops", "well_architected"}:
             raise HTTPException(404, detail={"code": "not_found"})
         store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
-        status = await store.finops_publication_status(result_id)
+        status = (await store.well_architected_publication_status(result_id)
+                  if service_id == "well_architected" else await store.finops_publication_status(result_id))
         response.headers["Cache-Control"] = "no-store"
         return status
+
+    @router.get("/results/{result_id}/design-usage/{task_id}", operation_id="getWellArchitectedResultUsage")
+    async def read_well_architected_result_usage(product_id: str, project_id: str, service_id: str,
+                                                result_id: str, task_id: str, response: Response,
+                                                backend=Depends(backend_dependency)):
+        if service_id != "well_architected" or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task_id) is None:
+            raise HTTPException(404, detail={"code": "not_found"})
+        store = await scoped(backend, product_id, project_id, service_id)
+        result = await store.use_wa_result(result_id, task_id, read_only=True)
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    @router.get("/results/{result_id}/devops-contributions/{destination}", operation_id="getDevopsContribution")
+    async def get_devops_contribution(product_id: str, project_id: str, service_id: str, result_id: str,
+                                      destination: str, response: Response, backend=Depends(backend_dependency)):
+        if service_id != "devops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        store = await scoped(backend, product_id, project_id, service_id)
+        contribution = await store.devops_contribution(result_id, destination)
+        response.headers["Cache-Control"] = "no-store"
+        return contribution
 
     @router.get("/results/{result_id}/cost-contributions/{destination}",
                 operation_id="getCostContribution")

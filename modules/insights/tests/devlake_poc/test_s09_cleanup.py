@@ -110,6 +110,19 @@ class ArtifactRecoveryTest(CleanupFixture):
         with self.assertRaisesRegex(ValueError, "terminal pilot"):
             self.finalize.preflight(self.uri, self.digest, "api")
 
+    def test_failure_finalization_stays_reachable_without_campaign_observation_batch(self):
+        from pathlib import Path
+
+        self.assertFalse((Path(self.temporary.name) / "window-01.json").exists())
+        self.artifacts.run("manual", "failure")
+        self.assertEqual(self.record["finalization_requested"]["reason"], "failure")
+        self.assertEqual(self.record["artifacts"]["api"]["receipt"]["outcome"], "absent")
+        self.assertIn("finalization_complete", self.record)
+        self.assertEqual(self.deletions, [("api", self.revision + "-api")])
+        self.assertEqual(self.images["api"], {"previous-good": "sha256:" + "d" * 64})
+        self.artifacts.run("manual", "failure")
+        self.assertEqual(self.deletions, [("api", self.revision + "-api")])
+
     def test_missing_held_image_and_forged_receipt_remain_incomplete(self):
         self.add_worker()
         self.artifacts.run("manual", "hold", "worker")

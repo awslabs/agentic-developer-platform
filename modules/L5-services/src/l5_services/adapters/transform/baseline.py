@@ -15,6 +15,8 @@ def pinned_test_policy(admission):
             or policy.get("test_policy_ref") != settings["test_policy_ref"]):
         raise ValueError("resolved Transform test policy differs from pinned reference")
     _check_policy(policy)
+    if any(command["timeout_seconds"] > 120 for command in policy["commands"]):
+        raise ValueError("selected Transform executor supports at most 120 seconds per check")
     digest = sha256(json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return policy, digest
 

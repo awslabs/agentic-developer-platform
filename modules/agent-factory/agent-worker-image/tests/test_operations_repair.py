@@ -1,4 +1,6 @@
 import hashlib
+import io
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -7,6 +9,29 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib import operations_repair as repair
 from lib.codex_workspace import WorkspaceError
+
+
+def test_combined_restore_preserves_unicode_and_fails_explicitly_without_partial_history(monkeypatch, capsys):
+    board = {"tasks": [{"id": "C1", "note": "😀" * 12000}]}
+    delta = {"additions": {f"N{i}": {"id": f"N{i}", "title": "😀" * 300} for i in range(32)}}
+    result = {"story_board": {"state": "available", "board": board}, "story_checkpoint": {"delta": delta},
+        "operations_tasks": {"cycles": [{"evidence": [{"receipt_ref": "retained-fixture" * 20}]} for _ in range(10)]}}
+    assert len(json.dumps(result).encode()) > 256 * 1024
+    monkeypatch.setattr(repair.sys, "argv", ["operations_repair", "repair_tasks"])
+    monkeypatch.setattr(repair.sys, "stdin", io.StringIO("{}"))
+    monkeypatch.setattr(repair, "invoke", lambda *_: result)
+    repair.main()
+    output = capsys.readouterr().out
+    assert len(output.encode()) < 256 * 1024
+    assert json.loads(output) == result
+    result["operations_tasks"]["cycles"][0]["evidence"][0]["receipt_ref"] = "x" * (256 * 1024)
+    monkeypatch.setattr(repair.sys, "stdin", io.StringIO("{}"))
+    repair.main()
+    refused = json.loads(capsys.readouterr().out)
+    assert refused["error"] == "story_restore_response_oversized"
+    assert refused["story_board"]["state"] == refused["story_checkpoint"]["state"] == "unavailable"
+    assert "No partial tasks or evidence" in refused["next_action"]
+    assert "operations_tasks" not in refused
 
 
 def test_repeated_edits_publish_only_new_changes_and_use_gateway_merge(tmp_path, monkeypatch):
@@ -70,6 +95,27 @@ def test_gateway_refusal_prevents_local_edit(tmp_path, monkeypatch):
     monkeypatch.setattr(repair.github, '_request', refuse)
     with pytest.raises(repair.github.MediatedRefused):
         repair.invoke('repair_write', {'path': 'app.py', 'content': 'changed', 'expected_sha256': hashlib.sha256(b'original').hexdigest()})
+    assert (tmp_path / 'app.py').read_text() == 'original'
+
+
+@pytest.mark.parametrize('agent_type', ['operations', 'agent-codex-operations'])
+def test_both_stacks_receive_scope_diagnosis_without_editing_workspace(tmp_path, monkeypatch, capsys, agent_type):
+    (tmp_path / 'app.py').write_text('original')
+    monkeypatch.setenv('ADP_ENGINE_OPERATIONS_STORY', 'true')
+    monkeypatch.setenv('AGENT_TYPE', agent_type)
+    monkeypatch.setenv('WORK_DIR', str(tmp_path))
+    monkeypatch.setattr(repair.github, 'read_repository', lambda: {'repository': {'repository': 'example/service', 'default_branch_head': 'a'*40}})
+    message = 'repair_scope_not_accepted: Ask the flow owner to accept a plan amendment and reapprove invalidated limits.'
+    def refuse(body):
+        assert body['operation'] == 'validate_repair_edit'
+        raise repair.github.MediatedRefused(message)
+    monkeypatch.setattr(repair.github, '_request', refuse)
+    monkeypatch.setattr(sys, 'argv', ['operations_repair', 'repair_write'])
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(json.dumps({
+        'path': 'app.py', 'content': 'changed', 'expected_sha256': hashlib.sha256(b'original').hexdigest(),
+    })))
+    repair.main()
+    assert json.loads(capsys.readouterr().out) == {'error': message}
     assert (tmp_path / 'app.py').read_text() == 'original'
 
 

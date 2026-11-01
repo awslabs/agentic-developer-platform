@@ -13,11 +13,24 @@ import pytest
 from pricing_policy import RoutingEvidence
 from src.budget.metering_admission import MeteringBudgetExceededError
 from src.orchestration.provider_quotes import TrustedUsage
+from tests.budget import test_metering_scope_admission as scope_fixtures
 from tests.budget.test_metering_scope_admission import BODY, admission_for, context, insert_budget, prepare
 from tests.proxy.test_mantle_metering_admission import MODEL, USAGE, quote, service_for
 
 pytest_plugins = ("tests.budget.test_metering_scope_admission",)
 DESTINATION = "https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses"
+
+
+# A collected test module is not a reliable source of global plugin fixtures.
+# Give these fixtures local scope, including when CI selects only this file.
+@pytest.fixture
+def metering_db(pg_head_url):
+    return scope_fixtures.metering_db.__wrapped__(pg_head_url)
+
+
+@pytest.fixture
+def journal():
+    yield from scope_fixtures.journal.__wrapped__()
 
 
 async def complete(admission, caller, request_id, *, usage=None):

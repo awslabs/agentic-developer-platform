@@ -8,13 +8,14 @@ from sqlalchemy.exc import IntegrityError
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def test_profile_claim_bridge_extends_finops_history():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["167_l5_wa_results"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("155_l5_wa_profile_claims").down_revision == "154_l5_finops_ownership"
     assert scripts.get_revision("154_l5_finops_ownership").down_revision == "153_l5_publications"
 
@@ -61,15 +62,15 @@ def test_gateway_upgrade_installs_exclusive_claims_and_preserves_history(pg_url)
 
         upgrade(pg_url)
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "167_l5_wa_results"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert dict(connection.execute(select(ProfileClaim)).mappings().one()) == claim
             assert connection.execute(select(Configuration)).mappings().one() == configuration_before
 
         refused = run_alembic(pg_url, "downgrade", "154_l5_finops_ownership")
         assert refused.returncode != 0
-        assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
+        assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "167_l5_wa_results"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert dict(connection.execute(select(ProfileClaim)).mappings().one()) == claim
             assert connection.execute(select(Configuration)).mappings().one() == configuration_before
     finally:

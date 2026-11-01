@@ -415,6 +415,14 @@ class ReleaseContracts(unittest.TestCase):
                         self.assertEqual(job['permissions'], {'contents': 'read'})
                         self.assertNotIn('environment', job)
                         self.assertNotIn('secrets.', yaml.safe_dump(job))
+                    elif path.name == 'l5-services-release.yml' and name == 'publish':
+                        # Transform alone needs an isolated Docker daemon; its
+                        # protected authority and private ARC stages are unchanged.
+                        self.assertEqual(job['runs-on'], "${{ inputs.service == 'transform' && 'ubuntu-24.04' || 'arc-runner-org' }}")
+                        self.assertEqual(job['if'], "github.ref == 'refs/heads/main'")
+                        self.assertEqual(job['environment'], 'adp-gateway-deploy-${{ inputs.environment }}')
+                        self.assertEqual(job['permissions'], {'contents': 'read', 'id-token': 'write'})
+                        self.assertEqual(job['timeout-minutes'], 30)
                     elif path.name in DEPLOY_POOL_WORKFLOWS or name in DEPLOY_POOL_JOBS.get(path.name, []):
                         # Deploy/apply workflows (and the reusable workflows only they
                         # call) run on the dedicated pool so a rollout tail never

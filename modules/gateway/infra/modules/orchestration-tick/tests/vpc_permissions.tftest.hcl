@@ -44,6 +44,25 @@ run "complete_lambda_vpc_permissions" {
   }
 }
 
+run "product_story_dispatch_defaults_off" {
+  command = plan
+  assert {
+    condition     = aws_lambda_function.tick.environment[0].variables.ADP_PRODUCT_STORY_DISPATCH_ENABLED == "false"
+    error_message = "Product-bound dispatch must remain disabled without explicit rollout authority."
+  }
+}
+
+run "product_story_dispatch_is_an_independent_explicit_rollout" {
+  command = plan
+  variables {
+    product_story_dispatch_enabled = true
+  }
+  assert {
+    condition     = aws_lambda_function.tick.environment[0].variables.ADP_PRODUCT_STORY_DISPATCH_ENABLED == "true" && aws_lambda_function.tick.environment[0].variables.AGENT_AUTHORITY_ENABLED == "false"
+    error_message = "The explicit Product dispatch setting must not alter separate authority migration controls."
+  }
+}
+
 run "shared_reporting_signing_key_is_parameter_reference_only" {
   command = plan
   variables {

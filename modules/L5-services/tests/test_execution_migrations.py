@@ -22,9 +22,9 @@ from l5_services.migrations.versions import (
     l5_cost_transform_merge, l5_finops_cost_collections, l5_wa_cost_merge,
     l5_results_and_triage, l5_runs_and_work, l5_source_retention,
     l5_wa_generation_request, l5_wa_generation_collection, l5_wa_collection_details,
-    l5_wa_collection_exclusions, l5_wa_usage,
+    l5_wa_collection_exclusions, l5_wa_usage, l5_wa_reuse_authorization, l5_wa_qualification,
     l5_worker_attempts, l5_worker_evidence, l5_worker_fences, l5_worker_repair, l5_worker_runtime,
-    l5_wa_profile_claims,
+    l5_wa_profile_claims, l5_setup_work_fences, l5_setup_wa_merge, l5_setup_authority_continuations, l5_schedule_dispatch, l5_wa_periodic_evidence, l5_knowledge_effects,
 )
 from l5_services.models.base import Base
 from tests.migrations.conftest_postgres import pg_server as pg_server
@@ -33,7 +33,11 @@ from tests.migrations.conftest_postgres import pg_url as pg_url
 
 def test_execution_migrations_have_one_head():
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_wa_usage"
+    assert scripts.get_current_head() == "l5_knowledge_effects"
+    assert l5_setup_authority_continuations.down_revision == l5_wa_qualification.revision
+    assert l5_wa_qualification.down_revision == l5_wa_reuse_authorization.revision
+    assert l5_setup_wa_merge.down_revision == (l5_setup_work_fences.revision, l5_wa_usage.revision)
+    assert l5_setup_work_fences.down_revision == l5_cost_transform_merge.revision
     assert l5_wa_usage.down_revision == l5_wa_collection_exclusions.revision
     assert l5_wa_collection_exclusions.down_revision == l5_wa_collection_details.revision
     assert l5_wa_collection_details.down_revision == l5_wa_generation_collection.revision
@@ -156,6 +160,7 @@ def test_execution_recovery_upgrade_and_downgrade():
             l5_finops_setup_receipts.upgrade()
             l5_finops_inquiry_attempt.upgrade()
             l5_finops_cost_collections.upgrade()
+            l5_setup_work_fences.upgrade()
             l5_source_retention.upgrade()
             l5_wa_generation_request.upgrade()
             l5_wa_generation_collection.upgrade()
@@ -175,6 +180,12 @@ def test_execution_recovery_upgrade_and_downgrade():
                 "UPDATE l5_service_generation_collections SET excluded = :excluded"
             ), {"excluded": json.dumps(excluded)})
             l5_wa_usage.upgrade()
+            l5_wa_reuse_authorization.upgrade()
+            l5_wa_qualification.upgrade()
+            l5_setup_authority_continuations.upgrade()
+            l5_schedule_dispatch.upgrade()
+            l5_wa_periodic_evidence.upgrade()
+            l5_knowledge_effects.upgrade()
             assert json.loads(connection.scalar(text(
                 "SELECT excluded FROM l5_service_generation_collections"))) == excluded
             assert tuple(connection.execute(text(
@@ -195,21 +206,33 @@ def test_execution_recovery_upgrade_and_downgrade():
             )).one()
             assert pending[:3] == ("finops", "running", "accepted")
             assert json.loads(pending[3])["native_turn_id"] == "turn-example"
+            l5_knowledge_effects.downgrade()
+            l5_wa_periodic_evidence.downgrade()
+            l5_schedule_dispatch.downgrade()
+            l5_setup_authority_continuations.downgrade()
+            l5_wa_qualification.downgrade()
+            l5_wa_reuse_authorization.downgrade()
             l5_wa_usage.downgrade()
             assert "l5_service_wa_usage" not in inspect(connection).get_table_names()
             assert json.loads(connection.scalar(text(
                 "SELECT excluded FROM l5_service_generation_collections"))) == excluded
+            with pytest.raises(RuntimeError, match="downgrade would discard retained data"):
+                l5_wa_collection_exclusions.downgrade()
+            assert json.loads(connection.scalar(text(
+                "SELECT excluded FROM l5_service_generation_collections"))) == excluded
+            connection.execute(text("DELETE FROM l5_service_generation_collections"))
             l5_wa_collection_exclusions.downgrade()
             assert "excluded" not in {
                 column["name"] for column in inspect(connection).get_columns("l5_service_generation_collections")
             }
             l5_wa_collection_details.downgrade()
             assert connection.scalar(text(
-                "SELECT next_token FROM l5_service_generation_collections")) == "page-two"
+                "SELECT next_token FROM l5_service_generation_collections")) is None
             l5_wa_generation_collection.downgrade()
             l5_wa_generation_request.downgrade()
             l5_source_retention.downgrade()
             l5_wa_profile_claims.downgrade()
+            l5_setup_work_fences.downgrade()
             l5_finops_cost_collections.downgrade()
             l5_finops_inquiry_attempt.downgrade()
             l5_finops_setup_receipts.downgrade()
@@ -266,6 +289,7 @@ def test_execution_recovery_upgrade_and_downgrade():
     "l5_finops_cost_collections", "l5_cost_transform_merge", "l5_wa_cost_merge",
     "l5_source_retention", "l5_wa_generation_request", "l5_wa_generation_collection",
     "l5_wa_collection_details", "l5_wa_collection_exclusions", "l5_wa_usage",
+    "l5_setup_work_fences", "l5_setup_wa_merge", "l5_wa_reuse_authorization", "l5_wa_qualification", "l5_setup_authority_continuations", "l5_schedule_dispatch",
 ])
 def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revision):
     _assert_migration_round_trip(create_engine("sqlite:///:memory:"), initial_revision)
@@ -286,6 +310,7 @@ def test_migration_graph_upgrades_from_either_branch_and_downgrades(initial_revi
     "l5_finops_cost_collections", "l5_cost_transform_merge", "l5_wa_cost_merge",
     "l5_source_retention", "l5_wa_generation_request", "l5_wa_generation_collection",
     "l5_wa_collection_details", "l5_wa_collection_exclusions", "l5_wa_usage",
+    "l5_setup_work_fences", "l5_setup_wa_merge", "l5_wa_reuse_authorization", "l5_wa_qualification", "l5_setup_authority_continuations", "l5_schedule_dispatch",
 ])
 def test_migration_graph_upgrades_and_downgrades_postgres(request, initial_revision):
     _assert_migration_round_trip(create_engine(request.getfixturevalue("pg_url")), initial_revision)
@@ -301,7 +326,7 @@ def test_migration_revisions_fit_alembic_version_column():
 
 def _assert_migration_round_trip(engine, initial_revision):
     scripts = ScriptDirectory(str(Path(migrations.__file__).parent))
-    assert scripts.get_current_head() == "l5_wa_usage"
+    assert scripts.get_current_head() == "l5_knowledge_effects"
     assert l5_transform_cleanup.down_revision == l5_publication_prevention_merge.revision
     try:
         with engine.begin() as connection:
@@ -311,7 +336,7 @@ def _assert_migration_round_trip(engine, initial_revision):
                 })
                 with Operations.context(context):
                     context.run_migrations()
-            assert context.get_current_heads() == ("l5_wa_usage",)
+            assert context.get_current_heads() == ("l5_knowledge_effects",)
             assert set(inspect(connection).get_table_names()) == {
                 *Base.metadata.tables, "alembic_version",
             }
@@ -342,6 +367,10 @@ def test_profile_claim_migration_retains_exclusive_native_identity():
                 VALUES ('well_architected', 'one-native-id', 'tenant-one', 'product-one', 'project-one')
             """))
             assert connection.execute(text("SELECT count(*) FROM l5_service_profile_claims")).scalar_one() == 1
+            with pytest.raises(RuntimeError, match="downgrade would discard retained data"):
+                l5_wa_profile_claims.downgrade()
+            assert connection.execute(text("SELECT count(*) FROM l5_service_profile_claims")).scalar_one() == 1
+            connection.execute(text("DELETE FROM l5_service_profile_claims"))
             l5_wa_profile_claims.downgrade()
             assert "l5_service_profile_claims" not in inspect(connection).get_table_names()
     engine.dispose()

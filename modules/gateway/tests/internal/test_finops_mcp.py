@@ -232,7 +232,7 @@ async def _exercise_client_journey(finops_catalogue, monkeypatch, tmp_path, *, d
     monkeypatch.setattr(
         l5_integration,
         "backend",
-        lambda service_id, *, request, db, actor, x_l5_delegation_id: Backend(
+        lambda service_id, *, request, db, actor, x_l5_delegation_id, response: Backend(
             x_l5_delegation_id if actor.org_id == "tenant-example" else "foreign-grant"
         ),
     )

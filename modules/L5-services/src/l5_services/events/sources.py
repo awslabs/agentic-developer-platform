@@ -1,7 +1,7 @@
 """Admit a durable source receipt only through current Product work authority."""
 
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -12,6 +12,7 @@ from l5_services.models.configuration import Configuration
 from l5_services.models.event import EventReceipt, semantic_key
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
+from l5_services.events.cron import matches
 
 
 def _verify_finops_schedule(receipt, verified):
@@ -69,6 +70,52 @@ def _verify_transform_schedule(receipt, verified):
         raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
 
 
+def _verify_well_architected_schedule(receipt, verified):
+    selected = receipt.target or {}
+    trigger = verified.get("trigger") or {}
+    sources = (receipt.run_input or {}).get("sources")
+    if (receipt.event_kind != "schedule" or selected.get("kind") != "schedule"
+            or selected.get("enabled") is not True
+            or any(trigger.get(field) != selected.get(field) for field in (
+                "trigger_id", "kind", "enabled", "capability", "binding_id", "schedule", "source_refs"))
+            or selected.get("configuration_revision") != receipt.configuration_revision
+            or receipt.event_id != (f"schedule:{selected.get('scheduled_at')}:revision:"
+                                    f"{receipt.configuration_revision}")
+            or selected.get("binding_generation") != verified.get("binding_generation")
+            or sources != selected.get("source_refs")
+            or sources != verified.get("source_refs")
+            or verified.get("configuration_enabled") is not True
+            or verified.get("binding_state") != "ready"
+            or verified.get("delegation_active") is not True
+            or verified.get("connection_ref") != verified.get("binding_connection_ref")):
+        raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
+
+
+def _verify_security_schedule(receipt, verified):
+    """A scheduled Security assessment keeps the trigger plus UTC instant identity."""
+    selected = receipt.target or {}
+    trigger = verified.get("trigger") or {}
+    sources = (receipt.run_input or {}).get("sources")
+    if (receipt.event_kind != "schedule" or selected.get("kind") != "schedule"
+            or selected.get("enabled") is not True
+            or any(trigger.get(field) != selected.get(field) for field in (
+                "trigger_id", "kind", "enabled", "capability", "binding_id", "schedule", "source_refs"))
+            or selected.get("capability") not in {"threat_model", "code_review"}
+            or selected.get("configuration_revision") != receipt.configuration_revision
+            or receipt.event_id != f"schedule:{selected.get('scheduled_at')}"
+            or selected.get("binding_generation") != verified.get("binding_generation")
+            or sources != selected.get("source_refs")
+            or verified.get("causal_origin") != "schedule"
+            or verified.get("configuration_enabled") is not True
+            or verified.get("binding_state") != "ready"
+            or verified.get("delegation_active") is not True
+            or verified.get("connection_ref") != verified.get("binding_connection_ref")
+            or verified.get("source_registration") is None
+            or (selected["capability"] == "threat_model" and not verified.get("native_model_ref"))
+            or not isinstance(verified.get("consent_expires_at"), str)):
+        raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
+
+
 def _verify_receipt_scope(receipt, verified):
     scope = verified.get("scope") or {}
     trigger = verified.get("trigger") or {}
@@ -81,7 +128,7 @@ def _verify_receipt_scope(receipt, verified):
             or verified.get("event_id") != receipt.event_id
             or any(trigger.get(field) != selected.get(field) for field in (
                 "trigger_id", "kind", "enabled", "capability", "binding_id",
-                *(("source_refs",) if receipt.service_id in {"security", "finops", "transform"}
+                *(("source_refs",) if receipt.service_id in {"security", "finops", "transform", "well_architected"}
                   else ("resource_refs", "telemetry_refs")),
             ))):
         raise HTTPException(404, detail={"code": "not_found"})
@@ -101,14 +148,23 @@ async def admit_source_receipt(session, sessions, receipt, verify_target, publis
         raise HTTPException(409, detail={"code": "event_unavailable"})
     if receipt.event_kind == "schedule":
         scheduled_at = datetime.fromisoformat(
-            (receipt.target["scheduled_at"] if receipt.service_id == "transform" and receipt.target
+            (receipt.target["scheduled_at"] if receipt.service_id in {"transform", "well_architected"} and receipt.target
              else receipt.event_id.removeprefix("schedule:")).replace("Z", "+00:00"))
         if (now or datetime.now(UTC)) < scheduled_at:
             raise HTTPException(409, detail={"code": "schedule_not_due"})
+        if receipt.service_id in {"well_architected", "transform", "security"}:
+            try:
+                due = matches(receipt.target.get("schedule"), scheduled_at)
+            except ValueError:
+                due = False
+            if not due:
+                raise HTTPException(409, detail={"code": "schedule_mismatch"})
+            if receipt.state == "pending" and (now or datetime.now(UTC)) > scheduled_at + timedelta(minutes=5):
+                raise HTTPException(409, detail={"code": "missed_tick"})
 
     key = semantic_key(receipt)
     selected_authority = None
-    if receipt.service_id in {"finops", "transform"} and receipt.event_kind == "schedule":
+    if receipt.service_id in {"finops", "transform", "well_architected", "security"} and receipt.event_kind == "schedule":
         configuration = await session.get(Configuration, (receipt.tenant_id, receipt.configuration_id))
         if configuration is None or configuration.current_revision != receipt.configuration_revision:
             raise HTTPException(409, detail={"code": "stale_revision"})
@@ -116,8 +172,12 @@ async def admit_source_receipt(session, sessions, receipt, verify_target, publis
         _verify_receipt_scope(receipt, selected_authority[0])
         if receipt.service_id == "finops":
             _verify_finops_schedule(receipt, selected_authority[0])
-        else:
+        elif receipt.service_id == "transform":
             _verify_transform_schedule(receipt, selected_authority[0])
+        elif receipt.service_id == "security":
+            _verify_security_schedule(receipt, selected_authority[0])
+        else:
+            _verify_well_architected_schedule(receipt, selected_authority[0])
     stored = await session.scalar(select(RunReceipt).where(
         RunReceipt.tenant_id == receipt.tenant_id, RunReceipt.product_id == receipt.product_id,
         RunReceipt.project_id == receipt.project_id, RunReceipt.service_id == receipt.service_id,
@@ -127,7 +187,7 @@ async def admit_source_receipt(session, sessions, receipt, verify_target, publis
         run = await session.get(Run, (receipt.tenant_id, stored.run_id))
         if (run is None or run.input != receipt.run_input
                 or run.admission.get("event_id") != receipt.event_id
-                or (receipt.service_id in {"finops", "transform"} and any(
+                or (selected_authority is not None and any(
                     run.admission.get(field) != selected_authority[0].get(field) for field in (
                         "actor_id", "delegation_id", "delegation_version", "binding_generation",
                         "connection_ref")))):
@@ -146,7 +206,7 @@ async def admit_source_receipt(session, sessions, receipt, verify_target, publis
             raise HTTPException(409, detail={"code": "stale_revision"})
         selected_authority = await verify_target(receipt)
     verified, source_client = selected_authority
-    if receipt.service_id not in {"finops", "transform"} or receipt.event_kind != "schedule":
+    if receipt.service_id not in {"finops", "transform", "well_architected", "security"} or receipt.event_kind != "schedule":
         _verify_receipt_scope(receipt, verified)
     verified = deepcopy(verified)
     if receipt.service_id == "security":
@@ -158,7 +218,7 @@ async def admit_source_receipt(session, sessions, receipt, verify_target, publis
         verified["event_source_ref"] = deepcopy(receipt.source_ref)
     if receipt.service_id == "transform" and receipt.event_kind == "schedule":
         verified["trigger"]["source_refs"] = deepcopy(receipt.run_input["sources"])
-    budget_kwargs = {"budget_guard": budget_guard} if receipt.service_id in {"devops", "finops", "transform"} else {}
+    budget_kwargs = {"budget_guard": budget_guard} if receipt.service_id in {"devops", "finops", "transform", "well_architected"} else {}
     run = await submit_and_dispatch(session, sessions, source_client, publish, receipt.run_input,
                                     verified, key, now=now, **budget_kwargs)
     receipt.run_id, receipt.state, receipt.reason = run.run_id, "admitted", None

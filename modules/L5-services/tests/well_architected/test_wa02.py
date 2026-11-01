@@ -2,6 +2,8 @@
 
 import asyncio
 import hashlib
+import json
+from copy import deepcopy
 
 import pytest
 from fastapi import HTTPException
@@ -16,6 +18,71 @@ def reference(kind, identifier, revision="1"):
     return {"tenant_id": "tenant-example", "project_id": "project-example",
             "source_connection_id": "connection-example", "record_type": kind,
             "record_id": identifier, "record_revision": revision}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["edit", "refresh"])
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_existing_repository_pin_normalizes_without_scope_change(operation, explicit):
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    repository = reference("repository", "repository-example", "a" * 40)
+    commit = {**repository, "record_type": "repository_commit"}
+    profile_ref = reference("product", "product-example")
+    profile = {"tenant_id": "tenant-example", "project_id": "project-example", "product_id": "product-example", "revision": 1,
+               "configuration": {"basic": {"repositories": [repository]}}}
+    available = {"coverage": "complete", "next_cursor": None,
+                 "items": [{"connection_ref": {"id": "connection-example"}, "resources": [repository]}]}
+    choices = {"service_id": "well_architected", "capabilities": ["architecture_review"], "enabled": False,
+               "well_architected": {"review_mode": "source_only", "pillars": ["SECURITY"]},
+               "triggers": [{"kind": "manual", "enabled": False, "source_refs": [repository]}]}
+    if explicit:
+        choices.update(source_refs=[repository], overrides=[{"field": "source_refs", "value": [repository], "reason": "Keep exact commit"}])
+    try:
+        async with sessions() as session:
+            store = ConfigurationStore(session, "tenant-example", "user-example")
+            configuration, previous = await store.create("product-example", "project-example", "well_architected",
+                                                         1, profile, profile_ref, available, choices)
+            # Model a pre-fix persisted version. Its immutable history remains unchanged.
+            legacy = deepcopy(previous.settings)
+            legacy["source_refs"] = [repository]
+            legacy["triggers"][0]["source_refs"] = [repository]
+            if explicit:
+                legacy["overrides"][0]["value"] = [repository]
+            previous.settings = legacy
+            previous.hash = hashlib.sha256(json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            await session.commit()
+            if operation == "edit":
+                _, current = await store.edit(configuration, previous, profile, available, {}, f'"{previous.hash}"')
+            else:
+                _, current = await store.refresh(configuration, previous, {**profile, "revision": 2},
+                                                  {**profile_ref, "record_revision": "2"}, available, f'"{previous.hash}"')
+            assert current.revision == 2
+            assert current.settings["source_refs"] == [commit]
+            assert current.settings["triggers"][0]["source_refs"] == [commit]
+            assert "source_scope_changed" not in current.gaps
+            assert previous.settings == legacy
+            assert profile["configuration"]["basic"]["repositories"] == [repository]
+            if explicit:
+                assert current.settings["overrides"][0]["value"] == [commit]
+            new_repository = {**repository, "record_revision": "b" * 40}
+            newer = {**profile, "revision": 3, "configuration": {"basic": {"repositories": [new_repository]}}}
+            new_available = {**available, "items": [{"connection_ref": {"id": "connection-example"}, "resources": [new_repository]}]}
+            if explicit:
+                with pytest.raises(HTTPException) as conflict:
+                    await store.refresh(configuration, current, newer, {**profile_ref, "record_revision": "3"},
+                                        new_available, f'"{current.hash}"')
+                assert conflict.value.detail["code"] == "source_scope_conflict"
+            else:
+                _, changed = await store.refresh(configuration, current, newer, {**profile_ref, "record_revision": "3"},
+                                                  new_available, f'"{current.hash}"')
+                assert changed.settings["source_refs"] == []
+                assert "source_scope_changed" in changed.gaps
+                assert current.settings["source_refs"] == [commit]
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -54,7 +121,7 @@ async def test_configuration_choices_and_readiness(monkeypatch):
             assert old.settings["triggers"] == choices["triggers"]
             assert assess_readiness(old.settings | {"enabled": True}, configuration.configuration_id, [],
                                     delegation_active=True, service_id="well_architected")[1] == [
-                "catalog_mapping_unresolved", "provider_unqualified", "region",
+                "catalog_mapping_unresolved", "provider_unqualified", "region", "classification", "limits",
                 "well_architected.execution_role_ref", "well_architected.source_store_ref",
             ]
             newer = {**profile, "revision": 2, "configuration": {
@@ -264,7 +331,7 @@ def test_source_only_profile_adapter_reads_qualified_owned_and_adopted_profiles(
     region = "us-east-1"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/profile-example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/profile-example"
     qualification = {"account_id": account, "region": region, "broker_role_arn": broker_role,
                      "execution_role_arn": execution_role, "trust": "qualified",
                      "source_permissions": "qualified", "support": "eligible"}
@@ -341,7 +408,7 @@ async def test_native_profile_claim_survives_unlink_and_connection_alias():
         await connection.run_sync(Base.metadata.create_all)
     account = "000000000000"
     region = "us-east-1"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/profile-example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/profile-example"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
     qualification = {"account_id": account, "region": region, "broker_role_arn": broker_role,
@@ -425,8 +492,9 @@ async def test_native_profile_claim_survives_unlink_and_connection_alias():
             work_id = work.work_id
             await session.commit()
 
-            async def authorize(intent):
+            async def authorize(intent, claim):
                 assert intent.operation_id == created.operation_id
+                assert claim.operation_id == intent.operation_id and claim.work_id == work_id
                 return verified, provider
 
             assert await execute_setup_work(sessions, {"schema_version": "1.0",
@@ -589,7 +657,11 @@ async def test_native_profile_claim_survives_unlink_and_connection_alias():
             assert client.create_agent_profile.call_count == 1
             retry_version = await original.binding(latest.binding_id)
             retry = await original.control(request, "owned-cleanup-retry", f'"{retry_version.revision}"', verified)
-            assert (await original.finish_control(retry.operation_id, verified, provider)).state == "succeeded"
+            finished = await original.finish_control(retry.operation_id, verified, provider)
+            assert finished.state == "succeeded"
+            assert finished.cleanup_receipt["absent"] is True
+            assert finished.cleanup_receipt["operation_id"] == retry.operation_id
+            assert finished.cleanup_receipt["native_resource_ref"]["record_id"] == owned_arn
             assert (await original.binding(latest.binding_id)).state == "cleaned"
             assert client.delete_agent_profile.call_count == 2
             assert [call.kwargs["profileArn"] for call in client.delete_agent_profile.call_args_list] == [owned_arn, owned_arn]
@@ -617,7 +689,7 @@ async def test_concurrent_native_claims_reject_other_projects_tenants_and_foreig
         await connection.run_sync(Base.metadata.create_all)
     account = "000000000000"
     region = "us-east-1"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/shared-example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/shared-example"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
     qualification = {"account_id": account, "region": region, "broker_role_arn": broker_role,
@@ -732,7 +804,7 @@ async def test_concurrent_native_claims_reject_other_projects_tenants_and_foreig
 
 @pytest.mark.asyncio
 async def test_owned_create_recovers_after_lost_response_and_worker_restart(tmp_path):
-    from datetime import UTC, datetime, timedelta
+    from datetime import UTC, timedelta
     from unittest.mock import Mock
 
     from sqlalchemy import func, select
@@ -751,7 +823,7 @@ async def test_owned_create_recovers_after_lost_response_and_worker_restart(tmp_
         await connection.run_sync(Base.metadata.create_all)
     account = "000000000000"
     region = "us-east-1"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/owned-example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/owned-example"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
     qualification = {"account_id": account, "region": region, "broker_role_arn": broker_role,
@@ -807,8 +879,9 @@ async def test_owned_create_recovers_after_lost_response_and_worker_restart(tmp_
                           "delegation_revision": 1}}
     provider = ProfileBindingProvider(client, selected, connection_ref)
 
-    async def authorize(intent):
+    async def authorize(intent, claim):
         assert intent.configuration_id == verified["configuration_id"]
+        assert claim.operation_id == intent.operation_id
         return verified, provider
 
     try:
@@ -822,9 +895,10 @@ async def test_owned_create_recovers_after_lost_response_and_worker_restart(tmp_
                                           "owned-create-example", verified)
             operation_id = operation.operation_id
             native["name"] = provider.adapter._created_name(fingerprint, operation_id)
-            work_id = (await session.scalar(select(SetupWork).where(SetupWork.operation_id == operation_id))).work_id
+            work = await session.scalar(select(SetupWork).where(SetupWork.operation_id == operation_id))
+            work_id = work.work_id
+            start = work.due_at.replace(tzinfo=UTC)
         envelope = {"schema_version": "1.0", "work_id": work_id, "generation": 1}
-        start = datetime(2026, 1, 1, tzinfo=UTC)
         for attempt in range(4):
             assert await execute_setup_work(sessions, envelope, authorize,
                                             now=start + timedelta(minutes=6 * attempt))
@@ -1015,7 +1089,7 @@ async def test_ac_01(monkeypatch):
                 assert enabled.json()["settings"]["source_refs"] == [document]
                 assert (await client.post(f"{path}/check")).json() == {
                     "ready": False, "provider_contacted": False,
-                    "gaps": ["catalog_mapping_unresolved", "provider_unqualified", "region",
+                    "gaps": ["catalog_mapping_unresolved", "provider_unqualified", "region", "classification", "limits",
                              "well_architected.execution_role_ref", "well_architected.source_store_ref",
                              "execution_delegation"]}
                 assert await session.scalar(select(func.count()).select_from(ConfigurationVersion)) == 3
@@ -1049,9 +1123,9 @@ async def test_ac_02(tmp_path, monkeypatch):
     account, region = "000000000000", "us-east-1"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
-    adopted_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/adopted-example"
-    owned_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/owned-example"
-    wrong_role_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/wrong-role-example"
+    adopted_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/adopted-example"
+    owned_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/owned-example"
+    wrong_role_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/wrong-role-example"
     profiles = {
         adopted_arn: {"arn": adopted_arn, "name": "customer-owned", "pillars": ["SECURITY"],
                       "executionRoleArn": execution_role, "aggregationConfiguration": [],
@@ -1134,8 +1208,9 @@ async def test_ac_02(tmp_path, monkeypatch):
                         race_ready.set()
                     await race_release[key].wait()
 
-                async def authorize(intent):
+                async def authorize(intent, claim):
                     assert intent.tenant_id == tenant_id and intent.configuration_id == configuration_id
+                    assert claim.operation_id == intent.operation_id
                     return verified, provider
 
                 await execute_setup_work(sessions, envelope, authorize)
@@ -1264,7 +1339,7 @@ async def test_ac_02(tmp_path, monkeypatch):
             assert wrong_role_work.blocked_at is not None
             assert wrong_role_work.last_error == "execution_role_mismatch"
 
-            async def unexpected_authority(intent):
+            async def unexpected_authority(intent, claim):
                 pytest.fail("blocked setup work was replayed")
 
             before_replay = client.get_agent_profile.call_count
@@ -1285,7 +1360,7 @@ async def test_ac_02(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_ac_03(tmp_path):
     from copy import deepcopy
-    from datetime import UTC, datetime, timedelta
+    from datetime import UTC, timedelta
     from unittest.mock import Mock
 
     import httpx
@@ -1309,8 +1384,8 @@ async def test_ac_03(tmp_path):
     account, region = "000000000000", "us-east-1"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
-    owned_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/owned-example"
-    adopted_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/adopted-example"
+    owned_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/owned-example"
+    adopted_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/adopted-example"
     qualification = {"account_id": account, "region": region, "broker_role_arn": broker_role,
                      "execution_role_arn": execution_role, "trust": "qualified",
                      "source_permissions": "qualified", "support": "eligible"}
@@ -1389,8 +1464,9 @@ async def test_ac_03(tmp_path):
     provider = ProfileBindingProvider(client, selected, connection_ref)
     path = "/v1/products/product-example/projects/project-example/services/well_architected"
 
-    async def authorize(intent):
+    async def authorize(intent, claim):
         assert intent.configuration_id == verified["configuration_id"] and intent.scope == verified["scope"]
+        assert claim.operation_id == intent.operation_id
         return verified, provider
 
     class Backend:
@@ -1433,7 +1509,7 @@ async def test_ac_03(tmp_path):
                 work = await session.scalar(select(SetupWork).where(SetupWork.operation_id == operation_id))
                 envelope = {"schema_version": "1.0", "work_id": work.work_id, "generation": work.generation}
             return await execute_setup_work(sessions, envelope, authorize,
-                                            now=datetime(2026, 10, 27, tzinfo=UTC) + timedelta(minutes=6 * attempt))
+                                            now=work.due_at.replace(tzinfo=UTC) + timedelta(minutes=6 * attempt))
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
             async def start(body, key, etag=None):
@@ -1532,7 +1608,7 @@ async def test_ac_04(tmp_path):
     account, region = "000000000000", "us-east-1"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/source-only-example"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/example"
     source = {"tenant_id": tenant, "project_id": project, "source_connection_id": "connection-example",
               "record_type": "document", "record_id": "architecture-example", "record_revision": "rev-1"}
     connection_ref = {**source, "record_type": "connection", "record_id": "connection-example"}
@@ -1552,6 +1628,10 @@ async def test_ac_04(tmp_path):
     reference = {**source, "record_type": "agent_profile", "record_id": profile_arn,
                  "record_revision": pinned_hash}
     settings = {"enabled": True, "source_refs": [source], "connection_ref": connection_ref,
+                "classification": "internal",
+                "limits": {"deadline_seconds": 3600, "max_provider_attempts": 1, "max_polls": 30, "concurrency": 1,
+                           "max_cost": "1.00", "currency": "USD", "policy_ref": {
+                               **source, "record_type": "policy", "record_id": "example-budget"}},
                 "triggers": [{"kind": "manual", "enabled": True, "capability": "architecture_review",
                               "binding_id": "binding-example"}],
                 "well_architected": {"review_mode": "source_only", "pillars": ["SECURITY"],

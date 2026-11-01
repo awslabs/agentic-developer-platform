@@ -20,7 +20,7 @@ from l5_services.models.base import Base
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.preparation import AdmissionPreparation
 from l5_services.models.receipt import RunReceipt
-from l5_services.models.run import Run
+from l5_services.models.run import Run, view_run
 from l5_services.models.work import Work
 from l5_services.run_access import RunStore
 
@@ -131,6 +131,7 @@ async def execution_scenario(tmp_path):
             source = fixture["sources"][0]
             connection = {**source, "record_type": "connection", "record_id": source["source_connection_id"],
                           "record_revision": "1"}
+            space = {**connection, "record_type": "security_space", "record_id": f"space-{fixture['tenant_id']}"}
             return {
                 "scope": {"tenant_id": fixture["tenant_id"], "product_id": product_id,
                           "project_id": project_id, "relationship_revision": "1",
@@ -141,6 +142,14 @@ async def execution_scenario(tmp_path):
                 "profile_ref": {**source, "source_connection_id": "adp.profile", "record_type": "product",
                                 "record_id": product_id, "record_revision": "1"},
                 "connection_ref": connection, "binding_connection_ref": connection,
+                "native_space_ref": space,
+                "native_model_ref": {**space, "record_type": "threat_model",
+                                     "record_id": f"model-{fixture['tenant_id']}"},
+                "provider_identity": {"account_id": "123456789012", "region": "us-east-1",
+                                      "role_arn": "arn:aws:iam::123456789012:role/TestSelected",
+                                      "verified_at": FIXED_TIME.isoformat().replace("+00:00", "Z")},
+                "source_registration": {"service_role": "arn:aws:iam::123456789012:role/TestSecurity",
+                                        "bucket": "example-source-staging"},
                 "binding_id": f"binding-{fixture['tenant_id']}", "binding_generation": 2,
                 "binding_state": "ready", "delegation_id": f"delegation-{fixture['tenant_id']}",
                 "delegation_version": 1, "delegation_active": True,
@@ -404,7 +413,9 @@ async def test_retry_requires_proof_and_creates_one_linked_admission(execution_s
     assert not list(Draft202012Validator({**SCHEMA, "$ref": "#/$defs/Run"}).iter_errors(retried))
     async with scenario["sessions"]() as independent:
         stored = await independent.get(Run, (fixture["tenant_id"], run_id))
-        assert stored.state == "failed" and stored.admission == original["admission"]
+        assert stored.state == "failed" and view_run(stored)["admission"] == original["admission"]
+        assert stored.configuration_id == original["admission"]["configuration_id"]
+        assert stored.configuration_revision == original["admission"]["configuration_revision"]
         linked = await independent.get(Run, (fixture["tenant_id"], retried["run_id"]))
         assert linked.retry_of == run_id
         work = (await independent.scalars(select(Work).where(Work.run_id == linked.run_id))).one()
@@ -752,7 +763,7 @@ async def test_mcp_lost_response_replays_one_stored_run(execution_scenario, monk
             grants.append(values)
             return SimpleNamespace(all=lambda: ["authorized-grant"])
 
-    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+    def selected_backend(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert request.app is gateway
         assert isinstance(db, ProductGrants)
         assert (service_id, actor, x_l5_delegation_id) == ("security", current_actor, "authorized-grant")

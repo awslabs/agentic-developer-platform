@@ -5,6 +5,7 @@ expired authority and absence of protected mutation journals under the operation
 lock. No directory inspection or caller-supplied cloud absence authorizes retry.
 """
 
+import copy
 from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
@@ -72,6 +73,7 @@ def collect(
     historical_archives=None,
     installer=None,
     archive_read_session=None,
+    historical_environment=None,
 ):
     schema, boundary = contract(), source_contract()
     authority = schema.validate(enrollment["authority"])
@@ -134,6 +136,14 @@ def collect(
         )
 
     enrolled()
+    environment_history = None
+    if historical_environment is not None:
+        from .bootstrap_environment_history import HistoricalEnvironment
+
+        require(historical_archives is None)
+        environment_history = HistoricalEnvironment(
+            installer, enrollment, original, descriptor, session, historical_environment
+        )
     namespace = environment["namespace"]
 
     def obj(kind, name):
@@ -185,6 +195,8 @@ def collect(
         now=now,
         management_region=region,
         historical_bootstrap=context is not None,
+        bootstrap_diagnostics=True,
+        environment_history=environment_history,
     )
     worker = pod["spec"]["containers"][0]
     image = worker["image"]
@@ -236,6 +248,8 @@ def collect(
         )
     }
     enrolled()
+    if environment_history is not None:
+        environment_history.finish()
     if context is not None:
         require(
             qualify(
@@ -250,7 +264,7 @@ def collect(
         )
         installer.receipt["bootstrap_historical_context"] = context
         installer.save()
-    return {
+    result = {
         **identity,
         "version": 1,
         "record_id": "sppr1:bootstrap:" + schema.digest(identity),
@@ -286,6 +300,33 @@ def collect(
         "checked_at": now.isoformat(),
         "expires_at": (now + timedelta(hours=1)).isoformat(),
     }
+    if "settled_bootstrap" in descriptor:
+        from harness_jobs.settled_bootstrap import validate
+
+        closure = validate(descriptor["settled_bootstrap"])
+        require(
+            all(
+                closure["operation"][k] == descriptor[k]
+                for k in ("operation_id", "org_id", "workspace_id", "plan_digest")
+            )
+        )
+        require(
+            closure["source_audit"]["recorded_at"] == descriptor["source_acquired_at"]
+        )
+        require(closure["call"]["attempt_id"] == descriptor["source_principal"])
+        result["settled_bootstrap"] = closure
+    return result
+
+
+def evidence_contract():
+    path = (
+        Path(__file__).resolve().parents[4]
+        / "modules/gateway/src/shared/domain_bootstrap_evidence.py"
+    )
+    spec = importlib.util.spec_from_file_location("bootstrap_evidence", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def record(
@@ -298,39 +339,112 @@ def record(
     check_only=True,
     evidence_collector=collect,
 ):
+    """Publish one immutable qualification under the genuine native owner lock.
+
+    Each native run persists its exact intent before PutItem. An uncertain prior
+    intent is observe-only: a rerun cannot recollect, replace it, or resend it.
+    """
     require(
         installer.receipt.get("remote_lock")
         and installer.owner == enrollment["authority"]["installation_id"]
     )
-    evidence = evidence_collector(enrollment, original, descriptor, session)
+    lock = installer.reconcile_lock_attempt()
+    require(lock is not None)
+
+    def locked():
+        require(installer.reconcile_lock_attempt() == lock)
+
+    schema = evidence_contract()
+    identity = {key: descriptor[key] for key in schema.IDENTITY}
+    table = f"adp-{enrollment['environment']}-superplane-provider-authorities"
+    client = session.client(
+        "dynamodb",
+        region_name=enrollment.get(
+            "management_region", enrollment["authority"]["region"]
+        ),
+    )
+
+    def read_item(key):
+        return client.get_item(
+            TableName=table, Key={"record_id": {"S": key}}, ConsistentRead=True
+        ).get("Item")
+
+    intent = installer.receipt.get("bootstrap_recovery_publication_intent")
+    if intent is not None:
+        # Never reinterpret a lost acknowledgement as permission for a new write.
+        require(
+            isinstance(intent, dict)
+            and set(intent) == {"version", "identity", "table", "item"}
+            and type(intent["version"]) is int
+            and intent["version"] == 1
+            and intent["identity"] == identity
+            and intent["table"] == table
+        )
+        item = intent["item"]
+        evidence = schema.decode_item(item, item["record_id"]["S"])
+        require(all(evidence[key] == identity[key] for key in schema.IDENTITY))
+        require(read_item(evidence["record_id"]) == item)
+        records = schema.chain(read_item, identity)
+        require(records and records[-1] == evidence)
+    else:
+        # A completed legacy receipt belongs to its original publication.
+        require(installer.receipt.get("bootstrap_recovery_evidence") is None)
+        records = schema.chain(read_item, identity)
+        if records:
+            require(
+                datetime.fromisoformat(records[-1]["expires_at"])
+                <= datetime.now(timezone.utc)
+            )
+            require(schema.generation(records[-1]) < schema.MAX_RENEWALS)
+        # Fresh collection rechecks the stopped source, absence and native state.
+        evidence = evidence_collector(enrollment, original, descriptor, session)
+        require(all(evidence[key] == identity[key] for key in schema.IDENTITY))
+        if records:
+            evidence = schema.renew(evidence, records[-1])
+        else:
+            schema.framing(evidence)
+            require(schema.generation(evidence) == 0)
+        locked()
+        require(schema.chain(read_item, identity) == records)
+        if not check_only:
+            item = {
+                "record_id": {"S": evidence["record_id"]},
+                "document": {"S": schema.canonical(evidence)},
+                "revision": {"S": schema.digest(evidence)},
+            }
+            installer.receipt["bootstrap_recovery_publication_intent"] = copy.deepcopy(
+                {
+                    "version": 1,
+                    "identity": identity,
+                    "table": table,
+                    "item": item,
+                }
+            )
+            installer.save()
+            locked()
+            require(schema.chain(read_item, identity) == records)
+            try:
+                client.put_item(
+                    TableName=table,
+                    Item=item,
+                    ConditionExpression="attribute_not_exists(record_id)",
+                )
+            except Exception:
+                # A competing different writer must fail, even at the same key.
+                require(read_item(evidence["record_id"]) == item)
+            require(read_item(evidence["record_id"]) == item)
+            require(schema.chain(read_item, identity) == [*records, evidence])
+    schema.framing(evidence)
+    locked()
     if check_only:
         return {
             "state": "bootstrap-boundary-reviewed",
             "human_admitted": False,
             "evidence": evidence,
         }
-    schema = contract()
-    table = f"adp-{enrollment['environment']}-superplane-provider-authorities"
-    client = session.client(
-        "dynamodb", region_name=enrollment.get("management_region", evidence["region"])
-    )
-    item = {
-        "record_id": {"S": evidence["record_id"]},
-        "document": {"S": schema.canonical(evidence)},
-        "revision": {"S": schema.digest(evidence)},
-    }
-    client.put_item(
-        TableName=table,
-        Item=item,
-        ConditionExpression="attribute_not_exists(record_id)",
-    )
-    require(
-        client.get_item(
-            TableName=table, Key={"record_id": item["record_id"]}, ConsistentRead=True
-        ).get("Item")
-        == item
-    )
-    installer.receipt["bootstrap_recovery_evidence"] = evidence
+    previous = installer.receipt.get("bootstrap_recovery_evidence")
+    require(previous is None or previous == evidence)
+    installer.receipt["bootstrap_recovery_evidence"] = copy.deepcopy(evidence)
     installer.save()
     return {
         "state": "bootstrap-boundary-recorded",

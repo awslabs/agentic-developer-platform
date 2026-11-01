@@ -347,7 +347,7 @@ describe('Connector recovery', () => {
     render(<ProductOnboarding {...props} />);
     expect(await screen.findByText(/Session saved-session · Revision 1/)).toBeInTheDocument();
     expect(await screen.findByText(/Source bindings unavailable/)).toBeInTheDocument();
-    expect(screen.getByRole('form', { name: 'Financials' })).toBeInTheDocument();
+    expect(await screen.findByRole('form', { name: 'Financials' })).toBeInTheDocument();
   });
 
   it('shows partial coverage on resume and retries only the server-authorized page with a stable receipt', async () => {

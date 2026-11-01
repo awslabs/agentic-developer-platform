@@ -6,11 +6,12 @@ from sqlalchemy.dialects.postgresql import JSONB
 from alembic.script import ScriptDirectory
 from src.products.models import ConnectorCell, ConnectorCollectionGrant, ConnectorPolicyRealm
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_connector_registry_extends_gateway_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["167_l5_wa_results"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("156_connector_cell_authority").down_revision == "155_l5_publication_retry"
 
 

@@ -20,13 +20,34 @@ ROOT = Path(__file__).resolve().parents[4]
 CLI = ROOT / "modules/gateway/cli/adp-service.py"
 
 
+def fixture_cli_environment(case):
+    """Bind a child to the fixture session, never the operator's tenant pin."""
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("ADP_TENANT_", "ADP_DEPLOYMENT_"))
+                   and key not in {"ADP_DEPLOYMENT", "BG_CONFIG_DIR", "ADP_STATE_DIR",
+                                   "ADP_RUNTIME_DIR", "ADP_LOG_DIR"}}
+    environment.update(ADP_HOME=case["cli_home"], ADP_DEPLOYMENT_ID=case["deployment_id"])
+    return environment
+
+
+class CliOperationError(AssertionError):
+    def __init__(self, status_code):
+        self.status_code = status_code
+        super().__init__("Selected CLI operation failed; inspect its private attempt and canonical receipt")
+
+
+class McpOperationError(AssertionError):
+    """A delivered MCP response rejected the operation, not a journal check."""
+
+
 class LiveSetupDriver:
-    def __init__(self, case, page):
+    def __init__(self, case, page, *, existing_journal=False):
         self.case = case
         self.page = page
         self.deadline = time.monotonic() + case["deadline_seconds"]
-        self.page.set_default_timeout(min(20000, case["deadline_seconds"] * 1000))
-        self.page.set_default_navigation_timeout(min(20000, case["deadline_seconds"] * 1000))
+        if self.page is not None:
+            self.page.set_default_timeout(min(20000, case["deadline_seconds"] * 1000))
+            self.page.set_default_navigation_timeout(min(20000, case["deadline_seconds"] * 1000))
         scope = case["scope"]
         self.path = (f"/v1/products/{quote(scope['product_id'], safe='')}/projects/"
                      f"{quote(scope['project_id'], safe='')}/services/security")
@@ -36,7 +57,7 @@ class LiveSetupDriver:
                                 headers={"Authorization": "Bearer " + os.environ[case["mcp_token_env"]]})
         self.read_api = api_reader(self.api)
         self.journal = AttemptJournal(case["journal_file"])
-        if self.journal.path.exists():
+        if self.journal.path.exists() and not existing_journal:
             raise AssertionError("setup journal already exists; reconcile previous attempts before a new run")
 
     def close(self):
@@ -65,13 +86,15 @@ class LiveSetupDriver:
             command.extend(("--if-match", match))
         if receipt:
             command.extend(("--idempotency-key", receipt))
-        environment = {**os.environ, "ADP_HOME": self.case["cli_home"],
-                       "ADP_DEPLOYMENT_ID": self.case["deployment_id"]}
-        environment.pop("ADP_DEPLOYMENT", None)
+        environment = fixture_cli_environment(self.case)
         response = subprocess.run(command, env=environment, capture_output=True, text=True,
                                   timeout=self.remaining(), check=False)
         if response.returncode != 0:
-            raise AssertionError("selected CLI operation failed; inspect private attempt record")
+            try:
+                status = json.loads(response.stdout).get("error", {}).get("http_status")
+            except (ValueError, AttributeError):
+                status = None
+            raise CliOperationError(status)
         envelope = json.loads(response.stdout)
         if envelope["status"] != "ok":
             raise AssertionError("selected CLI operation did not succeed")
@@ -81,8 +104,33 @@ class LiveSetupDriver:
         envelope = self.cli("config", "show")
         return {**envelope["detail"], "etag": envelope["etag"]}
 
+    def denied_cli_configuration(self, foreign):
+        command = [sys.executable, str(CLI), "config", "show", "--product", foreign["scope"]["product_id"],
+                   "--project", foreign["scope"]["project_id"], "--service", getattr(self, "service_id", "security"), "--json"]
+        response = subprocess.run(command, env=fixture_cli_environment(self.case), capture_output=True,
+                                  text=True, timeout=self.remaining(), check=False)
+        self.remaining()
+        return response.returncode, json.loads(response.stdout)
+
+    def denied_mcp_configuration(self, foreign):
+        response = self.mcp.post("/v1/l5/mcp/tools/call", json={"tool": "l5___get_configuration", "arguments": {
+            "product_id": foreign["scope"]["product_id"], "project_id": foreign["scope"]["project_id"],
+            "service_id": getattr(self, "service_id", "security"),
+        }}, timeout=self.remaining())
+        self.remaining()
+        return response.status_code, response.json()
+
     def cli_binding(self, binding_id):
         return self.cli("binding", "show", resource=("binding_id", binding_id))["detail"]
+
+    def verify_provider_authority(self, provider):
+        result = self.read_api(self.path + "/release-evidence/provider/"
+                               + quote(self.case["selected"]["binding_id"], safe=""))
+        expected = {key: provider[key] for key in ("account_id", "role_arn", "region")}
+        if (result.get("provider_identity") != expected
+                or result.get("configuration_id") != self.case["selected"]["configuration_id"]
+                or result.get("binding_id") != self.case["selected"]["binding_id"]):
+            raise AssertionError("Product-authorized provider identity differs from the selected fixture")
 
     def cli_update(self, settings_path, etag, receipt):
         self.record(receipt, "cli_update", "prepared")
@@ -91,6 +139,8 @@ class LiveSetupDriver:
         return updated
 
     def ui_edit(self, region, reason):
+        if self.page is None:
+            raise AssertionError("browser work was not selected")
         self.remaining()
         self.record(self.case["ui_receipt"], "ui_edit", "prepared")
         destination = (self.case["ui_url"].rstrip("/") + "/products/"
@@ -123,12 +173,13 @@ class LiveSetupDriver:
 
     def mcp_call(self, name, arguments, status=200):
         self.remaining()
-        response = self.mcp.post("/v1/l5/mcp/tools/call", json={"tool": name, "arguments": arguments})
+        response = self.mcp.post("/v1/l5/mcp/tools/call", json={"tool": name, "arguments": arguments},
+                                 timeout=self.remaining())
         response.raise_for_status()
         payload = response.json()
         detail = payload["structuredContent"]
         if payload.get("isError") or detail["http_status"] != status:
-            raise AssertionError("selected MCP operation failed")
+            raise McpOperationError("selected MCP operation failed")
         return detail["data"]
 
     def mcp_submit(self, run_input, receipt):
@@ -172,22 +223,6 @@ class LiveSetupDriver:
         return {"product_id": self.case["scope"]["product_id"],
                 "project_id": self.case["scope"]["project_id"], "service_id": "security"}
 
-    def verify_provider_authority(self, provider):
-        self.remaining()
-        response = subprocess.run(["adp-cred", "assume", "--service", "aws", "--label", provider["label"],
-                                   "--exec", "aws", "sts", "get-caller-identity"],
-                                  capture_output=True, text=True, timeout=20, check=False)
-        if response.returncode:
-            raise AssertionError("selected AWS connection is not available or authorized")
-        identity = json.loads(response.stdout)
-        role = "arn:aws:iam::" + provider["account_id"] + ":role/"
-        if (not provider["role_arn"].startswith(role)
-                or "/" in provider["role_arn"].removeprefix(role)
-                or identity["Account"] != provider["account_id"]
-                or not identity["Arn"].startswith("arn:aws:sts::" + provider["account_id"]
-                                                   + ":assumed-role/" + provider["role_arn"].removeprefix(role) + "/")):
-            raise AssertionError("selected AWS connection has the wrong account or role")
-
     def cli_observations(self, binding_id, run_id):
         return {"configuration": self.cli_configuration(), "binding": self.cli_binding(binding_id),
                 "run": self.cli("status", resource=("run_id", run_id))["detail"]}
@@ -199,6 +234,8 @@ class LiveSetupDriver:
                 "run": self.mcp_call("l5___get_run", {**scope, "assessment_ref": run_id})}
 
     def ui_observations(self, binding_id, run_id):
+        if self.page is None:
+            raise AssertionError("browser work was not selected")
         def read(path):
             result = self.page.evaluate("""async path => {
                 const base = window.__ADP_CONFIG__?.VITE_API_URL || '/api';

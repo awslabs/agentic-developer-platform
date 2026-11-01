@@ -197,6 +197,12 @@ proof. A qualified per-destination delegation and private read fencing must be
 configured before the producer sends anything; consumer owners must confirm the
 routes, current entitlement checks and invalidation behavior before rollout.
 An acknowledgement does not prove that a later task used the result.
+The existing human cost/Transform contribution readers revalidate Product, source,
+binding and delegation authority in a fresh host database session before releasing
+the frozen copy. They also re-read its publication state, watermark, receipt and
+payload, so an earlier result selection or ORM identity map cannot retain revoked
+access. This host read check does not enable consumer admission or service-account
+retrieval, and does not establish later-task ownership or consumer index fencing.
 An authorized human later task may retrieve
 `GET /v1/products/{product_id}/projects/{project_id}/services/transform/results/{result_id}/transform-contributions/{destination}`
 to obtain the frozen result and its versioned source/evidence citation. Each read

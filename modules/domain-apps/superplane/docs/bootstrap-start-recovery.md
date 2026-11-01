@@ -40,6 +40,24 @@ enrollment, source/pod, expiry, journal, cleanup and human-authorization checks
 remain required; the Gateway proof schema is unchanged. The existing full-original
 receipt path remains available without this optional context.
 
+For the pinned bootstrap diagnostic source whose environment ConfigMap changed
+after the source stopped, the collector also supports `historical_environment`.
+Supply the genuine original receipt and current locked Installer, plus the
+retained `snapshot` and ordered `maintenance` entries containing each saved
+`plan` and completed `receipt`. The maintained fingerprint file authenticates
+these exact private documents and the original protected owner proof; no raw
+configuration is committed. This option cannot be combined with
+`historical_archives`.
+
+The qualifier proves the original ConfigMap UID, resource version and data from
+the retained snapshot, positively observes its original audit read, and rejects
+mutation through the source terminal event. Later mutations must match the
+reviewed maintenance sequence. It separately verifies the current configuration,
+paused runtime, rollout, schema and real owner lock, then repeats protected and
+current checks after collection. Historical observations are recorded under
+`source_audit.historical_environment`; they do not pretend the current ConfigMap
+still contains the original data. Missing evidence or unexplained drift refuses.
+
 Only this verified archived-history context permits a stopped source acquired
 within the preceding 30 days. Ordinary planning and full-original collection retain
 their 24-hour window. The original acquisition time is unchanged. The owner checks
@@ -58,6 +76,33 @@ to check-only. Publication uses a conditional create in protected authority stor
 it cannot overwrite a previous record. Evidence expires in one hour. Publish only
 when compatible runtimes and fresh recovery decision are ready, after all original
 execution deadlines plus the 900-second session guard. Retain the receipt.
+
+If that owner evidence expires before activation, start a new native Installer run
+and collect the same stopped attempt again under its real lock. The maintained
+publisher reads the original record and its deterministic successors with
+consistent point reads. It appends one successor only after the predecessor
+expires, preserving the original document and all prior records. Its closed
+`renewal` metadata binds the predecessor record ID, exact document digest and
+next generation (1 through 8). This counter does not change operation attempts,
+lease fences, human decisions or runtime terms.
+
+The successor must retain every source, admission, closure, policy, cleanup and
+extension field. Only the fresh observation window and source audit may change;
+the audit must preserve the same log group and pod creation event and retain all
+previous terminal events. Gateway validates every ancestor's complete boundary,
+requires the terminal record to be fresh, and re-reads the whole chain during
+resume. Invalid children, competing changes and chains beyond the bound refuse.
+Deploy the compatible Gateway reader before publishing any successor. Existing
+fresh original records keep their original IDs and behavior.
+
+Before publication, the private native receipt saves the exact intended DynamoDB
+item. If a Put response is lost, only observation of that identical item counts as
+success. A different winner refuses. A repeated invocation with an existing
+intent is observe-only: it neither recollects evidence nor resends an uncertain
+write. An absent or changed item requires investigation. A completed legacy
+receipt cannot publish a successor; retain it and use a new Installer run.
+Check-only collection does not save a publication intent or write remote evidence.
+No expired proof or historical timestamp becomes fresh authority.
 
 Deploy Harness schema 16 and domain revision `055_sso_provider_ownership` with compatible
 Gateway/scheduler, API and paid worker in coordinated maintenance. Match packaged
@@ -360,3 +405,45 @@ parallel and share fresh operation checks before and after the read batch. No
 identity or authorization result is cached. Immutable role IDs are still compared
 for all three actors, and the operation binding is checked again after EKS target
 verification. This reduces repeated authority round trips within each grant.
+
+## A bootstrap already settled as unknown
+
+Use `/workspaces/{id}/settled-bootstrap-recovery/review`, `/decision`, and `/resume`
+for an original bootstrap whose authenticated recovery closed as `unknown` with an
+unresolved provider intent. Include the current version, a new review key and
+`max_runtime_seconds: 10800`. The returned ticket names `settled-bootstrap-v1`,
+its closure digest and the exact runtime amendment. The selected human's decision
+reconfirms only the unchanged retained budget; it does not edit the old approval.
+
+Owner preflight uses `domain_bootstrap_recovery.cleanup_authority` on the actual
+closed source. It returns `settled_bootstrap` (the immutable source snapshot) and
+the original acquisition audit timestamp. Add these exact fields to the descriptor.
+Do not manufacture open-lease fields. Native `qualify_cleanup` and
+`recover_acquisition` still run under the Installer lock with paused dispatch and
+workers. They bind the original retained settlement to the same journal generation,
+claim and byte-identical plan. After native cleanup, `collect_revoked(acquisition=True)`
+retains the closure in the owner evidence and verifies positive revocation. Remove
+the disposable cleanup authority before publishing. The original namespace remains.
+
+Gateway re-reads the closed provenance, every expired execution mapping and issued
+session, current domain journals and completed apply artifact. It compares the
+owner evidence to the exact human-reviewed closure. Only then does the fenced
+Harness transaction preserve closure/source history in an immutable receipt,
+reconcile the original unknown intent and reopen the live projection at a greater
+version and fence. No original timestamp, deadline, admission or artifact is edited.
+The next native worker gets its own authority and the original completed apply.
+
+This boundary requires compatible Harness schema 17 and domain revision
+`056_recovery_settlement_claims`. Shared and domain settlement receipts are per
+claim, so a later failed execution can be settled without overwriting the original
+receipt. Old acknowledged deliveries are idempotent and cannot reapply accounting
+to the new reservation. Keep compatible readers installed while this history exists.
+The original source must have no prior retry receipts; this is not a generic reset
+for arbitrary terminal operations. A missing/stale closure, withdrawn decision,
+changed journal/apply, pending settlement or unrevoked authority refuses.
+
+The exact worker at revision `61fcfc098e6e110411402342fcfc3a3531130d21` is qualified
+by the app-owned `installation/evidence/bootstrap-worker-61fcfc.json` manifest.
+Its 19 barrier files were independently read from the image with networking disabled
+and a read-only filesystem, and match the preceding qualified image. Gateway stages
+this exact manifest into its image and pins its hash; arbitrary images remain refused.

@@ -12,6 +12,7 @@ from l5_services.events.readback import read_event_lineage
 from l5_services.events.schedules import receive_schedule_tick
 from l5_services.events.sources import admit_source_receipt
 from l5_services.models.base import Base
+from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.event import EventReceipt
 from l5_services.models.run import Run
@@ -47,6 +48,13 @@ async def test_schedule_ticks_freeze_distinct_targets_and_revocation_stops_admis
                                      settings={"enabled": True, "triggers": triggers,
                                                "source_refs": [document, repository]}, inherited_fields=[],
                                      gaps=[], state="ready", hash="a" * 64),
+                *(Binding(tenant_id="tenant-a", binding_id=identifier, configuration_id="config-a",
+                          product_id="product-a", project_id="project-a", service_id="security",
+                          scope={"tenant_id": "tenant-a", "product_id": "product-a", "project_id": "project-a"},
+                          revision=1, generation=3, state="ready", ownership="adp_created",
+                          connection_ref=reference("connection", "connection-a", "1"),
+                          connection_key=identifier, readiness=[], gaps=[])
+                  for identifier in ("binding-document", "binding-code")),
             ])
             await session.commit()
             tick = datetime(2026, 1, 1, 10, tzinfo=UTC)

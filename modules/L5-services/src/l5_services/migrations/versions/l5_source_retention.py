@@ -7,6 +7,7 @@ Revises: l5_wa_cost_merge
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
+from l5_services.migrations.retained_downgrade import require_empty
 
 revision = "l5_source_retention"
 down_revision = "l5_wa_cost_merge"
@@ -34,5 +35,6 @@ def upgrade():
 
 
 def downgrade():
+    require_empty("l5_service_source_retention")
     op.drop_index("ix_l5_source_retention_artifact", table_name="l5_service_source_retention")
     op.drop_table("l5_service_source_retention")

@@ -8,6 +8,7 @@ from hashlib import sha256
 from fastapi import HTTPException
 
 from l5_services.adapters.protocol import AdapterOutcome
+from l5_services.devops.test_profiles import ADAPTER_REVISION, QUALIFICATION_GAPS
 from l5_services.devops.verification_targets import (
     verification_description,
     verify_observation,
@@ -37,6 +38,7 @@ class ReleaseVerificationAdapter:
                 or (session.account_id, session.region, session.role_arn) != (
                     identity["account_id"], identity["region"], identity["role_arn"])
                 or run.manifest.get("verification") != admission.get("verification")
+                or run.manifest.get("test_profile_preparation") != admission.get("test_profile_preparation")
                 or run.manifest.get("scenarios") != options["scenarios"]
                 or run.manifest.get("scope") != scope
                 or run.manifest.get("run_id") != run.run_id):
@@ -49,9 +51,15 @@ class ReleaseVerificationAdapter:
         if (attempt.run_id != run.run_id or attempt.input_hash != manifest_hash
                 or attempt.idempotency_token != token):
             raise ValueError("verification attempt does not match pinned manifest")
+        profile = run.input["devops_input"].get("test_profile_ref")
+        if profile is not None and (
+                run.admission.get("adapter_revision") != ADAPTER_REVISION
+                or run.manifest.get("adapter_revision") != ADAPTER_REVISION
+                or run.manifest.get("test_profile_ref") != profile):
+            raise ValueError("verification profile contract differs from pinned manifest")
         return verification_description(
             run.admission["scope"], run.admission["verification"], run.manifest["scenarios"],
-            run_id=run.run_id, attempt_id=attempt.attempt_id, token=token)
+            run_id=run.run_id, attempt_id=attempt.attempt_id, token=token, test_profile_ref=profile)
 
     def _outcome(self, run, space_id, task, description):
         if (task.get("agentSpaceId") != space_id or task.get("taskType") != "RELEASE_TESTING"
@@ -66,7 +74,7 @@ class ReleaseVerificationAdapter:
             "record_revision": execution_id})
 
     async def submit(self, run, manifest, attempt, provider_session):
-        space_id, client, options = self._scope(run, provider_session)
+        _, _, options = self._scope(run, provider_session)
         if manifest != run.manifest:
             raise ValueError("verification manifest changed")
         observation = await self.reader.read_deployment(options["deployment_ref"], options["target_ref"])
@@ -86,19 +94,12 @@ class ReleaseVerificationAdapter:
                 "isolated", "admin", "network_scope", "deployment_adapter"))):
             return AdapterOutcome("definitive_failure",
                                   observation={"code": "verification_deployment_changed"})
-        description = self._description(run, attempt)
-        space = await asyncio.to_thread(client.get_agent_space, agentSpaceId=space_id)
-        if (space.get("agentSpace") or {}).get("agentSpaceId") != space_id:
-            raise ValueError("provider space differs from pinned binding")
-        created = await asyncio.to_thread(client.create_backlog_task, agentSpaceId=space_id,
-                                          taskType="RELEASE_TESTING", title="Release verification",
-                                          description=description, clientToken=attempt.idempotency_token)
-        task_id = (created.get("task") or {}).get("taskId")
-        if not task_id:
-            return AdapterOutcome("unknown")
-        task = (await asyncio.to_thread(client.get_backlog_task, agentSpaceId=space_id,
-                                        taskId=task_id)).get("task") or {}
-        return self._outcome(run, space_id, task, description)
+        # Both historical and new contracts may recover accepted effects, but
+        # neither may start another ID-only test until profile/version/report
+        # qualification exists. A request or reader cannot override this gate.
+        return AdapterOutcome("definitive_failure", observation={
+            "code": (QUALIFICATION_GAPS[0] if options.get("test_profile_ref")
+                     else "native_test_profile_required"), "gaps": list(QUALIFICATION_GAPS)})
 
     async def reconcile_submit(self, run, attempt, provider_session):
         space_id, client, _ = self._scope(run, provider_session)
@@ -122,9 +123,11 @@ class ReleaseVerificationAdapter:
             return AdapterOutcome("unknown")
         task = (await asyncio.to_thread(client.get_backlog_task, agentSpaceId=space_id,
                                         taskId=matches[0]["taskId"])).get("task") or {}
+        if task.get("taskId") != matches[0]["taskId"]:
+            return AdapterOutcome("unknown")
         return self._outcome(run, space_id, task, description)
 
-    async def _task(self, run, native, session):
+    async def _task(self, run, native, session, attempt):
         space_id, client, _ = self._scope(run, session)
         if (native.get("tenant_id") != run.tenant_id or native.get("project_id") != run.project_id
                 or native.get("source_connection_id") != run.admission["connection_ref"]["source_connection_id"]
@@ -149,24 +152,15 @@ class ReleaseVerificationAdapter:
             raise ValueError("native task readback ambiguous")
         task = (await asyncio.to_thread(client.get_backlog_task, agentSpaceId=space_id,
                                         taskId=matches[0]["taskId"])).get("task") or {}
-        try:
-            description = json.loads(task["description"])
-        except (ValueError, KeyError, TypeError):
-            raise ValueError("native task description unavailable") from None
         if (task.get("agentSpaceId") != space_id or task.get("taskType") != "RELEASE_TESTING"
+                or task.get("taskId") != matches[0]["taskId"]
                 or task.get("executionId") != native["record_id"]
-                or description.get("run_id") != run.run_id
-                or description.get("scope") != run.admission["scope"]
-                or description.get("deployment") != run.input["devops_input"]["deployment_ref"]
-                or description.get("source") != run.input["devops_input"]["source_ref"]
-                or description.get("scenarios") != run.manifest["scenarios"]
-                or description.get("scenario_specs") != run.admission["verification"]["scenario_specs"]
-                or description.get("credential_ref") != run.input["devops_input"]["credential_ref"]):
+                or task.get("description") != self._description(run, attempt)):
             raise ValueError("native task differs from pinned verification")
         return task
 
     async def observe(self, run, native_job_ref, attempt, provider_session):
-        task = await self._task(run, native_job_ref, provider_session)
+        task = await self._task(run, native_job_ref, provider_session, attempt)
         outcome = {"IN_PROGRESS": "running", "CREATED": "running", "COMPLETED": "completed",
                    "FAILED": "failed", "TIMED_OUT": "failed", "CANCELED": "stopped"}.get(
                        task.get("status"), "unknown")
@@ -176,7 +170,7 @@ class ReleaseVerificationAdapter:
         return AdapterOutcome(outcome, observation=observation)
 
     async def collect(self, run, native_job_ref, attempt, provider_session):
-        task = await self._task(run, native_job_ref, provider_session)
+        task = await self._task(run, native_job_ref, provider_session, attempt)
         if task.get("status") not in {"COMPLETED", "FAILED", "TIMED_OUT"}:
             return AdapterOutcome("unknown")
         native_failed = task["status"] != "COMPLETED" or run.provider_state == "failed"

@@ -220,6 +220,8 @@ async def test_periodic_reports(tmp_path, monkeypatch):
                  "connection_ref": connection, "binding_connection_ref": connection,
                  "delegation_id": "delegation-example", "delegation_version": 1,
                  "delegation_active": True, "native_qualified": True,
+                 "provider_identity": {"account_id": "000000000000", "region": "us-east-1",
+                                       "role_arn": "arn:aws:iam::000000000000:role/Example"},
                  "native_agent_ref": {"tenant_id": scope["tenant_id"],
                                       "project_id": scope["project_id"],
                                       "record_type": "finops_agent", "record_id": "agent-example"},
@@ -403,6 +405,8 @@ async def test_periodic_snapshot_repair(tmp_path, monkeypatch):
                  "connection_ref": connection, "binding_connection_ref": connection,
                  "delegation_id": "delegation-example", "delegation_version": 1,
                  "delegation_active": True, "native_qualified": True,
+                 "provider_identity": {"account_id": "000000000000", "region": "us-east-1",
+                                       "role_arn": "arn:aws:iam::000000000000:role/Example"},
                  "native_agent_ref": {"tenant_id": scope["tenant_id"],
                                       "project_id": scope["project_id"],
                                       "record_type": "finops_agent", "record_id": "agent-example"},
@@ -763,7 +767,11 @@ async def test_publication(tmp_path):
                             "product-example", "project-example", "finops"):
                         raise HTTPException(404, detail={"code": "not_found"})
                     entitled = current["allowed"] and current["task_id"] in current["entitled_tasks"]
-                    return ResultStore(self.session, [record] if entitled else [])
+                    async def contribution_authority(run, publication):
+                        return current["allowed"] and current["task_id"] in current["entitled_tasks"]
+
+                    return ResultStore(self.session, [record] if entitled else [], actor_id="owner-example",
+                                       contribution_authority=contribution_authority)
 
             async def backend():
                 async with sessions() as session:

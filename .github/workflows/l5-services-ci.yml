@@ -15,12 +15,18 @@ jobs:
   verify:
     name: L5 contract and module tests
     runs-on: arc-runner-org
-    timeout-minutes: 15
+    # The nested offline release selector has its own 25-minute bound; leave
+    # room for Terraform setup and the remaining module tests. Under runner
+    # load the old 25-minute job limit cancelled passing suites at 98-99%.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
       - name: Install offline verification dependencies
         run: python -m pip install 'uv==0.13.5' 'pytest==9.0.3' 'jsonschema>=4,<5' 'openapi-spec-validator>=0.7,<0.8' 'PyYAML>=6,<7'
       - name: Verify the versioned L5 specification
@@ -28,10 +34,18 @@ jobs:
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_wrapper: false
-      - name: Verify least-privilege worker policies without AWS
+          terraform_version: 1.14.0
+      - name: Validate independent roots and least-privilege policies without AWS
         run: |
-          terraform -chdir=modules/L5-services/infra/security init -backend=false -input=false
-          terraform -chdir=modules/L5-services/infra/security test -no-color -filter=tests/scope.tftest.hcl
+          export TF_PLUGIN_CACHE_DIR="$RUNNER_TEMP/l5-terraform-providers"
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          terraform fmt -check -recursive modules/L5-services/infra
+          for root in modules/L5-services/infra/*/ modules/L5-services/infra/modules/*/; do
+            [[ -f "${root}main.tf" ]] || continue
+            terraform -chdir="$root" init -backend=false -input=false
+            terraform -chdir="$root" validate -no-color
+            terraform -chdir="$root" test -no-color
+          done
       # SA02 introduces the package; subsequent stories maintain its dev extra
       # and these offline suites. Provider/queue acceptance belongs to SA16's
       # protected live workflow, never this unprivileged PR check.
@@ -39,8 +53,22 @@ jobs:
         shell: bash
         run: |
           if [[ -f modules/L5-services/pyproject.toml ]]; then
-            python -m pip install -e 'modules/L5-services[dev]' -e 'modules/gateway[dev]'
+            python -m pip install -e 'modules/L5-services[dev]' -e 'modules/gateway[dev]' -e 'libs/python/adp-common[l5-consumers]'
           fi
+      # These explicitly selected unit tests use fakes only. Keep the broader
+      # live directory excluded below; no live runner or browser is invoked.
+      - name: Run offline headless configuration regressions
+        shell: bash
+        env:
+          PYTHONPATH: modules/L5-services/src:modules/L5-services/tests/live
+          AWS_EC2_METADATA_DISABLED: 'true'
+          AWS_ACCESS_KEY_ID: testing
+          AWS_SECRET_ACCESS_KEY: testing
+        run: |
+          python -m pytest -q \
+            modules/L5-services/tests/live/test_security_headless.py \
+            modules/L5-services/tests/live/test_l5_configuration_headless.py \
+            modules/L5-services/tests/live/test_scenarios.py
       - name: Run implemented offline module tests
         shell: bash
         env:

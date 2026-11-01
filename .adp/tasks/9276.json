@@ -1,0 +1,678 @@
+{
+  "version": 2,
+  "issue": 9276,
+  "updated_at": "2026-11-01T16:37:25.096Z",
+  "node_address": "gitlab-runners-9283-r2/epic-9283/cluster/runners-stack",
+  "flow_id": "8ca31f07-2f00-4d1d-b5fa-6f7bf78f020b",
+  "plan": [
+    {
+      "id": "groups",
+      "title": "Keep each tenant group's jobs on its own runner",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 3,
+      "total": 6
+    },
+    {
+      "id": "isolation",
+      "title": "Keep untrusted jobs away from internal services and cluster privileges",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 0,
+      "total": 5
+    },
+    {
+      "id": "idle",
+      "title": "Release idle job capacity without stopping runner managers",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "lifecycle",
+      "title": "Deploy and remove runners without changing the GitLab instance",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 2,
+      "total": 4
+    },
+    {
+      "id": "trust",
+      "title": "Fail safely when private GitLab trust cannot be verified",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c-wire",
+        "AC-05-t1",
+        "AC-05-t2"
+      ],
+      "completed": 2,
+      "total": 4
+    },
+    {
+      "id": "evidence",
+      "title": "Prove offline contracts and retain an honest live-verification boundary",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 2,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind each runner to a verified numeric tenant group and runtime-only token reference",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/runners/variables.tf",
+        "modules/source-control/gitlab/runners/main.tf"
+      ],
+      "note": "Existing implementation retained; relevant mocked binding tests passed on Terraform 1.9.0. No live-registration claim.",
+      "planStep": {
+        "id": "groups",
+        "title": "Keep each tenant group's jobs on its own runner"
+      },
+      "commits": [
+        "d6abc35"
+      ],
+      "started_at": "2026-11-01T09:28:40.912Z",
+      "finished_at": "2026-11-01T09:28:40.912Z",
+      "run_id": "orch:4d374d5b-afb6-5583-b1b4-7845c1e2c629",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; relevant mocked binding tests passed on Terraform 1.9.0. No live-registration claim."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect group references to isolated runner managers without exposing tokens in state",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/runners/helm.tf"
+      ],
+      "note": "Unfinished and outside R1. The approved EC2 amendment supersedes the previous executor-decision blocker.",
+      "planStep": {
+        "id": "groups",
+        "title": "Keep each tenant group's jobs on its own runner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unfinished and outside R1. The approved EC2 amendment supersedes the previous executor-decision blocker."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline Terraform group-binding tests and live A/B group jobs",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/tests/security_contract.tftest.hcl"
+      ],
+      "note": "Offline binding cases passed on Terraform 1.9.0; live A/B verification remains with module/delivery owners.",
+      "planStep": {
+        "id": "groups",
+        "title": "Keep each tenant group's jobs on its own runner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Offline binding cases passed on Terraform 1.9.0; live A/B verification remains with module/delivery owners."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject instance-wide registration and verify a second group's job remains pending",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Live second-group pending behavior remains unverified; outside R1.",
+      "planStep": {
+        "id": "groups",
+        "title": "Keep each tenant group's jobs on its own runner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Live second-group pending behavior remains unverified; outside R1."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mocked Terraform unit fixtures for canonical group bindings",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/tests/security_contract.tftest.hcl"
+      ],
+      "note": "Revalidated successfully in the 10-case Terraform 1.9.0 run.",
+      "planStep": {
+        "id": "groups",
+        "title": "Keep each tenant group's jobs on its own runner"
+      },
+      "started_at": "2026-11-01T09:28:40.912Z",
+      "finished_at": "2026-11-01T09:28:40.912Z",
+      "run_id": "orch:4d374d5b-afb6-5583-b1b4-7845c1e2c629",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated successfully in the 10-case Terraform 1.9.0 run."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject wrong-group tags, secret references and noncanonical group IDs offline",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/tests/security_contract.tftest.hcl"
+      ],
+      "note": "Negative binding cases passed on Terraform 1.9.0.",
+      "planStep": {
+        "id": "groups",
+        "title": "Keep each tenant group's jobs on its own runner"
+      },
+      "started_at": "2026-11-01T09:28:40.912Z",
+      "finished_at": "2026-11-01T09:28:40.912Z",
+      "run_id": "orch:4d374d5b-afb6-5583-b1b4-7845c1e2c629",
+      "attempt": 1,
+      "checkpoint_note": "Negative binding cases passed on Terraform 1.9.0."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Constrain manager and job identity, privilege, resources and cache access",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/runners/admission.tf",
+        "modules/source-control/gitlab/runners/iam.tf"
+      ],
+      "note": "Unfinished under the approved EC2 amendment; outside R1.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep untrusted jobs away from internal services and cluster privileges"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unfinished under the approved EC2 amendment; outside R1."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Attach supported fail-closed egress enforcement to actual executor pods",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/runners/network.tf"
+      ],
+      "note": "Legacy task wording retained; the approved EC2 confinement contract supersedes the Pod design. Implementation remains unfinished.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep untrusted jobs away from internal services and cluster privileges"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Legacy task wording retained; the approved EC2 confinement contract supersedes the Pod design. Implementation remains unfinished."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check rendered policies and run live job-pod allowed-destination controls",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/tests/test_rendered_runner.py"
+      ],
+      "note": "Unfinished; executor checks must follow the approved EC2 amendment. Not run in this repair.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep untrusted jobs away from internal services and cluster privileges"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unfinished; executor checks must follow the approved EC2 amendment. Not run in this repair."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Deny live job-pod access to gateway, Dev Box, databases and bypass destinations",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Live denial verification remains with module/delivery owners under the EC2 amendment.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep untrusted jobs away from internal services and cluster privileges"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Live denial verification remains with module/delivery owners under the EC2 amendment."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject privileged and override pod requests through admission",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unfinished; actual executor privilege-denial checks must follow the EC2 amendment.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep untrusted jobs away from internal services and cluster privileges"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unfinished; actual executor privilege-denial checks must follow the EC2 amendment."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Confine bounded jobs to a dedicated scale-down Auto Mode pool while retaining managers",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/runners/nodepool.tf",
+        "modules/source-control/gitlab/runners/helm.tf"
+      ],
+      "note": "Legacy Auto Mode wording is superseded by disposable EC2 jobs. Implementation remains unfinished and outside R1.",
+      "planStep": {
+        "id": "idle",
+        "title": "Release idle job capacity without stopping runner managers"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Legacy Auto Mode wording is superseded by disposable EC2 jobs. Implementation remains unfinished and outside R1."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check pool scheduling constraints and live fifteen-minute idle cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Live EC2/ASG cleanup verification remains with delivery owners; not run.",
+      "planStep": {
+        "id": "idle",
+        "title": "Release idle job capacity without stopping runner managers"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Live EC2/ASG cleanup verification remains with delivery owners; not run."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Separate runner backend and read-only platform/instance discovery from instance state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/runners/versions.tf",
+        "modules/source-control/gitlab/runners/main.tf",
+        "modules/source-control/gitlab/runners/outputs.tf"
+      ],
+      "note": "R1 raises the runner stack minimum to Terraform 1.9. Backend-disabled initialization, validation and mocked boundary checks pass at 1.9.0; no live state claim.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Deploy and remove runners without changing the GitLab instance"
+      },
+      "commits": [
+        "597fa5a"
+      ],
+      "started_at": "2026-11-01T09:28:40.912Z",
+      "finished_at": "2026-11-01T09:28:40.912Z",
+      "run_id": "orch:4d374d5b-afb6-5583-b1b4-7845c1e2c629",
+      "attempt": 1,
+      "checkpoint_note": "R1 raises the runner stack minimum to Terraform 1.9. Backend-disabled initialization, validation and mocked boundary checks pass at 1.9.0; no live state claim."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run Terraform boundary tests and compare post-S1 instance plans absent and present",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/tests/security_contract.tftest.hcl"
+      ],
+      "note": "Mocked boundary tests passed on Terraform 1.9.0; live plan comparisons remain unverified.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Deploy and remove runners without changing the GitLab instance"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Mocked boundary tests passed on Terraform 1.9.0; live plan comparisons remain unverified."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Confirm runner destruction leaves GitLab instance plan unchanged",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Authorized deployment/teardown and live state comparison remain outside this repair.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Deploy and remove runners without changing the GitLab instance"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Authorized deployment/teardown and live state comparison remain outside this repair."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run mocked read-only discovery and separate-platform-state boundary tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/tests/security_contract.tftest.hcl"
+      ],
+      "note": "Revalidated successfully in the 10-case Terraform 1.9.0 run.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Deploy and remove runners without changing the GitLab instance"
+      },
+      "started_at": "2026-11-01T09:28:40.912Z",
+      "finished_at": "2026-11-01T09:28:40.912Z",
+      "run_id": "orch:4d374d5b-afb6-5583-b1b4-7845c1e2c629",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated successfully in the 10-case Terraform 1.9.0 run."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Load group credentials and private CA only at runtime and refuse invalid TLS",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/runners/bootstrap/load_credentials.py"
+      ],
+      "note": "Prior completion retained. Loader code is unchanged and was not revalidated in this version-only repair.",
+      "planStep": {
+        "id": "trust",
+        "title": "Fail safely when private GitLab trust cannot be verified"
+      },
+      "commits": [
+        "50ef99c"
+      ],
+      "started_at": "2026-11-01T09:28:40.912Z",
+      "finished_at": "2026-11-01T09:28:40.912Z",
+      "run_id": "orch:4d374d5b-afb6-5583-b1b4-7845c1e2c629",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Loader code is unchanged and was not revalidated in this version-only repair."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Wire verified CA and pinned helper trust into waited runner startup",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/runners/helm.tf",
+        "modules/source-control/gitlab/runners/versions.lock.json"
+      ],
+      "note": "Wiring and release qualification remain unfinished; outside R1.",
+      "planStep": {
+        "id": "trust",
+        "title": "Fail safely when private GitLab trust cannot be verified"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Wiring and release qualification remain unfinished; outside R1."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run synthetic-CA loader tests and rendered-chart TLS checks",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/tests/test_bootstrap.py"
+      ],
+      "note": "Combined loader/chart qualification remains incomplete; not run in this repair.",
+      "planStep": {
+        "id": "trust",
+        "title": "Fail safely when private GitLab trust cannot be verified"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Combined loader/chart qualification remains incomplete; not run in this repair."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run offline synthetic token, CA and redirect loader fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/tests/test_bootstrap.py"
+      ],
+      "note": "Prior seven-test completion retained; not rerun in this Terraform-version repair.",
+      "planStep": {
+        "id": "trust",
+        "title": "Fail safely when private GitLab trust cannot be verified"
+      },
+      "started_at": "2026-11-01T09:28:40.912Z",
+      "finished_at": "2026-11-01T09:28:40.912Z",
+      "run_id": "orch:4d374d5b-afb6-5583-b1b4-7845c1e2c629",
+      "attempt": 1,
+      "checkpoint_note": "Prior seven-test completion retained; not rerun in this Terraform-version repair."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Supply portable fictional runner and backend examples for independent offline checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "environments/dev/modules/gitlab-runners.tfvars.example",
+        "environments/dev/modules/gitlab-runners-backend.tfvars.example"
+      ],
+      "note": "Prior completion retained; examples are unchanged.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove offline contracts and retain an honest live-verification boundary"
+      },
+      "commits": [
+        "0deea4a"
+      ],
+      "started_at": "2026-11-01T09:28:40.912Z",
+      "finished_at": "2026-11-01T09:28:40.912Z",
+      "run_id": "orch:4d374d5b-afb6-5583-b1b4-7845c1e2c629",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; examples are unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run pinned Terraform, chart-render and loader integration fixtures",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Terraform checks passed at the corrected minimum. Chart rendering and loader integration remain outside this completed repair batch.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove offline contracts and retain an honest live-verification boundary"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Terraform checks passed at the corrected minimum. Chart rendering and loader integration remain outside this completed repair batch."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Validate fictional examples and the offline discovery fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "environments/dev/modules/gitlab-runners.tfvars.example"
+      ],
+      "note": "Prior example/public-documentation checks retained, not rerun. Mocked discovery fixtures passed again on Terraform 1.9.0.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove offline contracts and retain an honest live-verification boundary"
+      },
+      "started_at": "2026-11-01T09:28:40.912Z",
+      "finished_at": "2026-11-01T09:28:40.912Z",
+      "run_id": "orch:4d374d5b-afb6-5583-b1b4-7845c1e2c629",
+      "attempt": 1,
+      "checkpoint_note": "Prior example/public-documentation checks retained, not rerun. Mocked discovery fixtures passed again on Terraform 1.9.0."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Document the live acceptance handoff and qualified deployment prerequisites",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/docs/runners.md"
+      ],
+      "note": "S3-owned handoff remains unfinished; no documentation changes in this repair.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove offline contracts and retain an honest live-verification boundary"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "S3-owned handoff remains unfinished; no documentation changes in this repair."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Execute live A/B, network denial, admission and idle scenarios on dev",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Live verification remains with delivery/module owners under the approved EC2 amendment; no live checks performed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Prove offline contracts and retain an honest live-verification boundary"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Live verification remains with delivery/module owners under the approved EC2 amendment; no live checks performed."
+    }
+  ]
+}

@@ -530,6 +530,11 @@ def operation_permissions(operation: GitHubOperation) -> dict[str, str]:
         return read
     if operation is GitHubOperation.VALIDATE_REPAIR_EDIT:
         return {}
+    if operation is GitHubOperation.RECONCILE_WORK_BRANCH:
+        # GitHub requires this when the trusted base contains workflow updates.
+        # The fixed operation cannot author content or choose either branch;
+        # this short-lived credential stays inside the Gateway.
+        return {**read, "contents": "write", "workflows": "write"}
     if operation is GitHubOperation.PUBLISH_COMMIT:
         return {**read, "contents": "write"}
     if operation is GitHubOperation.UPSERT_PULL_REQUEST:

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import parity from '@/__tests__/fixtures/transform-client-parity.json';
-import { listFinOpsRuns, listFinOpsResults } from '@/services/l5Services';
+import { listFinOpsRuns, listFinOpsResults, refreshSecurityProfile, getSecuritySourcePreflight } from '@/services/l5Services';
 import { checkTransformConfiguration, getTransformConfiguration, getTransformConfigurationVersion, getTransformOptions, saveTransformConfiguration } from '@/services/l5Services';
 import { getTransformArtifact, getTransformResult, getTransformRun, listTransformResults, listTransformRuns, mutateTransformRun, readTransformPatch, submitTransformRun } from '@/services/l5Services';
 import { getFinOpsConfiguration, saveFinOpsConfiguration, startFinOpsBinding, submitFinOpsRun, getFinOpsRun, getFinOpsResult, getSecurityBinding, getSecurityConfiguration, getSecurityOptions, saveSecurityConfiguration, startSecurityBindingOperation, listSecurityRuns, getSecurityRun, submitSecurityRun, mutateSecurityRun, listSecurityResults, getSecurityResult, listSecurityFindings, listSecurityTriage, setSecurityTriage, compareSecurityResults, getSecurityPublication, retrySecurityPublication } from '@/services/l5Services';
@@ -11,6 +11,24 @@ describe('Security configuration transport', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     globalThis.fetch = fetchMock;
+  });
+
+  it('reads source size against the expected saved revision without a mutation request', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"status":"unknown"}'));
+    await getSecuritySourcePreflight('product/a', 'project/b', 4);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/security/configuration/source-preflight?configuration_revision=4');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'GET' });
+    expect(fetchMock.mock.calls[0][1].body).toBeUndefined();
+  });
+
+  it('refreshes only the reviewed Profile reference with a retained key and exact configuration ETag', async () => {
+    const profile = { tenant_id: 'tenant-one', project_id: 'project/b', source_connection_id: 'source-one', record_type: 'product', record_id: 'product/a', record_revision: '4' };
+    fetchMock.mockResolvedValueOnce(new Response('{"revision":4}', { headers: { ETag: '"revision-four"' } }));
+    await refreshSecurityProfile('product/a', 'project/b', profile, '"revision-three"', 'reviewed_profile_1234');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/security/configuration/refresh');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'If-Match': '"revision-three"', 'Idempotency-Key': 'reviewed_profile_1234' }), body: JSON.stringify({ profile_ref: profile }) });
   });
 
   it('keeps the exact quoted server ETag and never requests setup or a run', async () => {
@@ -26,6 +44,15 @@ describe('Security configuration transport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/security/configuration');
     expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'PUT', headers: expect.objectContaining({ 'If-Match': '"revision-two"', 'Idempotency-Key': 'fixed_receipt_123456' }), body: '{"enabled":true}' });
+  });
+
+  it('attaches the manual challenge only to the actual conditional Security save', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"revision":3}', { headers: { ETag: '"three"' } }));
+    await saveSecurityConfiguration('product', 'project', { region: 'us-west-2' }, '"two"', 'original_ui_receipt_1', 'manual-request-1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'PUT', headers: expect.objectContaining({
+      'If-Match': '"two"', 'Idempotency-Key': 'original_ui_receipt_1', 'X-ADP-Security-Evidence': 'manual-request-1',
+    }) });
   });
 
   it('uses conditional creation and fails closed when a revision header is missing', async () => {
@@ -274,5 +301,100 @@ describe('Transform run and evidence transport', () => {
     vi.unstubAllGlobals();
     fetchMock.mockResolvedValueOnce(new Response('forged patch', { headers: { 'Content-Type': 'text/x-diff', 'X-Adp-Content-Sha256': 'b'.repeat(64) } }));
     await expect(readTransformPatch('product', 'project', 'artifact-one', digest)).rejects.toThrow('metadata');
+  });
+});
+
+describe('Well-Architected scoped client parity', () => {
+  beforeEach(() => { vi.resetAllMocks(); globalThis.fetch = fetchMock; });
+  it('reads result publication debt from the same scoped Product API', async () => {
+    const { getWellArchitectedPublicationStatus } = await import('@/services/l5Services');
+    const status = { result_id: 'result-one', revision: 3,
+      consumers: [{ destination: 'product-context', state: 'unavailable', projection_verified_on_ack: false }] };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(status)));
+    expect(await getWellArchitectedPublicationStatus('product-one', 'project-one', 'result-one')).toEqual(status);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(
+      '/products/product-one/projects/project-one/services/well_architected/results/result-one/publication-status'), expect.anything());
+  });
+  it('reads Well-Architected comparability from the shared Product API', async () => {
+    const { compareWellArchitectedResults } = await import('@/services/l5Services');
+    const fixture = (await import('@/__tests__/fixtures/well-architected-client-parity.json')).default;
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(fixture.states.comparison)));
+    expect(await compareWellArchitectedResults('product-one', 'project-one', 'result-previous', 'result-one'))
+      .toEqual(fixture.states.comparison);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(
+      '/products/product-one/projects/project-one/services/well_architected/comparisons'),
+    expect.objectContaining({ method: 'POST', body: JSON.stringify({ baseline_result_id: 'result-previous', candidate_result_id: 'result-one' }) }));
+  });
+  it('uses the shared Product review endpoints, revisions and replay keys', async () => {
+    const { getWellArchitectedConfiguration, saveWellArchitectedConfiguration, submitWellArchitectedRun,
+      getWellArchitectedRun, getWellArchitectedResult } = await import('@/services/l5Services');
+    const fixture = (await import('@/__tests__/fixtures/well-architected-client-parity.json')).default;
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(fixture.configuration), { headers: { ETag: '"hash-one"' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(fixture.configuration), { headers: { ETag: '"hash-one"' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(fixture.run), { status: 202, headers: { ETag: '"2"' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(fixture.run), { status: 202, headers: { ETag: '"2"' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(fixture.run), { headers: { ETag: '"2"' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(fixture.result), { headers: { ETag: '"3"' } }));
+    const read = await getWellArchitectedConfiguration('product-one', 'project-one');
+    const choices = { service_id: 'well_architected' as const, capabilities: ['architecture_review'] as ['architecture_review'],
+      enabled: false, well_architected: { review_mode: 'source_only' as const, pillars: ['SECURITY'] as ['SECURITY'], goal_refs: [] },
+      triggers: [{ trigger_id: 'daily-one', kind: 'schedule', enabled: false, capability: 'architecture_review',
+        binding_id: fixture.run_input.binding_id, source_refs: fixture.run_input.sources, debounce_seconds: 0, schedule: '30 2 * * *' }] };
+    const saved = await saveWellArchitectedConfiguration('product-one', 'project-one', choices, read.etag, fixture.save_key);
+    const accepted = await submitWellArchitectedRun('product-one', 'project-one', fixture.run_input.binding_id,
+      fixture.configuration.revision, fixture.run_input.sources, fixture.run_key);
+    const replayed = await submitWellArchitectedRun('product-one', 'project-one', fixture.run_input.binding_id,
+      fixture.configuration.revision, fixture.run_input.sources, fixture.run_key);
+    const run = await getWellArchitectedRun('product-one', 'project-one', accepted.value.run_id);
+    const result = await getWellArchitectedResult('product-one', 'project-one', fixture.result.result_id);
+    expect([read, saved, accepted, replayed, run, result]).toEqual([
+      { value: fixture.configuration, etag: '"hash-one"' }, { value: fixture.configuration, etag: '"hash-one"' },
+      { value: fixture.run, etag: '"2"' }, { value: fixture.run, etag: '"2"' },
+      { value: fixture.run, etag: '"2"' }, { value: fixture.result, etag: '"3"' },
+    ]);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'configuration', 'configuration', 'runs', 'runs', 'runs/run-one', 'results/result-one'
+    ].map(segment => expect.stringContaining(`/products/product-one/projects/project-one/services/well_architected/${segment}`)));
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'PUT', headers: expect.objectContaining({ 'If-Match': read.etag, 'Idempotency-Key': fixture.save_key }), body: JSON.stringify(choices) });
+    for (const index of [2, 3]) expect(fetchMock.mock.calls[index][1]).toMatchObject({ method: 'POST',
+      headers: expect.objectContaining({ 'Idempotency-Key': fixture.run_key }), body: JSON.stringify(fixture.run_input) });
+  });
+});
+
+describe('Well-Architected setup receipt parity', () => {
+  beforeEach(() => { vi.resetAllMocks(); globalThis.fetch = fetchMock; });
+  it('uses the shared scoped binding operation and preserves its receipt', async () => {
+    const { startWellArchitectedBinding, getWellArchitectedBindingOperation } = await import('@/services/l5Services');
+    const fixture = (await import('@/__tests__/fixtures/well-architected-client-parity.json')).default;
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(fixture.setup), { status: 202, headers: { ETag: '"1"' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(fixture.setup)));
+    const receipt = await startWellArchitectedBinding('product-one', 'project-one', fixture.configuration.revision, fixture.setup_key);
+    const read = await getWellArchitectedBindingOperation('product-one', 'project-one', receipt.value.operation_id);
+    expect(receipt).toEqual({ value: fixture.setup, etag: '"1"' });
+    expect(read).toEqual(fixture.setup);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      expect.stringContaining('/products/product-one/projects/project-one/services/well_architected/binding-operations'),
+      expect.stringContaining('/products/product-one/projects/project-one/services/well_architected/binding-operations/setup-one'),
+    ]);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST',
+      headers: expect.objectContaining({ 'Idempotency-Key': fixture.setup_key }),
+      body: JSON.stringify({ action: 'create', configuration_revision: fixture.configuration.revision }) });
+  });
+});
+
+describe('Well-Architected provider selection', () => {
+  beforeEach(() => { vi.resetAllMocks(); globalThis.fetch = fetchMock; });
+  it('posts only the explicit resources on the scoped selection endpoint', async () => {
+    const { validateWellArchitectedProviderSelection } = await import('@/services/l5Services');
+    const connection = { tenant_id: 'tenant-one', project_id: 'project/one', source_connection_id: 'connection-one',
+      record_type: 'connection', record_id: 'connection-one', record_revision: '7' };
+    const input = { connection_ref: connection, region: 'eu-west-1', execution_role_arn: 'arn:aws:iam::123456789012:role/source-only', source_bucket: 'example-private-sources' };
+    const response = { provider_contacted: true, native_qualified: false,
+      execution_role_ref: { ...connection, record_type: 'role', record_id: input.execution_role_arn, record_revision: 'a'.repeat(64) },
+      source_store_ref: { ...connection, record_type: 'artifact_store', record_id: input.source_bucket, record_revision: 'b'.repeat(64) } };
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(response)));
+    expect(await validateWellArchitectedProviderSelection('product/one', 'project/one', input)).toEqual(response);
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/products/product%2Fone/projects/project%2Fone/services/well_architected/configuration/provider-selection'),
+      expect.objectContaining({ method: 'POST', redirect: 'error', body: JSON.stringify(input) }));
   });
 });

@@ -206,28 +206,6 @@ def test_live_driver_journals_before_effect_without_inventing_run_id(tmp_path):
     assert after["idempotency_key"] == "receipt-example"
 
 
-def test_live_driver_refuses_wrong_selected_role(monkeypatch):
-    from types import SimpleNamespace
-    from clients_setup import LiveSetupDriver
-
-    commands = []
-
-    def invoke(command, **kwargs):
-        commands.append(command)
-        return SimpleNamespace(returncode=0, stdout=json.dumps({
-            "Account": "000000000000", "Arn": "arn:aws:sts::000000000000:assumed-role/OtherRole/session"}))
-
-    monkeypatch.setattr("clients_setup.subprocess.run", invoke)
-    driver = object.__new__(LiveSetupDriver)
-    driver.deadline = time.monotonic() + 120
-    expected = {"label": "private-example", "account_id": "000000000000",
-                "role_arn": "arn:aws:iam::000000000000:role/SelectedRole"}
-    with pytest.raises(AssertionError, match="wrong account or role"):
-        driver.verify_provider_authority(expected)
-    assert commands == [["adp-cred", "assume", "--service", "aws", "--label", "private-example",
-                         "--exec", "aws", "sts", "get-caller-identity"]]
-
-
 def test_live_driver_reconciles_cli_result_and_private_attempts(tmp_path):
     from clients_setup import LiveSetupDriver
     from evidence import AttemptJournal

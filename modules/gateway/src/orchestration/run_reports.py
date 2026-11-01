@@ -61,6 +61,7 @@ class OrchestrationRunReport(Base):
     terminal_receipt: Mapped[dict | None] = mapped_column(JSON_DOC)
     review_receipt: Mapped[dict | None] = mapped_column(JSON_DOC)
     operations_report_receipt: Mapped[dict | None] = mapped_column(JSON_DOC)
+    task_board_snapshot: Mapped[dict | None] = mapped_column(JSON_DOC)
     # Untrusted pending-report marker for protected workers (#7392). Written and
     # read only through the authenticated report capability; never consulted by
     # settlement, which still requires the locked worker/terminal receipts.

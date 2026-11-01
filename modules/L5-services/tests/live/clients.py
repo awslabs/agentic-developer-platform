@@ -1,6 +1,60 @@
 """Independent readback assertions for the Security live qualification."""
 
+import hashlib
+import json
+
 from urllib.parse import quote
+
+
+def product_sources(run, client, *, max_bytes=64 * 1024 * 1024):
+    """Read pinned, retained snapshots through the current Product authorization."""
+    scope = run["scope"]
+    base = (f"/v1/products/{quote(scope['product_id'], safe='')}/projects/"
+            f"{quote(scope['project_id'], safe='')}/services/security/runs/"
+            f"{quote(run['run_id'], safe='')}")
+
+    def read_json(path):
+        response = client.get(path, headers={"Cache-Control": "no-cache"})
+        response.raise_for_status()
+        return response.json()
+
+    manifest = read_json(base + "/source-manifest")
+    sources = run["input"]["sources"]
+    snapshots = run["admission"]["source_snapshots"]
+    ids = manifest.get("source_snapshot_ids")
+    if (manifest.get("run_id") != run["run_id"] or manifest.get("scope") != scope
+            or manifest.get("sources") != sources or len(sources) != len(snapshots)
+            or not isinstance(ids, list) or len(ids) != len(sources) or len(set(ids)) != len(ids)
+            or any(snapshot.get("source_ref") != source or snapshot.get("snapshot_id") != identifier
+                   for source, snapshot, identifier in zip(sources, snapshots, ids, strict=True))):
+        raise ValueError("Product source manifest differs from selected run")
+
+    def read_bytes(path, artifact):
+        expected = artifact["bytes"]
+        if type(expected) is not int or not 0 <= expected <= max_bytes:
+            raise ValueError("Product source exceeds private readback bound")
+        with client.stream("GET", path, headers={"Cache-Control": "no-cache"}) as response:
+            response.raise_for_status()
+            content = bytearray()
+            for chunk in response.iter_bytes():
+                content.extend(chunk)
+                if len(content) > expected:
+                    raise ValueError("Product source exceeds pinned size")
+            if (len(content) != expected or hashlib.sha256(content).hexdigest() != artifact["sha256"]
+                    or response.headers.get("ETag") != f'"{artifact["sha256"]}"'):
+                raise ValueError("Product source differs from pinned snapshot")
+            return bytes(content)
+
+    verified = []
+    for source, snapshot, identifier in zip(sources, snapshots, ids, strict=True):
+        path = base + "/source-snapshots/" + quote(identifier, safe="")
+        if read_json(path) != snapshot:
+            raise ValueError("Product snapshot receipt differs from selected run")
+        inventory = read_bytes(path + "/manifest", snapshot["file_manifest"])
+        if json.loads(inventory).get("source_ref") != source:
+            raise ValueError("Product source inventory differs from selected revision")
+        verified.append({"source_ref": source, "content": read_bytes(path + "/content", snapshot["content"])})
+    return verified
 
 
 def verify_setup(selection, observations, attempts, read_api):

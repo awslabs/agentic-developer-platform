@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { productReceipt } from '@/services/products';
-import { getSecurityBinding, getSecurityBindingOperation, listSecurityBindings, reconcileSecurityBindingOperation, startSecurityBindingOperation, matchesSecurityScope, type BindingAction, type BindingRequest, type SecurityBinding, type SecurityBindingOperation, type SecurityConfiguration, type Versioned } from '@/services/l5Services';
+import { getSecurityBinding, getSecurityBindingOperation, listSecurityBindings, reconcileSecurityBindingOperation, startSecurityBindingOperation, securityReadinessSummary, matchesSecurityScope, type BindingAction, type BindingRequest, type SecurityBinding, type SecurityBindingOperation, type SecurityConfiguration, type Versioned } from '@/services/l5Services';
 
 interface Props { productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void }
 
 const controls: BindingAction[] = ['check', 'update', 'suspend', 'resume', 'unlink', 'cleanup'];
+const sourceRegistrationGuidance = 'The source bucket and execution role registration could not be verified. Ask an authorized AWS operator to verify or register one approved source bucket and one approved execution role on this binding’s existing Security space, then run check on this binding. Check, update and resume do not register these resources.';
 
 export default function SecurityBindings({ productId, projectId, configuration, onAccessDenied }: Props) {
   const [bindings, setBindings] = useState<SecurityBinding[]>([]);
@@ -13,6 +14,8 @@ export default function SecurityBindings({ productId, projectId, configuration, 
   const [operation, setOperation] = useState<SecurityBindingOperation | null>(null);
   const [resourceId, setResourceId] = useState('');
   const [resourceRevision, setResourceRevision] = useState('');
+  const [modelId, setModelId] = useState('');
+  const [modelRevision, setModelRevision] = useState('');
   const [reconcileReason, setReconcileReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState<{ request: BindingRequest; etag?: string; receipt: string } | null>(null);
@@ -59,6 +62,7 @@ export default function SecurityBindings({ productId, projectId, configuration, 
     readGeneration.current++;
     setSelected(bindingId);
     setDetail(null);
+    setModelId(''); setModelRevision('');
   }
 
   async function submit(request: BindingRequest, etag?: string, receipt = productReceipt()) {
@@ -98,11 +102,22 @@ export default function SecurityBindings({ productId, projectId, configuration, 
       ...(action === 'cleanup' ? { owned_cleanup_confirmed: true as const } : {}) }, detail.etag);
   }
 
+  async function selectModel() {
+    if (!detail || !configuration || !modelId.trim() || !modelRevision.trim()
+      || detail.value.binding_id !== selectedBinding.current || detail.value.binding_id !== selected) return;
+    const reference = detail.value.connection_ref;
+    if (!reference || reference.tenant_id !== configuration.value.scope.tenant_id || reference.project_id !== projectId) return;
+    await submit({ action: 'check', configuration_revision: configuration.value.revision, binding_id: detail.value.binding_id,
+      native_model_ref: { ...reference, record_type: 'threat_model', record_id: modelId.trim(), record_revision: modelRevision.trim() } }, detail.etag);
+  }
+
   const readyForSetup = Boolean(configuration?.value.settings.connection_ref && configuration?.value.settings.region);
   const connection = configuration?.value.settings.connection_ref;
+  const registration = detail?.value.readiness.find(item => item.kind === 'code_review_source_registration')?.registration;
   return <section aria-label="Security bindings" className="blueprint-card product-card space-y-4">
     <h3>Provider binding</h3>
     <p>Configuration is separate from provider setup. Create or link only when the selected AWS connection, region and delegation are ready.</p>
+    <p>Provider setup consent must be granted through the supported owner-consent API or CLI. This panel does not grant or renew it.</p>
     {error && <p role="alert">{error}</p>}
     {uncertain && <button type="button" disabled={busy} onClick={() => void submit(uncertain.request, uncertain.etag, uncertain.receipt)}>Retry original receipt</button>}
     {!configuration && <p>Save a Security configuration before managing bindings.</p>}
@@ -123,14 +138,31 @@ export default function SecurityBindings({ productId, projectId, configuration, 
       {!bindings.length && <p>No provider bindings are visible. This does not mean an assessment passed.</p>}
       {detail && detail.value.binding_id === selected && <div aria-label="Binding detail" className="space-y-2">
         <p>Binding state: {detail.value.state} · {detail.value.ownership} · revision {detail.value.revision}</p>
-        <p>Readiness: {detail.value.readiness.map(item => `${item.capability}: ${item.state}${item.reason_codes.length ? ` (${item.reason_codes.join(', ')})` : ''}`).join('; ') || 'Not yet verified'}</p>
+        <p>Readiness: {securityReadinessSummary(detail.value.readiness) || 'Not yet verified'}</p>
+        <dl>
+          <div><dt>Security space</dt><dd>{detail.value.native_resource_ref?.record_id ?? 'Not recorded'}</dd></div>
+          <div><dt>Registered source bucket</dt><dd>{typeof registration?.bucket === 'string' ? registration.bucket : 'Not verified'}</dd></div>
+          <div><dt>Registered execution role</dt><dd>{typeof registration?.service_role === 'string' ? registration.service_role : 'Not verified'}</dd></div>
+        </dl>
         <p>Gaps: {detail.value.gaps.join(', ') || 'None reported'}</p>
+        {detail.value.gaps.includes('source_readiness_unverified') && <p>{sourceRegistrationGuidance}</p>}
+        {detail.value.readiness.some(item => item.kind === 'threat_model_selection_required' || item.kind === 'threat_model_outcome_unknown')
+          && <p>The existing threat model needs verification or an explicit selection. Select its exact ID and revision below; retain this binding and its operation history.</p>}
+        {configuration.value.settings.capabilities?.includes('threat_model') && <details>
+          <summary>Select an existing threat model</summary>
+          <p>Enter the model ID and exact creation-time revision from its provider record. Selection verifies that the model belongs to this Security space and setup; it cannot create a model or start an assessment.</p>
+          <label>Existing threat model ID <input value={modelId} disabled={busy || !!uncertain} onChange={event => setModelId(event.target.value)} /></label>
+          <label>Threat model revision <input value={modelRevision} disabled={busy || !!uncertain} onChange={event => setModelRevision(event.target.value)} /></label>
+          <button type="button" disabled={busy || stale || !!uncertain || !readyForSetup || !modelId.trim() || !modelRevision.trim()} onClick={() => void selectModel()}>Select and verify existing threat model</button>
+        </details>}
+        <p>Check, update and resume verify provider setup and may initialize the first threat model in an ADP-created Security space under current authorization. They do not start an assessment.</p>
         <div className="flex flex-wrap gap-2">{controls.filter(action => action !== 'cleanup' || detail.value.ownership === 'adp_created').map(action =>
           <button type="button" key={action} disabled={busy || stale || !readyForSetup} onClick={() => void control(action)}>{action === 'cleanup' ? 'Delete owned resource (confirm)' : action}</button>)}</div>
       </div>}
     </>}
     {operation && <div aria-label="Binding operation" className="space-y-2">
       <p>{operation.action} operation {operation.operation_id}: {operation.state}. {operation.gaps.join(', ')}</p>
+      {operation.gaps.includes('source_readiness_unverified') && <p>{sourceRegistrationGuidance}</p>}
       {operation.state === 'outcome_unknown' && <><label>Reason to reconcile <input value={reconcileReason} onChange={event => setReconcileReason(event.target.value)} /></label>
         <button type="button" disabled={busy || !reconcileReason.trim()} onClick={async () => {
           setBusy(true);

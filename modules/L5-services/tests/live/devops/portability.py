@@ -4,6 +4,7 @@ import json
 from decimal import Decimal, InvalidOperation
 
 from qualification import MATRIX, digest, validate_manifest
+from native_usage import verify_native_usage
 
 
 
@@ -125,6 +126,9 @@ def verify_portability(manifest, driver, reader):
             for capability in ("operation", "context"):
                 limit = project["limits"][capability]
                 observed = usage.get(capability, {})
+                if capability == "operation":
+                    verify_native_usage(observed, limit)
+                    continue
                 try:
                     spent = Decimal(str(observed["spend_usd"]))
                 except (KeyError, TypeError, InvalidOperation):
@@ -137,7 +141,7 @@ def verify_portability(manifest, driver, reader):
             if reader.read_platform(manifest["target_ref"]) != baseline:
                 raise ValueError("second Product must not rebuild or redeploy the platform")
             retained_snapshots.append((scope, project["retained_assets"], retained))
-            results.append({"scope": scope, "native": native, "context": context})
+            results.append({"scope": scope, "native": native, "context": context, "usage": usage})
         finally:
             driver.cleanup_owned(scope, project["owned_assets"])
             if (reader.read_assets(scope, project["owned_assets"]) != {}

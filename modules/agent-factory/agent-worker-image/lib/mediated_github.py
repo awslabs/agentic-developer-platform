@@ -279,7 +279,24 @@ def _request(
             raise MediatedError("mediated response exceeded the accepted size")
         return json.loads(body.decode("utf-8"))
     except HTTPError as exc:
-        # GitHub callers need only transport categories. Actions callers can
+        if exc.code == 403 and path == MEDIATED_OPERATION_PATH:
+            # This one gateway code is disclosed only after own-assignment
+            # reauthorization. Never echo provider/body text or classify it as
+            # a moved-branch conflict that the agent should keep retrying.
+            try:
+                body = exc.read(1025)
+                detail = json.loads(body).get("detail") if len(body) <= 1024 else None
+            except (ValueError, AttributeError, OSError):
+                detail = None
+            if isinstance(detail, dict) and detail.get("code") == "repair_scope_not_accepted":
+                raise MediatedRefused(
+                    "repair_scope_not_accepted: The accepted plan has neither repair_paths nor "
+                    "repair_scope='repository'. Ask the flow owner to review and accept a supported plan "
+                    "amendment with explicit repair paths (or reviewed repository scope). Review approval "
+                    "changes and reapprove any invalidated budget/limit supplements before retrying. "
+                    "Retrying unchanged cannot resolve this."
+                ) from None
+        # Other GitHub errors expose only transport categories. Actions callers can
         # opt into an explicit vocabulary of gateway-owned 409 codes so a
         # missing repair merge is not misreported as a moved branch. Never
         # return arbitrary provider text, even if it looks like a code.

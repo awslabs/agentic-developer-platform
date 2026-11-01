@@ -1,12 +1,14 @@
 """Offline scenario contract checks: no claim about deployed provider access."""
 
+import json
 from copy import deepcopy
 from hashlib import sha256
+from pathlib import Path
 
 import pytest
 
 from assessment_scenarios import real_security_assessments
-from assessment_native import native_job, native_jobs
+from l5_services.adapters.security.native_readback import native_job, native_jobs
 from providers import verify_assessment
 
 
@@ -143,12 +145,32 @@ def test_duplicate_event_receipt_must_match_independent_read(assessment_case):
         real_security_assessments(assessment_case, driver)
 
 
+def test_event_baseline_is_private_and_cannot_replace_an_existing_observation(tmp_path, assessment_case):
+    from assessment_live import LiveAssessmentDriver
+
+    driver = object.__new__(LiveAssessmentDriver)
+    driver.case = {**assessment_case, "assessment_journal_file": str(tmp_path / "attempts.jsonl")}
+    driver.runs_by_capability = {"code_review": {
+        "run_id": "selected-run", "input": {"capability": "code_review"},
+        "admission": {"native_space_ref": {"record_id": "selected-space"}}}}
+    driver._native = lambda action, run: ([{"native_job_ref": "previous-job"}]
+                                          if action == "inventory" and run["run_id"] == "selected-run" else [])
+    assert driver.capture_inventory(assessment_case["trigger_event"]) == (
+        "selected-space", [{"native_job_ref": "previous-job"}])
+    baseline = Path(str(tmp_path / "attempts.jsonl") + ".event-before.json")
+    assert baseline.stat().st_mode & 0o077 == 0
+    assert json.loads(baseline.read_text())["event_id"] == "event-example"
+    with pytest.raises(FileExistsError):
+        driver.capture_inventory(assessment_case["trigger_event"])
+
+
 def test_native_threat_probe_reads_job_and_claims_without_cached_product_claims():
     from types import SimpleNamespace
 
     ref = {"agent_space_id": "space-example", "threat_model_id": "model-example",
            "threat_model_job_id": "job-example", "artifact_id": "artifact-example"}
-    run = {"native_job_ref": ref, "input": {"capability": "threat_model"}, "admission": {}}
+    run = {"native_job_ref": ref, "input": {"capability": "threat_model"},
+           "admission": {"native_space_ref": {"record_id": "space-example"}}}
     job = {"agentSpaceId": "space-example", "threatModelId": "model-example", "threatModelJobId": "job-example",
            "documents": [{"artifactId": "artifact-example"}], "status": "COMPLETED"}
     client = SimpleNamespace(
@@ -228,7 +250,7 @@ def test_assessment_fixture_guards_private_journal_and_exact_source(tmp_path, mo
         validate_assessment_fixture(case)
     tmp_path.chmod(0o700)
     validate_assessment_fixture(case)
-    entry["url"] = "https://source.example/latest"
+    plan["input"]["sources"][0]["record_revision"] = "latest"
     with pytest.raises(ValueError, match="exact revision"):
         validate_assessment_fixture(case)
 

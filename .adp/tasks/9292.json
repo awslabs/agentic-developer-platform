@@ -1,0 +1,875 @@
+{
+  "version": 2,
+  "issue": 9292,
+  "updated_at": "2026-10-29T13:20:41.955Z",
+  "node_address": "l5-security-8682/epic-8682/w04-release-qualification/shared-working-integration",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "assembly",
+      "title": "Make service workers runnable through one reusable, scoped runtime",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-c2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-c3",
+        "AC-01-t5",
+        "R1",
+        "R3"
+      ],
+      "completed": 11,
+      "total": 11
+    },
+    {
+      "id": "scope",
+      "title": "Reject unauthorized work and recover deliveries without repeated effects",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-c2",
+        "AC-02-t4",
+        "R2"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "qualification",
+      "title": "Qualify installed services with authentic, source-bound evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-c2",
+        "AC-03-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the three service scenarios through real integration paths",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Extract reusable scoped runtime resources and retain Security factory compatibility",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion status retained.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Make service workers runnable through one reusable, scoped runtime"
+      },
+      "commits": [
+        "b41b4fe"
+      ],
+      "started_at": "2026-10-29T08:35:49.722Z",
+      "finished_at": "2026-10-29T08:43:21.650Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire registered service identity through normal worker and Gateway assembly",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; absent service-owned exports remain unavailable.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Make service workers runnable through one reusable, scoped runtime"
+      },
+      "commits": [
+        "3efafa0",
+        "4891dab",
+        "948c2ce",
+        "ff49f5b"
+      ],
+      "started_at": "2026-10-29T11:16:04.497Z",
+      "finished_at": "2026-10-29T11:30:02.738Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained; absent service-owned exports remain unavailable."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run L5 package-load and mounted-dependency integration tests with mocked providers",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion status retained; package-load checks were not rerun in this repair batch.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Make service workers runnable through one reusable, scoped runtime"
+      },
+      "started_at": "2026-10-29T08:43:21.650Z",
+      "finished_at": "2026-10-29T08:43:21.650Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; package-load checks were not rerun in this repair batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject incomplete assembly, absent callbacks and allow overrides in integration tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; affected registry and Transform dependency checks passed.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Make service workers runnable through one reusable, scoped runtime"
+      },
+      "commits": [
+        "dee0f82"
+      ],
+      "started_at": "2026-10-29T09:08:27.617Z",
+      "finished_at": "2026-10-29T09:08:27.617Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; affected registry and Transform dependency checks passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bind provider sessions to durable service, work, lease and configuration proofs",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; affected credential-session boundary tests passed.",
+      "planStep": {
+        "id": "scope",
+        "title": "Reject unauthorized work and recover deliveries without repeated effects"
+      },
+      "commits": [
+        "795902d"
+      ],
+      "started_at": "2026-10-29T09:08:27.617Z",
+      "finished_at": "2026-10-29T09:21:14.838Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; affected credential-session boundary tests passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Carry service ownership consistently through admission, SQL work, queue and repair paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Prior completion retained; admission-operation requirements remain unchanged by extraction into the shared helper.",
+      "planStep": {
+        "id": "scope",
+        "title": "Reject unauthorized work and recover deliveries without repeated effects"
+      },
+      "commits": [
+        "561ff08",
+        "c727a19",
+        "dcd8940",
+        "718196e",
+        "3fcdfa7",
+        "fca1869",
+        "18bbcdf",
+        "b01a892",
+        "5b885e5"
+      ],
+      "started_at": "2026-10-29T11:02:59.189Z",
+      "finished_at": "2026-10-29T11:35:37.649Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained; admission-operation requirements remain unchanged by extraction into the shared helper."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run Gateway and L5 durable-scope boundary integration tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_tf07_gateway_wire.py",
+        "modules/gateway/tests/products/test_l5_configuration_host.py",
+        "modules/L5-services/tests/integration/test_configuration.py",
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "Prior completion retained; affected Gateway checks passed, but the full L5 module suite was not rerun.",
+      "planStep": {
+        "id": "scope",
+        "title": "Reject unauthorized work and recover deliveries without repeated effects"
+      },
+      "commits": [
+        "0aaee51",
+        "6584d89",
+        "284370c",
+        "a3705ad",
+        "90db99f",
+        "69215a1",
+        "8990aeb",
+        "e7fb7aa",
+        "a5a84cd"
+      ],
+      "started_at": "2026-10-29T09:21:14.838Z",
+      "finished_at": "2026-10-29T09:21:14.838Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; affected Gateway checks passed, but the full L5 module suite was not rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject foreign, revoked, stale and expired claims without provider effects",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; affected credential-session and readiness denial tests passed.",
+      "planStep": {
+        "id": "scope",
+        "title": "Reject unauthorized work and recover deliveries without repeated effects"
+      },
+      "commits": [
+        "901c5e6",
+        "c0eca01",
+        "6f35fee",
+        "3f336b5"
+      ],
+      "started_at": "2026-10-29T10:14:34.568Z",
+      "finished_at": "2026-10-29T10:14:34.568Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; affected credential-session and readiness denial tests passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify duplicate delivery and uncertain-effect recovery do not repeat paid work",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion status retained; full worker recovery coverage was not rerun.",
+      "planStep": {
+        "id": "scope",
+        "title": "Reject unauthorized work and recover deliveries without repeated effects"
+      },
+      "commits": [
+        "901c5e6",
+        "6f35fee",
+        "3f336b5"
+      ],
+      "started_at": "2026-10-29T10:14:34.568Z",
+      "finished_at": "2026-10-29T10:14:34.568Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; full worker recovery coverage was not rerun."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Dispatch selected native qualification drivers using portable private fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged. Concrete sibling drivers remain service-owned.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify installed services with authentic, source-bound evidence"
+      },
+      "commits": [
+        "8ab6904"
+      ],
+      "started_at": "2026-10-29T10:14:34.568Z",
+      "finished_at": "2026-10-29T10:27:17.924Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged. Concrete sibling drivers remain service-owned."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect driver output and delivery evidence to native evaluator schema",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion status retained; unchanged by this batch.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify installed services with authentic, source-bound evidence"
+      },
+      "commits": [
+        "b5c182a"
+      ],
+      "started_at": "2026-10-29T10:27:17.924Z",
+      "finished_at": "2026-10-29T10:33:27.470Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; unchanged by this batch."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run release-driver and native-evaluator integration checks with mocked external boundaries",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior offline completion retained; not rerun in this batch.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify installed services with authentic, source-bound evidence"
+      },
+      "commits": [
+        "d5cc776"
+      ],
+      "started_at": "2026-10-29T10:33:27.470Z",
+      "finished_at": "2026-10-29T10:33:27.470Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline completion retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject missing, fabricated and wrong-revision qualification observations",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion status retained; not rerun in this batch.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify installed services with authentic, source-bound evidence"
+      },
+      "started_at": "2026-10-29T10:33:27.470Z",
+      "finished_at": "2026-10-29T10:33:27.470Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose valid durable Security work through the installed factory path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion status retained; unchanged by this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three service scenarios through real integration paths"
+      },
+      "commits": [
+        "ccff65b",
+        "6e39864"
+      ],
+      "started_at": "2026-10-29T10:33:27.470Z",
+      "finished_at": "2026-10-29T10:51:14.917Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; unchanged by this batch."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run mounted Security worker and Gateway automatic-integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completion status retained; the full worker scenario was not rerun.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three service scenarios through real integration paths"
+      },
+      "commits": [
+        "6aa7411"
+      ],
+      "started_at": "2026-10-29T10:51:14.917Z",
+      "finished_at": "2026-10-29T10:51:14.917Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; the full worker scenario was not rerun."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Preserve scoped recovery for denied and replayed service deliveries",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion status retained; unchanged by this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three service scenarios through real integration paths"
+      },
+      "commits": [
+        "4fe91c7"
+      ],
+      "started_at": "2026-10-29T10:51:14.917Z",
+      "finished_at": "2026-10-29T10:59:14.475Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; unchanged by this batch."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run negative service-boundary and recovery automatic-integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion status retained; the full recovery scenario was not rerun.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three service scenarios through real integration paths"
+      },
+      "commits": [
+        "7b23fd3"
+      ],
+      "started_at": "2026-10-29T10:59:14.475Z",
+      "finished_at": "2026-10-29T10:59:14.475Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; the full recovery scenario was not rerun."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose source-bound native observations through qualification emission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion status retained; unchanged by this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three service scenarios through real integration paths"
+      },
+      "commits": [
+        "799ee0f"
+      ],
+      "started_at": "2026-10-29T10:59:14.475Z",
+      "finished_at": "2026-10-29T11:02:59.189Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; unchanged by this batch."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run valid and falsified qualification/emitter automatic-integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion status retained; not rerun in this batch.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the three service scenarios through real integration paths"
+      },
+      "commits": [
+        "7b3ad14"
+      ],
+      "started_at": "2026-10-29T11:02:59.189Z",
+      "finished_at": "2026-10-29T11:02:59.189Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Package trusted RDS roots for installed worker database sessions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion status retained; unchanged by this batch.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Make service workers runnable through one reusable, scoped runtime"
+      },
+      "commits": [
+        "ac72712",
+        "901c5e6",
+        "6f35fee",
+        "3f336b5"
+      ],
+      "started_at": "2026-10-29T10:14:34.568Z",
+      "finished_at": "2026-10-29T10:14:34.568Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; unchanged by this batch."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify packaged wheel, worker archive and database TLS context trust RDS",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior offline completion retained; packaging and live TLS checks were not rerun.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Make service workers runnable through one reusable, scoped runtime"
+      },
+      "commits": [
+        "901c5e6",
+        "6f35fee",
+        "3f336b5"
+      ],
+      "started_at": "2026-10-29T10:14:34.568Z",
+      "finished_at": "2026-10-29T10:14:34.568Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline completion retained; packaging and live TLS checks were not rerun."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify private fixture and missing-driver dispatch before provider work",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion status retained; not rerun in this batch.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify installed services with authentic, source-bound evidence"
+      },
+      "started_at": "2026-10-29T10:27:17.924Z",
+      "finished_at": "2026-10-29T10:27:17.924Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Project current service readiness from scoped grants, bindings and verified sources",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_readiness.py",
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "R2 corrects readiness to require the same service/source-specific operations as admission.",
+      "planStep": {
+        "id": "scope",
+        "title": "Reject unauthorized work and recover deliveries without repeated effects"
+      },
+      "commits": [
+        "0cd5a29"
+      ],
+      "started_at": "2026-10-29T11:35:37.649Z",
+      "finished_at": "2026-10-29T12:41:19.158Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "R2 corrects readiness to require the same service/source-specific operations as admission."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test dynamic readiness against current, stale and revoked project authority",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_current_service_readiness.py",
+        "modules/L5-services/tests/integration/test_configuration.py"
+      ],
+      "note": "Gateway readiness tests passed, including new missing-operation cases; prior L5 test status retained.",
+      "planStep": {
+        "id": "scope",
+        "title": "Reject unauthorized work and recover deliveries without repeated effects"
+      },
+      "commits": [
+        "031fe0b",
+        "7600a87",
+        "24c11e2"
+      ],
+      "started_at": "2026-10-29T12:41:19.158Z",
+      "finished_at": "2026-10-29T12:41:19.158Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Gateway readiness tests passed, including new missing-operation cases; prior L5 test status retained."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Pass the selected FinOps executor surface into grouped installation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; installation remains outside this batch.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify installed services with authentic, source-bound evidence"
+      },
+      "commits": [
+        "ad57493"
+      ],
+      "started_at": "2026-10-29T11:30:02.738Z",
+      "finished_at": "2026-10-29T11:30:02.738Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; installation remains outside this batch."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test grouped FinOps installation input validation and mismatch rejection",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior Terraform-mocked completion retained; not rerun in this batch.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Qualify installed services with authentic, source-bound evidence"
+      },
+      "commits": [
+        "fc4261a",
+        "6509a0d"
+      ],
+      "started_at": "2026-10-29T11:30:02.738Z",
+      "finished_at": "2026-10-29T11:30:02.738Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior Terraform-mocked completion retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify normal Gateway startup selects installed exports and leaves absent services unavailable",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Shared registry tests passed normally and with all sibling exporters preloaded; real service-export integration remains service-owned.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Make service workers runnable through one reusable, scoped runtime"
+      },
+      "commits": [
+        "ac06050",
+        "71094a3"
+      ],
+      "started_at": "2026-10-29T11:30:02.738Z",
+      "finished_at": "2026-10-29T11:30:02.738Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Shared registry tests passed normally and with all sibling exporters preloaded; real service-export integration remains service-owned."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind registered service dependencies to isolated request backends",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "docs/l5-services/working-setup-delivery.md"
+      ],
+      "note": "Prior completion retained; R1 corrects Transform publisher selection after request binding.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Make service workers runnable through one reusable, scoped runtime"
+      },
+      "commits": [
+        "116a5ec",
+        "81634a6",
+        "571d990"
+      ],
+      "started_at": "2026-10-29T12:41:19.158Z",
+      "finished_at": "2026-10-29T12:41:19.158Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; R1 corrects Transform publisher selection after request binding."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify separate request actors and ordinary callback compatibility",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_l5_backend_registry.py"
+      ],
+      "note": "Request isolation and ordinary callback tests passed in the affected suite.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Make service workers runnable through one reusable, scoped runtime"
+      },
+      "commits": [
+        "b551f9b",
+        "aa1097f"
+      ],
+      "started_at": "2026-10-29T12:41:19.158Z",
+      "finished_at": "2026-10-29T12:41:19.158Z",
+      "run_id": "orch:1a658ea4-b590-5272-bad3-ec1f1fc07465",
+      "attempt": 1,
+      "checkpoint_note": "Request isolation and ordinary callback tests passed in the affected suite."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Select Transform publication after request authority binding",
+      "status": "done",
+      "covers": [
+        "AC-01-c3",
+        "AC-01-t5"
+      ],
+      "files": [
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/tests/l5/test_transform_route_wiring.py"
+      ],
+      "note": "Reproduced binder-only failure and repaired it. Tests cover exported and queue publishers, ordinary callbacks, binder-only authority, and absent or invalid dependencies.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Make service workers runnable through one reusable, scoped runtime"
+      },
+      "started_at": "2026-10-29T13:20:41.955Z",
+      "finished_at": "2026-10-29T13:20:41.955Z",
+      "run_id": "6e74b296-85d6-5947-a32b-cb42a29c5c07",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced binder-only failure and repaired it. Tests cover exported and queue publishers, ordinary callbacks, binder-only authority, and absent or invalid dependencies."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Require admission-compatible grant operations in readiness",
+      "status": "done",
+      "covers": [
+        "AC-02-c2",
+        "AC-02-t4"
+      ],
+      "files": [
+        "modules/gateway/src/auth/l5_delegation.py",
+        "modules/gateway/src/l5_readiness.py",
+        "modules/gateway/tests/l5/test_current_service_readiness.py"
+      ],
+      "note": "Reproduced false-ready grants and repaired the mismatch using one shared operation rule. Missing-operation tests pass for Security, Well-Architected, source-backed FinOps and source-free FinOps; affected delegation tests also pass.",
+      "planStep": {
+        "id": "scope",
+        "title": "Reject unauthorized work and recover deliveries without repeated effects"
+      },
+      "started_at": "2026-10-29T13:20:41.955Z",
+      "finished_at": "2026-10-29T13:20:41.955Z",
+      "run_id": "6e74b296-85d6-5947-a32b-cb42a29c5c07",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced false-ready grants and repaired the mismatch using one shared operation rule. Missing-operation tests pass for Security, Well-Architected, source-backed FinOps and source-free FinOps; affected delegation tests also pass."
+    },
+    {
+      "id": "R3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Make registry unit tests independent of installed sibling exporters",
+      "status": "done",
+      "covers": [
+        "AC-01-t4"
+      ],
+      "files": [
+        "modules/gateway/tests/l5/test_l5_backend_registry.py"
+      ],
+      "note": "Reproduced four failures with a preloaded Transform exporter. Each unit case now controls discovery through a fixture; all 14 registry tests pass with every sibling exporter preloaded. Production discovery is unchanged.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Make service workers runnable through one reusable, scoped runtime"
+      },
+      "started_at": "2026-10-29T13:20:41.955Z",
+      "finished_at": "2026-10-29T13:20:41.955Z",
+      "run_id": "6e74b296-85d6-5947-a32b-cb42a29c5c07",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced four failures with a preloaded Transform exporter. Each unit case now controls discovery through a fixture; all 14 registry tests pass with every sibling exporter preloaded. Production discovery is unchanged."
+    }
+  ]
+}

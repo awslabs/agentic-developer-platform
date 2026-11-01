@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from l5_services.adapters.transform.provenance import capture_original_patch, compare_source_trees
+from l5_services.adapters.transform.provenance import capture_original_patch, compare_source_trees, verify_original_patch
 from test_tf03_attempts import work_db
 
 
@@ -67,6 +67,29 @@ def test_original_patch_rejects_missing_attribution_and_invalid_snapshots():
     for path in ("../elsewhere", "/absolute", ".git/config", "src/../../escape", "src\\file"):
         with pytest.raises(ValueError, match="invalid path"):
             compare_source_trees({}, {path: b"bad"})
+
+
+@pytest.mark.parametrize("change", ["mode", "rename", "delete"])
+def test_applied_patch_reports_independent_changed_paths(change):
+    base = {"src/app.py": b"old\n"}
+    base_modes = {"src/app.py": "100644"}
+    if change == "mode":
+        candidate, candidate_modes = base, {"src/app.py": "100755"}
+        raw = b"diff --git a/src/app.py b/src/app.py\nold mode 100644\nnew mode 100755\n"
+    elif change == "rename":
+        candidate, candidate_modes = {"src/renamed.py": b"old\n"}, {"src/renamed.py": "100644"}
+        raw = (b"diff --git a/src/app.py b/src/renamed.py\nsimilarity index 100%\n"
+               b"rename from src/app.py\nrename to src/renamed.py\n")
+    else:
+        candidate, candidate_modes = {}, {}
+        raw = (b"diff --git a/src/app.py b/src/app.py\ndeleted file mode 100644\n"
+               b"--- a/src/app.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n")
+    native = {"tenant_id": "tenant-a", "project_id": "project-a", "native_id": "session-a",
+              "executor_uid": "executor-a", "attempt_token": "token-a", "input_hash": "hash-a"}
+    original = capture_original_patch(raw, native, PINS, MANIFEST)
+    expected = compare_source_trees(base, candidate, base_modes=base_modes,
+                                    candidate_modes=candidate_modes)
+    assert verify_original_patch(base, expected["candidate_tree"], original, base_modes) == expected
 
 
 @pytest.mark.asyncio
@@ -328,6 +351,7 @@ async def test_independent_tests_collected_without_replaying_baseline(
 
     class CandidateRunner:
         calls = []
+        stale = False
 
         async def run_check(self, *, stage, files, source_tree, command, image_digest,
                             bundle_sha256, oracle_version, authority, file_modes=None):
@@ -335,7 +359,9 @@ async def test_independent_tests_collected_without_replaying_baseline(
             assert file_modes == candidate_modes
             assert source_tree == tree_ids["candidate_tree"]
             self.calls.append(stage)
-            return receipt(stage, source_tree)
+            return {**receipt(stage, source_tree),
+                    "started_at": "2026-01-01T00:59:58Z" if self.stale else "2026-01-01T01:00:02Z",
+                    "ended_at": "2026-01-01T00:59:59Z" if self.stale else "2026-01-01T01:00:03Z"}
 
         async def read_log(self, *, reference, authority):
             assert authority is SESSION
@@ -374,6 +400,12 @@ async def test_independent_tests_collected_without_replaying_baseline(
     bridge.trees = {**bridge.trees, "base_files": {"src/app.py": b"tampered"}}
     with pytest.raises(ValueError, match="sealed source"):
         await adapter.collect(run, bridge.native_ref, attempt, SESSION)
+    bridge.trees = {**bridge.trees, "base_files": base_files, "base_modes": base_modes}
+    runner.stale = True
+    stale = (await adapter.collect(run, bridge.native_ref, attempt, SESSION)).result
+    assert stale["tests_after"][0]["status"] == "inconclusive"
+    assert stale["checks_status"] == "partial"
+    assert len(bridge.launches) == 1
 
 
 def test_dependency_manifest_and_lock_parser():

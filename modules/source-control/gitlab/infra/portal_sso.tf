@@ -38,7 +38,7 @@ resource "aws_secretsmanager_secret_policy" "gateway_signing_key" {
 }
 
 resource "aws_secretsmanager_secret_policy" "reconciler_admin" {
-  count      = local.portal_wiring_enabled ? 1 : 0
+  count      = local.portal_wiring_enabled || var.runner_registrar_role_name != "" ? 1 : 0
   secret_arn = aws_secretsmanager_secret.reconciler_admin.arn
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Sid    = "DenyUntrustedAdminAccess", Effect = "Deny", Principal = "*",

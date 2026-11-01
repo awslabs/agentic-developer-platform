@@ -201,6 +201,14 @@ readback, not canonical identity. A new credential/admin handoff is initiated on
 when no authorized existing connection suffices. Unsupported provider returns an
 unavailable capability, not a fake empty connection list.
 
+A GitHub repository selection may supply `source_revision` as a full lowercase
+40-character commit SHA. Verification reads that exact commit through the selected
+installation and repository and requires the returned SHA to match. Refresh keeps
+the pin even when the default branch advances. An invalid, inaccessible or
+mismatched pin stays unverified or revoked; verification never falls back to the
+default branch. Omitting the pin (or setting it to `null`) retains default-branch
+tracking. Discovery timestamps are metadata, not commit pins.
+
 ## Source/admin callbacks and downstream records
 
 Browser returns continue using existing GitHub install-callback and OAuth

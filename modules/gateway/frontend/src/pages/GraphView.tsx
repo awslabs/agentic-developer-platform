@@ -140,9 +140,11 @@ export function GraphView() {
     ...data,
     nodes: data.nodes.map((node) => {
       const item = activity.item(node);
-      return item && activity.status(node) !== 'unavailable'
-        ? withStoryActivity(node, item.execution_history)
-        : node;
+      const current = item && activity.status(node) !== 'unavailable'
+        ? withStoryActivity(node, item.execution_history) : node;
+      // SQL task progress can remain available when optional run-history reads
+      // fail. A new attempt receives its own item; earlier cards never leak in.
+      return item ? { ...current, run_insight: item.run_insight ?? null } : current;
     }),
   } : data;
   // Activity changes node details, never dependency order. Reuse the layout

@@ -118,7 +118,9 @@ def job(monkeypatch):
             }
         },
     )
-    release = SimpleNamespace(target="foundation", component="gateway-backend", repository="owner/repo", workflows=["deploy.yml"])
+    release = SimpleNamespace(
+        target="foundation", component="gateway-backend", repository="owner/repo", workflows=["deploy.yml"], maintenance_adoption_id=None
+    )
     contract = SimpleNamespace(
         environment_connection_ids=["connection"],
         plan_version=1,
@@ -655,6 +657,43 @@ async def test_native_job_route_requires_distinct_signed_audience(job, monkeypat
     with pytest.raises(HTTPException):
         await jobs.check_native_job(job.body, SimpleNamespace(headers={}), response, guard=guard)
     guard.authorize.assert_awaited_once()
+
+
+async def test_target_route_requires_signed_job_and_returns_only_authorized_identity(job, monkeypatch):
+    authority = AsyncMock(return_value=job.claims)
+    monkeypatch.setattr(jobs, "github_claims", authority)
+    selected = {
+        "connection_id": "selected",
+        "resource_kind": "eks-namespace",
+        "resource_id": "cluster/namespace",
+        "account_id": "000000000000",
+        "region": "us-east-1",
+    }
+    guard = SimpleNamespace(target_identity=AsyncMock(return_value=selected))
+    response = SimpleNamespace(headers={})
+    request = SimpleNamespace(headers={"authorization": "Bearer signed-oidc"})
+    body = job.body.model_copy(update={"contract_digest": "c" * 64})
+    result = await jobs.read_native_target(body, request, response, guard=guard)
+    assert result == {
+        "authorized": True,
+        "target": selected,
+        "source_revision": body.source_revision,
+        "contract_digest": body.contract_digest,
+        "run_id": job.claims["run_id"],
+        "run_attempt": job.claims["run_attempt"],
+    }
+    authority.assert_awaited_once_with("signed-oidc", audience=jobs.AUDIENCE)
+    guard.target_identity.assert_awaited_once_with(body, job.claims)
+    assert response.headers["Cache-Control"] == "no-store"
+    with pytest.raises(HTTPException):
+        await jobs.read_native_target(body, SimpleNamespace(headers={}), response, guard=guard)
+    guard.target_identity.assert_awaited_once()
+
+
+async def test_target_route_refuses_legacy_job_without_delivery_contract(job):
+    with pytest.raises(HTTPException) as error:
+        await job.guard.target_identity(job.body, job.claims)
+    assert error.value.status_code == 403
 
 
 async def test_native_job_pins_first_run_and_rejects_distinct_valid_first_attempt(job):

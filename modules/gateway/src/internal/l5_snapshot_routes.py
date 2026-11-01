@@ -15,7 +15,7 @@ from src.internal.l5_credential_routes import (
 from src.internal.l5_product_routes import service_actor
 from src.products.models import ProductSourceSnapshot
 from src.products.routes import scoped_product
-from src.products.source_routes import allowed_source_ref, service_visible_bindings
+from src.products.source_routes import service_visible_bindings
 from src.products.source_snapshots import SourceReadRequest, SourceSnapshot, _aware, stored_receipt
 from src.shared.database import get_db
 from src.shared.identity.product_scope import service_product_scope
@@ -43,10 +43,21 @@ async def authorized_snapshot(
         grant = await service_product_scope(db, actor, body.delegation_id, product_id, project_id, "source:read")
         if grant is None:
             raise HTTPException(404, detail={"code": "not_found"})
-        if grant.revision != body.delegation_revision or (grant.operation_id, grant.attempt_id, grant.lease_fence) != (
-            body.operation_id,
-            body.attempt_id,
-            body.lease_fence,
+        from src.auth.l5_devops_knowledge_scope import is_knowledge_scope
+
+        # Knowledge uses a retained parent source grant and a separately fenced
+        # SetupWork claim. The work verifier below must prove exact admission;
+        # ordinary Run grants retain their existing operation/attempt checks.
+        knowledge = is_knowledge_scope(grant)
+        if knowledge and (grant.revision != body.delegation_revision or not body.lease_owner or body.lease_fence < 1):
+            raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+        if not knowledge and (
+            grant.revision != body.delegation_revision
+            or grant.operation_id != body.operation_id
+            or grant.attempt_id is None
+            or grant.lease_fence is None
+            or (grant.attempt_id == body.attempt_id and grant.lease_fence > body.lease_fence)
+            or (grant.attempt_id != body.attempt_id and not body.lease_owner)
         ):
             raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
         await scoped_product(db, actor, product_id, project_id, body.delegation_id)
@@ -76,7 +87,9 @@ async def authorized_snapshot(
     async def current_content(row):
         if _aware(row.expires_at) <= utcnow():
             raise HTTPException(410, detail={"code": "snapshot_expired"})
-        if not any(row.source_ref == allowed_source_ref(grant, binding) for binding in await service_visible_bindings(db, grant)):
+        from src.products.source_routes import source_ref_authorized
+
+        if not any(source_ref_authorized(grant, binding, row.source_ref) for binding in await service_visible_bindings(db, grant)):
             raise HTTPException(404, detail={"code": "not_found"})
 
     row = await current_row()
@@ -86,6 +99,8 @@ async def authorized_snapshot(
         operation_id=body.operation_id,
         attempt_id=body.attempt_id,
         connection_ref=ConnectionRef.model_validate(row.source_ref),
+        lease_owner=body.lease_owner,
+        lease_fence=body.lease_fence,
     )
 
     async def current_work():
@@ -102,6 +117,7 @@ async def authorized_snapshot(
             or permit.operation_id != body.operation_id
             or permit.attempt_id != body.attempt_id
             or permit.lease_fence != body.lease_fence
+            or (body.lease_owner is not None and permit.lease_owner != body.lease_owner)
             or permit.binding_generation != grant.binding_generation
             or _aware(permit.expires_at) <= utcnow()
         ):

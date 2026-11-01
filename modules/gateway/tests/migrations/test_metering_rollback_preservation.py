@@ -7,13 +7,14 @@ from psycopg2 import sql
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import HEAD_DOWNGRADE_REFUSAL
 
 
 @pytest.mark.parametrize(
     "starting_revision,barrier",
     [
         ("119_metering_binding_fence", "Metering identity and membership fences must survive rollback"),
-        ("head", "The L5 release retains work history and cannot safely be reversed"),
+        ("head", HEAD_DOWNGRADE_REFUSAL),
     ],
 )
 def test_current_head_refusal_and_reupgrade_preserve_metering_rows(pg_url, starting_revision, barrier):

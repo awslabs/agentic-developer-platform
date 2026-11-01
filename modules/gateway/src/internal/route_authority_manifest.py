@@ -28,6 +28,7 @@ DIRECT_VERIFIERS = {
 
 
 INLINE_VERIFIERS = {
+    "/internal/v1/l5/contribution-authority": ("src.internal.l5_consumer_routes.contribution_authority", "verify"),
     "/internal/v1/knowledge-assets/ingestion-control": ("src.internal.ingestion_control_routes.ingestion_control", "authorize_ingestion"),
     "/internal/v1/tools/knowledge/mcp": ("src.internal.tools_knowledge.knowledge_mcp", "require_transport"),
     "/internal/v1/tools/github/mcp": ("src.internal.tools_github.github_mcp", "require_transport"),
@@ -105,6 +106,8 @@ def classify_internal_route(route: APIRoute) -> RouteAuthority:
             raise AssertionError(f"internal verifier changed: {route.path}")
         if verifier not in _called_verifiers(route.endpoint):
             raise AssertionError(f"internal verifier missing: {route.path} ({verifier})")
+        if route.path == "/internal/v1/l5/contribution-authority" and "authorize_assertion" not in _called_verifiers(route.endpoint):
+            raise AssertionError(f"current contribution authority missing: {route.path}")
         return RouteAuthority(verifier, "no_tenant_data" if verifier == "_signing_key" else "route_specific")
     if not named:
         raise AssertionError(f"internal route without named verifier: {route.path} ({endpoint})")

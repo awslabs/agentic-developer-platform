@@ -1,13 +1,13 @@
 """Offline release checks; live selectors require an approved deployed target."""
 
 import hashlib
-import os
 import json
+import os
+import ssl
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[4]
 MODULE = ROOT / "modules/L5-services"
@@ -26,10 +26,17 @@ def test_packaged_contracts_match_reviewed_sources_and_import_in_isolation(tmp_p
     wheel = build_wheel(tmp_path)
     assert hashlib.sha256(wheel.read_bytes()).hexdigest() == wheel.with_suffix(".whl.sha256").read_text().split()[0]
     with zipfile.ZipFile(wheel) as archive:
+        bundle = archive.read("l5_services/certs/rds-global-bundle.pem").decode("ascii")
+        context = ssl.create_default_context(cadata=bundle)
+        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+        assert any("Amazon RDS us-east-1 Root CA RSA2048 G1" in str(cert["subject"])
+                   for cert in context.get_ca_certs())
         for source in CONTRACTS.iterdir():
             if source.suffix in {".json", ".tsv", ".md"}:
                 assert archive.read(f"l5_services/contracts/v1/{source.name}") == source.read_bytes()
         assert "l5_services/workers/execution.py" in archive.namelist()
+        assert "l5_services/runtime.py" in archive.namelist()
+        assert "l5_services/runtime_support.py" in archive.namelist()
         assert "l5_services/installed_release_probe.py" in archive.namelist()
         assert "l5_services/recovery_probe.py" in archive.namelist()
         assert "l5_services/scope_probe.py" in archive.namelist()
@@ -40,6 +47,7 @@ def test_packaged_contracts_match_reviewed_sources_and_import_in_isolation(tmp_p
          "python", "-I", "-c",
          "from importlib.resources import files; "
          "from l5_services.workers.execution import lambda_handler; "
+         "from l5_services.runtime_support import ScopedSources, queue_publisher; "
          "from l5_services.installed_release_probe import InstalledFixture; "
          "from l5_services.recovery_probe import RecoveryFixture, verify_recovery; "
          "from l5_services.scope_probe import ScopeFixture, verify_effective_scope; "
@@ -147,10 +155,17 @@ def test_worker_archive_rejects_changed_wheel_and_contains_pinned_package(tmp_pa
     )
     with zipfile.ZipFile(output / "l5-security-workers.zip") as archive:
         with zipfile.ZipFile(wheel) as package:
+            assert archive.read("l5_services/certs/rds-global-bundle.pem") == package.read("l5_services/certs/rds-global-bundle.pem")
             assert archive.read("l5_services/contracts/v1/schemas.json") == package.read(
                 "l5_services/contracts/v1/schemas.json"
             )
         assert "l5_services/workers/recovery.py" in archive.namelist()
+        for name in ("runtime.py", "adapters/security/code_review.py",
+                     "adapters/security/threat_model.py", "adapters/security/model_binding.py",
+                     "security_registration.py"):
+            entry = "l5_services/" + name
+            with zipfile.ZipFile(wheel) as package:
+                assert archive.read(entry) == package.read(entry)
         assert "boto3/__init__.py" in archive.namelist()
         assert "botocore/__init__.py" in archive.namelist()
         assert "asyncpg/__init__.py" in archive.namelist()
@@ -159,6 +174,17 @@ def test_worker_archive_rejects_changed_wheel_and_contains_pinned_package(tmp_pa
     assert hashlib.sha256((output / "l5-security-workers.zip").read_bytes()).hexdigest() == (
         output / "l5-security-workers.zip.sha256"
     ).read_text().split()[0]
+    packaged = subprocess.run(
+        [sys.executable, "-I", "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); "
+         "from l5_services.runtime import factory; "
+         "from l5_services.adapters.security.code_review import CodeReviewAdapter; "
+         "from l5_services.adapters.security.threat_model import ThreatModelAdapter; "
+         "assert callable(factory) and CodeReviewAdapter and ThreatModelAdapter",
+         str(wheel)],
+        cwd=tmp_path, capture_output=True, text=True,
+    )
+    assert packaged.returncode == 0, packaged.stderr
 
     with wheel.open("ab") as artifact:
         artifact.write(b"tampered")
@@ -187,7 +213,61 @@ from pathlib import Path
 
 archive_root = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(archive_root))
-from l5_services.workers.execution import ExecutionService
+from l5_services.workers.execution import ExecutionService, load_service
+import os
+os.environ["L5_WORKER_FACTORY"] = "l5_services.runtime:factory"
+try:
+    load_service()
+except RuntimeError as error:
+    assert "Lambda workload" in str(error)
+else:
+    raise AssertionError("missing installed transport was accepted")
+
+from types import SimpleNamespace
+from unittest.mock import patch
+from l5_services import runtime
+from l5_services.adapters.security.code_review import CodeReviewAdapter
+from l5_services.adapters.security.threat_model import ThreatModelAdapter
+
+transport = SimpleNamespace(post=lambda *args: None, request=lambda *args: None,
+                            stream=lambda *args: None)
+archive = SimpleNamespace(put_archive=lambda *args: None, get_archive=lambda *args: None)
+with (patch.object(runtime, "_gateway_transport", return_value=transport),
+      patch.object(runtime, "_sessions", return_value=lambda: None),
+      patch.object(runtime, "_archive_store", return_value=archive),
+      patch.object(runtime, "_queue_publisher", return_value=lambda *args: None)):
+    installed = load_service()
+    assert isinstance(installed.adapter, CodeReviewAdapter)
+    assert isinstance(installed.security_threat_adapter, ThreatModelAdapter)
+    try:
+        runtime.factory(allow_override=True)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("unsupported factory override was accepted")
+    transport.stream = None
+    try:
+        runtime.factory()
+    except RuntimeError as error:
+        assert "dependencies unavailable" in str(error)
+    else:
+        raise AssertionError("missing Product source callback was accepted")
+    transport.stream = lambda *args: None
+    archive.get_archive = None
+    try:
+        runtime.factory()
+    except RuntimeError as error:
+        assert "dependencies unavailable" in str(error)
+    else:
+        raise AssertionError("missing archive read callback was accepted")
+    archive.get_archive = lambda *args: None
+    with patch.object(runtime, "_provider_session", None):
+        try:
+            runtime.factory()
+        except RuntimeError as error:
+            assert "dependencies unavailable" in str(error)
+        else:
+            raise AssertionError("missing provider session callback was accepted")
 
 service = ExecutionService(None, None, None, None, None)
 assert asyncio.run(service.execute({})) is False

@@ -2,9 +2,10 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import { startControlRuntime, type ControlRuntimeStartResult } from './control-runtime-factory';
 import { resilientQuery } from './utils/resilientQuery';
 import { ClaudeProgress } from './claude-progress';
+import { restoreOperationsStoryBoard } from './operations-story-board';
 
 /** Attach the registered operations worker to the same controls as ordinary runs. */
-export async function* operationsQuery(params: Parameters<typeof query>[0]) {
+export async function* operationsQuery(params: Parameters<typeof query>[0], restored?: (board: Awaited<ReturnType<typeof restoreOperationsStoryBoard>>) => void) {
   let control: ControlRuntimeStartResult | undefined;
   try {
     try {
@@ -19,7 +20,11 @@ export async function* operationsQuery(params: Parameters<typeof query>[0]) {
       console.error('Operations control setup failed; continuing without controls');
     }
     const runtime = control?.runtime;
-    const progress = control?.events ? new ClaudeProgress(control.events) : undefined;
+    const board = await restoreOperationsStoryBoard((text, detail) => control?.events?.publish(text, detail));
+    restored?.(board);
+    if (typeof params.prompt !== 'string') throw new Error('Operations story requires a text prompt');
+    params = { ...params, prompt: `${params.prompt}\n\n${board.context}` };
+    const progress = control?.events ? new ClaudeProgress(control.events, board.checklist) : undefined;
     const messages = runtime ? resilientQuery({
       queryParams: params,
       // Transport wiring must not add retries or reset the story's turn budget.
@@ -39,7 +44,11 @@ export async function* operationsQuery(params: Parameters<typeof query>[0]) {
       idleSuspended: () => runtime.gate.isPauseActive(),
     }) : query(params);
     for await (const message of messages) {
-      progress?.observe(message);
+      if (progress) progress.observe(message);
+      else if (message.type === 'assistant' && Array.isArray(message.message?.content)) {
+        // Private persistence is independent of public explanation/control startup.
+        for (const block of message.message.content) board.checklist(block);
+      }
       yield message;
     }
   } finally {

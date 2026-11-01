@@ -6,12 +6,32 @@ which defaults to `security` for the original Security flow. Publications to the
 same environment are serialized, regardless of service. Worker lifecycle actions
 share that concurrency group so rollout, rollback and publication cannot overlap.
 
-The artifact phase is available to the combined-release owner. It does **not**
-assert runtime readiness or live acceptance, publish `delivery-evidence`, or
-satisfy the required `L5 release and live qualification` job. SA15/SA16 and
-DA18/DA19 must integrate actual runtime rollout, independent qualification,
-recovery and owned cleanup before emitting those results. The remaining
-requirements in [the Security flow contract](flow/README.md) still apply.
+The artifact phase is available to the combined-release owner. Security
+publication is followed by a protected `L5 release and live qualification` job;
+DevOps publication still awaits its separate driver integration. The Security
+job checks the reviewed checkout and current engine authorization, verifies
+owner-approved private fixtures for all four bounded selectors, and uses the
+published immutable manifest and wheel digest to install and read back the
+existing worker and repair Lambdas. It resumes the owned consumers before
+running the setup, assessment, recovery and context selectors. A failed rollout
+leaves the consumers paused, with durable SQL, queues and journals retained.
+
+The Security job has an independent readback driver: after the selectors, it
+fetches selected Product runs and results through the Product API, provider jobs
+through the selected broker connection, and the installed Lambda code and queue
+state under the exact deployment role. It retains those observations privately;
+it does not turn them into passing acceptance records. The job currently stops
+**before installation** because the evaluated delivery-evidence emitter still
+lacks independent readers for the remaining scenarios, runtime revisions and
+owned cleanup. Its offline, provenance-bound report can emit both accepted
+schema shapes with explicit unresolved entries; it cannot promote a Product or
+provider receipt, or a supplied success report, into passing flow evidence.
+Selector logs and publication alone cannot satisfy the required qualification
+artifact. The private fixture, credentials, journals and readbacks must be supplied
+by the authorized release owner in the existing protected environment; this
+workflow neither creates a test target nor authorizes provider spending on its
+own. The remaining requirements in [the Security flow contract](flow/README.md)
+still apply.
 
 ## Dispatch and authorization
 

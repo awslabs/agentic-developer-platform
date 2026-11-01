@@ -13,7 +13,7 @@ getDevopsPrevention	GET	/bindings/{binding_id}/prevention	-	DevopsPreventionStat
 configureDevopsPrevention	POST	/bindings/{binding_id}/prevention	DevopsPreventionInput	DevopsPreventionStatus	conditional	Enable, pause or resume selected native goal	prevention configure	l5___configure_devops_prevention
 launchNativeBrowser	POST	/bindings/{binding_id}/browser-launch	BrowserLaunchInput	BrowserLaunch	launch	Launch scoped native browser session (UI only)	-	-
 listBindingEvents	GET	/bindings/{binding_id}/events	-	DevopsEventList	read	Native event receipts and reconciliation	binding events	l5___list_binding_events
-startBindingOperation	POST	/binding-operations	BindingInput	Operation	binding	Create / link / verify / update / suspend / resume / unlink / owned cleanup; may provision billable resources	binding create|link|check|update|suspend|resume|unlink|cleanup	l5___start_binding_operation
+startBindingOperation	POST	/binding-operations	BindingInput	Operation	binding	Create / link / verify / update / suspend / resume / unlink / owned cleanup / explicit knowledge synchronization; may provision billable resources	binding create|link|check|update|suspend|resume|unlink|cleanup|sync_knowledge	l5___start_binding_operation
 getBindingOperation	GET	/binding-operations/{operation_id}	-	Operation	read	Setup progress and uncertain outcome	binding status	l5___get_binding_operation
 reconcileBindingOperation	POST	/binding-operations/{operation_id}/reconcile	Reason	Operation	mutate	Reconcile original setup without another create	binding reconcile	l5___reconcile_binding_operation
 submitRun	POST	/runs	RunInput	Run	mutate	Submit selected revision; may incur paid provider work. Reuse the idempotency key to recover the original run	run	l5___submit_run
@@ -24,6 +24,7 @@ reconcileRun	POST	/runs/{run_id}/reconcile	Reason	Run	mutate	Recover uncertain o
 retryRun	POST	/runs/{run_id}/retry	Reason	Run	mutate	Security-only retry after definitive no-effect proof; DevOps run retry is unavailable	retry	l5___retry_run
 listResults	GET	/results	-	ResultList	read	Results	results	l5___list_results
 getResult	GET	/results/{result_id}	-	Result	read	Result detail and coverage	result show	l5___get_result
+getResultPublicationStatus	GET	/results/{result_id}/publication-status	-	ResultPublicationStatus	read	Publication debt and acknowledged consumer receipts for one result revision	result publication	l5___get_result_publication_status
 listFindings	GET	/results/{result_id}/findings	-	FindingList	read	Findings	findings	l5___list_findings
 setTriage	PUT	/results/{result_id}/findings/{finding_id}/triage	TriageInput	Triage	conditional	Human triage	triage set	l5___set_triage
 listTriage	GET	/results/{result_id}/findings/{finding_id}/triage	-	TriageList	read	Triage history	triage history	l5___list_triage

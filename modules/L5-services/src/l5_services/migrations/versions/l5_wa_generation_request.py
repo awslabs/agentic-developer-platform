@@ -7,6 +7,7 @@ Revises: l5_source_retention
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
+from l5_services.migrations.retained_downgrade import require_empty
 
 revision = "l5_wa_generation_request"
 down_revision = "l5_source_retention"
@@ -20,4 +21,5 @@ def upgrade():
 
 
 def downgrade():
+    require_empty("l5_service_worker_attempts", "prepared_request")
     op.drop_column("l5_service_worker_attempts", "prepared_request")

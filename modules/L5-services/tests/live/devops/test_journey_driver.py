@@ -1,7 +1,10 @@
 """Synthetic first-party client fixtures; never contact Product or AWS."""
 
 import json
+import subprocess
+import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -90,6 +93,8 @@ def test_refuses_unpinned_clients_wrong_scope_or_duplicate_receipts_before_effec
     lambda items: items[0].update(scope={"product_id": "foreign"}),
     lambda items: items[0]["usage"].update(requests=99),
     lambda items: items[0]["usage"].update(spend_usd="NaN"),
+    lambda items: items[0].pop("usage"),
+    lambda items: items[0]["usage"].pop("spend_usd"),
     lambda items: items[0].update(status="partial"),
 ])
 def test_refuses_unlinked_native_partial_foreign_and_unbounded_results(selector_case, change):
@@ -134,9 +139,12 @@ def test_uncertain_submission_keeps_private_journal_and_cannot_replay(selector_c
 
 
 def test_real_first_party_transports_use_scoped_api_mcp_and_installed_cli(selector_case, monkeypatch):
+    from test_installed_results import installed_result_response
+
     manifest, path, directory, reader = selector_case
     driver = FirstPartyDriver(manifest, directory, deadline=time.monotonic() + 20, max_requests=12)
     seen = []
+    latest_run = {}
     def handler(request):
         seen.append(request)
         if request.url.path.endswith("/mcp/tools/call"):
@@ -144,8 +152,26 @@ def test_real_first_party_transports_use_scoped_api_mcp_and_installed_cli(select
                 "data": {"run_id": "run-mcp-example"}}})
         if request.method == "POST":
             return httpx.Response(202, json={"run_id": "run-product-example"})
-        return httpx.Response(200, json={"run_id": "run-product-example", "state": "succeeded",
-            "scope": manifest["journey_driver"]["scope"], "native_job_ref": {"job_id": "native-product-example"}})
+        if latest_run:
+            result_response = installed_result_response(request, latest_run)
+            if result_response is not None:
+                return result_response
+        latest_run.update({"run_id": "run-product-example", "state": "succeeded",
+            "scope": manifest["journey_driver"]["scope"], "origin": "adp_submitted",
+            "input": manifest["journey_driver"]["inputs"]["product"], "provider_state": "completed",
+            "admission": {"provider_identity": {key: manifest["journey_driver"]["provider_readback"][key]
+                                              for key in ("account_id", "role_arn", "region")},
+                          "connection_ref": {"source_connection_id": "example-source"},
+                          "native_space_ref": {"source_connection_id": "example-source",
+                                               "project_id": "example", "record_type": "agent_space",
+                                               "record_id": "space-example"}},
+            "native_job_ref": {"record_type": "native_job", "record_id": "native-product-example",
+                               "project_id": manifest["journey_driver"]["scope"]["project_id"],
+                               "source_connection_id": "example-source", "record_revision": "task-example"}})
+        return httpx.Response(200, json=latest_run)
+    monkeypatch.setattr("journey_driver.read_provider_task", lambda *args, **kwargs: {
+        "agentSpaceId": "space-example", "taskId": "task-example", "executionId": "native-product-example",
+        "status": "COMPLETED", "taskType": "INVESTIGATION"})
     driver.client.close()
     driver.client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False)
     try:
@@ -162,11 +188,13 @@ def test_real_first_party_transports_use_scoped_api_mcp_and_installed_cli(select
             invoked.append((command, kwargs))
             if command[0] == "node":
                 return SimpleNamespace(returncode=0, stdout=b'{"run_id":"run-ui-example","receipt":"ui-generated-receipt-example"}')
-            if command[3:5] == ["deployment", "resolve"]:
+            if command[2:4] == ["resolve", "--deployment"]:
                 return SimpleNamespace(returncode=0, stdout=b'{"deployment":"example","gateway_url":"https://gateway.example.org/api"}')
             return SimpleNamespace(returncode=0, stdout=b'{"status":"ok","detail":{"run_id":"run-cli-example"}}')
         monkeypatch.setattr("journey_driver.subprocess.run", fake_run)
         driver.check_cli_target()
+        assert invoked[0][0][1] == str(directory.parent / "adp_deployments.py")
+        assert invoked[0][0][2:5] == ["resolve", "--deployment", "example"]
         assert driver.run_cli()["run_id"] == "run-cli-example"
         assert invoked[1][0][:5] == [manifest["journey_driver"]["cli_executable"], "--deployment",
                                       "example", "service", "run"]
@@ -174,6 +202,25 @@ def test_real_first_party_transports_use_scoped_api_mcp_and_installed_cli(select
         assert driver.run_ui()["run_id"] == "run-ui-example"
         assert invoked[2][0][0] == "node"
         assert json.loads(invoked[2][1]["input"])["scope"] == manifest["journey_driver"]["scope"]
+    finally:
+        driver.close()
+
+
+def test_installed_resolver_pins_cli_gateway_before_any_submission(selector_case):
+    manifest, _, directory, _ = selector_case
+    resolver = Path(manifest["journey_driver"]["cli_executable"]).with_name("adp_deployments.py")
+    source = Path(__file__).resolve().parents[4] / "gateway/cli/adp_deployments.py"
+    resolver.write_bytes(source.read_bytes())
+    driver = FirstPartyDriver(manifest, directory, deadline=time.monotonic() + 20, max_requests=12)
+    try:
+        registered = subprocess.run([sys.executable, str(resolver), "add", "example", "--url",
+                                     "https://gateway.example.org"], env=driver.cli_environment(),
+                                    capture_output=True, timeout=10)
+        assert registered.returncode == 0
+        driver.check_cli_target()
+        manifest["journey_driver"]["gateway_url"] = "https://other.example.org"
+        with pytest.raises(ValueError, match="different gateway"):
+            driver.check_cli_target()
     finally:
         driver.close()
 
@@ -204,6 +251,33 @@ def test_native_polling_rejects_foreign_and_partial_runs(selector_case):
         with pytest.raises(ValueError):
             driver.read_native("run-example")
         driver.client.close()
+
+
+@pytest.mark.parametrize("wrong", [
+    {"origin": "native"},
+    {"input": {"capability": "release_readiness"}},
+    {"provider_state": "unknown"},
+    {"native_job_ref": {"record_type": "native_job", "record_id": "other", "project_id": "foreign"}},
+    {"native_job_ref": {"record_type": "unverified", "record_id": "other", "project_id": "example"}},
+])
+def test_polled_run_rejects_unrelated_or_unverified_native_result(selector_case, monkeypatch, wrong):
+    manifest, _, directory, _ = selector_case
+    driver = FirstPartyDriver(manifest, directory, deadline=time.monotonic() + 20, max_requests=3)
+    scope = manifest["journey_driver"]["scope"]
+    record = {"run_id": "run-example", "state": "succeeded", "scope": scope,
+              "origin": "adp_submitted", "input": manifest["journey_driver"]["inputs"]["product"],
+              "provider_state": "completed", "native_job_ref": {"record_type": "native_job",
+              "record_id": "native-example", "project_id": scope["project_id"]}}
+    monkeypatch.setattr("journey_driver.read_provider_task", lambda *args, **kwargs:
+                        pytest.fail("unverified Gateway record reached the provider"))
+    driver.client.close()
+    driver.client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json={**record, **wrong})), follow_redirects=False)
+    try:
+        with pytest.raises(ValueError):
+            driver.read_native("run-example")
+    finally:
+        driver.close()
 
 
 def test_browser_submission_without_native_handoff_is_not_accepted(selector_case):

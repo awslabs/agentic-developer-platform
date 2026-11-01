@@ -124,6 +124,24 @@ def test_pinned_installed_release_accepts_independent_bounded_observations(tmp_p
     verify_installed_release(fixture(tmp_path), observations())
 
 
+@pytest.mark.parametrize("service", ["devops", "transform", "well-architected", "finops"])
+def test_modular_release_checks_owned_workers_not_legacy_shared_workers(tmp_path, service):
+    data = fixture_data()
+    data["queue_arn"] = QUEUE.replace("-l5-work", f"-l5-{service}-work")
+    observed = observations()
+    observed["queue"]["arn"] = data["queue_arn"]
+    observed["mapping"]["event_source_arn"] = data["queue_arn"]
+    for label in ("worker", "repair"):
+        for key in ("function_arn", "role_arn"):
+            observed[label][key] = observed[label][key].replace("-l5-", f"-l5-{service}-")
+    observed["mapping"]["function_arn"] = observed["worker"]["function_arn"]
+    selected = fixture(tmp_path, data)
+    verify_installed_release(selected, observed)
+    observed["worker"]["function_arn"] = observations()["worker"]["function_arn"]
+    with pytest.raises(ReleaseProofError, match="release_worker_changed"):
+        verify_installed_release(selected, observed)
+
+
 @pytest.mark.parametrize(
     ("part", "field", "value", "reason"),
     [

@@ -85,6 +85,7 @@ TRANSFORM_UNSUPPORTED_TOOLS = frozenset(
         "l5___retry_run",
         "l5___list_findings",
         "l5___set_triage",
+        "l5___get_result_publication_status",
         "l5___list_triage",
         "l5___compare_results",
         "l5___get_publication",

@@ -8,6 +8,7 @@ import base64
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 import sys
 import unittest
@@ -320,6 +321,108 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
                 ).fetchone()[0],
                 2,
             )
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_COLLECTION_TEST_BINARY"), "requires pinned collection test binary")
+    def test_go_incremental_removal_adapter(self):
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_COLLECTION_TEST_BINARY"], "-test.run=^TestPostgresIncrementalRemoval$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"],
+                 "DEVLAKE_S03_READER_DSN": self.dsns["reader"], "DEVLAKE_S03_MANIFEST_DIGEST": self.digest},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_WORKER_TEST_BINARY"), "requires pinned worker executable test binary")
+    def test_go_worker_entry_point(self):
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_WORKER_TEST_BINARY"], "-test.run=^TestPostgresWorkerEntryPoint$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"],
+                 "DEVLAKE_S03_READER_DSN": self.dsns["reader"], "DEVLAKE_S03_SCHEMA_PATH": str(POC / "schema-manifest.json")},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_payload_contract_upgrade_preserves_old_sealed_bytes(self):
+        first = self.batch()
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+            self.seal(writer, first)
+        with self.pg.connect(self.dsns["migration"]) as migration:
+            migration.execute("UPDATE devlake_meta.schema_receipts SET manifest_sha256=%s",
+                              ("db902ed429de0cd914efe352bb192bab72bcb410b6441fef8a8e207d7554b8d6",))
+            migration.execute("ALTER TABLE devlake_meta.collection_batch_manifests DROP CONSTRAINT collection_batch_manifests_item_count_check")
+            migration.execute("ALTER TABLE devlake_meta.collection_batch_manifests ADD CONSTRAINT collection_batch_manifests_item_count_check CHECK (item_count BETWEEN 1 AND 100000)")
+            migration.execute(self.migration_sql)
+            self.assertEqual(migration.execute("SELECT manifest_sha256 FROM devlake_meta.schema_receipts").fetchone()[0], self.digest)
+        with self.pg.connect(self.dsns["reader"]) as reader:
+            self.assertEqual(bytes(reader.execute("SELECT item_payload FROM devlake_meta.collection_batch_items").fetchone()[0]), first[1][0])
+            self.assertEqual(bytes(reader.execute("SELECT manifest_payload FROM devlake_meta.collection_batch_manifests").fetchone()[0]), first[2])
+        with self.pg.connect(self.dsns["migration"], autocommit=True) as migration:
+            with migration.transaction():
+                migration.execute("UPDATE devlake_meta.schema_receipts SET manifest_sha256=%s", ("f" * 64,))
+                with self.assertRaises(self.pg.Error):
+                    with migration.transaction():
+                        migration.execute(self.migration_sql)
+                migration.execute("UPDATE devlake_meta.schema_receipts SET manifest_sha256=%s", (self.digest,))
+
+    def test_non_native_removal_empty_result_and_checkpoint_recovery(self):
+        first = self.batch()
+        original = json.loads(first[1][0])
+        source = {key: value for key, value in original["Key"].items() if key not in ("Kind", "NativeID")}
+        source_key = encoded(source).decode()
+        updates = [{"source_key": source_key, "expected_cursor": None, "next_cursor": "page-1"}]
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+            self.seal(writer, first, checkpoints=updates)
+            self.begin(writer, 1, "attempt-two")
+            removal = {**original, "RemovalReason": "policy_excluded", "Revision": "",
+                       "NativeBytes": None, "NormalizedBytes": None, "Links": None}
+            second_id = str(uuid4())
+
+            def removal_batch(item):
+                payload = encoded(item)
+                manifest = encoded({"BatchID": second_id, "CellID": "fixture-cell", "Generation": 2,
+                                    "ItemDigests": [{"Key": item["Key"], "SHA256": hashlib.sha256(payload).hexdigest()}],
+                                    "SourceKeys": [source_key]})
+                return second_id, [payload], manifest
+
+            second = removal_batch(removal)
+            next_updates = [{"source_key": source_key, "expected_cursor": "page-1", "next_cursor": "page-2"}]
+            for invalid in ({**removal, "NativeBytes": original["NativeBytes"]},
+                            {**removal, "Revision": "invented"},
+                            {**removal, "RemovalReason": "assumed"}):
+                with self.assertRaises(self.pg.Error):
+                    self.seal(writer, removal_batch(invalid), 2, next_updates)
+            with self.assertRaises(self.pg.errors.SerializationFailure):
+                self.seal(writer, second, 2, [{**next_updates[0], "expected_cursor": "wrong"}])
+            self.assertEqual(writer.execute("SELECT cursor_value FROM devlake_meta.collection_checkpoints").fetchone()[0], "page-1")
+            with self.pg.connect(self.dsns["reader"]) as reader:
+                self.assertEqual(reader.execute("SELECT count(*) FROM devlake_meta.collection_batch_manifests").fetchone()[0], 1)
+            with self.assertRaisesRegex(RuntimeError, "simulated crash"):
+                with writer.transaction():
+                    self.seal(writer, second, 2, next_updates)
+                    raise RuntimeError("simulated crash")
+            digest = self.seal(writer, second, 2, next_updates)
+            self.assertEqual(self.seal(writer, second, 2, next_updates), digest)
+            with self.assertRaises(self.pg.Error):
+                self.seal(writer, removal_batch({**removal, "RemovalReason": "absent_in_complete_source"}), 2, next_updates)
+            self.begin(writer, 2, "attempt-three")
+            empty_id = str(uuid4())
+            empty_manifest = {"BatchID": empty_id, "CellID": "fixture-cell", "Generation": 3,
+                              "ItemDigests": [], "SourceKeys": [source_key]}
+            empty = (empty_id, [], encoded(empty_manifest))
+            empty_updates = [{"source_key": source_key, "expected_cursor": "page-2", "next_cursor": "page-3"}]
+            with self.assertRaises(self.pg.Error):
+                self.seal(writer, (empty_id, [], encoded({**empty_manifest, "SourceKeys": []})), 3, empty_updates)
+            self.assertEqual(self.seal(writer, empty, 3, empty_updates), hashlib.sha256(empty[2]).digest())
+            self.assertEqual(self.seal(writer, empty, 3, empty_updates), hashlib.sha256(empty[2]).digest())
+            self.assertEqual(writer.execute("SELECT cursor_value FROM devlake_meta.collection_checkpoints").fetchone()[0], "page-3")
+        with self.pg.connect(self.dsns["reader"]) as reader:
+            before = reader.execute("SELECT item_payload FROM devlake_meta.collection_batch_items WHERE batch_id=%s", (first[0],)).fetchone()
+            self.assertEqual(bytes(before[0]), first[1][0])
+            removed = reader.execute("SELECT item_payload, native_payload, normalized_payload FROM devlake_meta.collection_batch_items WHERE batch_id=%s", (second_id,)).fetchone()
+            self.assertEqual(tuple(bytes(value) for value in removed), (second[1][0], b"", b""))
+            self.assertEqual(reader.execute("SELECT count(*) FROM devlake_meta.collection_batch_items WHERE batch_id=%s", (empty_id,)).fetchone()[0], 0)
 
     def test_bad_digest_duplicate_or_foreign_identity_never_seals(self):
         with self.pg.connect(self.dsns["writer"], autocommit=True) as c:

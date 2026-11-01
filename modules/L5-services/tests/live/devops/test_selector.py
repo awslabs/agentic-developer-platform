@@ -16,6 +16,7 @@ RUN_ID = "devops-offline-run-example"
 
 @pytest.fixture
 def selector_case(tmp_path, monkeypatch):
+    monkeypatch.setenv("L5_BROWSER_AUTOMATION", "allowed")
     manifest, prior_reader = release_fixture.__wrapped__()
     manifest["authorization"] = {"source_sha": manifest["release"]["source_sha"],
                                  "run_id": RUN_ID, "scenarios": ["journeys"],
@@ -31,7 +32,7 @@ def selector_case(tmp_path, monkeypatch):
         "connection_label": "example", "account_id": "123456789012",
         "role_arn": "arn:aws:iam::123456789012:role/example-readonly",
         "distribution_id": "EXAMPLE123", "gateway_origin_id": "example-api-origin",
-        "gateway_origin_domain": "api.example.org",
+        "gateway_origin_domain": "api.example.org", "frontend_hostname": "gateway.example.org",
         "launch_path": "/api/v1/products/example/projects/example/services/devops/bindings/example/browser-launch",
         "functions": ["example-sso"], "allowed_invoke_statements": {"example-sso": []}}
     for name in names:
@@ -41,6 +42,9 @@ def selector_case(tmp_path, monkeypatch):
     cli = tmp_path / "installed-adp"
     cli.write_text("#!/bin/sh\nexit 1\n")
     cli.chmod(0o700)
+    resolver = tmp_path / "adp_deployments.py"
+    resolver.write_text("# installed resolver fixture\n")
+    resolver.chmod(0o600)
     home = tmp_path / "cli-home"
     home.mkdir(mode=0o700)
     state = tmp_path / "browser-state.json"
@@ -54,6 +58,9 @@ def selector_case(tmp_path, monkeypatch):
         "provider_hostname": "signin.aws.amazon.com", "cli_deployment": "example", "cli_executable": str(cli),
         "cli_sha256": hashlib.sha256(cli.read_bytes()).hexdigest(), "cli_home": str(home),
         "browser_storage_state": str(state), "api_token_env": "DEVOPS_PRODUCT_TOKEN",
+        "provider_readback": {"connection_label": "example", "account_id": "123456789012",
+            "role_arn": "arn:aws:iam::123456789012:role/example-readonly", "region": "us-east-1",
+            "source_connection_id": "example-source"},
         "mcp_token_env": "DEVOPS_MCP_TOKEN", "inputs": {entry: body.copy()
             for entry in ("product", "cli", "mcp", "ui")}, "receipts": {
                 entry: f"receipt-{entry}-example-0001" for entry in ("product", "cli", "mcp")}}
@@ -72,8 +79,13 @@ def offline_drive(manifest, directory, *, deadline):
 
 
 def offline_policy(manifest, **kwargs):
-    return {"aws_account": manifest["ingress_policy"]["account_id"],
-            "function_urls": [], "public_launchers": [], "verified_functions": ["example-sso"]}
+    scope = manifest["ingress_policy"]
+    return {"aws_account": scope["account_id"], "function_urls": [], "public_launchers": [],
+            "verified_functions": sorted(scope["allowed_invoke_statements"]),
+            "distribution": {"distribution_id": scope["distribution_id"],
+                             "gateway_origin_id": scope["gateway_origin_id"],
+                             "frontend_hostname": scope["frontend_hostname"],
+                             "launch_behavior": "/api/*", "status": "Deployed"}}
 
 
 class FakeReader:
@@ -121,7 +133,7 @@ def test_bounded_selector_writes_fresh_private_evidence(selector_case):
         return reader
     assert qualify_journeys(manifest["release"]["source_sha"], path, directory,
                             reader_factory=factory, policy_reader=offline_policy, journey_runner=offline_drive, now=NOW) == RUN_ID
-    assert active[0].called == ["release", "ingress", "capabilities", "journeys"]
+    assert active[0].called == ["release", "release", "capabilities", "journeys"]
     assert active[0].closed
     evidence_file = directory / f"devops-{RUN_ID}-journeys.json"
     assert stat.S_IMODE(evidence_file.stat().st_mode) == 0o600
@@ -129,6 +141,125 @@ def test_bounded_selector_writes_fresh_private_evidence(selector_case):
     with pytest.raises(FileExistsError):
         qualify_journeys(manifest["release"]["source_sha"], path, directory,
                          reader_factory=factory, policy_reader=offline_policy, journey_runner=offline_drive, now=NOW)
+
+
+def test_journey_refuses_wrong_release_before_first_party_action(selector_case):
+    manifest, path, directory, prior_reader = selector_case
+    observed = []
+
+    class WrongRelease(FakeReader):
+        def read_release(self, target):
+            release = super().read_release(target)
+            return {**release, "artifacts": {**release["artifacts"], "worker": "0" * 64}}
+
+    def factory(fixture, **kwargs):
+        reader = WrongRelease(fixture, prior_reader, **kwargs)
+        observed.append(reader)
+        return reader
+
+    with pytest.raises(ValueError, match="independent deployed release"):
+        qualify_journeys(manifest["release"]["source_sha"], path, directory,
+                         reader_factory=factory, policy_reader=offline_policy,
+                         journey_runner=lambda *args, **kwargs: pytest.fail("paid action before release readback"),
+                         now=NOW)
+    assert observed[0].called == ["release"]
+    assert observed[0].closed
+    assert list(directory.iterdir()) == []
+
+
+def test_journey_refetches_release_after_action_to_reject_drift(selector_case):
+    manifest, path, directory, prior_reader = selector_case
+    actions = []
+
+    class DriftingRelease(FakeReader):
+        def read_release(self, target):
+            release = super().read_release(target)
+            if self.called.count("release") == 2:
+                return {**release, "source_sha": "0" * 40}
+            return release
+
+    def drive(fixture, evidence_dir, *, deadline):
+        actions.append("journeys")
+        return offline_drive(fixture, evidence_dir, deadline=deadline)
+
+    with pytest.raises(ValueError, match="independent deployed release"):
+        qualify_journeys(manifest["release"]["source_sha"], path, directory,
+                         reader_factory=lambda fixture, **kwargs: DriftingRelease(
+                             fixture, prior_reader, **kwargs),
+                         policy_reader=offline_policy, journey_runner=drive, now=NOW)
+    assert actions == ["journeys"]
+    assert list(directory.iterdir()) == []
+
+
+def test_selected_ingress_policy_replaces_https_ingress_readback(selector_case):
+    manifest, path, directory, prior_reader = selector_case
+    manifest["readback_channels"].pop("ingress")
+    path.write_text(json.dumps(manifest))
+    active = []
+
+    class NoHTTPIngress(FakeReader):
+        def read_ingress(self, target):
+            pytest.fail("independent AWS policy must replace invented HTTPS ingress")
+
+    def factory(fixture, **kwargs):
+        reader = NoHTTPIngress(fixture, prior_reader, **kwargs)
+        active.append(reader)
+        return reader
+
+    assert qualify_journeys(manifest["release"]["source_sha"], path, directory,
+                            reader_factory=factory, policy_reader=offline_policy,
+                            journey_runner=offline_drive, now=NOW) == RUN_ID
+    assert active[0].called == ["release", "release", "capabilities", "journeys"]
+    assert active[0].closed
+
+
+def test_unverified_selected_policy_stops_before_any_readback_or_action(selector_case):
+    manifest, path, directory, _ = selector_case
+    manifest["readback_channels"].pop("ingress")
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="ingress policy"):
+        qualify_journeys(manifest["release"]["source_sha"], path, directory,
+                         reader_factory=lambda *args, **kwargs: pytest.fail("reader called"),
+                         journey_runner=lambda *args, **kwargs: pytest.fail("action called"),
+                         policy_reader=lambda *args, **kwargs: {**offline_policy(manifest),
+                                                                "function_urls": ["public-url"]}, now=NOW)
+    assert list(directory.iterdir()) == []
+
+
+@pytest.mark.parametrize("change", [
+    lambda policy: policy.pop("distribution"),
+    lambda policy: policy["distribution"].update(distribution_id="FOREIGN123"),
+    lambda policy: policy["distribution"].update(gateway_origin_id="foreign-origin"),
+    lambda policy: policy["distribution"].update(frontend_hostname="foreign.example.org"),
+    lambda policy: policy["distribution"].update(launch_behavior="/foreign/*"),
+    lambda policy: policy["distribution"].pop("launch_behavior"),
+    lambda policy: policy.update(verified_functions=["foreign-helper"]),
+])
+def test_unbound_selected_policy_stops_before_action_or_reader(selector_case, change):
+    manifest, path, directory, _ = selector_case
+    manifest["readback_channels"].pop("ingress")
+    path.write_text(json.dumps(manifest))
+    policy = offline_policy(manifest)
+    change(policy)
+    with pytest.raises(ValueError, match="deployed ingress policy was not verified"):
+        qualify_journeys(manifest["release"]["source_sha"], path, directory,
+                         reader_factory=lambda *args, **kwargs: pytest.fail("reader called"),
+                         journey_runner=lambda *args, **kwargs: pytest.fail("action called"),
+                         policy_reader=lambda *args, **kwargs: policy, now=NOW)
+    assert list(directory.iterdir()) == []
+
+
+def test_selected_policy_for_another_frontend_stops_before_action_or_reader(selector_case):
+    manifest, path, directory, _ = selector_case
+    manifest["readback_channels"].pop("ingress")
+    manifest["journey_driver"]["gateway_url"] = "https://other.example.org"
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="deployed ingress policy was not verified"):
+        qualify_journeys(manifest["release"]["source_sha"], path, directory,
+                         reader_factory=lambda *args, **kwargs: pytest.fail("reader called"),
+                         journey_runner=lambda *args, **kwargs: pytest.fail("action called"),
+                         policy_reader=offline_policy, now=NOW)
+    assert list(directory.iterdir()) == []
 
 
 @pytest.mark.parametrize("tamper", [

@@ -35,6 +35,40 @@ def triggers(doc):
     return doc.get("on", doc.get(True, {}))
 
 
+@pytest.mark.parametrize("filename", [
+    "e2e-chat-playwright.yml",
+    "e2e-new-ui-playwright.yml",
+    "product-profile-regression.yml",
+    "product-profile-regression-standalone.yml",
+])
+@pytest.mark.parametrize("authorization", ["", "false", "TRUE", "1", "true"])
+def test_live_browser_requires_explicit_target_authorization(filename, authorization, tmp_path):
+    job = next(iter(workflow(filename)["jobs"].values()))
+    steps = job["steps"]
+    guard = steps[0]
+    assert guard["id"] == "live-browser-policy"
+    assert "if" not in guard
+    assert not guard.get("continue-on-error") and not job.get("continue-on-error")
+    assert guard["env"]["LIVE_BROWSER_AUTHORIZED"] == "${{ vars.ADP_LIVE_BROWSER_AUTOMATION_ENABLED }}"
+    summary = tmp_path / "summary.md"
+    result = subprocess.run(
+        ["bash", "-e", "-c", guard["run"]],
+        env={**os.environ, "LIVE_BROWSER_AUTHORIZED": authorization,
+             "GITHUB_STEP_SUMMARY": str(summary)},
+        capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == (0 if authorization == "true" else 1)
+    if authorization != "true":
+        assert "live_browser_not_authorized" in result.stdout
+        assert "No browser acceptance evidence was produced" in summary.read_text()
+    # Cleanup and upload must not operate on stale runner files after denial.
+    # Once authorized, their original always/failure behavior remains enabled.
+    for step in steps[1:]:
+        condition = str(step.get("if", ""))
+        if "always()" in condition or "failure()" in condition:
+            assert "steps.live-browser-policy.outcome == 'success'" in condition
+
+
 @pytest.mark.parametrize(
     "schedule,selected", [(report.DAILY_CRON, "daily"), (report.WEEKLY_CRON, "weekly")]
 )

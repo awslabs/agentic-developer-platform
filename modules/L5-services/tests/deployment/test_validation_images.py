@@ -146,8 +146,16 @@ def test_only_transform_release_triggers_executor_publication():
     workflow = yaml.load((ROOT / ".github/workflows/l5-services-release.yml").read_text(), Loader=yaml.BaseLoader)
     steps = workflow["jobs"]["publish"]["steps"]
     guard = next(index for index, step in enumerate(steps) if "release_context.py" in step.get("run", ""))
-    publish = next(index for index, step in enumerate(steps) if "release-validation-images.py" in step.get("run", ""))
+    publish = next(index for index, step in enumerate(steps)
+                   if "release-transform-images.py --publish" in step.get("run", ""))
     assert guard < publish
     assert steps[publish]["if"] == "inputs.service == 'transform'"
     assert "--check-aws" in steps[publish]["run"]
     assert "validation-images.json" in steps[-1]["with"]["path"]
+    assert not any("release-validation-images.py" in step.get("run", "") for step in steps)
+    preflight = next(index for index, step in enumerate(steps)
+                     if "release-transform-images.py --check-config" in step.get("run", ""))
+    package = next(index for index, step in enumerate(steps) if "build-package.sh" in step.get("run", ""))
+    assert guard < preflight < package < publish
+    assert "$L5_RELEASE_WHEEL" in steps[publish]["run"]
+    assert "secrets.ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON" in steps[publish]["env"]["ADP_L5_TRANSFORM_IMAGE_CONFIG_JSON"]

@@ -28,3 +28,4 @@ rm -f "$target"/*.whl "$target/wheel.sha256"
 cp "$stage"/*.whl "$target/"
 cp "$stage/$(basename "$wheel").sha256" "$target/wheel.sha256"
 (cd "$target" && sha256sum -c wheel.sha256)
+bash "$gateway_dir/scripts/stage-common-wheel.sh"

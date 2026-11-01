@@ -5,11 +5,12 @@ from sqlalchemy import create_engine, inspect, text
 from alembic.script import ScriptDirectory
 from src.products.models import ConnectorModuleAdmission
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_module_admission_follows_dependency_metadata():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["167_l5_wa_results"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("159_connector_module_admission").down_revision == "158_connector_policy_deps"
 
 

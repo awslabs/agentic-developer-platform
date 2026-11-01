@@ -29,7 +29,7 @@ from l5_services.workers.execution import ExecutionService
 
 NOW = datetime(2026, 10, 28, 12, tzinfo=UTC)
 SCOPE = {"tenant_id": "tenant-example", "product_id": "product-example", "project_id": "project-example"}
-PROFILE = {**SCOPE, "record_type": "agent_profile", "record_id": "arn:aws:wellarchitected:us-east-1:000000000000:profile/example", "record_revision": "a" * 64}
+PROFILE = {**SCOPE, "record_type": "agent_profile", "record_id": "arn:aws:wellarchitected:us-east-1:000000000000:agent-profile/example", "record_revision": "a" * 64}
 
 
 async def _database(tmp_path, *, profile=None, admission_scope=None):
@@ -43,8 +43,13 @@ async def _database(tmp_path, *, profile=None, admission_scope=None):
                  "generation_model_hash": "b" * 64, "generation_creator": "actor-example",
                  "monitoring_policy": {"poll_interval_seconds": 5, "poll_grace_seconds": 300},
                  "limits": {"max_polls": 4}}
-    manifest = {"scope": SCOPE, "run_id": "run-example", "archive": {"artifact_id": "archive-example"},
-                "provider_coverage": "verified"}
+    archive = {"artifact_id": "archive-example", "version": "version-example",
+               "sha256": "a" * 64, "bytes": 16}
+    manifest = {"scope": SCOPE, "run_id": "run-example", "archive": archive,
+                "provider_source_uri": "s3://fictional-wa-bucket/archive-example",
+                "archive_readback": {"artifact": archive, "sha256": archive["sha256"],
+                                     "bytes": archive["bytes"]},
+                "provider_coverage": "provider_coverage_unverified"}
     async with sessions() as session:
         session.add(Run(tenant_id=SCOPE["tenant_id"], run_id="run-example", product_id=SCOPE["product_id"],
                         project_id=SCOPE["project_id"], service_id="well_architected",
@@ -64,8 +69,9 @@ async def test_generation_collection_rejects_wrong_pages_and_duplicate_result_co
               "profile_arn": PROFILE["record_id"], "generation_id": "generation-example",
               "name": "adp-wa-example"}
     first_page = {"profileArn": native["profile_arn"], "generationId": native["generation_id"],
-                  "recommendationArn": "arn:aws:wellarchitected:us-east-1:000000000000:recommendation/first"}
-    second_page = {**first_page, "recommendationArn": first_page["recommendationArn"].replace("first", "second")}
+                  "recommendationArn": "arn:aws:wellarchitected:us-east-1:000000000000:agent-recommendation/2956558f-8f72-5bd1-b5c6-529500f00f1c"}
+    second_page = {**first_page, "recommendationArn": first_page["recommendationArn"].rsplit("/", 1)[0]
+                   + "/00000000-0000-0000-0000-000000000002"}
     try:
         async with sessions() as session:
             run = await session.get(Run, (SCOPE["tenant_id"], "run-example"))
@@ -143,7 +149,7 @@ async def _run_paginated_collection_fault(tmp_path, monkeypatch, fault, *, scena
               "name": "adp-wa-example"}
     recommendations = [
         {"profileArn": native["profile_arn"], "generationId": native["generation_id"],
-         "recommendationArn": f"arn:aws:wellarchitected:us-east-1:000000000000:recommendation/{index}",
+         "recommendationArn": f"arn:aws:wellarchitected:us-east-1:000000000000:agent-recommendation/00000000-0000-0000-0000-{index:012d}",
          "title": None, "description": None, "pillar": None}
         for index in (1, 2)
     ]
@@ -305,10 +311,9 @@ async def test_pinned_request_is_committed_before_start_and_survives_lease_recov
         prepared = PreparedGeneration.from_record(first.prepared_request)
         assert prepared.profile_arn == PROFILE["record_id"]
         assert prepared.scope == {"pillars": ["SECURITY"]}
-        assert prepared.additional_context["source"] == "archive-example"
-        assert prepared.additional_context["sourceArchive"] == {"artifact_id": "archive-example"}
-        assert prepared.additional_context["modelHash"] == "b" * 64
-        assert prepared.additional_context["requestHash"] == prepared.request_hash
+        assert prepared.additional_context == {"s3Uri": "s3://fictional-wa-bucket/archive-example",
+                                               "s3VersionId": "version-example",
+                                               "lensArns": ["arn:aws:wellarchitected::aws:lens/wellarchitected"]}
         assert prepared.name.startswith("adp-wa-")
         async with sessions() as session:
             attempts = (await session.scalars(select(WorkerAttempt))).all()
@@ -409,10 +414,10 @@ async def test_unverified_source_cannot_prepare_native_start(tmp_path):
     try:
         async with sessions() as session:
             run = await session.get(Run, (SCOPE["tenant_id"], "run-example"))
-            run.manifest = {**run.manifest, "provider_coverage": "provider_coverage_unverified"}
+            run.manifest = {**run.manifest, "archive_readback": None}
             await session.commit()
         claim = await claim_work(sessions, "work-example", 1, now=NOW)
-        with pytest.raises(ValueError, match="provider source consumption unverified"):
+        with pytest.raises(ValueError, match="verified immutable source archive required"):
             await prepare_submit_attempt(sessions, claim, now=NOW)
         async with sessions() as session:
             assert (await session.scalars(select(WorkerAttempt))).all() == []
@@ -476,10 +481,12 @@ async def test_gateway_requires_matching_wa_authority_after_profile_readback(tmp
         await engine.dispose()
 
 
-async def test_ac_01(tmp_path, monkeypatch):
+async def accepted_review_journey(tmp_path, monkeypatch):
+    import importlib.util
     import io
     import json
     import zipfile
+    from pathlib import Path
     from hashlib import sha256
 
     import httpx
@@ -492,7 +499,12 @@ async def test_ac_01(tmp_path, monkeypatch):
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fictional")
     monkeypatch.setenv("BG_TOKEN_SECRET_KEY", "fictional-test-key-0123456789abcdef")
     from src.l5_integration import GatewayConfigurationBackend
+    from src.internal import tools_l5
     from l5_services.api.router import create_router
+
+    monkeypatch.setattr(tools_l5, "files", lambda package: Path(__file__).resolve().parents[4] / "docs/l5-services")
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
     from l5_services.models.binding import Binding
     from l5_services.models.configuration import Configuration
     from l5_services.models.evidence import AssessmentResult, ProviderObservation
@@ -541,39 +553,27 @@ async def test_ac_01(tmp_path, monkeypatch):
             yield content
 
     class ArchiveStore:
+        bucket = "fictional-wa-bucket"
+
         async def put_archive(self, run_id, data):
             archive.content = data
-            archive.reference = artifact("sealed-archive", data)
+            archive.reference = artifact(f"l5/well_architected/work/{run_id}/sealed-archive", data)
             return archive.reference
 
         async def get_archive(self, run_id, reference):
             assert reference == archive.reference
             return archive.content
 
-    class ProviderReader:
-        async def read_source_receipt(self, reference):
-            assert reference == archive.reference
-            with zipfile.ZipFile(io.BytesIO(archive.content)) as opened:
-                packed = json.loads(opened.read("manifest.json"))
-                archived_files = [item["archive_path"] for item in packed["files"]
-                                  if item.get("archive_path")]
-                assert len(archived_files) == 1 and opened.read(archived_files[0]) == content
-            events.append("provider_source_receipt")
-            return {"state": "consumed", "scope": {**SCOPE, "relationship_revision": "1"},
-                    "artifact": reference, "sha256": reference["sha256"],
-                    "bytes": reference["bytes"], "paths": sorted(item["archive_path"]
-                    for item in packed["files"] if item.get("archive_path"))}
-
     native = SimpleNamespace(request=None, starts=0, reads=0, recommendation_reads=0,
                              started_at=None, read_at=None, collected_at=None)
-    recommendation_arn = "arn:aws:wellarchitected:us-east-1:000000000000:agent-recommendation/example"
+    recommendation_arn = "arn:aws:wellarchitected:us-east-1:000000000000:agent-recommendation/f8b72323-0e40-5a08-bd7f-039dfb85a9b2"
 
     class Provider:
         def __init__(self, config):
             self.meta = SimpleNamespace(config=config)
 
         def start_agent_recommendation_generation(self, **request):
-            assert archive.content is not None and "provider_source_receipt" in events
+            assert archive.content is not None and archive.reference is not None
             native.starts += 1
             native.request = request
             native.started_at = clock[0]
@@ -690,6 +690,12 @@ async def test_ac_01(tmp_path, monkeypatch):
                     "Idempotency-Key": "example-review-00001"})
             assert response.status_code == 202, response.text
             run_id = response.json()["run_id"]
+            mcp = await tools_l5.dispatch_l5("l5___submit_run", {
+                "product_id": SCOPE["product_id"], "project_id": SCOPE["project_id"],
+                "service_id": "well_architected", "input": request,
+                "idempotency_key": "example-review-00001"}, backend)
+            assert mcp["structuredContent"]["data"]["run_id"] == run_id
+            assert mcp["structuredContent"]["http_status"] == 202
             assert len(published) == 1 and published[0][1] == 0 and native.starts == 0
         async with sessions() as session:
             receipt = await session.scalar(select(RunReceipt).where(RunReceipt.run_id == run_id))
@@ -701,9 +707,11 @@ async def test_ac_01(tmp_path, monkeypatch):
             assert (queued.kind, queued.work_id) == ("execute", published[0][0]["work_id"])
             holds = (await session.scalars(select(SourceRetention).where(SourceRetention.run_id == run_id))).all()
             assert len(holds) == 2
+            assert len((await session.scalars(select(RunReceipt))).all()) == 1
+            assert len((await session.scalars(select(Work))).all()) == 1
         worker = ExecutionService(sessions, SourceClient(), None, publish, authorize,
                                   archive_store=ArchiveStore(),
-                                  well_architected_adapter=GenerationAdapter(ProviderReader()),
+                                  well_architected_adapter=GenerationAdapter(None),
                                   clock=lambda: clock[0])
         clock[0] = datetime.now(UTC)
         assert await worker.execute(published.pop(0)[0])
@@ -723,13 +731,50 @@ async def test_ac_01(tmp_path, monkeypatch):
         assert native.reads == 1
         assert await worker.execute(published.pop(0)[0])
         assert native.starts == 1 and native.recommendation_reads == 1
+        queued_before_replay = len(published)
+        cli_path = Path(__file__).resolve().parents[3] / "gateway/cli/adp-service.py"
+        spec = importlib.util.spec_from_file_location("wa_replay_client", cli_path)
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        run_input_path = tmp_path / "replayed-review.json"
+        run_input_path.write_text(json.dumps(request))
+        loop = asyncio.get_running_loop()
+
+        class CliClient:
+            def request(self, method, path, body=None, **options):
+                assert method == "POST" and path.endswith("/services/well_architected/runs")
+
+                async def send():
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                        return await client.post(path, json=body, headers=options["extra_headers"])
+
+                result = asyncio.run_coroutine_threadsafe(send(), loop).result()
+                assert result.status_code == 202
+                return result.json()
+
+        cli_args = cli.parser().parse_args([
+            "run", "--input", str(run_input_path), "--idempotency-key", "example-review-00001",
+            "--product", SCOPE["product_id"], "--project", SCOPE["project_id"],
+            "--service", "well_architected", "--json"])
+        replayed = await asyncio.to_thread(cli.execute, cli_args, CliClient())
+        assert replayed["status"] == "accepted" and replayed["detail"]["run_id"] == run_id
+        assert native.starts == 1 and len(published) == queued_before_replay
+        assert events.count("native_start") == events.count("source_pin") == 1
+        async with sessions() as session:
+            assert len((await session.scalars(select(RunReceipt))).all()) == 1
+            assert len((await session.scalars(select(Run))).all()) == 1
+            assert len((await session.scalars(select(Work).where(Work.kind == "execute"))).all()) == 1
+            assert len((await session.scalars(select(WorkerAttempt))).all()) == 1
         assert await worker.execute(published.pop(0)[0])
-        assert events.index("source_pin") < events.index("provider_source_receipt") < events.index("native_start")
+        assert events.index("source_pin") < events.index("native_start")
         assert native.request["profileArn"] == PROFILE["record_id"]
-        assert native.request["additionalContext"]["sourceArchive"] == archive.reference
+        assert native.request["additionalContext"] == {
+            "s3Uri": f"s3://fictional-wa-bucket/{archive.reference['artifact_id']}",
+            "s3VersionId": archive.reference["version"],
+            "lensArns": ["arn:aws:wellarchitected::aws:lens/wellarchitected"]}
         assert native.request["scope"] == {"pillars": ["RESILIENCE"]}
         assert native.started_at < native.read_at <= native.collected_at
-        assert native.request["additionalContext"]["modelHash"] == verified["generation_model_hash"]
+        assert verified["generation_model_hash"] == "b" * 64
         async with sessions() as session:
             run = await session.get(Run, (SCOPE["tenant_id"], run_id))
             result = await session.scalar(select(AssessmentResult).where(AssessmentResult.run_id == run_id))
@@ -738,7 +783,8 @@ async def test_ac_01(tmp_path, monkeypatch):
             observations = (await session.scalars(select(ProviderObservation).where(
                 ProviderObservation.run_id == run_id))).all()
             assert run.state == "succeeded" and run.provider_state == "completed"
-            assert run.manifest["provider_source_receipt"]["artifact"] == archive.reference
+            assert run.manifest["archive_readback"]["artifact"] == archive.reference
+            assert run.manifest["provider_coverage"] == "provider_coverage_unverified"
             assert run.native_job_ref["generation_id"] == "generation-example"
             assert run.native_job_ref["profile_arn"] == PROFILE["record_id"]
             assert result.payload["native_job_ref"] == run.native_job_ref
@@ -759,11 +805,17 @@ async def test_ac_01(tmp_path, monkeypatch):
             assert prepared.name == native.request["name"] and prepared.creator == "provider-actor-example"
             assert prepared.scope == native.request["scope"]
             assert prepared.additional_context == native.request["additionalContext"]
-            assert prepared.additional_context["sourceArchive"] == archive.reference
-            assert prepared.request_hash == native.request["additionalContext"]["requestHash"]
+            assert prepared.additional_context["s3VersionId"] == archive.reference["version"]
+            assert prepared.request_hash and "requestHash" not in native.request["additionalContext"]
             assert len((await session.scalars(select(Run))).all()) == 1
     finally:
+        tools_l5.l5_tool_catalogue.cache_clear()
+        tools_l5.l5_operations.cache_clear()
         await engine.dispose()
+
+
+async def test_ac_01(tmp_path, monkeypatch):
+    await accepted_review_journey(tmp_path, monkeypatch)
 
 
 async def test_reconciled_request_recovers_only_the_sql_prepared_generation(tmp_path):
@@ -1001,7 +1053,7 @@ async def _run_uncertain_worker_fault(tmp_path, monkeypatch, fault, *, scenario=
             trace = {"start_count": len(native_calls), "list_count": list_calls[0],
                      "unknown_list_calls": unknown_list_calls, "final_fence": work.fence,
                      "generation_id": run.native_job_ref["generation_id"],
-                     "source_archive": native_calls[0]["additionalContext"]["sourceArchive"]}
+                     "source_archive": native_calls[0]["additionalContext"]["s3Uri"]}
         if scenario and crashed_claim[0] is not None:
             assert await finish_work(sessions, crashed_claim[0], state="running", now=clock[0]) is None
         return trace
@@ -1019,7 +1071,7 @@ async def test_ac_02(tmp_path, monkeypatch, fault):
     trace = await _run_uncertain_worker_fault(tmp_path, monkeypatch, fault, scenario=True)
     assert trace["start_count"] == 1
     assert trace["generation_id"] == "original-generation"
-    assert trace["source_archive"] == {"artifact_id": "archive-example"}
+    assert trace["source_archive"] == "s3://fictional-wa-bucket/archive-example"
     if fault == "lost_start_response":
         assert trace["unknown_list_calls"] == [1, 2]
         assert trace["list_count"] == 3 and trace["final_fence"] == 1
@@ -1210,8 +1262,9 @@ async def test_native_worker_collects_after_local_stop_and_denied_readback(tmp_p
     messages = []
     native_calls = []
     status_reads = []
-    archive = {"artifact_id": "archive-example", "version": "revision-example", "sha256": "a" * 64}
-    recommendation_arn = "arn:aws:wellarchitected:us-east-1:000000000000:recommendation/example"
+    archive = {"artifact_id": "archive-example", "version": "revision-example",
+               "sha256": "a" * 64, "bytes": 16}
+    recommendation_arn = "arn:aws:wellarchitected:us-east-1:000000000000:agent-recommendation/f8b72323-0e40-5a08-bd7f-039dfb85a9b2"
 
     class Provider:
         def __init__(self, config):
@@ -1266,7 +1319,9 @@ async def test_native_worker_collects_after_local_stop_and_denied_readback(tmp_p
             scope = {**SCOPE, "owner_id": "actor-example"}
             run.scope = scope
             run.admission = {**run.admission, "scope": scope}
-            run.manifest = {**run.manifest, "scope": scope, "archive": archive}
+            run.manifest = {**run.manifest, "scope": scope, "archive": archive,
+                            "archive_readback": {"artifact": archive, "sha256": archive["sha256"],
+                                                 "bytes": archive.get("bytes")}}
             await pin_source_hold(session, run, archive, required_until=NOW + timedelta(days=1),
                                   policy_expires_at=NOW + timedelta(days=4), now=NOW)
             await session.commit()
@@ -1500,7 +1555,8 @@ async def _run_late_native_readback(tmp_path, *, scenario=False):
     read_calls = []
     start_calls = []
     access = ["denied"]
-    archive = {"artifact_id": "archive-example", "version": "revision-example", "sha256": "a" * 64}
+    archive = {"artifact_id": "archive-example", "version": "revision-example",
+               "sha256": "a" * 64, "bytes": 16}
     native = None
     prepared = None
     last_observation = None
@@ -1546,7 +1602,9 @@ async def _run_late_native_readback(tmp_path, *, scenario=False):
             scope = {**SCOPE, "owner_id": "actor-example"}
             run.scope = scope
             run.admission = {**run.admission, "scope": scope, "limits": {"max_polls": 2}}
-            run.manifest = {**run.manifest, "scope": scope, "archive": archive}
+            run.manifest = {**run.manifest, "scope": scope, "archive": archive,
+                            "archive_readback": {"artifact": archive, "sha256": archive["sha256"],
+                                                 "bytes": archive.get("bytes")}}
             prepared = prepare_generation(run, "attempt-example", now=NOW)
             native = {"tenant_id": SCOPE["tenant_id"], "project_id": SCOPE["project_id"],
                       "profile_arn": prepared.profile_arn, "generation_id": "original-generation",

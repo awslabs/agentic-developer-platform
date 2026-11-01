@@ -2,14 +2,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import SecurityRuns from '@/pages/products/services/SecurityRuns';
-import { getSecurityRun, listSecurityBindings, listSecurityRuns, mutateSecurityRun, submitSecurityRun, type SecurityRun } from '@/services/l5Services';
+import { apiClient } from '@/services/api';
+import { getSecurityBinding, getSecurityConfiguration, getSecurityRun, listSecurityBindings, listSecurityRuns, mutateSecurityRun, submitSecurityRun, type SecurityRun } from '@/services/l5Services';
+
+vi.mock('@/services/api', () => ({ apiClient: { post: vi.fn() } }));
 
 vi.mock('@/services/l5Services', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/services/l5Services')>(), getSecurityRun: vi.fn(), listSecurityBindings: vi.fn(), listSecurityRuns: vi.fn(), mutateSecurityRun: vi.fn(), submitSecurityRun: vi.fn() }));
+  ...await importOriginal<typeof import('@/services/l5Services')>(), getSecurityBinding: vi.fn(), getSecurityConfiguration: vi.fn(), getSecurityRun: vi.fn(), listSecurityBindings: vi.fn(), listSecurityRuns: vi.fn(), mutateSecurityRun: vi.fn(), submitSecurityRun: vi.fn() }));
 
 const documentRef = { tenant_id: 'tenant-one', project_id: 'project-one', source_connection_id: 'connection-one', record_type: 'document', record_id: 'security-strategy', record_revision: '17' };
-const binding = { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, binding_id: 'binding-one', configuration_id: 'config-one', revision: 2, generation: 3, state: 'ready', ownership: 'adp_created' as const, connection_ref: documentRef, gaps: [], readiness: [{ capability: 'threat_model', state: 'ready', reason_codes: [] }] };
-const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, configuration_id: 'config-one', revision: 4, state: 'ready', settings: { enabled: true, capabilities: ['threat_model'], source_refs: [documentRef], triggers: [
+const registration = { kind: 'code_review_source_registration', registration: { service_role: 'arn:aws:iam::111122223333:role/security-assessment', bucket: 'example-security-source' }, observed_at: new Date().toISOString() };
+const model = { kind: 'threat_model', native_model_ref: { ...documentRef, record_type: 'threat_model', record_id: 'model-one', record_revision: 'model-revision' }, observed_at: new Date().toISOString() };
+const binding = { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, binding_id: 'binding-one', configuration_id: 'config-one', revision: 2, generation: 3, state: 'ready', ownership: 'adp_created' as const, connection_ref: documentRef,
+  provider_identity: { account_id: '111122223333' }, native_resource_ref: { ...documentRef, record_type: 'security_space', record_id: 'space-one' }, gaps: [], readiness: [registration, model] };
+const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, configuration_id: 'config-one', revision: 4, hash: 'config-four', state: 'ready', settings: { enabled: true, capabilities: ['threat_model'], source_refs: [documentRef], triggers: [
   { trigger_id: 'trigger-one', kind: 'manual', enabled: true, capability: 'threat_model', binding_id: 'binding-one', source_refs: [documentRef], debounce_seconds: 0 },
 ] } }, etag: '"config-four"' } as never;
 const observed: SecurityRun = { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, run_id: 'run-one', revision: 3, state: 'partial', provider_state: 'completed', deadline_at: '2026-10-27T13:00:00Z',
@@ -24,6 +30,9 @@ function mount(current = configuration) { return render(<SecurityRuns productId=
 describe('Security assessment lifecycle', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(apiClient.post).mockResolvedValue({ ready: true, gaps: [], provider_contacted: false });
+    vi.mocked(getSecurityConfiguration).mockResolvedValue(configuration);
+    vi.mocked(getSecurityBinding).mockResolvedValue({ value: binding, etag: '"binding-two"' });
     vi.mocked(listSecurityBindings).mockResolvedValue({ items: [binding] });
     vi.mocked(listSecurityRuns).mockResolvedValue({ items: [] });
     vi.mocked(getSecurityRun).mockResolvedValue({ value: observed, etag: '"run-three"' });
@@ -38,6 +47,12 @@ describe('Security assessment lifecycle', () => {
     await userEvent.selectOptions(screen.getByLabelText('Assessment binding'), 'binding-one');
     expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
     await userEvent.click(screen.getByLabelText(/security-strategy \(revision 17\)/));
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+    expect(apiClient.post).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    expect(apiClient.post).toHaveBeenCalledWith('/v1/products/product-one/projects/project-one/services/security/configuration/check', {});
+    expect(getSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one');
+    expect(getSecurityBinding).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one');
     await userEvent.click(screen.getByRole('button', { name: 'Start Security assessment' }));
     await waitFor(() => expect(submitSecurityRun).toHaveBeenCalledWith('product-one', 'project-one', {
       configuration_revision: 4, binding_id: 'binding-one', capability: 'threat_model', sources: [documentRef],
@@ -45,6 +60,160 @@ describe('Security assessment lifecycle', () => {
     expect(await screen.findByText(/Local run state: partial/)).toBeInTheDocument();
     expect(submitSecurityRun).toHaveBeenCalledTimes(1);
     expect(mutateSecurityRun).not.toHaveBeenCalled();
+  });
+
+  it('admits code review with fresh source registration and no threat model', async () => {
+    const source = { ...documentRef, record_type: 'repository_commit', record_id: 'example-repository', record_revision: 'commit-one' };
+    const configured = { value: { ...configuration.value, settings: { ...configuration.value.settings, capabilities: ['code_review'], source_refs: [source], triggers: [
+      { trigger_id: 'trigger-code', kind: 'manual', enabled: true, capability: 'code_review', binding_id: 'binding-one', source_refs: [source], debounce_seconds: 0 },
+    ] } }, etag: '"config-four"' } as never;
+    vi.mocked(listSecurityBindings).mockResolvedValue({ items: [{ ...binding, readiness: [registration] }] });
+    mount(configured);
+    await userEvent.selectOptions(await screen.findByLabelText('Assessment capability'), 'code_review');
+    await userEvent.selectOptions(screen.getByLabelText('Assessment binding'), 'binding-one');
+    await userEvent.click(screen.getByLabelText(/example-repository \(revision commit-one\)/));
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Start Security assessment' }));
+    await waitFor(() => expect(submitSecurityRun).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ capability: 'code_review', sources: [source] }), expect.any(String)));
+  });
+
+  async function chooseAssessment() {
+    await userEvent.selectOptions(await screen.findByLabelText('Assessment capability'), 'threat_model');
+    await userEvent.selectOptions(screen.getByLabelText('Assessment binding'), 'binding-one');
+    await userEvent.click(screen.getByLabelText(/security-strategy \(revision 17\)/));
+  }
+
+  it.each([
+    ['work_queue_unavailable', 'Ask the platform administrator to restore the Security worker'],
+    ['execution_delegation', 'The Product owner must review and renew execution consent'],
+    ['source_revision_stale', 'Review the pinned source revisions and source registration'],
+  ])('blocks a ready binding when the current check reports %s', async (gap, action) => {
+    vi.mocked(apiClient.post).mockResolvedValue({ ready: false, gaps: [gap], provider_contacted: false });
+    mount(); await chooseAssessment();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    expect(screen.getByText(new RegExp(action))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+  });
+
+  it.each(['configuration_revision', 'configuration_hash', 'configuration_owner', 'binding_generation', 'binding_revision', 'binding_owner', 'binding_expired'])('rejects changed %s after the readiness check', async change => {
+    if (change.startsWith('configuration')) {
+      vi.mocked(getSecurityConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value,
+        ...(change === 'configuration_revision' ? { revision: 5 } : change === 'configuration_hash' ? { hash: 'other-hash' }
+          : { scope: { ...configuration.value.scope, owner_id: 'another-owner' } }),
+      } } as never);
+    } else {
+      vi.mocked(getSecurityBinding).mockResolvedValue({ value: { ...binding,
+        ...(change === 'binding_generation' ? { generation: 4 } : change === 'binding_revision' ? { revision: 3 }
+          : change === 'binding_owner' ? { scope: { ...binding.scope, owner_id: 'another-owner' } }
+            : { readiness: [{ ...registration, observed_at: '2000-01-01T00:00:00Z' }, model] }),
+      }, etag: '"binding-two"' } as never);
+    }
+    mount(); await chooseAssessment();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('readiness could not be confirmed');
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+  });
+
+  it('invalidates a successful check after readback fails', async () => {
+    mount(); await chooseAssessment();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeEnabled();
+    vi.mocked(getSecurityBinding).mockRejectedValueOnce({ status: 503 });
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('readiness could not be confirmed');
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+  });
+
+  it.each([
+    { ready: true, gaps: ['execution_delegation'], provider_contacted: false },
+    { ready: 'ready', gaps: [], provider_contacted: false },
+  ])('does not treat an incomplete or contradictory response as readiness', async result => {
+    vi.mocked(apiClient.post).mockResolvedValue(result);
+    mount(); await chooseAssessment();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('readiness could not be confirmed');
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+  });
+
+  it('clears an earlier successful check when owner access is denied', async () => {
+    const onAccessDenied = vi.fn();
+    render(<SecurityRuns productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    await chooseAssessment();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    vi.mocked(apiClient.post).mockRejectedValueOnce({ status: 403, detail: { code: 'execution_delegation' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    expect(onAccessDenied).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('The Product owner must review and renew execution consent');
+  });
+
+  it('invalidates a successful check on refresh and configuration change', async () => {
+    const view = mount(); await chooseAssessment();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh assessment status' }));
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeEnabled();
+    view.rerender(<SecurityRuns productId="product-one" projectId="project-one" configuration={{ ...configuration, value: { ...configuration.value, revision: 5, hash: 'config-five' } } as never} />);
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+  });
+
+  it('rejects a late check after binding selection changes', async () => {
+    let resolve!: (value: unknown) => void;
+    vi.mocked(apiClient.post).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    mount(); await chooseAssessment();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    await userEvent.selectOptions(screen.getByLabelText('Assessment binding'), '');
+    resolve({ ready: true, gaps: [], provider_contacted: false });
+    await waitFor(() => expect(getSecurityBinding).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+    expect(screen.queryByText(/ready to request admission/)).not.toBeInTheDocument();
+  });
+
+  it('requires a new check after the 60-second snapshot expires', async () => {
+    mount(); await chooseAssessment();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    try {
+      await userEvent.click(screen.getByRole('button', { name: 'Start Security assessment' }));
+      expect(screen.getByRole('alert')).toHaveTextContent('readiness check expired');
+      expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+      expect(submitSecurityRun).not.toHaveBeenCalled();
+    } finally { clock.mockRestore(); }
+  });
+
+  it('rechecks observation expiry when the user starts an assessment', async () => {
+    mount();
+    await userEvent.selectOptions(await screen.findByLabelText('Assessment capability'), 'threat_model');
+    await userEvent.selectOptions(screen.getByLabelText('Assessment binding'), 'binding-one');
+    await userEvent.click(screen.getByLabelText(/security-strategy \(revision 17\)/));
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeEnabled();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60 * 1000);
+    try {
+      await userEvent.click(screen.getByRole('button', { name: 'Start Security assessment' }));
+      expect(screen.getByRole('alert')).toHaveTextContent('Binding observations expired');
+      expect(submitSecurityRun).not.toHaveBeenCalled();
+    } finally { clock.mockRestore(); }
+  });
+
+  it.each([
+    [],
+    [registration],
+    [registration, { kind: 'threat_model_outcome_unknown' }],
+    [{ ...registration, observed_at: '2000-01-01T00:00:00Z' }, model],
+    [registration, { ...model, native_model_ref: { ...model.native_model_ref, project_id: 'another-project' } }],
+  ])('keeps missing, stale or unverified threat-model observations out of the run selector', async (...entries) => {
+    vi.mocked(listSecurityBindings).mockResolvedValue({ items: [{ ...binding, readiness: entries as never }] });
+    mount();
+    await userEvent.selectOptions(await screen.findByLabelText('Assessment capability'), 'threat_model');
+    expect(screen.queryByRole('option', { name: /binding-one/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+    expect(screen.getByText(/No binding has current verified observations/)).toBeInTheDocument();
+    expect(submitSecurityRun).not.toHaveBeenCalled();
   });
 
   it('shows incomplete native progress and monitoring advisories separately from the local outcome', async () => {
@@ -86,6 +255,7 @@ describe('Security assessment lifecycle', () => {
     await userEvent.selectOptions(await screen.findByLabelText('Assessment capability'), 'threat_model');
     await userEvent.selectOptions(screen.getByLabelText('Assessment binding'), 'binding-one');
     await userEvent.click(screen.getByLabelText(/security-strategy \(revision 17\)/));
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
     await userEvent.click(screen.getByRole('button', { name: 'Start Security assessment' }));
     expect(await screen.findByRole('button', { name: 'Retry original assessment receipt' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();

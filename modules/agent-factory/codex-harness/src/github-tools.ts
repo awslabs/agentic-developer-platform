@@ -22,7 +22,8 @@ const path = z.string().min(1).max(240).refine(value => !value.startsWith('/') &
 
 export interface RepositoryProgress { id: string; category: 'tool'; state: 'running' | 'completed' | 'failed' }
 
-export function githubTools(input: { persona: string; repository: string; revision: string; capabilities: readonly Capability[] },
+export function githubTools(input: { persona: string; repository: string; revision: string; capabilities: readonly Capability[];
+  storyProgress?: (digest: string, updates: { id: string; status: 'open' | 'in_progress' | 'done' | 'blocked'; kind?: 'code' | 'test' | 'infra'; title?: string }[]) => { updated: boolean; [key: string]: unknown } },
   execute: (name: string, args: Record<string, unknown>, work: () => Promise<string>, signal: AbortSignal) => Promise<string>,
   progress: (text: string, detail: RepositoryProgress) => void = () => {},
   actionsRequest: (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<string> =
@@ -34,6 +35,18 @@ export function githubTools(input: { persona: string; repository: string; revisi
     { name: 'repository_files', description: 'List a directory at the admitted commit, at most 100 entries. Omit directory for the root; use offset for later entries. Does not recursively enumerate the repository.', capability: 'repository.read', readOnly: true,
       input: z.object({ directory: path.optional(), offset: z.number().int().min(0).max(100000).optional() }) },
   ] : [];
+  if (input.storyProgress && ['operations', 'agent-codex-operations'].includes(input.persona)
+      && process.env.ADP_ENGINE_OPERATIONS_STORY === 'true' && input.capabilities.includes('artifacts.publish')) {
+    const progressTool: HostTool = {
+      name: 'story_task_progress', capability: 'artifacts.publish', readOnly: true,
+      description: 'Report story task progress using the sha256 returned by repair_tasks. Updates merge by stable ID and retain omitted tasks/evidence. New tasks require kind/title. This updates the live board only; it does not write files, grant authority or prove acceptance.',
+      input: z.object({ expected_sha256: z.string().regex(/^[a-f0-9]{64}$/), updates: z.array(z.strictObject({
+        id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/), status: z.enum(['open', 'in_progress', 'done', 'blocked']),
+        kind: z.enum(['code', 'test', 'infra']).optional(), title: z.string().min(1).max(1000).regex(/^[^\r\n\x00]+$/).optional(),
+      })).min(1).max(1000) }),
+    };
+    definitions.push({ ...progressTool, schemaDigest: createHash('sha256').update(JSON.stringify(z.toJSONSchema(progressTool.input.strict(), { target: 'draft-7' }))).digest('hex') });
+  }
   if (['true', '1'].includes((process.env.ADP_ENGINE_OPERATIONS_EXECUTOR ?? '').toLowerCase())
       && input.capabilities.includes('actions.read')) {
     const readTools: HostTool[] = [
@@ -97,7 +110,7 @@ export function githubTools(input: { persona: string; repository: string; revisi
       if (!tool) throw new Error('Unknown GitHub host tool');
       const args = tool.input.strict().parse(raw) as Record<string, any>;
       const id = randomUUID();
-      const subject = name === 'repository_file'
+      const subject = name === 'story_task_progress' ? 'story task progress' : name === 'repository_file'
         ? `${args.path} (lines ${args.start_line ?? 1}–${(args.start_line ?? 1) + (args.max_lines ?? 100) - 1})`
         : name === 'actions_dispatch' ? args.workflow
         : name === 'actions_runs' ? `page ${args.page ?? 1}`
@@ -107,8 +120,9 @@ export function githubTools(input: { persona: string; repository: string; revisi
       let content: string;
       try {
         content = await execute(name, args, async () => {
-          progress(`${name.startsWith('actions_') ? 'Operating' : name === 'repository_file' ? 'Reading' : 'Listing'} ${subject}`, { id, category: 'tool', state: 'running' });
+          progress(`${name === 'story_task_progress' ? 'Reporting' : name.startsWith('actions_') ? 'Operating' : name === 'repository_file' ? 'Reading' : 'Listing'} ${subject}`, { id, category: 'tool', state: 'running' });
           try {
+          if (name === 'story_task_progress') return JSON.stringify(input.storyProgress!(args.expected_sha256, args.updates));
           if (name.startsWith('repair_')) return await hostCommand('python3', ['-m', 'lib.operations_repair', name], signal, args, 512 * 1024);
           if (name.startsWith('actions_')) {
             const response = await actionsRequest(name, args, signal);
@@ -166,7 +180,7 @@ export function githubTools(input: { persona: string; repository: string; revisi
         progress(`Repository operation did not complete: ${subject}`, { id, category: 'tool', state: 'failed' });
         throw error;
       }
-      progress(`${isError ? 'Repository read unavailable:' : name === 'repository_file' ? 'Read' : 'Listed'} ${subject}`,
+      progress(`${isError ? 'Repository read unavailable:' : name === 'story_task_progress' ? 'Reported' : name === 'repository_file' ? 'Read' : 'Listed'} ${subject}`,
         { id, category: 'tool', state: isError ? 'failed' : 'completed' });
       return { status: 'confirmed' as const, content, ...(isError ? { isError: true } : {}) };
     },

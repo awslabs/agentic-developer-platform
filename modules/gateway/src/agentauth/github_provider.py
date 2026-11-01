@@ -421,6 +421,66 @@ class GitHubProvider:
                 best = described
         return best
 
+    async def inspect_work_branch(self) -> dict:
+        """Read whether the story already contains the currently observed base."""
+        if self.assignment.branch == self.assignment.default_branch:
+            raise OperationRefusedError("work branch must differ from the default branch")
+        repository = await self._call("GET", f"/repos/{self.repo}")
+        if repository.get("id") != self.assignment.repository_id or repository.get("default_branch") != self.assignment.default_branch:
+            raise OperationRefusedError("reconciliation repository or default branch changed")
+        state = await self.read_repository()
+        head, base = state["branch_head"], state["default_branch_head"]
+        result = {"branch": self.assignment.branch, "base_revision": base, "head_revision": head}
+        if head is None:
+            return {**result, "status": "new_branch"}
+        comparison = await self._call("GET", f"/repos/{self.repo}/compare/{head}...{base}")
+        status = comparison.get("status") if isinstance(comparison, dict) else None
+        if status in {"identical", "behind"}:
+            return {**result, "status": "up_to_date"}
+        if status not in {"ahead", "diverged"}:
+            raise ProviderUnavailableError("work branch ancestry is unavailable")
+        return {**result, "status": "needs_merge"}
+
+    async def reconcile_work_branch(self, *, reauthorize) -> dict:
+        """Merge the trusted base into the same story branch without rewriting it.
+
+        GitHub's merge operation preserves the branch's history, including writes
+        racing this request. A lost response is reconciled by the ancestry read on
+        the next call. Conflicts never select one side or reset the work branch.
+        """
+        result = await self.inspect_work_branch()
+        if result["status"] != "needs_merge":
+            return result
+        head, base = result["head_revision"], result["base_revision"]
+        await reauthorize()
+        current = await self.read_repository()
+        if (current["branch_head"], current["default_branch_head"]) != (head, base):
+            raise ProviderConflictError("branch changed before base reconciliation")
+        await reauthorize()
+        try:
+            merged = await self._call(
+                "POST",
+                f"/repos/{self.repo}/merges",
+                json={
+                    "base": self.assignment.branch,
+                    "head": base,
+                    "commit_message": f"Merge {self.assignment.default_branch} into {self.assignment.branch}",
+                },
+                expect=(201, 204),
+            )
+        except ProviderConflictError:
+            # A 409 leaves the provider branch untouched. A 422 may be a branch
+            # race; either way do not run a model on an unreconciled snapshot.
+            return {**result, "status": "conflict"}
+        await reauthorize()
+        final = await self.read_repository()
+        observed = final["branch_head"]
+        if not isinstance(observed, str) or not re.fullmatch(r"[0-9a-f]{40}", observed):
+            raise ProviderUnavailableError("reconciled work branch is unavailable")
+        await self._require_ancestry(base, observed)
+        await self._require_ancestry(head, observed)
+        return {**result, "head_revision": observed, "status": "merged" if merged else "up_to_date"}
+
     async def fetch_repository_archive(self, *, ref: str | None = None, offset: int = 0, length: int | None = None) -> ArchiveSlice:
         """One window of a tarball of one ref of the assigned repository (#5223).
 

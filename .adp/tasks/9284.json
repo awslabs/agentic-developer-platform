@@ -1,0 +1,745 @@
+{
+  "version": 2,
+  "issue": 9284,
+  "updated_at": "2026-11-01T06:58:18.915Z",
+  "node_address": "gitlab-runners-9283-r2/epic-9283/instance/registration-and-ca",
+  "flow_id": "8ca31f07-2f00-4d1d-b5fa-6f7bf78f020b",
+  "plan": [
+    {
+      "id": "registration",
+      "title": "Give each verified tenant group its own restricted runner",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "R4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "credentials",
+      "title": "Keep administrative and runner credentials out of output and state",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "R1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "trust",
+      "title": "Give runners verified private trust without broadening credential access",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "R2",
+        "R3"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "offline",
+      "title": "Prove safe registration and recovery before review",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "live",
+      "title": "Confirm real group isolation and CA access after authorized deployment",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required CI without changing behavior or weakening gates",
+      "status": "done",
+      "taskIds": [
+        "R5",
+        "R5-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Validate tenant ownership and create only paused group runners with required restrictions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/scripts/register-runner.py"
+      ],
+      "note": "Prior completion retained: covered by AC-01-t2; b5abb84.",
+      "planStep": {
+        "id": "registration",
+        "title": "Give each verified tenant group its own restricted runner"
+      },
+      "commits": [
+        "b5abb84"
+      ],
+      "started_at": "2026-10-31T23:48:53.796Z",
+      "finished_at": "2026-10-31T23:51:15.357Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: covered by AC-01-t2; b5abb84."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Recover create, rotation, revocation, and reconciliation without losing the only token",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/scripts/register-runner.py"
+      ],
+      "note": "Prior completion retained; expired-record revocation corrected and verified in R4.",
+      "planStep": {
+        "id": "registration",
+        "title": "Give each verified tenant group its own restricted runner"
+      },
+      "commits": [
+        "90efd39"
+      ],
+      "started_at": "2026-10-31T23:51:15.357Z",
+      "finished_at": "2026-10-31T23:53:36.084Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; expired-record revocation corrected and verified in R4."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Store versioned group authentication secrets and durable operation records through the operator path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/scripts/register-runner.py",
+        "modules/source-control/gitlab/infra/runner_registration.tf"
+      ],
+      "note": "Prior completion retained: covered by AC-01-t1; 0a4c3c1.",
+      "planStep": {
+        "id": "registration",
+        "title": "Give each verified tenant group its own restricted runner"
+      },
+      "commits": [
+        "0a4c3c1"
+      ],
+      "started_at": "2026-10-31T23:53:36.084Z",
+      "finished_at": "2026-10-31T23:55:53.762Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained: covered by AC-01-t1; 0a4c3c1."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fake-API and fake-storage unit tests for group identity, readback, and recovery",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/tests/test_register_runner.py"
+      ],
+      "note": "Prior batch evidence retained: included in 141 passing Python tests. Unchanged by this formatting repair.",
+      "planStep": {
+        "id": "registration",
+        "title": "Give each verified tenant group its own restricted runner"
+      },
+      "started_at": "2026-10-31T23:55:53.762Z",
+      "finished_at": "2026-10-31T23:55:53.762Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior batch evidence retained: included in 141 passing Python tests. Unchanged by this formatting repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject a synthetic instance runner or mismatched tenant group in unit tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/tests/test_register_runner.py"
+      ],
+      "note": "Prior passing negative group-scope tests retained.",
+      "planStep": {
+        "id": "registration",
+        "title": "Give each verified tenant group its own restricted runner"
+      },
+      "started_at": "2026-10-31T23:51:15.357Z",
+      "finished_at": "2026-10-31T23:51:15.357Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing negative group-scope tests retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Keep the administrator transport strictly verified and operator errors credential-free",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/gitlab/admin_client.py"
+      ],
+      "note": "Transport behavior retained. Required formatting corrected without syntax-tree changes; affected tests pass.",
+      "planStep": {
+        "id": "credentials",
+        "title": "Keep administrative and runner credentials out of output and state"
+      },
+      "commits": [
+        "29e6343"
+      ],
+      "started_at": "2026-10-31T23:55:53.762Z",
+      "finished_at": "2026-10-31T23:58:32.019Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Transport behavior retained. Required formatting corrected without syntax-tree changes; affected tests pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run transport and CLI unit tests with synthetic credential canaries",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/tests/test_register_runner.py"
+      ],
+      "note": "Prior passing CLI canary and SDK logging regressions retained; unchanged in this batch.",
+      "planStep": {
+        "id": "credentials",
+        "title": "Keep administrative and runner credentials out of output and state"
+      },
+      "commits": [
+        "dbddbc5"
+      ],
+      "started_at": "2026-10-31T23:58:32.019Z",
+      "finished_at": "2026-11-01T00:00:53.665Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing CLI canary and SDK logging regressions retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject canary exposure through fake-provider failures and Terraform state assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/source-control/gitlab/infra/tests/runner_registration.tftest.hcl"
+      ],
+      "note": "Prior passing failure-path canary tests and Terraform assertions retained.",
+      "planStep": {
+        "id": "credentials",
+        "title": "Keep administrative and runner credentials out of output and state"
+      },
+      "commits": [
+        "0d54492"
+      ],
+      "started_at": "2026-11-01T00:00:53.665Z",
+      "finished_at": "2026-11-01T00:02:44.403Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing failure-path canary tests and Terraform assertions retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Export only hostname- and root-verified CA material from the configured instance certificate",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/scripts/export-runner-ca.py"
+      ],
+      "note": "Prior completion and R2 repair retained; unchanged in this batch.",
+      "planStep": {
+        "id": "trust",
+        "title": "Give runners verified private trust without broadening credential access"
+      },
+      "commits": [
+        "275fed9"
+      ],
+      "started_at": "2026-11-01T00:02:44.403Z",
+      "finished_at": "2026-11-01T00:05:23.638Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and R2 repair retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Limit group-secret and CA reads to their approved identities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/infra/runner_registration.tf"
+      ],
+      "note": "Prior secret-value restrictions and R3 metadata repair retained.",
+      "planStep": {
+        "id": "trust",
+        "title": "Give runners verified private trust without broadening credential access"
+      },
+      "commits": [
+        "2559b59"
+      ],
+      "started_at": "2026-11-01T00:05:23.638Z",
+      "finished_at": "2026-11-01T00:10:23.665Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior secret-value restrictions and R3 metadata repair retained."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Publish the private runner URL and CA secret reference while preserving the public URL",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/infra/ssm.tf",
+        "modules/source-control/gitlab/infra/outputs.tf"
+      ],
+      "note": "Prior completion and passing discovery/public-URL compatibility mocks retained.",
+      "planStep": {
+        "id": "trust",
+        "title": "Give runners verified private trust without broadening credential access"
+      },
+      "commits": [
+        "d163b4b"
+      ],
+      "started_at": "2026-11-01T00:10:23.665Z",
+      "finished_at": "2026-11-01T00:12:38.446Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and passing discovery/public-URL compatibility mocks retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run synthetic-certificate unit tests for valid and invalid trust chains",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/tests/test_export_runner_ca.py"
+      ],
+      "note": "Prior passing certificate, route, invalid-response, and SDK logging tests retained.",
+      "planStep": {
+        "id": "trust",
+        "title": "Give runners verified private trust without broadening credential access"
+      },
+      "started_at": "2026-11-01T00:05:23.638Z",
+      "finished_at": "2026-11-01T00:05:23.638Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing certificate, route, invalid-response, and SDK logging tests retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run Terraform mock tests for allowed and denied identity policies and reference-only state",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/source-control/gitlab/infra/tests/runner_registration.tftest.hcl"
+      ],
+      "note": "Prior batch evidence retained: 26 Terraform mock tests passed; not live IAM evidence.",
+      "planStep": {
+        "id": "trust",
+        "title": "Give runners verified private trust without broadening credential access"
+      },
+      "started_at": "2026-11-01T00:12:38.446Z",
+      "finished_at": "2026-11-01T00:12:38.446Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior batch evidence retained: 26 Terraform mock tests passed; not live IAM evidence."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose all operator actions through one safe CLI with resumable operation identifiers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/scripts/register-runner.py"
+      ],
+      "note": "Prior completion retained; unchanged in this batch.",
+      "planStep": {
+        "id": "offline",
+        "title": "Prove safe registration and recovery before review"
+      },
+      "commits": [
+        "45dfd7b"
+      ],
+      "started_at": "2026-11-01T00:12:38.446Z",
+      "finished_at": "2026-11-01T00:15:38.151Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged in this batch."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run fixed-clock and fixed-operation-ID CLI fault-matrix unit tests",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/tests/test_register_runner.py"
+      ],
+      "note": "Prior passing create, rotate, revoke, retry, cleanup, and canary cases retained.",
+      "planStep": {
+        "id": "offline",
+        "title": "Prove safe registration and recovery before review"
+      },
+      "started_at": "2026-11-01T00:15:38.151Z",
+      "finished_at": "2026-11-01T00:15:38.151Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing create, rotate, revoke, retry, cleanup, and canary cases retained."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Document a bounded, reversible live group-registration and CA-read procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/docs/runner-registration-live.md"
+      ],
+      "note": "Prior runbook completion and corrected CA probe documentation retained.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm real group isolation and CA access after authorized deployment"
+      },
+      "commits": [
+        "d4146b3"
+      ],
+      "started_at": "2026-11-01T00:15:38.151Z",
+      "finished_at": "2026-11-01T00:19:26.711Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior runbook completion and corrected CA probe documentation retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Verify live dev group runner, old-token rejection, allowed and denied CA reads",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: module owner must establish authorized dev deployment, a run-owned fixture, and the runner-stack identity. No live checks were attempted.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm real group isolation and CA access after authorized deployment"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: module owner must establish authorized dev deployment, a run-owned fixture, and the runner-stack identity. No live checks were attempted."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run fake-store unit tests for interrupted creation, staged rotation, and verified revocation",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/tests/test_register_runner.py"
+      ],
+      "note": "Prior passing recovery tests retained, including fixed-clock expired-record revocation.",
+      "planStep": {
+        "id": "registration",
+        "title": "Give each verified tenant group its own restricted runner"
+      },
+      "started_at": "2026-10-31T23:53:36.084Z",
+      "finished_at": "2026-10-31T23:53:36.084Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing recovery tests retained, including fixed-clock expired-record revocation."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run administrator-transport unit tests for strict CA, redirects, path confinement and canary-safe errors",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/gitlab/test_runner_admin_transport.py"
+      ],
+      "note": "Reran successfully after formatting, within 35 passing gateway GitLab tests.",
+      "planStep": {
+        "id": "credentials",
+        "title": "Keep administrative and runner credentials out of output and state"
+      },
+      "started_at": "2026-10-31T23:58:32.019Z",
+      "finished_at": "2026-10-31T23:58:32.019Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Reran successfully after formatting, within 35 passing gateway GitLab tests."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run Terraform mock tests for exact role grants, cross-group denial and isolated admin access",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/source-control/gitlab/infra/tests/runner_registration.tftest.hcl"
+      ],
+      "note": "Prior passing role-isolation and default/configured metadata assertions retained.",
+      "planStep": {
+        "id": "trust",
+        "title": "Give runners verified private trust without broadening credential access"
+      },
+      "started_at": "2026-11-01T00:10:23.665Z",
+      "finished_at": "2026-11-01T00:10:23.665Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing role-isolation and default/configured metadata assertions retained."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Check the live runbook's bounded procedure and public-documentation safety offline",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/tests/test_runner_live_runbook.py"
+      ],
+      "note": "Prior evidence retained: 19 runbook checks passed and the documentation scanner reported zero findings. Documentation is unchanged in this batch.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm real group isolation and CA access after authorized deployment"
+      },
+      "started_at": "2026-11-01T00:19:26.711Z",
+      "finished_at": "2026-11-01T00:19:26.711Z",
+      "run_id": "orch:77bf42a7-ef3a-5cc2-8d76-2ca0dc1d1acd",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained: 19 runbook checks passed and the documentation scanner reported zero findings. Documentation is unchanged in this batch."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Suppress credential-bearing SDK logs and restore logging afterward",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/register-runner.py",
+        "modules/source-control/gitlab/scripts/export-runner-ca.py",
+        "modules/source-control/gitlab/scripts/tests/test_register_runner.py",
+        "modules/source-control/gitlab/scripts/tests/test_export_runner_ca.py"
+      ],
+      "note": "Prior repair and passing real SDK logging regressions retained at ae4f178.",
+      "planStep": {
+        "id": "credentials",
+        "title": "Keep administrative and runner credentials out of output and state"
+      },
+      "started_at": "2026-11-01T06:53:20.860Z",
+      "finished_at": "2026-11-01T06:53:20.860Z",
+      "run_id": "a06c92ff-5542-5de6-b57c-7140d971adc1",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and passing real SDK logging regressions retained at ae4f178."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Verify private GitLab reachability without an administrator token",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/export-runner-ca.py",
+        "modules/source-control/gitlab/scripts/tests/test_export_runner_ca.py",
+        "modules/source-control/gitlab/docs/runner-registration-live.md"
+      ],
+      "note": "Prior liveness-probe repair and passing regressions retained at ae4f178.",
+      "planStep": {
+        "id": "trust",
+        "title": "Give runners verified private trust without broadening credential access"
+      },
+      "started_at": "2026-11-01T06:53:20.860Z",
+      "finished_at": "2026-11-01T06:53:20.860Z",
+      "run_id": "a06c92ff-5542-5de6-b57c-7140d971adc1",
+      "attempt": 1,
+      "checkpoint_note": "Prior liveness-probe repair and passing regressions retained at ae4f178."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve Terraform metadata refresh without granting secret-value reads",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-t3"
+      ],
+      "files": [
+        "modules/source-control/gitlab/infra/runner_registration.tf",
+        "modules/source-control/gitlab/infra/tests/runner_registration.tftest.hcl"
+      ],
+      "note": "Prior metadata-access repair and passing policy regressions retained at ae4f178.",
+      "planStep": {
+        "id": "trust",
+        "title": "Give runners verified private trust without broadening credential access"
+      },
+      "started_at": "2026-11-01T06:53:20.860Z",
+      "finished_at": "2026-11-01T06:53:20.860Z",
+      "run_id": "a06c92ff-5542-5de6-b57c-7140d971adc1",
+      "attempt": 1,
+      "checkpoint_note": "Prior metadata-access repair and passing policy regressions retained at ae4f178."
+    },
+    {
+      "id": "R4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Revoke verified expired runner records without weakening validation",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-01-t3"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/register-runner.py",
+        "modules/source-control/gitlab/scripts/tests/test_register_runner.py"
+      ],
+      "note": "Prior expired-record revocation repair and passing fixed-clock regressions retained at ae4f178.",
+      "planStep": {
+        "id": "registration",
+        "title": "Give each verified tenant group its own restricted runner"
+      },
+      "started_at": "2026-11-01T06:53:20.860Z",
+      "finished_at": "2026-11-01T06:53:20.860Z",
+      "run_id": "a06c92ff-5542-5de6-b57c-7140d971adc1",
+      "attempt": 1,
+      "checkpoint_note": "Prior expired-record revocation repair and passing fixed-clock regressions retained at ae4f178."
+    },
+    {
+      "id": "R5",
+      "kind": "code",
+      "criterion": "required-checks",
+      "title": "Make administrator transport files pass required formatting",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/src/gitlab/admin_client.py",
+        "modules/gateway/tests/gitlab/test_runner_admin_transport.py"
+      ],
+      "note": "Applied only Ruff-requested whitespace changes. Both Python syntax trees are unchanged; no CI configuration or gate was altered.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without changing behavior or weakening gates"
+      },
+      "started_at": "2026-11-01T06:58:18.915Z",
+      "finished_at": "2026-11-01T06:58:18.915Z",
+      "run_id": "a06c92ff-5542-5de6-b57c-7140d971adc1",
+      "attempt": 1,
+      "checkpoint_note": "Applied only Ruff-requested whitespace changes. Both Python syntax trees are unchanged; no CI configuration or gate was altered."
+    },
+    {
+      "id": "R5-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Verify required Ruff checks and affected GitLab tests",
+      "status": "done",
+      "covers": [
+        "R5"
+      ],
+      "files": [
+        "modules/gateway/src/gitlab/admin_client.py",
+        "modules/gateway/tests/gitlab/test_runner_admin_transport.py"
+      ],
+      "note": "Reproduced formatting rejection before repair. Exact workflow Ruff commands now pass across 2,922 files; 35 gateway GitLab tests pass with seven existing warnings. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI without changing behavior or weakening gates"
+      },
+      "started_at": "2026-11-01T06:58:18.915Z",
+      "finished_at": "2026-11-01T06:58:18.915Z",
+      "run_id": "a06c92ff-5542-5de6-b57c-7140d971adc1",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced formatting rejection before repair. Exact workflow Ruff commands now pass across 2,922 files; 35 gateway GitLab tests pass with seven existing warnings. Remote CI remains controller-owned."
+    }
+  ]
+}

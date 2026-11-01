@@ -11,7 +11,7 @@ vi.mock('@/services/l5Services', async (importOriginal) => ({
 
 const reference = { tenant_id: 'tenant-one', project_id: 'project-one', source_connection_id: 'connection-one', record_type: 'connection', record_id: 'connection-one', record_revision: '7' };
 const options = { connections: [reference, { ...reference, record_id: 'connection-two', source_connection_id: 'connection-two' }], sources: [], regions: [], capabilities: ['threat_model' as const], unavailable_reasons: ['region_options_unavailable'] };
-const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, configuration_id: 'config-one', revision: 2, state: 'needs_input', handoff_state: 'linked', inherited_fields: ['purpose', 'source_refs'], gaps: ['region'], hash: 'old', settings: { capabilities: ['threat_model' as const], source_refs: [{ ...reference, record_type: 'document', record_revision: '12' }], enabled: false, visibility: 'only_me' as const, exclusions: [], overrides: [], triggers: [] } }, etag: '"old"' };
+const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, configuration_id: 'config-one', revision: 2, state: 'needs_input', handoff_state: 'linked', inherited_fields: ['purpose', 'classification', 'source_refs'], gaps: ['region'], hash: 'old', settings: { purpose: 'Secure collaboration tools', classification: 'Confidential', profile_ref: { ...reference, record_type: 'product', record_id: 'product-one', record_revision: '4' }, capabilities: ['threat_model' as const], source_refs: [{ ...reference, record_type: 'document', record_revision: '12' }], enabled: false, visibility: 'only_me' as const, exclusions: [], overrides: [], triggers: [] } }, etag: '"old"' };
 
 describe('Security configuration', () => {
   beforeEach(() => {
@@ -23,16 +23,161 @@ describe('Security configuration', () => {
     vi.mocked(getSecurityConfiguration).mockResolvedValue(configuration as never);
   });
 
+  it('places the actual Security controls in four mounted sections with display-only pen testing', async () => {
+    vi.mocked(getSecurityConfiguration).mockResolvedValue({ ...configuration, value: {
+      ...configuration.value, gaps: ['region', 'limits'],
+    } } as never);
+    const { container } = render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await screen.findByText('Secure collaboration tools');
+    const navigation = screen.getByRole('navigation', { name: 'Security service sections' });
+    const titles = ['Setup', 'Capabilities', 'Runs & schedules', 'Results'];
+    const ids = ['setup', 'capabilities', 'runs', 'results'];
+    expect(within(navigation).getAllByRole('link')).toHaveLength(4);
+    titles.forEach((title, index) => {
+      expect(screen.getByRole('region', { name: title })).toHaveAttribute('id', `l5-security-${ids[index]}`);
+      expect(within(navigation).getByRole('link', { name: title })).toHaveAttribute('href', `#l5-security-${ids[index]}`);
+    });
+    const setup = within(screen.getByRole('region', { name: 'Setup' }));
+    expect(setup.getByLabelText('AWS connection')).toBeInTheDocument();
+    expect(setup.getByRole('region', { name: 'Security bindings' })).toBeInTheDocument();
+    expect(setup.getByText('needs_input')).toBeInTheDocument();
+    expect(setup.getByText('linked')).toBeInTheDocument();
+    expect(setup.getByText('region, limits')).toBeInTheDocument();
+    expect(setup.getByText(/Assessment limits are missing/)).toBeInTheDocument();
+    const capabilities = within(screen.getByRole('region', { name: 'Capabilities' }));
+    expect(capabilities.getByRole('checkbox', { name: 'threat model' })).toBeChecked();
+    const penTesting = within(capabilities.getByRole('article', { name: 'Pen testing' }));
+    expect(penTesting.getByText('Not available yet')).toBeInTheDocument();
+    expect(penTesting.queryByRole('button')).not.toBeInTheDocument();
+    expect(capabilities.queryByRole('checkbox', { name: /pen.?test/i })).not.toBeInTheDocument();
+    const runs = within(screen.getByRole('region', { name: 'Runs & schedules' }));
+    expect(runs.getByLabelText('Allow manual assessments')).toBeInTheDocument();
+    expect(runs.getByLabelText('Enable scheduled threat_model')).toBeInTheDocument();
+    expect(runs.queryByLabelText(/Enable scheduled pentest/)).not.toBeInTheDocument();
+    expect(runs.getByRole('region', { name: 'Security assessments' })).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Results' })).getByRole('region', { name: 'Security results' })).toBeInTheDocument();
+    expect(container.querySelector('form form')).toBeNull();
+  });
+
+  it('keeps all sections visible before the first configuration without loading provider records', async () => {
+    vi.mocked(getSecurityConfiguration).mockRejectedValue({ status: 404 });
+    render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await screen.findByText(/No Security configuration is saved yet/);
+    for (const title of ['Setup', 'Capabilities', 'Runs & schedules', 'Results']) {
+      expect(screen.getByRole('region', { name: title })).toBeInTheDocument();
+    }
+    expect(screen.getByLabelText('AWS connection')).toBeInTheDocument();
+    expect(listSecurityBindings).not.toHaveBeenCalled();
+    expect(listSecurityRuns).not.toHaveBeenCalled();
+    expect(listSecurityResults).not.toHaveBeenCalled();
+  });
+
+  it('keeps advanced controls collapsed and mounted without losing edits when reopened', async () => {
+    render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await screen.findByText('Secure collaboration tools');
+    const monitoring = screen.getByText('Advanced monitoring settings');
+    const verification = screen.getByText('Advanced release verification');
+    const interval = screen.getByLabelText('Poll interval (seconds)');
+    const request = screen.getByLabelText('Request ID');
+    expect(monitoring.closest('details')).not.toHaveAttribute('open');
+    expect(verification.closest('details')).not.toHaveAttribute('open');
+    expect(interval).not.toBeVisible();
+    expect(request).not.toBeVisible();
+    await userEvent.click(monitoring);
+    await userEvent.clear(interval);
+    await userEvent.type(interval, '120');
+    await userEvent.click(verification);
+    expect(screen.getByText(/it does not authorize Security assessments/)).toBeVisible();
+    await userEvent.type(request, 'request-one');
+    await userEvent.click(monitoring);
+    await userEvent.click(verification);
+    await userEvent.type(screen.getByLabelText('AWS region'), 'us-west-2');
+    expect(interval).not.toBeVisible();
+    expect(request).not.toBeVisible();
+    await userEvent.click(monitoring);
+    await userEvent.click(verification);
+    expect(interval).toHaveValue(120);
+    expect(request).toHaveValue('request-one');
+    expect(saveSecurityConfiguration).not.toHaveBeenCalled();
+    expect(startSecurityBindingOperation).not.toHaveBeenCalled();
+  });
+
+  it('excludes unsupported capabilities from setup, triggers and assessment selectors even when returned by the server', async () => {
+    vi.mocked(getSecurityOptions).mockResolvedValue({ ...options, capabilities: ['threat_model', 'pentesting', 'unknown'] } as never);
+    vi.mocked(getSecurityConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value,
+      settings: { ...configuration.value.settings, capabilities: ['threat_model', 'pentesting', 'unknown'] },
+    } } as never);
+    vi.mocked(saveSecurityConfiguration).mockResolvedValue(configuration as never);
+    render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await screen.findByText('Secure collaboration tools');
+    const capabilities = within(screen.getByRole('group', { name: 'Security capabilities' }));
+    expect(capabilities.getAllByRole('checkbox')).toHaveLength(1);
+    expect(capabilities.getByRole('checkbox', { name: 'threat model' })).toBeChecked();
+    for (const label of ['Trigger capability', 'Assessment capability']) {
+      const selector = within(screen.getByLabelText(label));
+      expect(selector.getAllByRole('option')).toHaveLength(2);
+      expect(selector.queryByRole('option', { name: /pentesting|unknown/ })).not.toBeInTheDocument();
+    }
+    expect(screen.queryByLabelText('Enable scheduled pentesting')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
+    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ capabilities: ['threat_model'] }), '"old"', undefined, undefined));
+  });
+
+  it('retains unsaved choices across section links and saves setup, capabilities and schedules with the original ETag', async () => {
+    const document = { ...reference, record_type: 'document', record_id: 'design-one', record_revision: '12' };
+    const commit = { ...reference, record_type: 'repository_commit', record_id: 'repo-one', record_revision: 'abc123' };
+    const current = { ...configuration, value: { ...configuration.value, settings: {
+      ...configuration.value.settings, connection_ref: reference, region: 'us-east-1', enabled: true, source_refs: [document, commit],
+    } } };
+    vi.mocked(getSecurityOptions).mockResolvedValue({ ...options, sources: [document, commit], capabilities: ['threat_model', 'code_review'] });
+    vi.mocked(getSecurityConfiguration).mockResolvedValue(current as never);
+    vi.mocked(listSecurityBindings).mockResolvedValue({ items: [{ scope: configuration.value.scope,
+      configuration_id: 'config-one', binding_id: 'binding-one', state: 'ready', readiness: [], gaps: [],
+    }] } as never);
+    vi.mocked(saveSecurityConfiguration).mockResolvedValue({ value: { ...current.value, revision: 3 }, etag: '"new"' } as never);
+    const { container } = render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await screen.findByText('Secure collaboration tools');
+    const region = screen.getByLabelText('AWS region');
+    await userEvent.clear(region);
+    await userEvent.type(region, 'us-west-2');
+    await userEvent.type(screen.getByLabelText('Reason for explicit Security choices'), 'Use the verified regional connection');
+    const navigation = within(screen.getByRole('navigation', { name: 'Security service sections' }));
+    await userEvent.click(navigation.getByRole('link', { name: 'Capabilities' }));
+    const codeReview = screen.getByRole('checkbox', { name: 'code review' });
+    await userEvent.click(codeReview);
+    await userEvent.click(navigation.getByRole('link', { name: 'Runs & schedules' }));
+    await userEvent.click(screen.getByLabelText('Enable scheduled code_review'));
+    await userEvent.type(screen.getByLabelText('Daily UTC time for code_review'), '04:30');
+    await userEvent.selectOptions(screen.getByLabelText('Schedule binding for code_review'), 'binding-one');
+    await userEvent.click(within(screen.getByLabelText('Scheduled code_review')).getByRole('checkbox', { name: 'repo-one (revision abc123)' }));
+    await userEvent.click(navigation.getByRole('link', { name: 'Results' }));
+    await userEvent.click(navigation.getByRole('link', { name: 'Setup' }));
+    expect(region).toHaveValue('us-west-2');
+    expect(codeReview).toBeChecked();
+    expect(screen.getByLabelText('Daily UTC time for code_review')).toHaveValue('04:30');
+    const save = screen.getByRole('button', { name: 'Save Security configuration' }) as HTMLButtonElement;
+    expect(save.form).toBe(region.closest('form'));
+    expect((codeReview as HTMLInputElement).form).toBe(save.form);
+    expect(container.querySelector('form form')).toBeNull();
+    await userEvent.click(save);
+    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
+      capabilities: ['threat_model', 'code_review'], region: 'us-west-2',
+      triggers: [expect.objectContaining({ kind: 'schedule', enabled: true, capability: 'code_review', binding_id: 'binding-one', source_refs: [commit], schedule: '30 4 * * *' })],
+    }), '"old"', undefined, undefined));
+    expect(getSecurityConfiguration).toHaveBeenCalledTimes(1);
+    expect(startSecurityBindingOperation).not.toHaveBeenCalled();
+  });
+
   it('shows inherited fields and saves explicit choices without starting a scan', async () => {
     vi.mocked(saveSecurityConfiguration).mockResolvedValue({ value: { ...configuration.value, revision: 3 }, etag: '"new"' } as never);
     render(<SecurityConfiguration productId="product-one" projectId="project-one" />);
-    expect(await screen.findByText('purpose, source_refs')).toBeInTheDocument();
-    expect(screen.getByText('12')).toBeInTheDocument();
+    expect(await screen.findByText('Secure collaboration tools')).toBeInTheDocument();
+    expect(screen.getByText('Confidential')).toBeInTheDocument();
     await userEvent.selectOptions(screen.getByLabelText('AWS connection'), '1');
     await userEvent.type(screen.getByLabelText('AWS region'), 'us-west-2');
     await userEvent.type(screen.getByLabelText('Reason for explicit Security choices'), 'Select the verified AWS connection and region');
     await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
-    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ capabilities: ['threat_model'], region: 'us-west-2', connection_ref: options.connections[1], overrides: expect.arrayContaining([expect.objectContaining({ field: 'region', reason: 'Select the verified AWS connection and region' }), expect.objectContaining({ field: 'connection_ref' })]) }), '"old"'));
+    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ capabilities: ['threat_model'], region: 'us-west-2', connection_ref: options.connections[1], overrides: expect.arrayContaining([expect.objectContaining({ field: 'region', reason: 'Select the verified AWS connection and region' }), expect.objectContaining({ field: 'connection_ref' })]) }), '"old"', undefined, undefined));
     expect(vi.mocked(saveSecurityConfiguration).mock.calls[0][2]).not.toHaveProperty('source_refs');
     expect(await screen.findByText(/No provider setup or assessment was started/)).toBeInTheDocument();
   });
@@ -52,7 +197,7 @@ describe('Security configuration', () => {
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
       source_refs: [{ ...reference, record_type: 'document', record_id: 'document-one', record_revision: '15' }],
       overrides: [expect.objectContaining({ field: 'source_refs', reason: 'Scope the assessment to the selected document revision' })],
-    }), undefined));
+    }), undefined, undefined, undefined));
   });
 
   it('pins an enabled manual trigger to one ready binding, capability and source with a monitoring policy', async () => {
@@ -65,11 +210,12 @@ describe('Security configuration', () => {
       state: 'ready', ownership: 'adp_created', connection_ref: reference, gaps: [], readiness: [] }] });
     vi.mocked(saveSecurityConfiguration).mockResolvedValue({ value: { ...ready, revision: 3 }, etag: '"five"' } as never);
     render(<SecurityConfiguration productId="product-one" projectId="project-one" />);
-    await screen.findByRole('option', { name: 'binding-one' });
+    await within(await screen.findByLabelText('Trigger binding')).findByRole('option', { name: 'binding-one' });
     await userEvent.click(screen.getByLabelText('Allow manual assessments'));
     await userEvent.selectOptions(screen.getByLabelText('Trigger capability'), 'threat_model');
     await userEvent.selectOptions(screen.getByLabelText('Trigger binding'), 'binding-one');
     await userEvent.click(within(screen.getByRole('group', { name: 'Trigger source revisions' })).getByRole('checkbox', { name: /strategy/ }));
+    await userEvent.click(screen.getByText('Advanced monitoring settings'));
     await userEvent.clear(screen.getByLabelText('Poll interval (seconds)'));
     await userEvent.type(screen.getByLabelText('Poll interval (seconds)'), '120');
     await userEvent.clear(screen.getByLabelText('Poll grace (seconds)'));
@@ -78,7 +224,7 @@ describe('Security configuration', () => {
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
       triggers: [expect.objectContaining({ kind: 'manual', enabled: true, capability: 'threat_model', binding_id: 'binding-one', source_refs: [documentRef] })],
       monitoring: { poll_interval_seconds: 120, poll_grace_seconds: 180 },
-    }), '"four"'));
+    }), '"four"', undefined, undefined));
   });
 
   it('requires a selected capability and reports unavailable choices', async () => {
@@ -94,11 +240,11 @@ describe('Security configuration', () => {
     vi.mocked(saveSecurityConfiguration).mockRejectedValueOnce({ status: 412 }).mockResolvedValueOnce({ value: { ...latest, revision: 4 }, etag: '"saved"' } as never);
     const onRead = vi.fn();
     render(<SecurityConfiguration productId="product-one" projectId="project-one" onRead={onRead} />);
-    await screen.findByText('purpose, source_refs');
+    await screen.findByText('Secure collaboration tools');
     await userEvent.type(screen.getByLabelText('AWS region'), 'us-west-2');
     await userEvent.type(screen.getByLabelText('Reason for explicit Security choices'), 'Old intent');
     await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
-    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ region: 'us-west-2' }), '"old"'));
+    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ region: 'us-west-2' }), '"old"', undefined, undefined));
     expect(await screen.findByRole('alert')).toHaveTextContent('changed elsewhere');
     expect(onRead).toHaveBeenLastCalledWith(null, null);
     expect(screen.getByRole('button', { name: 'Save Security configuration' })).toBeDisabled();
@@ -113,7 +259,7 @@ describe('Security configuration', () => {
     await userEvent.type(screen.getByLabelText('AWS region'), 'us-west-1');
     await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(saveSecurityConfiguration).mock.calls[1]).toMatchObject(['product-one', 'project-one', { region: 'us-west-1' }, '"fresh"']);
+    expect(vi.mocked(saveSecurityConfiguration).mock.calls[1]).toMatchObject(['product-one', 'project-one', { region: 'us-west-1' }, '"fresh"', undefined, undefined]);
     expect(vi.mocked(saveSecurityConfiguration).mock.calls[1][2]).not.toHaveProperty('source_refs');
   });
 
@@ -124,7 +270,7 @@ describe('Security configuration', () => {
     render(<SecurityConfiguration productId="product-one" projectId="project-one" onRead={onRead} onAccessDenied={onAccessDenied} />);
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalled());
     expect(onRead).toHaveBeenCalledWith(null, null);
-    expect(screen.queryByText('purpose, source_refs')).not.toBeInTheDocument();
+    expect(screen.queryByText('Secure collaboration tools')).not.toBeInTheDocument();
   });
 
   it('rejects a configuration for a different tenant even when its Product and Project IDs match', async () => {
@@ -132,7 +278,7 @@ describe('Security configuration', () => {
       scope: { ...configuration.value.scope, tenant_id: 'tenant-other' } }, etag: '"foreign"' } as never);
     render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Previously shown details have been removed');
-    expect(screen.queryByText('purpose, source_refs')).not.toBeInTheDocument();
+    expect(screen.queryByText('Secure collaboration tools')).not.toBeInTheDocument();
     expect(listSecurityResults).not.toHaveBeenCalled();
   });
 
@@ -143,17 +289,17 @@ describe('Security configuration', () => {
     } }, etag: '"foreign"' } as never);
     render(<SecurityConfiguration productId="product-one" projectId="project-one" tenantId="tenant-one" onAccessDenied={onAccessDenied} />);
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalledOnce());
-    expect(screen.queryByText('purpose, source_refs')).not.toBeInTheDocument();
+    expect(screen.queryByText('Secure collaboration tools')).not.toBeInTheDocument();
   });
 
   it('removes previously loaded configuration when a refresh returns non-enumerating 404', async () => {
     const onAccessDenied = vi.fn();
     vi.mocked(getSecurityConfiguration).mockResolvedValueOnce(configuration as never).mockRejectedValueOnce({ status: 404 });
     render(<SecurityConfiguration productId="product-one" projectId="project-one" onAccessDenied={onAccessDenied} />);
-    await screen.findByText('purpose, source_refs');
+    await screen.findByText('Secure collaboration tools');
     await userEvent.click(screen.getByRole('button', { name: 'Refresh Security configuration' }));
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalledOnce());
-    expect(screen.queryByText('purpose, source_refs')).not.toBeInTheDocument();
+    expect(screen.queryByText('Secure collaboration tools')).not.toBeInTheDocument();
   });
 
   it('does not show an unauthorized source or binding choice from a configuration read', async () => {
@@ -163,7 +309,7 @@ describe('Security configuration', () => {
     render(<SecurityConfiguration productId="product-one" projectId="project-one" tenantId="tenant-one" onAccessDenied={onAccessDenied} />);
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalledOnce());
     expect(screen.queryByLabelText(/document connection-one/)).not.toBeInTheDocument();
-    expect(screen.queryByText('purpose, source_refs')).not.toBeInTheDocument();
+    expect(screen.queryByText('Secure collaboration tools')).not.toBeInTheDocument();
   });
 
   it('clears every Security panel after a denied result read and only restores access on a fresh load', async () => {
@@ -179,7 +325,7 @@ describe('Security configuration', () => {
     expect(screen.queryByRole('option', { name: /result-one/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Refresh Security access' }));
     expect(await screen.findByRole('region', { name: 'Security configuration' })).toBeInTheDocument();
-    await screen.findByText('purpose, source_refs');
+    await screen.findByText('Secure collaboration tools');
     expect(screen.queryByRole('option', { name: /result-one/ })).not.toBeInTheDocument();
   });
 
@@ -214,7 +360,7 @@ describe('Security configuration', () => {
     expect(getSecurityConfiguration).toHaveBeenCalledTimes(1);
     vi.mocked(listSecurityResults).mockResolvedValue({ items: [] });
     await userEvent.click(screen.getByRole('button', { name: 'Refresh Security access' }));
-    await screen.findByText('purpose, source_refs');
+    await screen.findByText('Secure collaboration tools');
     expect(getSecurityConfiguration).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(/Reported finding count:|operation operation-one/)).not.toBeInTheDocument();
     expect(startSecurityBindingOperation).toHaveBeenCalledTimes(1);

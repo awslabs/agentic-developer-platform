@@ -12,11 +12,17 @@ from l5_services.publication.invalidation import validate_invalidation_receipt
 
 
 def _scope_conditions(client):
+    from l5_services.adapters.well_architected.runtime_callbacks import PublicationClient
+    from l5_services.publication.installed import InstalledPublicationClient
+
+    if isinstance(client, (PublicationClient, InstalledPublicationClient)):
+        return client.scope_conditions()
     if client.scope is None:
         raise ValueError("Context repair sweep requires a verified delegation scope")
     kind = ("well_architected_result" if getattr(client, "well_architected", False) else
             "transform_result" if getattr(client, "transform", False) else
-            "finops_cost_result" if getattr(client, "finops", False) else None)
+            "finops_cost_result" if getattr(client, "finops", False) else
+            "devops_result" if getattr(client, "devops", False) else None)
     return (
         Publication.destination == getattr(client, "destination", "product-context"),
         (Publication.payload["kind"].as_string() == kind if kind

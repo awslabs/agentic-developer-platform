@@ -48,6 +48,7 @@ on:
       - '.github/workflows/product-profile-*.yml'
       - 'modules/gateway/scripts/stage-contracts.sh'
       - 'modules/gateway/scripts/stage-l5-wheel.sh'
+      - 'modules/gateway/scripts/stage-common-wheel.sh'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
       # Persona-catalogue lockstep (#5420, PMM-03). The gateway serves personas
@@ -176,6 +177,7 @@ on:
       - 'platform/scripts/adversarial-e2e-config.json'
       - 'modules/gateway/src/**'
       - 'modules/L5-services/src/**'
+      - 'libs/python/adp-common/**'
       - 'modules/L5-services/tests/**'
       - 'modules/L5-services/infra/**'
       - 'modules/L5-services/scripts/**'
@@ -194,6 +196,7 @@ on:
       - '.github/workflows/product-profile-*.yml'
       - 'modules/gateway/scripts/stage-contracts.sh'
       - 'modules/gateway/scripts/stage-l5-wheel.sh'
+      - 'modules/gateway/scripts/stage-common-wheel.sh'
       - 'modules/gateway/scripts/pricing-rollout.py'
       - 'modules/gateway/scripts/migrate-before-rollout.py'
       # Persona-catalogue lockstep (#5420, PMM-03). The gateway serves personas
@@ -481,7 +484,7 @@ jobs:
           cache-dependency-path: modules/gateway/pyproject.toml
       - name: Install gateway test dependencies
         working-directory: modules/gateway
-        run: pip install -e '.[dev]' -e '../L5-services[dev]'
+        run: pip install -e '.[dev]' -e '../L5-services[dev]' -e '../../libs/python/adp-common[l5-consumers]'
       - name: Install chat-worker test dependencies
         working-directory: modules/agent-factory/agent
         run: npm ci --include=dev --ignore-scripts

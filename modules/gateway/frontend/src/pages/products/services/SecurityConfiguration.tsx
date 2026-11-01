@@ -1,19 +1,47 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { getSecurityConfiguration, getSecurityOptions, listSecurityBindings, saveSecurityConfiguration, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration as Configuration, type SecurityOptions, type Versioned } from '@/services/l5Services';
+import L5OwnerConsent from './L5OwnerConsent';
+import { useCallback, useEffect, useRef, useState, useId, type FormEvent, type ReactNode } from 'react';
+import SecurityEvidencePanel from './SecurityEvidencePanel';
+import SecurityLimits, { limitsDraft, parseLimits } from './SecurityLimits';
+import SecurityProfileRefresh from './SecurityProfileRefresh';
+import SourceCapturePreflight from './SourceCapturePreflight';
+import { ServiceSection, ProfileSetupSummary, CapabilitySummary } from './L5ServiceJourney';
+import type { RecordReference } from '@/services/products';
+import { isSecurityCapability } from '@/services/securityCapabilityReadiness';
+import { getSecurityConfiguration, getSecurityOptions, listSecurityBindings, saveSecurityConfiguration, securityReadinessSummary, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration as Configuration, type SecurityOptions, type Versioned } from '@/services/l5Services';
 
-interface Props { productId: string; projectId: string; tenantId?: string; onRead?: (configuration: Versioned<Configuration> | null, options: SecurityOptions | null) => void; onAccessDenied?: () => void }
+interface Props { bindingsPanel?: ReactNode; assessmentsPanel?: ReactNode; resultsPanel?: ReactNode; productId: string; projectId: string; tenantId?: string; onRead?: (configuration: Versioned<Configuration> | null, options: SecurityOptions | null) => void; onAccessDenied?: () => void }
 
 type Capability = SecurityOptions['capabilities'][number];
+const referenceKey = (ref?: RecordReference) => ref ? JSON.stringify([ref.tenant_id, ref.project_id, ref.source_connection_id, ref.record_type, ref.record_id, ref.record_revision]) : '';
+const sameReferences = (left: RecordReference[], right: RecordReference[]) =>
+  JSON.stringify(left.map(referenceKey).sort()) === JSON.stringify(right.map(referenceKey).sort());
 
 const failure = (error: unknown) => {
   if (typeof error === 'object' && error !== null && 'status' in error) {
     if (error.status === 412) return 'This configuration changed elsewhere. Refresh it before making another edit.';
     if (error.status === 403 || error.status === 404) return 'Security information is unavailable for this workspace.';
   }
-  return 'Security could not be loaded or saved. Try again.';
+  return 'The Security configuration request could not be confirmed.';
 };
 
-export default function SecurityConfiguration({ productId, projectId, tenantId, onRead, onAccessDenied }: Props) {
+type ScheduleRow = { triggerId: string; enabled: boolean; time: string; binding: string; sources: string[] };
+
+const scheduleCapabilities: Capability[] = ['threat_model', 'code_review'];
+const emptySchedule = (): ScheduleRow => ({ triggerId: '', enabled: false, time: '', binding: '', sources: [] });
+// Schedules are plain daily UTC cron expressions; the saved trigger identity never changes.
+const utcTimeOf = (expression?: string) => {
+  const parts = (expression ?? '').trim().split(/\s+/);
+  return parts.length === 5 && /^[0-9]{1,2}$/.test(parts[0]) && /^[0-9]{1,2}$/.test(parts[1])
+    && parts.slice(2).join(' ') === '* * *' && Number(parts[0]) < 60 && Number(parts[1]) < 24
+    ? `${parts[1].padStart(2, '0')}:${parts[0].padStart(2, '0')}` : '';
+};
+const cronOf = (time: string) => {
+  const match = /^([01][0-9]|2[0-3]):([0-5][0-9])$/.exec(time.trim());
+  return match ? `${Number(match[2])} ${Number(match[1])} * * *` : '';
+};
+
+export default function SecurityConfiguration({ productId, projectId, tenantId, onRead, onAccessDenied, bindingsPanel, assessmentsPanel, resultsPanel }: Props) {
+  const formId = `security-configuration-${useId()}`;
   const [options, setOptions] = useState<SecurityOptions | null>(null);
   const hadConfiguration = useRef(false);
   const [configuration, setConfiguration] = useState<Versioned<Configuration> | null>(null);
@@ -29,19 +57,27 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   const [manualBinding, setManualBinding] = useState('');
   const [manualSources, setManualSources] = useState<string[]>([]);
   const [manualTriggerId, setManualTriggerId] = useState('');
+  const [schedules, setSchedules] = useState<Record<string, ScheduleRow>>({});
   const [pollInterval, setPollInterval] = useState(600);
   const [pollGrace, setPollGrace] = useState(300);
   const [stallAfter, setStallAfter] = useState('');
   const [visibility, setVisibility] = useState<'only_me' | 'product_team'>('only_me');
   const [enabled, setEnabled] = useState(false);
+  const [limits, setLimits] = useState(limitsDraft());
+  const [limitsTouched, setLimitsTouched] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [conflicted, setConflicted] = useState(false);
   const [needFreshEdit, setNeedFreshEdit] = useState(false);
   const [editedSinceRefresh, setEditedSinceRefresh] = useState(false);
+  const [evidenceChallenge, setEvidenceChallenge] = useState<string | undefined>();
+  const [evidenceReceipt, setEvidenceReceipt] = useState<string | undefined>();
+  const [evidenceUncertain, setEvidenceUncertain] = useState(false);
+  const generation = useRef(0);
 
   const load = useCallback(async () => {
+    const request = ++generation.current;
     setBusy(true);
     setError('');
     try {
@@ -60,34 +96,48 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       if ([...choices.connections, ...choices.sources].some(source => (tenantId ?? current?.value.scope.tenant_id) && source.tenant_id !== (tenantId ?? current?.value.scope.tenant_id)
         || source.project_id !== projectId)) throw { status: 403 };
       const bindingPage = current ? await listSecurityBindings(productId, projectId) : { items: [] };
+      if (request !== generation.current) return;
       if (bindingPage.items.some(binding => !matchesSecurityScope(binding.scope, current?.value.scope, productId, projectId))) throw { status: 403 };
       if (current) hadConfiguration.current = true;
-      setOptions(choices);
+      setOptions({ ...choices, capabilities: choices.capabilities.filter(isSecurityCapability) });
       setConfiguration(current);
       onRead?.(current, choices);
       const manual = current?.value.settings.triggers.find(item => item.kind === 'manual');
       setManualEnabled(manual?.enabled ?? false);
-      setManualCapability((manual?.capability as Capability | undefined) ?? '');
+      setManualCapability(isSecurityCapability(manual?.capability) ? manual.capability : '');
       setManualBinding(manual?.binding_id ?? '');
       setManualTriggerId(manual?.trigger_id ?? '');
-      setManualSources(choices.sources.flatMap((source, index) => manual?.source_refs.some(item => JSON.stringify(item) === JSON.stringify(source)) ? [String(index)] : []));
+      setManualSources(choices.sources.flatMap((source, index) => manual?.source_refs.some(item => referenceKey(item) === referenceKey(source)) ? [String(index)] : []));
+      const scheduled = current?.value.settings.triggers.filter(item => item.kind === 'schedule') ?? [];
+      setSchedules(Object.fromEntries(scheduleCapabilities.map(capability => {
+        const trigger = scheduled.find(item => item.capability === capability);
+        return [capability, trigger ? {
+          triggerId: trigger.trigger_id, enabled: trigger.enabled, time: utcTimeOf(trigger.schedule),
+          binding: trigger.binding_id ?? '',
+          sources: choices.sources.flatMap((source, index) => trigger.source_refs.some(item => referenceKey(item) === referenceKey(source)) ? [String(index)] : []),
+        } : emptySchedule()];
+      })));
       setPollInterval(current?.value.settings.monitoring?.poll_interval_seconds ?? 600);
       setPollGrace(current?.value.settings.monitoring?.poll_grace_seconds ?? 300);
       setStallAfter(String(current?.value.settings.monitoring?.stall_after_seconds ?? ''));
       setBindings(bindingPage.items);
-      setSources(choices.sources.flatMap((source, index) => current?.value.settings.source_refs.some(item => JSON.stringify(item) === JSON.stringify(source)) ? [String(index)] : []));
+      setSources(choices.sources.flatMap((source, index) => current?.value.settings.source_refs.some(item => referenceKey(item) === referenceKey(source)) ? [String(index)] : []));
       setOverrideReason('');
       setSourceSelectionTouched(false);
-      setCapabilities(current?.value.settings.capabilities ?? []);
+      setCapabilities((current?.value.settings.capabilities ?? []).filter(isSecurityCapability));
       const selectedConnection = current?.value.settings.connection_ref;
-      setConnection(selectedConnection ? String(choices.connections.findIndex(item => JSON.stringify(item) === JSON.stringify(selectedConnection))) : '');
+      setConnection(selectedConnection ? String(choices.connections.findIndex(item => referenceKey(item) === referenceKey(selectedConnection))) : '');
       setRegion(current?.value.settings.region ?? '');
       setVisibility(current?.value.settings.visibility ?? 'only_me');
       setEnabled(current?.value.settings.enabled ?? false);
+      setLimits(limitsDraft(current?.value.settings.limits));
+      setLimitsTouched(false);
       setMessage('');
       setConflicted(false);
       setEditedSinceRefresh(false);
     } catch (readError) {
+      if (request !== generation.current) return;
+      setConflicted(true);
       setOptions(null);
       setConfiguration(null);
       setBindings([]);
@@ -95,38 +145,69 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setError(failure(readError));
       if (typeof readError === 'object' && readError !== null && 'status' in readError && (readError.status === 403 || readError.status === 404)) onAccessDenied?.();
     } finally {
-      setBusy(false);
+      if (request === generation.current) setBusy(false);
     }
   }, [productId, projectId, tenantId, onRead, onAccessDenied]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    setEvidenceChallenge(undefined);
+    setEvidenceReceipt(undefined);
+    setEvidenceUncertain(false);
+    void load();
+    return () => { generation.current += 1; };
+  }, [load]);
+
+  const handleEvidenceReconciled = useCallback(() => { setEvidenceUncertain(false); void load(); }, [load]);
+  const handleEvidenceChallenge = useCallback<Parameters<typeof SecurityEvidencePanel>[0]['onChallenge']>(challenge => {
+    setEvidenceChallenge(challenge?.id); setEvidenceReceipt(challenge?.receipt);
+    if (challenge?.id && challenge.id !== evidenceChallenge) setEvidenceUncertain(false);
+    if (challenge) { setRegion(challenge.region); setOverrideReason(challenge.reason); setEditedSinceRefresh(true); }
+  }, [evidenceChallenge]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!options || busy || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)) return;
+    if (!options || busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)) return;
     const previous = configuration?.value.settings;
+    let selectedLimits;
+    try {
+      selectedLimits = limitsTouched ? parseLimits(limits, tenantId ?? configuration?.value.scope.tenant_id ?? '', projectId) : undefined;
+      if (selectedLimits && stallAfter.trim() && Number(stallAfter) > selectedLimits.deadline_seconds) throw new Error('Stall detection must not exceed the run deadline.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Review the assessment limits.'); return; }
     const chosenConnection = connection !== '' ? options.connections[Number(connection)] : undefined;
     const chosenSources = sources.map(index => options.sources[Number(index)]).filter(item => item !== undefined);
     const changedFields = {
-      ...(chosenConnection && JSON.stringify(chosenConnection) !== JSON.stringify(previous?.connection_ref) ? { connection_ref: chosenConnection } : {}),
+      ...(chosenConnection && referenceKey(chosenConnection) !== referenceKey(previous?.connection_ref) ? { connection_ref: chosenConnection } : {}),
       ...(region.trim() && region.trim() !== previous?.region ? { region: region.trim() } : {}),
-      ...(sourceSelectionTouched && JSON.stringify(chosenSources) !== JSON.stringify(previous?.source_refs ?? []) ? { source_refs: chosenSources } : {}),
+      ...(sourceSelectionTouched && !sameReferences(chosenSources, previous?.source_refs ?? []) ? { source_refs: chosenSources } : {}),
     };
     const selectedSources = manualSources.map(index => options.sources[Number(index)]).filter(item => item !== undefined);
     const configuredSources = 'source_refs' in changedFields ? chosenSources : previous?.source_refs ?? [];
     if (manualEnabled && (!enabled || !manualCapability || !manualBinding || !selectedSources.length
-      || !selectedSources.every(item => configuredSources.some(source => JSON.stringify(source) === JSON.stringify(item))
+      || !selectedSources.every(item => configuredSources.some(source => referenceKey(source) === referenceKey(item))
         && item.record_type === (manualCapability === 'threat_model' ? 'document' : 'repository_commit'))
       || !bindings.some(binding => binding.binding_id === manualBinding && binding.state === 'ready'
         && binding.configuration_id === configuration?.value.configuration_id))) {
       setError('An enabled manual trigger needs an enabled configuration, ready binding, capability and matching pinned sources.');
       return;
     }
+    const scheduleRows = scheduleCapabilities.map(capability => ({ capability, row: schedules[capability] ?? emptySchedule() }));
+    if (scheduleRows.filter(({ row }) => row.enabled).some(({ capability, row }) => !enabled || !capabilities.includes(capability)
+      || !cronOf(row.time) || !row.sources.length
+      || !bindings.some(binding => binding.binding_id === row.binding && binding.state === 'ready'
+        && binding.configuration_id === configuration?.value.configuration_id)
+      || !row.sources.map(index => options.sources[Number(index)]).every(item => item !== undefined
+        && configuredSources.some(source => referenceKey(source) === referenceKey(item))
+        && item.record_type === (capability === 'threat_model' ? 'document' : 'repository_commit')))) {
+      setError('An enabled nightly schedule needs an enabled configuration, its selected capability, a ready binding, a UTC time and matching pinned sources.');
+      return;
+    }
     if (Object.keys(changedFields).length && !overrideReason.trim()) {
-      setError('Explain why Security uses these connection, region or source choices instead of inherited Product values.');
+      setError('Explain why Security uses these connection, region or source choices and identify any override of Product sources.');
       return;
     }
     setBusy(true);
+    const request = generation.current;
+    onRead?.(null, null);
     setError('');
     setMessage('');
     try {
@@ -138,6 +219,23 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       if (manualEnabled) triggers.push({ trigger_id: triggerId, kind: 'manual', enabled: true, capability: manualCapability,
         binding_id: manualBinding, source_refs: selectedSources, debounce_seconds: 0 });
       else if (existingManual) triggers.push({ ...existingManual, enabled: false });
+      const scheduleIds: Record<string, string> = {};
+      for (const { capability, row } of scheduleRows) {
+        const existing = (previous?.triggers ?? []).find(item => item.kind === 'schedule' && item.capability === capability);
+        if (!row.enabled && !existing) continue;
+        // Disabling keeps the original trigger identity, schedule and pinned
+        // scope so retained receipts stay readable and re-enabling is explicit.
+        const identifier = existing?.trigger_id || row.triggerId || crypto.randomUUID();
+        const replaced = triggers.findIndex(item => item.trigger_id === identifier);
+        if (replaced >= 0) triggers.splice(replaced, 1);
+        triggers.push(row.enabled
+          ? { trigger_id: identifier, kind: 'schedule', enabled: true, capability, binding_id: row.binding,
+            source_refs: row.sources.map(index => options.sources[Number(index)]).filter(item => item !== undefined),
+            debounce_seconds: 0, schedule: cronOf(row.time) }
+          : { ...(existing ?? {}), trigger_id: identifier, kind: 'schedule', enabled: false, capability,
+            source_refs: existing?.source_refs ?? [], debounce_seconds: existing?.debounce_seconds ?? 0 });
+        scheduleIds[capability] = identifier;
+      }
       const saved = await saveSecurityConfiguration(productId, projectId, {
         capabilities, enabled, visibility,
         exclusions: previous?.exclusions ?? [],
@@ -148,60 +246,82 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         ...('source_refs' in changedFields ? { source_refs: chosenSources } : {}),
         ...(chosenConnection ? { connection_ref: chosenConnection } : {}),
         ...(region.trim() ? { region: region.trim() } : {}),
+        ...(selectedLimits ? { limits: selectedLimits } : {}),
 
-      }, configuration?.etag);
+      }, configuration?.etag, evidenceReceipt, evidenceChallenge);
+      if (request !== generation.current) return;
       if (!matchesSecurityScope(saved.value.scope, configuration?.value.scope ?? saved.value.scope, productId, projectId)
         || (tenantId && saved.value.scope.tenant_id !== tenantId)) throw { status: 403 };
       hadConfiguration.current = true;
       setConfiguration(saved);
+      setEvidenceChallenge(undefined);
+      setEvidenceReceipt(undefined);
       setManualTriggerId(manualEnabled ? triggerId : '');
+      setSchedules(current => Object.fromEntries(scheduleCapabilities.map(capability => [capability, {
+        ...(current[capability] ?? emptySchedule()),
+        triggerId: scheduleIds[capability] ?? current[capability]?.triggerId ?? '',
+      }])));
       onRead?.(saved, options);
       setOverrideReason('');
       setSourceSelectionTouched(false);
       setNeedFreshEdit(false);
       setEditedSinceRefresh(false);
+      setLimitsTouched(false);
       setMessage(`Security configuration saved at revision ${saved.value.revision}. No provider setup or assessment was started.`);
     } catch (saveError) {
+      if (request !== generation.current) return;
       if (typeof saveError === 'object' && saveError !== null && 'status' in saveError && saveError.status === 412) {
         setConflicted(true);
         setNeedFreshEdit(true);
         setEditedSinceRefresh(false);
         onRead?.(null, null);
       }
-      setError(failure(saveError));
+      if (evidenceChallenge) {
+        setEvidenceUncertain(true);
+        setError('The acceptance save may have completed. Read request status and use Reconcile original save before continuing. Do not save again.');
+      } else {
+        setConflicted(true);
+        onRead?.(null, null);
+        setError(`${failure(saveError)} Reload Security configuration and review the saved revision before another change.`);
+      }
       if (typeof saveError === 'object' && saveError !== null && 'status' in saveError && (saveError.status === 403 || saveError.status === 404)) onAccessDenied?.();
     } finally {
-      setBusy(false);
+      if (request === generation.current) setBusy(false);
     }
   }
 
-  return <section aria-label="Security configuration" className="blueprint-card product-card space-y-4">
-    <h3>Security configuration</h3>
-    <p>Profile details and authorized sources are reused. Saving configuration does not set up a provider or start a scan.</p>
-    {error && <p role="alert">{error}</p>}
-    {message && <p role="status">{message}</p>}
-    {needFreshEdit && !conflicted && !editedSinceRefresh && <p role="status">Latest configuration loaded. Review it and make a new edit before saving; the stale changes were not replayed.</p>}
-    <button type="button" className="product-text-button" onClick={() => void load()} disabled={busy}>Refresh Security configuration</button>
-    {busy && !options && <p role="status">Loading Security choices…</p>}
-    {options && <>
-      {options.unavailable_reasons.length > 0 && <p role="status">Unavailable choices: {options.unavailable_reasons.join(', ').replace(/_/g, ' ')}</p>}
-      {configuration ? <dl>
-        <div><dt>Configuration revision</dt><dd>{configuration.value.revision}</dd></div>
+  const markEdited = (event: FormEvent<HTMLElement>) => {
+    if (!(event.target instanceof HTMLInputElement && event.target.name === 'override-reason')) setEditedSinceRefresh(true);
+  };
+  const editingLocked = busy || conflicted || evidenceUncertain;
+  return <section aria-label="Security configuration" className="space-y-5">
+    <ServiceSection service="security" step="setup" description="Review the Product context, choose the AWS connection and prepare the provider binding.">
+      <ProfileSetupSummary configuration={configuration?.value ?? null} productId={productId} projectId={projectId} />
+      {configuration && <SourceCapturePreflight productId={productId} projectId={projectId}
+        configurationId={configuration.value.configuration_id} configurationRevision={configuration.value.revision}
+        disabled={busy || conflicted || evidenceUncertain || editedSinceRefresh} />}
+      <h3>Security configuration</h3>
+      {configuration && <dl>
         <div><dt>Configured state</dt><dd>{configuration.value.state}</dd></div>
         <div><dt>Profile handoff</dt><dd>{configuration.value.handoff_state}</dd></div>
-        <div><dt>Inherited from Product</dt><dd>{configuration.value.inherited_fields.join(', ') || 'None'}</dd></div>
-        <div><dt>Source revisions</dt><dd>{configuration.value.settings.source_refs.map(ref => ref.record_revision).join(', ') || 'No authorized sources selected'}</dd></div>
         <div><dt>Missing requirements</dt><dd>{configuration.value.gaps.join(', ') || 'None'}</dd></div>
-      </dl> : <p>No Security configuration is saved yet. Select a capability to begin.</p>}
-      <form onSubmit={event => void save(event)} onChangeCapture={event => {
-        if (!(event.target instanceof HTMLInputElement && event.target.name === 'override-reason')) setEditedSinceRefresh(true);
-      }} className="space-y-4">
-        <fieldset><legend>Security capabilities</legend>
-          {options.capabilities.map(capability => <label className="block" key={capability}>
-            <input type="checkbox" checked={capabilities.includes(capability)} onChange={event => setCapabilities(current => event.target.checked ? [...current, capability] : current.filter(item => item !== capability))} /> {capability.replace(/_/g, ' ')}
-          </label>)}
-          {!options.capabilities.length && <p>No Security capabilities are selected in this Product profile.</p>}
-        </fieldset>
+      </dl>}
+      {configuration?.value.gaps.includes('limits') && <p>Assessment limits are missing. Complete the limits and existing budget policy below.</p>}
+      <p>Product purpose, classification and authorized sources are reused. Choose the AWS connection and region explicitly.</p>
+      {error && <p role="alert">{error}</p>}
+      {message && <p role="status">{message}</p>}
+      {needFreshEdit && !conflicted && !editedSinceRefresh && <p role="status">Latest configuration loaded. Review it and make a new edit before saving; the stale changes were not replayed.</p>}
+      <button type="button" className="product-text-button" onClick={() => void load()} disabled={busy}>Refresh Security configuration</button>
+      {configuration && <SecurityProfileRefresh key={`${productId}:${projectId}:${configuration.value.hash}`} productId={productId} projectId={projectId}
+        configuration={configuration} disabled={busy || conflicted || evidenceUncertain} dirty={editedSinceRefresh}
+        onBusy={value => { setBusy(value); if (value) onRead?.(null, null); }} onApplied={load} onUncertain={() => { setConflicted(true); onRead?.(null, null); }}
+        onAccessDenied={() => { setOptions(null); setConfiguration(null); onRead?.(null, null); onAccessDenied?.(); }} />}
+      {busy && !options && <p role="status">Loading Security choices…</p>}
+      {options && <>
+        {options.unavailable_reasons.length > 0 && <p role="status">Unavailable choices: {options.unavailable_reasons.join(', ').replace(/_/g, ' ')}</p>}
+        {!configuration && <p>No Security configuration is saved yet. Select a capability below, review setup, then save.</p>}
+        <form id={formId} onSubmit={event => void save(event)} onChangeCapture={markEdited} className="space-y-4">
+        <fieldset disabled={editingLocked}>
         <fieldset><legend>Source revisions for Security</legend>
           {options.sources.map((source, index) => <label className="block" key={`${source.source_connection_id}:${source.record_id}:${source.record_revision}`}>
             <input type="checkbox" checked={sources.includes(String(index))} onChange={event => { setSourceSelectionTouched(true); setSources(current => event.target.checked ? [...current, String(index)] : current.filter(item => item !== String(index))); }} /> {source.record_type} {source.record_id} (revision {source.record_revision})
@@ -222,34 +342,105 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         <label className="block">Visibility <select value={visibility} onChange={event => setVisibility(event.target.value as typeof visibility)}>
           <option value="only_me">Only me</option><option value="product_team">Product team</option>
         </select></label>
-        <label className="block">Reason for explicit Security choices <input name="override-reason" className="mt-1 block rounded border p-2" value={overrideReason} onChange={event => setOverrideReason(event.target.value)} placeholder="Why these choices differ from the Product profile" /></label>
+        <label className="block">Reason for explicit Security choices <input name="override-reason" className="mt-1 block rounded border p-2" value={overrideReason} onChange={event => setOverrideReason(event.target.value)} placeholder="Explain the AWS choices or overrides of Product sources" /></label>
         <label className="block"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Enable configuration</label>
+        <SecurityLimits value={limits} onChange={value => { setLimits(value); setLimitsTouched(true); }} />
+        </fieldset>
+        </form>
+      </>}
+      <L5OwnerConsent service="security" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={busy || conflicted || evidenceUncertain} />
+      {bindingsPanel ?? <p>Save a Security configuration to create or inspect a provider binding.</p>}
+      <fieldset disabled={busy}><SecurityEvidencePanel productId={productId} projectId={projectId} tenantId={tenantId}
+        onReconciled={handleEvidenceReconciled} onChallenge={handleEvidenceChallenge} /></fieldset>
+    </ServiceSection>
+    <ServiceSection service="security" step="capabilities" description="Choose what Security should assess for this Product.">
+      <CapabilitySummary service="security" capabilities={options?.capabilities ?? []} selected={capabilities} />
+      <p>Select capabilities below, then complete setup and owner authorization before running an assessment.</p>
+      {options ? <div onChangeCapture={markEdited}>
+        <fieldset disabled={editingLocked}><legend>Security capabilities</legend>
+          {options.capabilities.map(capability => <label className="block" key={capability}>
+            <input form={formId} type="checkbox" checked={capabilities.includes(capability)} onChange={event => setCapabilities(current => event.target.checked ? [...current, capability] : current.filter(item => item !== capability))} /> {capability.replace(/_/g, ' ')}
+          </label>)}
+          {!options.capabilities.length && <p>No Security capabilities are selected in this Product profile.</p>}
+        </fieldset>
+      </div> : <p>Load the Product choices to select Security capabilities.</p>}
+    </ServiceSection>
+    <ServiceSection service="security" step="runs" description="Save manual or daily schedules, then start and monitor assessments.">
+      {options && <fieldset disabled={editingLocked} onChangeCapture={markEdited} className="space-y-4">
+        <details className="border rounded p-3">
+        <summary>Advanced monitoring settings</summary>
         <fieldset className="space-y-2"><legend>Assessment monitoring policy</legend>
-          <label className="block">Poll interval (seconds) <input type="number" min={60} max={900} value={pollInterval} onChange={event => setPollInterval(Number(event.target.value))} /></label>
-          <label className="block">Poll grace (seconds) <input type="number" min={60} max={900} value={pollGrace} onChange={event => setPollGrace(Number(event.target.value))} /></label>
-          <label className="block">Suspected stall after (seconds, optional) <input type="number" min={Math.max(600, 2 * pollInterval)} max={86400} value={stallAfter} onChange={event => setStallAfter(event.target.value)} /></label>
+          <label className="block">Poll interval (seconds) <input form={formId} type="number" min={60} max={900} value={pollInterval} onChange={event => setPollInterval(Number(event.target.value))} /></label>
+          <label className="block">Poll grace (seconds) <input form={formId} type="number" min={60} max={900} value={pollGrace} onChange={event => setPollGrace(Number(event.target.value))} /></label>
+          <label className="block">Suspected stall after (seconds, optional) <input form={formId} type="number" min={Math.max(600, 2 * pollInterval)} max={86400} value={stallAfter} onChange={event => setStallAfter(event.target.value)} /></label>
           <p>A suspected stall is advisory and never starts another assessment.</p>
         </fieldset>
+        </details>
         <fieldset className="space-y-2"><legend>Manual assessment trigger</legend>
-          <label className="block"><input type="checkbox" checked={manualEnabled} onChange={event => setManualEnabled(event.target.checked)} /> Allow manual assessments</label>
-          <label className="block">Trigger capability <select value={manualCapability} onChange={event => { setManualCapability(event.target.value as Capability); setManualSources([]); }}>
+          <label className="block"><input form={formId} type="checkbox" checked={manualEnabled} onChange={event => setManualEnabled(event.target.checked)} /> Allow manual assessments</label>
+          <label className="block">Trigger capability <select form={formId} value={manualCapability} onChange={event => { setManualCapability(event.target.value as Capability); setManualSources([]); }}>
             <option value="">Select capability</option>{capabilities.map(item => <option key={item} value={item}>{item.replace(/_/g, ' ')}</option>)}
           </select></label>
-          <label className="block">Trigger binding <select value={manualBinding} onChange={event => setManualBinding(event.target.value)}>
+          <label className="block">Trigger binding <select form={formId} value={manualBinding} onChange={event => setManualBinding(event.target.value)}>
             <option value="">Select a ready binding</option>{bindings.filter(item => item.state === 'ready' && item.configuration_id === configuration?.value.configuration_id).map(item =>
               <option key={item.binding_id} value={item.binding_id}>{item.binding_id}</option>)}
           </select></label>
           <fieldset><legend>Trigger source revisions</legend>
             {options.sources.map((item, index) => ({ item, index })).filter(({ item }) =>
               item.record_type === (manualCapability === 'threat_model' ? 'document' : 'repository_commit')
-              && (configuration?.value.settings.source_refs ?? []).some(source => JSON.stringify(source) === JSON.stringify(item)))
+              && (configuration?.value.settings.source_refs ?? []).some(source => referenceKey(source) === referenceKey(item)))
               .map(({ item, index }) => <label className="block" key={`${item.record_id}:${item.record_revision}`}>
-                <input type="checkbox" checked={manualSources.includes(String(index))} onChange={event => setManualSources(current => event.target.checked ? [...current, String(index)] : current.filter(source => source !== String(index)))} /> {item.record_id} (revision {item.record_revision})
+                <input form={formId} type="checkbox" checked={manualSources.includes(String(index))} onChange={event => setManualSources(current => event.target.checked ? [...current, String(index)] : current.filter(source => source !== String(index)))} /> {item.record_id} (revision {item.record_revision})
               </label>)}
           </fieldset>
         </fieldset>
-        <button className="product-primary" type="submit" disabled={busy || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save Security configuration</button>
-      </form>
-    </>}
+        <fieldset className="space-y-2"><legend>Scheduled assessments (daily UTC)</legend>
+          <p>Choose a daily UTC time and pinned sources. Owner authorization expires within 24 hours; the owner must review and explicitly grant fresh consent in Setup before it expires.</p>
+          <p>Inspect assessment history below to check scheduled work.</p>
+          <details className="border rounded p-3">
+            <summary>Schedule details and authorization</summary>
+            <p>Each capability keeps one schedule with a stable identity. Manual assessments remain available separately. Disabling a schedule keeps its identity and retained receipts.</p>
+            <p>Schedules use the selected source revisions until you change them. Saving does not start an assessment or grant execution consent. Expired or revoked consent blocks that occurrence with schedule_consent_required.</p>
+            <p>Review execution consent in Setup for the selected binding and sources. Each new grant requires an explicit owner action. Advanced release verification only permits evidence sharing.</p>
+            <p>Next-run and last-tick status are not available in this editor.</p>
+          </details>
+          {scheduleCapabilities.map(capability => {
+            const row = schedules[capability] ?? emptySchedule();
+            const bound = bindings.find(item => item.binding_id === row.binding);
+            return <div key={capability} aria-label={`Scheduled ${capability}`} className="space-y-1 border-t pt-2">
+              <p>{capability.replace(/_/g, ' ')} · trigger {row.triggerId || 'assigned on first save'}</p>
+              {!capabilities.includes(capability) && <p>Select this capability above before enabling its schedule.</p>}
+              <label className="block"><input form={formId} type="checkbox" aria-label={`Enable scheduled ${capability}`} checked={row.enabled}
+                onChange={event => setSchedules(current => ({ ...current, [capability]: { ...row, enabled: event.target.checked } }))} /> Assess on a daily UTC schedule</label>
+              <label className="block">Daily UTC time <input form={formId} type="time" aria-label={`Daily UTC time for ${capability}`} value={row.time}
+                onChange={event => setSchedules(current => ({ ...current, [capability]: { ...row, time: event.target.value } }))} /></label>
+              <label className="block">Schedule binding <select form={formId} aria-label={`Schedule binding for ${capability}`} value={row.binding}
+                onChange={event => setSchedules(current => ({ ...current, [capability]: { ...row, binding: event.target.value } }))}>
+                <option value="">Select a ready binding</option>
+                {bindings.filter(item => item.state === 'ready' && item.configuration_id === configuration?.value.configuration_id).map(item =>
+                  <option key={item.binding_id} value={item.binding_id}>{item.binding_id}</option>)}
+              </select></label>
+              <fieldset><legend>Pinned schedule sources</legend>
+                {options.sources.map((item, index) => ({ item, index })).filter(({ item }) =>
+                  item.record_type === (capability === 'threat_model' ? 'document' : 'repository_commit')
+                  && (configuration?.value.settings.source_refs ?? []).some(source => referenceKey(source) === referenceKey(item)))
+                  .map(({ item, index }) => <label className="block" key={`${item.record_id}:${item.record_revision}`}>
+                    <input form={formId} type="checkbox" checked={row.sources.includes(String(index))}
+                      onChange={event => setSchedules(current => ({ ...current, [capability]: { ...row,
+                        sources: event.target.checked ? [...row.sources, String(index)] : row.sources.filter(source => source !== String(index)) } }))} /> {item.record_id} (revision {item.record_revision})
+                  </label>)}
+              </fieldset>
+              <p>Binding readiness: {bound ? (securityReadinessSummary(bound.readiness) || 'not yet verified') : 'select a ready binding'}</p>
+            </div>;
+          })}
+        </fieldset>
+        <button form={formId} className="product-primary" type="submit" disabled={busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save Security configuration</button>
+        <p>Save all choices together, then start provider setup or an assessment separately.</p>
+      </fieldset>}
+      {assessmentsPanel ?? <p>Save configuration and prepare a binding before starting assessments. Run history will appear here.</p>}
+    </ServiceSection>
+    <ServiceSection service="security" step="results" description="Inspect assessment coverage, findings, triage and publication.">
+      {resultsPanel ?? <p>Results appear here after an assessment produces output.</p>}
+    </ServiceSection>
   </section>;
 }

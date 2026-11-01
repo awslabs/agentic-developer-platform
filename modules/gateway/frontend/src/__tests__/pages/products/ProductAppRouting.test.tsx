@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -31,10 +31,14 @@ const profile: ProductProfile = { product_id: 'product-1', project_id: 'project-
   name: 'Example Planner', purpose: 'Coordinate small releases', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'actor-a' },
 } };
 
-function renderApp() {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MemoryRouter initialEntries={['/products']}><App /></MemoryRouter>
-  </QueryClientProvider>);
+async function renderApp() {
+  // Settle the real feature query and lazy route before starting user actions.
+  // Otherwise the one-second element wait also times cold route initialization.
+  await act(async () => {
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/products']}><App /></MemoryRouter>
+    </QueryClientProvider>);
+  });
 }
 
 describe('production Product routes', () => {
@@ -64,7 +68,7 @@ describe('production Product routes', () => {
       if (!stored) throw new Error('Missing independent readback');
       return stored;
     });
-    renderApp();
+    await renderApp();
     await user.click(await screen.findByRole('link', { name: 'Create product' }));
     await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Example Planner');
     await user.type(screen.getByRole('textbox', { name: 'Purpose' }), 'Coordinate small releases');
@@ -77,7 +81,7 @@ describe('production Product routes', () => {
 
   it('does not expose Product navigation or content when the backend flag is off', async () => {
     vi.mocked(fetchFeatures).mockResolvedValue({ product_profile: false } as Awaited<ReturnType<typeof fetchFeatures>>);
-    renderApp();
+    await renderApp();
     expect(await screen.findByText('Home')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Products' })).not.toBeInTheDocument();
     expect(createProduct).not.toHaveBeenCalled();

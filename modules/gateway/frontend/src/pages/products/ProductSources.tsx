@@ -1,3 +1,4 @@
+import JiraContextSources from './JiraContextSources';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LineIcon } from '@/components/ui/LineIcon';
@@ -290,6 +291,7 @@ export default function ProductSources({ productId, projectId, onSaved, section 
 
   return <section aria-label="Project sources" className="blueprint-card product-card product-sources space-y-3">
     <h2 className="text-xl font-semibold">{section === 'basic' ? 'Connections' : section === 'advanced' ? 'Environments & delivery' : 'Existing Project sources'}</h2>
+    {section !== 'advanced' && <JiraContextSources key={scope} productId={productId} projectId={projectId} onSaved={onSaved} />}
     <p>Choose from your organization’s connected tools. You can save your product and connect tools later.</p>
     {coverage === 'loading' && <p role="status">Checking authorized connections…</p>}
     {coverage === 'unavailable' && <p role="alert">Sources unavailable. Retry or check your connections; Product saving remains available.</p>}

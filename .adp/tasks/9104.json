@@ -1,0 +1,802 @@
+{
+  "version": 2,
+  "issue": 9104,
+  "updated_at": "2026-10-29T02:00:07.851Z",
+  "node_address": "l5-well-architected-9078/epic-9078/w02-execution-clients/wa06-build",
+  "flow_id": "b5ebabe6-5ffc-449c-9d06-229b459d2c29",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Use the same review across the Product UI, CLI, and MCP",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c3",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-t5",
+        "AC-01-t6",
+        "AC-01-t7"
+      ],
+      "completed": 10,
+      "total": 11
+    },
+    {
+      "id": "P2",
+      "title": "Run recurring reviews only when enabled and currently authorized",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Show honest execution and evidence states in every client",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "P4",
+      "title": "Prove the three review scenarios and publish a reviewable change",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Clear the failed required lint check while preserving reviewed behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-RUFF-01"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "P6",
+      "title": "Keep the installed command inventory consistent with the CLI",
+      "status": "done",
+      "taskIds": [
+        "CI-MANIFEST-01"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose Well-Architected reviews in the Product Services UI",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous implementation and UI repair results retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the same review across the Product UI, CLI, and MCP"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous implementation and UI repair results retained; unchanged in this batch."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose scoped Well-Architected review operations in adp service",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous implementation retained. Installed manifest now includes publication readback; CLI runtime unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the same review across the Product UI, CLI, and MCP"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous implementation retained. Installed manifest now includes publication readback; CLI runtime unchanged."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose the same review operations through authenticated MCP",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous completion retained; MCP unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the same review across the Product UI, CLI, and MCP"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous completion retained; MCP unchanged."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire all three clients to the Product-scoped review API",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous completion retained; no wiring changes.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the same review across the Product UI, CLI, and MCP"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous completion retained; no wiring changes."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run UI, CLI, and MCP scoped-client fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c3",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Previous cross-client results retained. Well-Architected CLI fixtures pass in this batch; UI/MCP fixtures not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the same review across the Product UI, CLI, and MCP"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous cross-client results retained. Well-Architected CLI fixtures pass in this batch; UI/MCP fixtures not rerun."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify foreign-project denial in client fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "CLI denial fixtures pass; previous UI/MCP denial results retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the same review across the Product UI, CLI, and MCP"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "CLI denial fixtures pass; previous UI/MCP denial results retained."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify replay cannot duplicate paid work",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Previous SQLite replay evidence retained; not rerun and not live-provider evidence.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the same review across the Product UI, CLI, and MCP"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous SQLite replay evidence retained; not rerun and not live-provider evidence."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify served UI, installed CLI, and authenticated MCP against live API and provider readback",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA06/WA07 need served and installed clients, an eligible authorized fixture and independent API/SQL/provider readback. Outside this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the same review across the Product UI, CLI, and MCP"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA06/WA07 need served and installed clients, an eligible authorized fixture and independent API/SQL/provider readback. Outside this repair."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run frontend unit tests with scoped synthetic Product review fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Previous 20-test Well-Architected and 135-test frontend results, build and ESLint evidence retained; not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the same review across the Product UI, CLI, and MCP"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous 20-test Well-Architected and 135-test frontend results, build and ESLint evidence retained; not rerun."
+    },
+    {
+      "id": "AC-01-t6",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run CLI unit and compatibility tests with scoped synthetic review fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "All 33 manifest and Well-Architected CLI tests pass. Previous broader compatibility evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the same review across the Product UI, CLI, and MCP"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "All 33 manifest and Well-Architected CLI tests pass. Previous broader compatibility evidence retained."
+    },
+    {
+      "id": "AC-01-t7",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run authenticated MCP route and stdio bridge fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Previous authenticated-route and stdio-bridge results retained; not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the same review across the Product UI, CLI, and MCP"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous authenticated-route and stdio-bridge results retained; not rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Admit explicitly enabled Well-Architected schedule events with deduplication",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous completion retained; schedule admission unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run recurring reviews only when enabled and currently authorized"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous completion retained; schedule admission unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Route Well-Architected ticks through the existing event worker",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous completion retained; no producer deployed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run recurring reviews only when enabled and currently authorized"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous completion retained; no producer deployed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run controlled-clock schedule and event replay fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Previous fixed-clock SQLite results retained; not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run recurring reviews only when enabled and currently authorized"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous fixed-clock SQLite results retained; not rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove disabled schedules create no review run",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Previous rejected-receipt and zero-run assertions retained; not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run recurring reviews only when enabled and currently authorized"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous rejected-receipt and zero-run assertions retained; not rerun."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove revoked authority and exhausted budget create no native generation",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Previous synthetic delegation and SQL budget-denial evidence retained; not rerun and not live evidence.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run recurring reviews only when enabled and currently authorized"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous synthetic delegation and SQL budget-denial evidence retained; not rerun and not live evidence."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify deployed schedule fixture and native provider readback",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: WA06/WA07 need a deployed fixture, authorized credentials, provider count and native settings readback. Outside this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run recurring reviews only when enabled and currently authorized"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA06/WA07 need a deployed fixture, authorized credentials, provider count and native settings readback. Outside this repair."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fixed-clock SQLite review tick and admission-authority fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Previous receiver replay, scope, authority and budget-forwarding results retained; not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Run recurring reviews only when enabled and currently authorized"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous receiver replay, scope, authority and budget-forwarding results retained; not rerun."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Display authoritative uncertainty, monitoring, result and publication states in UI",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous implementation and UI repair results retained; unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show honest execution and evidence states in every client"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous implementation and UI repair results retained; unchanged."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve shared operation-matrix state and error semantics in CLI and MCP",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous completion retained. Manifest now describes the existing publication JSON readback; runtime semantics unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show honest execution and evidence states in every client"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous completion retained. Manifest now describes the existing publication JSON readback; runtime semantics unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run client output and exit-state integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "CLI state fixtures pass; previous frontend, MCP and L5 evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show honest execution and evidence states in every client"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "CLI state fixtures pass; previous frontend, MCP and L5 evidence retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject false cancellation and false deployment-verification claims",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "CLI negative assertions pass; previous UI/MCP results retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show honest execution and evidence states in every client"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "CLI negative assertions pass; previous UI/MCP results retained."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Compare installed client UI and MCP output with authoritative live API",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: WA06/WA07 need installed clients, served UI, authenticated MCP and an eligible authoritative API response. Outside this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show honest execution and evidence states in every client"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: WA06/WA07 need installed clients, served UI, authenticated MCP and an eligible authoritative API response. Outside this repair."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run scoped UI state and publication-receipt fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Previous frontend and L5 results retained; not rerun.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show honest execution and evidence states in every client"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous frontend and L5 results retained; not rerun."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run CLI and authenticated MCP publication-state and JSON-error fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "CLI publication and error fixtures pass; previous MCP, L5 and canonical-contract results retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show honest execution and evidence states in every client"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "CLI publication and error fixtures pass; previous MCP, L5 and canonical-contract results retained."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect the cross-client scenario to the existing review fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa04.py",
+        "modules/gateway/tests/internal/test_well_architected_mcp.py"
+      ],
+      "note": "Previous completion retained; unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three review scenarios and publish a reviewable change"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous completion retained; unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run test_ac_01 isolated client journey fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa06.py"
+      ],
+      "note": "Previous synthetic scenario results retained; selector not rerun. Live journey remains AC-01-t4.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three review scenarios and publish a reviewable change"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous synthetic scenario results retained; selector not rerun. Live journey remains AC-01-t4."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect the scheduled-admission scenario to controlled-clock fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa06_schedule.py"
+      ],
+      "note": "Previous completion retained; unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three review scenarios and publish a reviewable change"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous completion retained; unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run test_ac_02 controlled-clock replay fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa06.py"
+      ],
+      "note": "Previous schedule fixture results retained; not rerun. Deployed evidence remains AC-02-t4.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three review scenarios and publish a reviewable change"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous schedule fixture results retained; not rerun. Deployed evidence remains AC-02-t4."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect the client-state scenario to authoritative response fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/internal/test_well_architected_mcp.py",
+        "modules/L5-services/tests/well_architected/test_wa06_publication.py"
+      ],
+      "note": "Previous completion retained; unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three review scenarios and publish a reviewable change"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous completion retained; unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run test_ac_03 client-state integration fixture",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa06.py"
+      ],
+      "note": "Previous scenario results retained; selector not rerun. Installed-client evidence remains AC-03-t3.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove the three review scenarios and publish a reviewable change"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous scenario results retained; selector not rerun. Installed-client evidence remains AC-03-t3."
+    },
+    {
+      "id": "CI-RUFF-01",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Restore the required gateway Ruff check without changing test behavior",
+      "status": "done",
+      "covers": [
+        "AC-01-t6",
+        "AC-01-t7",
+        "AC-03-t5"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_well_architected_service.py",
+        "modules/gateway/tests/internal/test_well_architected_mcp.py"
+      ],
+      "note": "Previous formatting repair retained. Supplied controller evidence reports Lint success at a5e322b. Full gateway Ruff 0.9.6 lint and format checks also pass with this manifest repair.",
+      "planStep": {
+        "id": "P5",
+        "title": "Clear the failed required lint check while preserving reviewed behavior"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Previous formatting repair retained. Supplied controller evidence reports Lint success at a5e322b. Full gateway Ruff 0.9.6 lint and format checks also pass with this manifest repair."
+    },
+    {
+      "id": "CI-MANIFEST-01",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 1",
+      "title": "Restore the manifest/parser contract for publication readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/cli/command-manifest.json",
+        "modules/gateway/tests/cli/test_command_manifest.py"
+      ],
+      "note": "Reproduced the missing parser-leaf entry. Added exact command metadata and read-only/two-GET assertions. All 33 manifest and Well-Architected CLI tests pass; full Ruff, diff checks and public-document scan pass. Publication and required CI remain controller-owned.",
+      "planStep": {
+        "id": "P6",
+        "title": "Keep the installed command inventory consistent with the CLI"
+      },
+      "started_at": "2026-10-29T02:00:07.851Z",
+      "finished_at": "2026-10-29T02:00:07.851Z",
+      "run_id": "ff236c17-7c0c-5549-a93f-d197af43e9d5",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the missing parser-leaf entry. Added exact command metadata and read-only/two-GET assertions. All 33 manifest and Well-Architected CLI tests pass; full Ruff, diff checks and public-document scan pass. Publication and required CI remain controller-owned."
+    }
+  ]
+}

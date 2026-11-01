@@ -11,12 +11,15 @@ import httpx
 from fastapi import HTTPException
 from jsonschema import Draft202012Validator, FormatChecker
 from l5_services.admission import admit_run, persist_admission, submit_and_dispatch
+from l5_services.adapters.transform.authority import TransformWorkAuthorizer
 from l5_services.models.base import Base
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run, view_run
 from l5_services.models.work import Work
 from l5_services.models.preparation import AdmissionPreparation
+from l5_services.work_store import claim_work, finish_work
+from l5_services.workers.execution import AuthorityRevoked
 from l5_services.product_client import ProductClient
 from sqlalchemy import event, func, select
 from sqlalchemy.exc import IntegrityError
@@ -130,6 +133,16 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                                        "record_id": "connection-a", "record_revision": "1"},
             "trigger": {"trigger_id": "manual-a", "kind": "manual", "enabled": True,
                         "capability": "threat_model", "binding_id": "binding-a", "source_refs": [source]},
+            "native_space_ref": {"tenant_id": "tenant-a", "project_id": "project-a",
+                                 "source_connection_id": "connection-a", "record_type": "security_space",
+                                 "record_id": "space-a", "record_revision": "2026-01-01T00:00:00+00:00"},
+            "native_model_ref": {"tenant_id": "tenant-a", "project_id": "project-a",
+                                 "source_connection_id": "connection-a", "record_type": "threat_model",
+                                 "record_id": "model-a", "record_revision": "2026-01-01T00:00:00+00:00"},
+            "provider_identity": {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
+                                  "region": "us-east-1"},
+            "source_registration": {"service_role": "arn:aws:iam::123456789012:role/SourceReader",
+                                    "bucket": "example-source-staging"},
             "configuration_hash": "f" * 64, "adapter_revision": "adapter-v1",
             "limits": {"deadline_seconds": 3600, "max_provider_attempts": 1, "max_polls": 20,
                        "concurrency": 1, "max_cost": "1.00", "currency": "USD",
@@ -143,6 +156,40 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
         }
         return run_input, verified
 
+    async def test_replay_only_never_captures_or_republishes_existing_work(self):
+        from hashlib import sha256
+        from unittest.mock import AsyncMock
+
+        inputs, verified = self.submission()
+        run, receipt, work = self.admission()
+        run.input = inputs
+        receipt.request_hash = sha256(json.dumps({"input": inputs, "event_id": None, "exclusions": verified["exclusions"]},
+                                               sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        async with self.sessions() as session:
+            await persist_admission(session, run, receipt, work)
+        source, publish = AsyncMock(), AsyncMock()
+        async with self.sessions() as session:
+            returned = await submit_and_dispatch(session, self.sessions, source, publish, inputs, verified,
+                                                 receipt.idempotency_key, now=self.now, replay_only=True)
+        self.assertEqual(returned.run_id, run.run_id)
+        source.pin_source.assert_not_awaited()
+        publish.assert_not_awaited()
+        self.assertEqual(await self.counts(), [1, 1, 1])
+
+    async def test_replay_only_missing_receipt_cannot_create_native_work(self):
+        from unittest.mock import AsyncMock
+
+        inputs, verified = self.submission()
+        source, publish = AsyncMock(), AsyncMock()
+        async with self.sessions() as session:
+            with self.assertRaises(HTTPException) as missing:
+                await submit_and_dispatch(session, self.sessions, source, publish, inputs, verified,
+                                          "missing-key-00001", now=self.now, replay_only=True)
+        self.assertEqual(missing.exception.detail["code"], "l5_effect_existing_replay_required")
+        source.pin_source.assert_not_awaited()
+        publish.assert_not_awaited()
+        self.assertEqual(await self.counts(), [0, 0, 0])
+
     async def test_finops_admitted_runs_match_mcp_output_schemas(self):
         catalogue = Path(__file__).resolve().parents[3] / "docs/l5-services/contracts/v1/mcp-tools.json"
         tools = {tool["x-http-operation"]: tool for tool in json.loads(catalogue.read_text())}
@@ -151,7 +198,12 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
         inputs.update(service_id="finops", capability="cost_inquiry", question="What was spent in December?",
                       query={"start": "2025-12-01", "end": "2026-01-01", "metric": "UnblendedCost",
                              "granularity": "MONTHLY", "group_by": ["SERVICE"], "currency": "USD"})
+        for field in ("native_space_ref", "native_model_ref", "provider_identity", "source_registration"):
+            verified.pop(field)
         verified.update(service_id="finops", native_qualified=True,
+                        provider_identity={"account_id": "000000000000",
+                                           "role_arn": "arn:aws:iam::000000000000:role/finops-example",
+                                           "region": "us-east-1"},
                         native_agent_ref={"tenant_id": "tenant-a", "project_id": "project-a",
                                           "record_type": "finops_agent", "record_id": "agent-example"},
                         billing_scope={"scope_generation": 3})
@@ -177,7 +229,7 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 inputs["sources"] = [source]
                 verified["native_agent_ref"].update(source_connection_id="connection-a", record_revision="1")
                 verified["billing_scope"].update(
-                    account_ids=["123456789012"], view_ref="view-example", filter_digest="a" * 64,
+                    account_ids=["000000000000"], view_ref="view-example", filter_digest="a" * 64,
                     role_policy_digest="b" * 64, scope_digest="c" * 64, observed_at="2026-01-01T00:00:00Z",
                     snapshot_artifact={"artifact_id": "billing-example", "version": "1", "sha256": "d" * 64})
             async with self.sessions() as session:
@@ -216,6 +268,7 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 legacy["data"]["admission"].pop("service_id")
                 legacy["data"]["admission"].pop("native_agent_ref")
                 legacy["data"]["admission"].pop("billing_scope")
+                legacy["data"]["admission"].pop("provider_identity")
                 self.assertEqual(validator.is_valid(legacy), with_context)
                 if not with_context:
                     devops = deepcopy(legacy["data"]["admission"])
@@ -276,6 +329,9 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                              "sources": [source], "transform_input": {"goal": goal}}
                 _, verified = self.submission()
                 verified.update(service_id="transform", source_refs=[source], capabilities=[capability],
+                                provider_identity={"account_id": "123456789012",
+                                                   "role_arn": "arn:aws:iam::123456789012:role/example",
+                                                   "region": "example-region"},
                                 transform_qualification=qualification, qualified_executor_ref=executor,
                                 transform_settings={"connection_ref": connection,
                                                     "executor_binding_ref": executor, "test_policy_ref": policy,
@@ -301,11 +357,59 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                                             key + "-invalid", now=self.now)
                     self.assertEqual(error.exception.detail["code"], "transform_test_policy_unavailable")
                     self.assertEqual(len(captures), 0 if capability == "refactor" else 1)
+                for identity in (None, {}, {**verified["provider_identity"], "account_id": "invalid"},
+                                 {**verified["provider_identity"], "role_arn": "arn:aws:iam::000000000000:role/other"},
+                                 {**verified["provider_identity"], "region": "other-region"}):
+                    async with self.sessions() as session:
+                        with self.assertRaises(HTTPException) as error:
+                            await admit_run(session, Capturer(), run_input,
+                                            {**verified, "provider_identity": identity},
+                                            key + "-invalid-identity", now=self.now)
+                    self.assertEqual(error.exception.detail["code"], "native_unqualified")
+                    self.assertEqual(len(captures), 0 if capability == "refactor" else 1)
                 async with self.sessions() as session:
                     run = await submit_and_dispatch(session, self.sessions, Capturer(), publish,
                         run_input, verified, key, now=self.now, budget_guard=budget_guard)
                 self.assertEqual(run.admission["source_snapshots"][0]["source_ref"], source)
                 self.assertEqual(run.admission["transform_settings"]["goal_defaults"], goal)
+                async with self.sessions() as session:
+                    stored = await session.get(Run, (run.tenant_id, run.run_id))
+                self.assertEqual(stored.admission["provider_identity"], verified["provider_identity"])
+                claim = await claim_work(self.sessions, messages[-1]["work_id"],
+                                         messages[-1]["generation"], now=self.now)
+                submit_id = await finish_work(self.sessions, claim, state="queued",
+                                              next_kind="submit", now=self.now)
+                claim = await claim_work(self.sessions, submit_id, claim.generation, now=self.now)
+                async with self.sessions() as session:
+                    stored = await session.get(Run, (run.tenant_id, run.run_id))
+                broker_requests = []
+
+                async def broker(request):
+                    broker_requests.append(json.loads(request.content))
+                    return httpx.Response(200, json={
+                        "operation_id": stored.run_id, "attempt_id": claim.work_id,
+                        "delegation_revision": stored.admission["delegation_version"],
+                        "provider_identity": verified["provider_identity"],
+                        "expires_at": (self.now + timedelta(minutes=5)).isoformat(),
+                        "access_key_id": "fixture-access", "secret_access_key": "fixture-secret",
+                        "session_token": "fixture-token"})
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(broker),
+                                             base_url="https://example.invalid") as transport:
+                    authorizer = TransformWorkAuthorizer(transport, clock=lambda: self.now)
+                    authority = await authorizer(stored, claim, "submit")
+                    self.assertEqual(authority.provider_identity, verified["provider_identity"])
+                    self.assertEqual(authority.provider_credentials()["session_token"], "fixture-token")
+                    for field, replacement in (("account_id", "000000000000"),
+                                                ("role_arn", "arn:aws:iam::123456789012:role/other"),
+                                                ("region", "other-region")):
+                        original = verified["provider_identity"][field]
+                        verified["provider_identity"][field] = replacement
+                        with self.assertRaises(AuthorityRevoked):
+                            await authorizer(stored, claim, "submit")
+                        verified["provider_identity"][field] = original
+                self.assertEqual(broker_requests[0]["lease_fence"], claim.fence)
+                self.assertEqual(broker_requests[0]["lease_owner"], claim.owner)
                 self.assertEqual(run.input, run_input)
                 self.assertEqual(messages[-1]["schema_version"], "1.0")
                 self.assertEqual(set(messages[-1]), {"schema_version", "work_id", "generation"})
@@ -324,7 +428,7 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(replay.admission["transform_artifact_hashes"], ["sha256:" + "b" * 64])
         self.assertEqual(len(captures), 2)
         self.assertEqual(len(messages), 2)
-        self.assertEqual(await self.counts(), [2, 2, 2])
+        self.assertEqual(await self.counts(), [2, 2, 4])
 
     async def assert_admitted_dependency_collection(self, run):
         import difflib

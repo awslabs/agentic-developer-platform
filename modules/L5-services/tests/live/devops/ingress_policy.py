@@ -21,6 +21,7 @@ def validate_policy_scope(manifest):
             or not re.fullmatch(r"[A-Z0-9]{8,32}", scope.get("distribution_id", ""))
             or not re.fullmatch(r"[\w.-]{1,128}", scope.get("gateway_origin_id", ""))
             or not re.fullmatch(r"[\w.-]{1,253}", scope.get("gateway_origin_domain", ""))
+            or not re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", scope.get("frontend_hostname", ""))
             or not re.fullmatch(r"/api/v1/products/[^/]+/projects/[^/]+/services/devops/bindings/[^/]+/browser-launch", path)
             or not isinstance(functions, list) or not functions
             or any(not isinstance(name, str) or not re.fullmatch(r"[\w-]{1,64}", name) for name in functions)
@@ -54,6 +55,10 @@ def verify_distribution(scope, distribution):
     if not isinstance(distribution, dict) or distribution.get("Status") != "Deployed":
         raise ValueError("gateway distribution is not deployed")
     config = distribution.get("DistributionConfig", {})
+    aliases = config.get("Aliases", {}).get("Items", [])
+    if (not isinstance(aliases, list) or any(not isinstance(alias, str) or "*" in alias for alias in aliases)
+            or scope["frontend_hostname"] not in {distribution.get("DomainName"), *aliases}):
+        raise ValueError("selected first-party frontend is not served by the gateway distribution")
     origins = config.get("Origins", {}).get("Items", [])
     if (config.get("Enabled") is not True or not isinstance(origins, list)
             or any(not isinstance(origin, dict) for origin in origins)
@@ -80,7 +85,8 @@ def verify_distribution(scope, distribution):
                 and behavior.get("TargetOriginId") != scope["gateway_origin_id"]):
             raise ValueError("dedicated public native launcher behavior")
     return {"distribution_id": scope["distribution_id"], "launch_behavior": matched.get("PathPattern"),
-            "gateway_origin_id": scope["gateway_origin_id"], "status": distribution["Status"]}
+            "gateway_origin_id": scope["gateway_origin_id"], "frontend_hostname": scope["frontend_hostname"],
+            "status": distribution["Status"]}
 
 
 def verify_policy(statements, allowed, role):

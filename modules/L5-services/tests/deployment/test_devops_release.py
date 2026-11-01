@@ -2,6 +2,7 @@
 
 import base64
 import csv
+import gzip
 import hashlib
 import io
 import json
@@ -73,10 +74,55 @@ def test_package_identity(tmp_path):
                         assert int(size) == len(payload)
 
 
+def test_worker_archive_contains_devops_handlers_and_provider_model(tmp_path):
+    wheel = build_wheel(tmp_path / "devops-worker")
+    archive_path = tmp_path / "devops-worker.zip"
+    subprocess.run(["bash", str(MODULE / "scripts/build-workers.sh"), str(wheel),
+                    str(archive_path)], check=True)
+    with zipfile.ZipFile(archive_path) as archive:
+        names = set(archive.namelist())
+        assert {
+            "l5_services/workers/execution.py",
+            "l5_services/workers/recovery.py",
+            "l5_services/workers/devops_events.py",
+            "l5_services/workers/devops_readback.py",
+            "l5_services/adapters/devops/aws_access.py",
+            "l5_services/adapters/devops/investigations.py",
+            "l5_services/devops/results.py",
+            "boto3/__init__.py", "botocore/__init__.py", "sqlalchemy/__init__.py",
+            "asyncpg/__init__.py", "httpx/__init__.py",
+        } <= names
+        models = [name for name in names if name.startswith("botocore/data/devops-agent/")
+                  and name.endswith("/service-2.json.gz")]
+        assert len(models) == 1
+        operations = json.loads(gzip.decompress(archive.read(models[0])))["operations"]
+        assert {"GetAgentSpace", "GetBacklogTask", "CreateBacklogTask",
+                "ListBacklogTasks", "UpdateBacklogTask", "ListExecutions", "ListJournalRecords",
+                "ListRecommendations", "GetRecommendation"} <= set(operations)
+        archive.extractall(tmp_path / "isolated-runtime")
+    python = subprocess.run(["uv", "python", "find", "3.12"], check=True,
+                            capture_output=True, text=True).stdout.strip()
+    smoke = """import sys
+sys.path.insert(0, sys.argv[1])
+from l5_services.workers.execution import lambda_handler as execute
+from l5_services.workers.devops_events import lambda_handler as events
+from l5_services.workers.devops_readback import lambda_handler as readback
+from l5_services.adapters.devops.aws_access import AWSAccessAdapter
+from l5_services.adapters.devops.investigations import InvestigationAdapter
+import boto3
+assert all(handler.__module__.startswith('l5_services.') for handler in (execute, events, readback))
+assert AWSAccessAdapter.__module__ == 'l5_services.adapters.devops.aws_access'
+assert all(callable(getattr(InvestigationAdapter(), operation)) for operation in ('submit', 'reconcile_submit', 'observe', 'collect', 'cancel'))
+assert 'devops-agent' in boto3.Session().get_available_services()
+"""
+    subprocess.run([python, "-I", "-c", smoke, str(tmp_path / "isolated-runtime")],
+                   check=True, cwd=tmp_path)
+
+
 def test_gateway_imports_without_provider_sdk(tmp_path):
     wheel = build_wheel(tmp_path / "gateway-context")
     site = tmp_path / "gateway"
-    subprocess.run(["python3", "-m", "pip", "install", "--target", str(site), str(wheel)], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "--target", str(site), str(wheel)], check=True)
     code = """import sys
 from l5_services.api.router import create_router
 from l5_services.workers.execution import lambda_handler
@@ -90,7 +136,7 @@ assert not any(key.startswith(('boto3', 'botocore')) for key in sys.modules)
 @pytest.fixture(scope="module")
 def devops_plan(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp("devops-plan")
-    module_path = json.dumps(str(MODULE / "infra"))
+    module_path = json.dumps(str(MODULE / "infra/modules/legacy-devops-events"))
     (tmp_path / "main.tf").write_text(f'''
 terraform {{
   required_providers {{ aws = {{ source = "hashicorp/aws", version = "~> 6.0" }} }}
@@ -167,7 +213,7 @@ def test_no_public_sso_ingress(devops_plan):
         "aws_lambda_permission.repair", "aws_lambda_permission.readback", "aws_lambda_permission.native"}
     for name in ("repair", "readback", "native"):
         assert f"aws_cloudwatch_event_rule.{name}.arn" in resources[f"aws_lambda_permission.{name}"]["source_arn"]["references"]
-    source = (MODULE / "infra/devops-events.tf").read_text()
+    source = (MODULE / "infra/modules/legacy-devops-events/main.tf").read_text()
     assert 'resource "aws_lambda_function_url"' not in source
     assert '"lambda:InvokeFunctionUrl"' not in source
     assert 'Resource = "*"' not in source
@@ -194,15 +240,17 @@ def test_gateway_wheel_stage(tmp_path):
 def gateway_source_archive(tmp_path):
     source = tmp_path / "source"
     for relative in ("modules/L5-services/src", "modules/L5-services/scripts",
+                     "libs/python/adp-common",
                      "docs/l5-services/contracts/v1"):
         shutil.copytree(ROOT / relative, source / relative)
     for relative in ("modules/L5-services/pyproject.toml", "modules/gateway/Dockerfile",
-                     "codebuild/bs-gateway-smoke.yml"):
+                     "codebuild/bs-gateway-smoke.yml",
+                     "modules/gateway/scripts/stage-common-wheel.sh"):
         target = source / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / relative, target)
     contracts_stage = source / "modules/gateway/scripts/stage-contracts.sh"
-    contracts_stage.parent.mkdir()
+    contracts_stage.parent.mkdir(exist_ok=True)
     contracts_stage.write_text("#!/usr/bin/env bash\nexit 0\n")
     contracts_stage.chmod(0o755)
     (source / "docs/unrelated.txt").write_text("Not a runtime build input")
@@ -314,7 +362,10 @@ def test_exact_case_host_filters():
 
 
 def invoke_gateway_filter(workspace, filename, script):
-    repo = workspace / filename.replace("/", "-").replace(".", "-")
+    # Preserve distinct casing on case-insensitive development filesystems.
+    import hashlib
+
+    repo = workspace / hashlib.sha256(filename.encode()).hexdigest()
     repo.mkdir()
 
     def git(*arguments):

@@ -19,9 +19,11 @@ def staged(tmp_path):
     for relative in (
         "modules/gateway/scripts/stage-contracts.sh",
         "modules/tools/adapters/runtime_evidence.py",
+        "modules/tools/adp_tools/jira_context.py",
         "modules/harness/jobs/harness_jobs/identity.py",
         "modules/insights/projection.py",
         "modules/insights/results.py",
+        "modules/domain-apps/superplane/installation/evidence/bootstrap-worker-61fcfc.json",
         "modules/gateway/" + str(CHECK),
     ):
         target = repo / relative

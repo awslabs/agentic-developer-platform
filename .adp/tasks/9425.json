@@ -1,0 +1,837 @@
+{
+  "version": 2,
+  "issue": 9425,
+  "updated_at": "2026-11-01T08:42:43.117Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/pilot-handoff-repair",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make pilot verification executable and fail closed",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Prove every criterion with independently sourced, pinned evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-c2",
+        "AC-02-t4",
+        "AC-02-c3",
+        "AC-02-t5",
+        "AC-02-c4",
+        "AC-02-t6",
+        "F1-c1",
+        "F1-t1"
+      ],
+      "completed": 12,
+      "total": 12
+    },
+    {
+      "id": "P3",
+      "title": "Make workflow evidence match the native evaluation contract",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-c2",
+        "AC-03-t5",
+        "AC-03-c3",
+        "AC-03-t6"
+      ],
+      "completed": 7,
+      "total": 10
+    },
+    {
+      "id": "P4",
+      "title": "Recover the campaign without accepting missing observations",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P5",
+      "title": "Restore the required collection-contract check",
+      "status": "done",
+      "taskIds": [
+        "CI-c1",
+        "CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Make the pilot verification command validate inputs and fail closed",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Prior completed status and verification retained; unchanged in this CI repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make pilot verification executable and fail closed"
+      },
+      "commits": [
+        "bd58e2f"
+      ],
+      "started_at": "2026-11-01T07:15:55.031Z",
+      "finished_at": "2026-11-01T07:18:51.543Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status and verification retained; unchanged in this CI repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run subprocess CLI tests with absent and malformed manifests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior S07 pass retained; not rerun in this CI repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make pilot verification executable and fail closed"
+      },
+      "started_at": "2026-11-01T07:18:51.543Z",
+      "finished_at": "2026-11-01T07:18:51.543Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior S07 pass retained; not rerun in this CI repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run subprocess CLI test with an unknown phase",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior S07 pass retained; not rerun in this CI repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make pilot verification executable and fail closed"
+      },
+      "started_at": "2026-11-01T07:18:51.543Z",
+      "finished_at": "2026-11-01T07:18:51.543Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior S07 pass retained; not rerun in this CI repair."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run subprocess CLI test with incomplete criterion evidence",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior S07 pass retained; not rerun in this CI repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make pilot verification executable and fail closed"
+      },
+      "started_at": "2026-11-01T07:18:51.543Z",
+      "finished_at": "2026-11-01T07:18:51.543Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior S07 pass retained; not rerun in this CI repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Evaluate original criteria from independent observations and validate the pinned summary",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Prior completed status retained; offline evaluation is not live attestation.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "commits": [
+        "5079b18"
+      ],
+      "started_at": "2026-11-01T07:18:51.543Z",
+      "finished_at": "2026-11-01T07:21:48.915Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; offline evaluation is not live attestation."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run schema and reader tests with fixed independent evidence for the original map",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior S07 pass retained; synthetic evidence is not live proof.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "started_at": "2026-11-01T07:21:48.915Z",
+      "finished_at": "2026-11-01T07:21:48.915Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior S07 pass retained; synthetic evidence is not live proof."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative tests for missing and failed required criteria",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior S07 pass retained; not rerun in this CI repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "started_at": "2026-11-01T07:21:48.915Z",
+      "finished_at": "2026-11-01T07:21:48.915Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior S07 pass retained; not rerun in this CI repair."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative tests for changed run and component revision pins",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior S07 pass retained; not rerun in this CI repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "started_at": "2026-11-01T07:21:48.915Z",
+      "finished_at": "2026-11-01T07:21:48.915Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior S07 pass retained; not rerun in this CI repair."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Align workflow dispatch inputs, required job, and run-attempt artifact",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/devlake-poc-qualify.yml"
+      ],
+      "note": "Prior completed status retained; no workflow changes in this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make workflow evidence match the native evaluation contract"
+      },
+      "commits": [
+        "47e36b0"
+      ],
+      "started_at": "2026-11-01T07:21:48.915Z",
+      "finished_at": "2026-11-01T07:24:30.873Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; no workflow changes in this repair."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect uploaded workflow evidence to independent native validation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/source_reader.py",
+        ".github/workflows/devlake-poc-qualify.yml"
+      ],
+      "note": "Prior completed status retained; live attestation remains separate.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make workflow evidence match the native evaluation contract"
+      },
+      "commits": [
+        "a74b304"
+      ],
+      "started_at": "2026-11-01T07:24:30.873Z",
+      "finished_at": "2026-11-01T07:36:40.924Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; live attestation remains separate."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run workflow contract tests with the native operation definitions",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior S07 pass retained; not rerun in this CI repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make workflow evidence match the native evaluation contract"
+      },
+      "started_at": "2026-11-01T07:24:30.873Z",
+      "finished_at": "2026-11-01T07:24:30.873Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior S07 pass retained; not rerun in this CI repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative contract tests for wrong artifact and provenance",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior S07 pass retained; not rerun in this CI repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make workflow evidence match the native evaluation contract"
+      },
+      "started_at": "2026-11-01T07:36:40.924Z",
+      "finished_at": "2026-11-01T07:36:40.924Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior S07 pass retained; not rerun in this CI repair."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify bound workflow receipt on the protected live target",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "files": [
+        ".github/workflows/devlake-poc-qualify.yml"
+      ],
+      "note": "Unchanged: S07 operator owns live dispatch and receipt; private launch bindings and consent remain unverified.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make workflow evidence match the native evaluation contract"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: S07 operator owns live dispatch and receipt; private launch bindings and consent remain unverified."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Retain frozen sample and checkpoint evidence on resume while rejecting absent sources",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/resume_campaign.py"
+      ],
+      "note": "Prior completed status and recovery-test evidence retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover the campaign without accepting missing observations"
+      },
+      "commits": [
+        "a956e20"
+      ],
+      "started_at": "2026-11-01T07:58:59.753Z",
+      "finished_at": "2026-11-01T08:05:01.983Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status and recovery-test evidence retained."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run recovery tests for interrupted checkpoints within the approved window",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior S07 pass retained; not rerun in this CI repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover the campaign without accepting missing observations"
+      },
+      "started_at": "2026-11-01T08:05:01.983Z",
+      "finished_at": "2026-11-01T08:05:01.983Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior S07 pass retained; not rerun in this CI repair."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run absent-observation and failure-finalization tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py",
+        "modules/insights/tests/devlake_poc/test_s09_cleanup.py"
+      ],
+      "note": "All 13 cleanup tests pass in this batch, including the added failure-finalization regression; prior S07 evidence retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover the campaign without accepting missing observations"
+      },
+      "commits": [
+        "9d36efc"
+      ],
+      "started_at": "2026-11-01T08:05:01.983Z",
+      "finished_at": "2026-11-01T08:08:02.190Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "All 13 cleanup tests pass in this batch, including the added failure-finalization regression; prior S07 evidence retained."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify recovery and missing-source receipt on the protected live target",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        ".github/workflows/devlake-poc-qualify.yml"
+      ],
+      "note": "Unchanged: S07 operator owns live recovery evidence after coordinator supplies authorized private bindings.",
+      "planStep": {
+        "id": "P4",
+        "title": "Recover the campaign without accepting missing observations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: S07 operator owns live recovery evidence after coordinator supplies authorized private bindings."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run positive independent native artifact readback tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior mocked readback pass retained; not live evidence.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make workflow evidence match the native evaluation contract"
+      },
+      "started_at": "2026-11-01T07:36:40.924Z",
+      "finished_at": "2026-11-01T07:36:40.924Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior mocked readback pass retained; not live evidence."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Produce attributable live provider and Profile API observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py"
+      ],
+      "note": "F1 repair is present at the supplied head; unchanged in this batch. Measurements remain distinct from verdicts.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "commits": [
+        "9c97950"
+      ],
+      "started_at": "2026-11-01T07:36:40.924Z",
+      "finished_at": "2026-11-01T07:44:18.797Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "F1 repair is present at the supplied head; unchanged in this batch. Measurements remain distinct from verdicts."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run provider and Profile live-source contract tests with omitted-source cases",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior nine-test focused pass retained; no live source contacted.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "started_at": "2026-11-01T07:44:18.797Z",
+      "finished_at": "2026-11-01T07:44:18.797Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior nine-test focused pass retained; no live source contacted."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Produce attributable IAM, database, lineage and cleanup observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/infrastructure_source.py"
+      ],
+      "note": "Prior completed status retained; probes produce measurements, not verdicts.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "commits": [
+        "62b6bf2"
+      ],
+      "started_at": "2026-11-01T07:44:18.797Z",
+      "finished_at": "2026-11-01T07:50:39.718Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; probes produce measurements, not verdicts."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run storage, lineage and cleanup source tests with denied and missing cases",
+      "status": "done",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior S07 evidence retained; full S02 selection and cleanup suite pass in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "started_at": "2026-11-01T07:50:39.718Z",
+      "finished_at": "2026-11-01T07:50:39.718Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior S07 evidence retained; full S02 selection and cleanup suite pass in this batch."
+    },
+    {
+      "id": "AC-02-c4",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Produce independently corroborated native authority and recovery readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py"
+      ],
+      "note": "Prior status retained with its limitation: plan and checkpoint readback cannot attest privileged authority or live unattended recovery.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "commits": [
+        "75a70bf"
+      ],
+      "started_at": "2026-11-01T07:50:39.718Z",
+      "finished_at": "2026-11-01T07:58:59.753Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior status retained with its limitation: plan and checkpoint readback cannot attest privileged authority or live unattended recovery."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run native readback tests with absent authority and recovery observations",
+      "status": "done",
+      "covers": [
+        "AC-02-c4"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior local pass retained; it does not prove privileged authority.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "started_at": "2026-11-01T07:58:59.753Z",
+      "finished_at": "2026-11-01T07:58:59.753Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior local pass retained; it does not prove privileged authority."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Publish the separate generic delivery receipt after pilot verification",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/delivery_receipt.py",
+        ".github/workflows/devlake-poc-qualify.yml"
+      ],
+      "note": "Prior completed status retained; requires a pinned, separately approved finalized source. No protected live run claimed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make workflow evidence match the native evaluation contract"
+      },
+      "commits": [
+        "542b777"
+      ],
+      "started_at": "2026-11-01T08:08:02.190Z",
+      "finished_at": "2026-11-01T08:17:53.117Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; requires a pinned, separately approved finalized source. No protected live run claimed."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run generic delivery contract tests for required checks and missing receipt",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior synthetic-source S07 pass retained; not rerun in this CI repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make workflow evidence match the native evaluation contract"
+      },
+      "started_at": "2026-11-01T08:17:53.117Z",
+      "finished_at": "2026-11-01T08:17:53.117Z",
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic-source S07 pass retained; not rerun in this CI repair."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Bind native authority and unattended recovery predicates to independently verified source measurements",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/native_source.py",
+        "modules/insights/poc/devlake/verify_campaign.py"
+      ],
+      "note": "Unchanged: coordinator and S07 owner must identify an authorized independent authority/recovery attestation source. Outside this CI repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make workflow evidence match the native evaluation contract"
+      },
+      "started_at": "2026-11-01T08:17:53.117Z",
+      "finished_at": null,
+      "run_id": "orch:9d0c0348-6c7d-59e5-8135-63e4b0a050e6",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: coordinator and S07 owner must identify an authorized independent authority/recovery attestation source. Outside this CI repair."
+    },
+    {
+      "id": "AC-03-t6",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject absent native authority and recovery provenance and verify attested readback",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c3"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Unchanged: positive attested readback remains unverified without an authorized independent source; fixture flags are not live proof.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make workflow evidence match the native evaluation contract"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: positive attested readback remains unverified without an authorized independent source; fixture flags are not live proof."
+    },
+    {
+      "id": "F1-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Read the provider from the binding selection object",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/provider_profile_source.py"
+      ],
+      "note": "Previously verified repair retained at 32c8a2e; not modified in this CI batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "started_at": "2026-11-01T08:36:26.273Z",
+      "finished_at": "2026-11-01T08:36:26.273Z",
+      "run_id": "f5088622-3ed9-5c48-8982-86bb009d08c9",
+      "attempt": 1,
+      "checkpoint_note": "Previously verified repair retained at 32c8a2e; not modified in this CI batch."
+    },
+    {
+      "id": "F1-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify API-shaped bindings and reject invalid selection or health",
+      "status": "done",
+      "covers": [
+        "F1-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s07.py"
+      ],
+      "note": "Prior reproduction and passing focused/S07 evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove every criterion with independently sourced, pinned evidence"
+      },
+      "started_at": "2026-11-01T08:36:26.273Z",
+      "finished_at": "2026-11-01T08:36:26.273Z",
+      "run_id": "f5088622-3ed9-5c48-8982-86bb009d08c9",
+      "attempt": 1,
+      "checkpoint_note": "Prior reproduction and passing focused/S07 evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "CI-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Pin the optional-mode scenario to the updated cleanup tests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/scripts/optional-mode-scenario.json"
+      ],
+      "note": "Mechanical repair: refreshed the sole stale hash after confirming it matched the pre-PR cleanup test file. Required checks and controls are unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore the required collection-contract check"
+      },
+      "started_at": "2026-11-01T08:42:43.117Z",
+      "finished_at": "2026-11-01T08:42:43.117Z",
+      "run_id": "f5088622-3ed9-5c48-8982-86bb009d08c9",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: refreshed the sole stale hash after confirming it matched the pre-PR cleanup test file. Required checks and controls are unchanged."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify the refreshed pin, tampering rejection and full CI test selection",
+      "status": "done",
+      "covers": [
+        "CI-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s02_optional_mode_selector.py"
+      ],
+      "note": "Reproduced both reported errors. Added artifact_tests pin-tampering coverage. All 59 S02 tests, ten actual selector checks and 13 cleanup tests pass; git diff --check passes.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore the required collection-contract check"
+      },
+      "started_at": "2026-11-01T08:42:43.117Z",
+      "finished_at": "2026-11-01T08:42:43.117Z",
+      "run_id": "f5088622-3ed9-5c48-8982-86bb009d08c9",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced both reported errors. Added artifact_tests pin-tampering coverage. All 59 S02 tests, ten actual selector checks and 13 cleanup tests pass; git diff --check passes."
+    }
+  ]
+}

@@ -1,7 +1,10 @@
+import L5OwnerConsent from './L5OwnerConsent';
+import DevOpsActivationSetup from './DevOpsActivationSetup';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { getDevOpsConfiguration, getDevOpsOptions, matchesSecurityScope, saveDevOpsConfiguration, type DevOpsCapability, type DevOpsConfiguration, type DevOpsOptions, type DevOpsSettings, type Versioned } from '@/services/l5Services';
 import type { RecordReference } from '@/services/products';
-import DevOpsOperations from './DevOpsOperations';
+import DevOpsOperations, { type DevOpsOperationSections } from './DevOpsOperations';
+import { CapabilitySummary, ProfileSetupSummary, ScheduleAvailability, ServiceJourney, ServiceSection } from './L5ServiceJourney';
 
 interface Props { productId: string; projectId: string; tenantId: string }
 const label = (reference: RecordReference) => `${reference.record_type} ${reference.record_id} (revision ${reference.record_revision})`;
@@ -34,6 +37,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
   const [revoked, setRevoked] = useState(false);
   const generation = useRef(0);
   const hadConfiguration = useRef(false);
+  const onAccessDenied = useCallback(() => { setRevoked(true); setConfiguration(null); setOptions(null); }, []);
 
   const load = useCallback(async () => {
     const request = ++generation.current;
@@ -125,13 +129,13 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       accounts: selectedAccounts, integrations: selectedIntegrations, authentication_mode: 'scoped_iam_federation',
       permitted_native_actions: configuration?.value.settings.devops.permitted_native_actions ?? [],
       knowledge_policy: configuration?.value.settings.devops.knowledge_policy ?? { source_refs: [], visibility: 'only_me', publish_results: false, refresh: 'manual' },
-      trigger_policies: configuration?.value.settings.devops.trigger_policies ?? [], prevention_enabled: false,
+      trigger_policies: configuration?.value.settings.devops.trigger_policies ?? [], prevention_enabled: configuration?.value.settings.devops.prevention_enabled ?? false,
       retention_days: configuration?.value.settings.devops.retention_days ?? 30,
       browser_launch_policy: configuration?.value.settings.devops.browser_launch_policy ?? 'disabled',
     };
     if (spaceMode === 'create') delete devops.existing_space_id;
     const choices: Partial<DevOpsSettings> = {
-      service_id: 'devops', capabilities, enabled: false, triggers: [], devops,
+      service_id: 'devops', capabilities, enabled: configuration?.value.settings.enabled ?? false, triggers: configuration?.value.settings.triggers ?? [], devops,
       ...(sourcesTouched ? { source_refs: selectedSources } : {}), ...(region ? { region: region.trim() } : {}), overrides,
     };
     const request = generation.current;
@@ -143,7 +147,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       setConfiguration(saved);
       hadConfiguration.current = true;
       setSourcesTouched(false);
-      setMessage('DevOps draft saved. No provider setup or paid work was started; check binding readiness separately.');
+      setMessage('DevOps configuration saved. No provider setup or paid work was started; check binding readiness separately.');
     } catch (saveError) {
       if (request !== generation.current) return;
       if (denied(saveError)) { setRevoked(true); setOptions(null); setConfiguration(null); setError('DevOps access is unavailable. Recheck access before continuing.'); }
@@ -153,36 +157,79 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
     } finally { if (request === generation.current) setSaving(false); }
   }
 
-  return <section aria-label="DevOps configuration" className="blueprint-card product-card space-y-4">
-    <h2>DevOps configuration</h2>
-    <p>Product {productId} · Project {projectId}. Saving is only a draft, not a native setup or budget cap.</p>
+  const journey = (operations?: DevOpsOperationSections) => <ServiceJourney service="devops">
     {loading && <p role="status">Loading DevOps configuration…</p>}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
+    {operations?.status}
     {stale && <p>Refresh to review the current revision; stale edits will not be submitted automatically.</p>}
-    <button type="button" onClick={() => { if (!stale || window.confirm("Refreshing discards local DevOps edits. Review the current revision before saving again.")) void load(); }} disabled={loading || saving}>Refresh DevOps configuration</button>
-    {configuration && <div>
-      <p>Configuration: {configuration.value.state} (revision {configuration.value.revision}); handoff: {configuration.value.handoff_state}. Binding checks determine actual readiness.</p>
-      <p>Inherited from Profile: {configuration.value.inherited_fields.join(', ') || 'none'}</p>
-      <p>Explicit overrides: {configuration.value.settings.overrides.map(item => `${item.field}: ${item.reason}`).join('; ') || 'none'}</p>
-      <p>Missing inputs: {configuration.value.gaps.join(', ') || 'none reported; native readiness still requires binding readback'}</p>
-    </div>}
-    {options && !revoked && <form onSubmit={event => void save(event)} className="space-y-4">
-      <p>Available capabilities are scoped to this project; unsupported integrations remain visible in binding readiness.</p>
-      <p>Unavailable choices: {options.unavailable_reasons.join(', ') || 'none reported'}</p>
-      <fieldset><legend>DevOps capabilities</legend>{options.capabilities.map(capability => <label key={capability} className="block"><input type="checkbox" checked={capabilities.includes(capability)} onChange={event => setCapabilities(current => event.target.checked ? [...current, capability] : current.filter(item => item !== capability))} /> {capability}</label>)}</fieldset>
-      <label className="block">Hosting AWS connection <select value={hosting} onChange={event => setHosting(event.target.value)}><option value="-1">Choose connection</option>{options.connections.map((ref, index) => <option key={index} value={index}>{label(ref)}</option>)}</select></label>
-      <label className="block">Project access policy reference (revisioned JSON) <textarea value={accessPolicy} onChange={event => setAccessPolicy(event.target.value)} /></label>
-      <label className="block">AWS Region <input value={region} onChange={event => setRegion(event.target.value)} placeholder="Select a project Region" list="devops-regions" /></label>
-      <datalist id="devops-regions">{options.regions.map(value => <option key={value} value={value} />)}</datalist>
-      <label className="block">Space mode <select value={spaceMode} onChange={event => setSpaceMode(event.target.value as 'create' | 'adopt')}><option value="create">Create a scoped space later</option><option value="adopt">Adopt an existing scoped space</option></select></label>
-      {spaceMode === 'adopt' && <label className="block">Existing space ID <input value={existingSpace} onChange={event => setExistingSpace(event.target.value)} /></label>}
-      <fieldset><legend>Selected project environments</legend>{options.sources.map((ref, index) => <label key={index} className="block"><input type="checkbox" checked={sources.includes(String(index))} onChange={event => { setSourcesTouched(true); setSources(current => event.target.checked ? [...current, String(index)] : current.filter(item => item !== String(index))); }} /> {label(ref)}</label>)}</fieldset>
-      <label className="block">Accounts and workload references (JSON array) <textarea value={accounts} onChange={event => setAccounts(event.target.value)} /></label>
-      <label className="block">Integration choices (JSON array) <textarea value={integrations} onChange={event => setIntegrations(event.target.value)} /></label>
-      <label className="block">Reason for explicit Region or environment override <input value={reason} onChange={event => setReason(event.target.value)} /></label>
-      <button type="submit" disabled={loading || saving || stale || !capabilities.length}>Save DevOps configuration</button>
-    </form>}
-    {configuration && !revoked && <DevOpsOperations productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={() => { setRevoked(true); setConfiguration(null); setOptions(null); }} />}
+    <form onSubmit={event => void save(event)} className="space-y-4">
+      <ServiceSection service="devops" step="setup" description="Review the inherited Profile, choose the project resources, and check provider setup.">
+        <p>A new configuration starts as a disabled draft. Saving edits preserves existing activation and trigger settings; provider setup is a separate action.</p>
+        <button type="button" onClick={() => { if (!stale || window.confirm("Refreshing discards local DevOps edits. Review the current revision before saving again.")) void load(); }} disabled={loading || saving}>Refresh DevOps configuration</button>
+        {configuration && <>
+          <ProfileSetupSummary configuration={configuration.value} productId={productId} projectId={projectId} />
+          <p>Configuration: {configuration.value.state}; handoff: {configuration.value.handoff_state}. Binding checks determine actual readiness.</p>
+          <p>Inherited from Profile: {configuration.value.inherited_fields.join(', ') || 'none'}</p>
+          <p>Explicit overrides: {configuration.value.settings.overrides.map(item => `${item.field}: ${item.reason}`).join('; ') || 'none'}</p>
+          <p>Missing inputs: {configuration.value.gaps.join(', ') || 'none reported; native readiness still requires binding readback'}</p>
+        </>}
+        {options && !revoked && <>
+          <label className="block">Hosting AWS connection <select value={hosting} onChange={event => setHosting(event.target.value)}><option value="-1">Choose connection</option>{options.connections.map((ref, index) => <option key={index} value={index}>{label(ref)}</option>)}</select></label>
+          <label className="block">AWS Region <input value={region} onChange={event => setRegion(event.target.value)} placeholder="Select a project Region" list="devops-regions" /></label>
+          <datalist id="devops-regions">{options.regions.map(value => <option key={value} value={value} />)}</datalist>
+          <label className="block">Space mode <select value={spaceMode} onChange={event => setSpaceMode(event.target.value as 'create' | 'adopt')}><option value="create">Create a scoped space later</option><option value="adopt">Adopt an existing scoped space</option></select></label>
+          {spaceMode === 'adopt' && <label className="block">Existing space ID <input value={existingSpace} onChange={event => setExistingSpace(event.target.value)} /></label>}
+          <fieldset><legend>Selected project environments</legend>{options.sources.map((ref, index) => <label key={index} className="block"><input type="checkbox" checked={sources.includes(String(index))} onChange={event => { setSourcesTouched(true); setSources(current => event.target.checked ? [...current, String(index)] : current.filter(item => item !== String(index))); }} /> {label(ref)}</label>)}</fieldset>
+          <label className="block">Reason for explicit Region or environment override <input value={reason} onChange={event => setReason(event.target.value)} /></label>
+          <details>
+            <summary>Advanced setup settings</summary>
+            <p>Use revisioned references from this project for its access policy, accounts and workloads. Investigation requires an account, selected environment, authorized resources and telemetry.</p>
+            <label className="block">Project access policy reference (revisioned JSON) <textarea value={accessPolicy} onChange={event => setAccessPolicy(event.target.value)} /></label>
+            <label className="block">Accounts and workload references (JSON array) <textarea value={accounts} onChange={event => setAccounts(event.target.value)} /></label>
+          </details>
+        </>}
+        <L5OwnerConsent service="devops" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={loading || saving || stale || revoked} />
+        {operations?.setup}
+        {configuration && <DevOpsActivationSetup productId={productId} projectId={projectId} configuration={configuration}
+          disabled={loading || saving || stale || revoked} onActivated={(current, confirmedRevision) => {
+            setConfiguration(current); setStale(true);
+            setMessage(confirmedRevision && confirmedRevision !== current.value.revision
+              ? `The original activation is confirmed in revision ${confirmedRevision}. Current revision ${current.value.revision} contains later edits. Your local setup edits remain visible; refresh and review the current settings before running Investigation.`
+              : 'Investigation activation is saved. Your local setup edits remain visible; refresh and review the saved resources before editing this new revision. Review owner execution consent before starting a run.');
+          }} />}
+      </ServiceSection>
+      <ServiceSection service="devops" step="capabilities" description="Choose the work this service should support, then review its current readiness.">
+        {options && !revoked ? <>
+          <CapabilitySummary service="devops" capabilities={options.capabilities} selected={capabilities} />
+          <p>Available capabilities are scoped to this project; unsupported integrations remain visible in binding readiness.</p>
+          <p>Unavailable choices: {options.unavailable_reasons.join(', ') || 'none reported'}</p>
+          <fieldset><legend>DevOps capabilities</legend>{options.capabilities.map(capability => <label key={capability} className="block"><input type="checkbox" checked={capabilities.includes(capability)} disabled={capability !== 'investigation'} onChange={event => setCapabilities(current => event.target.checked ? [...current, capability] : current.filter(item => item !== capability))} /> {capability}{capability !== 'investigation' ? ' — Not available yet' : ''}</label>)}</fieldset>
+          {capabilities.some(capability => capability !== 'investigation') && <button type="button" disabled={loading || saving} onClick={() => setCapabilities(current => current.filter(capability => capability === 'investigation'))}>Remove unavailable selections from draft</button>}
+          <details>
+            <summary>Advanced capability settings</summary>
+            <p>Supported integrations are GitHub repositories and CloudWatch telemetry. Keep selections explicit and scoped to this project; each requires current provider readback.</p>
+            <label className="block">Integration choices (JSON array) <textarea value={integrations} onChange={event => setIntegrations(event.target.value)} /></label>
+          </details>
+          <button type="submit" disabled={loading || saving || stale || !capabilities.length}>Save DevOps configuration</button>
+        </> : <p>Load an accessible project configuration to review available capabilities.</p>}
+        {operations?.capabilities}
+      </ServiceSection>
+    </form>
+    <ServiceSection service="devops" step="runs" description="Start work, review run history, and check prevention scheduling.">
+      {operations?.runs ?? <p>Save the DevOps configuration and check a provider binding before starting work.</p>}
+      <ScheduleAvailability service="devops" />
+    </ServiceSection>
+    <ServiceSection service="devops" step="results" description="Review observed outcomes, findings, publications and supporting evidence.">
+      {operations?.results ?? <p>Results and evidence will appear here when an accessible configuration has observed work.</p>}
+    </ServiceSection>
+  </ServiceJourney>;
+
+  return <section aria-label="DevOps configuration" className="blueprint-card product-card space-y-4">
+    <h2>DevOps configuration</h2>
+    <p>Product {productId} · Project {projectId}.</p>
+    {configuration && !revoked
+      ? <DevOpsOperations productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied}>{journey}</DevOpsOperations>
+      : journey()}
   </section>;
 }

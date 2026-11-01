@@ -708,7 +708,7 @@ class KubernetesRuntime:
         require(status is not None and status.get("status") == "Success", "deployment_schema_probe_failed")
         return json.loads(output)
 
-    def gateway(self, *, digest, source_revision, account, region, product=None):
+    def gateway(self, *, digest, source_revision, account, region, product=None, wheel_sha256=None):
         ns = quote(self.namespace, safe="")
         deployment = self.get(f"/apis/apps/v1/namespaces/{ns}/deployments/bedrockgateway")
         desired, status, metadata = deployment["spec"].get("replicas", 1), deployment.get("status", {}), deployment["metadata"]
@@ -754,7 +754,14 @@ class KubernetesRuntime:
                 and any(c.get("type") == "Ready" and c.get("status") == "True" for c in pod.get("status", {}).get("conditions", [])),
                 "deployment_serving_pod_not_at_release",
             )
-            proof = self.schema(pod, product=True) if product is not None else self.schema(pod)
+            proof = self.schema(pod, product=True) if product is not None or wheel_sha256 is not None else self.schema(pod)
+            if wheel_sha256 is not None:
+                require(
+                    isinstance(proof, dict) and proof.get("l5_wheel_sha256") == wheel_sha256,
+                    "deployment_gateway_wheel_mismatch",
+                )
+                if product is None:
+                    proof = proof["database_heads"][0]
             if product is not None:
                 require(
                     isinstance(proof, dict)

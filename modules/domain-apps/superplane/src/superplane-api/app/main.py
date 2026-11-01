@@ -39,6 +39,7 @@ from app.routers.provider_recovery import (
     planning_router,
     completion_router,
     bootstrap_router,
+    settled_bootstrap_router,
     router as provider_recovery_router,
 )
 from app.routers.onboarding import router as onboarding_router
@@ -351,6 +352,7 @@ app.include_router(provider_recovery_router)
 app.include_router(planning_router)
 app.include_router(completion_router)
 app.include_router(bootstrap_router)
+app.include_router(settled_bootstrap_router)
 app.include_router(onboarding_router)
 app.include_router(retirement_router)
 app.include_router(retirement_access_router)

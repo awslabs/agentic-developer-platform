@@ -55,6 +55,27 @@ async def test_parallel_descendants_and_new_run_ids_share_one_remaining_allowanc
     assert (await meter.store.snapshot(meter.target)).total_usd == 50
 
 
+async def test_settled_spend_survives_a_long_flow_and_later_window_extension(meter):
+    from src.orchestration.execution_policy import MAX_WALL_CLOCK_SECONDS
+
+    assert (await meter.store.reserve("early-call", Decimal(40), [meter.target])).admitted
+    await meter.store.reconcile("early-call", Decimal(40), [meter.target])
+    # The initial policy can be short, then renewed to the maximum allowed
+    # shared window. Both snapshot and Lua admission must keep the first charge.
+    meter.clock[0] += MAX_WALL_CLOCK_SECONDS
+    assert (await meter.store.snapshot(meter.target)).total_usd == 40
+    assert not (await meter.store.reserve("renewed-worker", Decimal(11), [meter.target])).admitted
+    assert (await meter.store.reserve("fits", Decimal(10), [meter.target])).admitted
+    assert (await meter.store.snapshot(meter.target)).total_usd == 50
+    assert await meter.client.ttl(meter.target.key()) >= MAX_WALL_CLOCK_SECONDS
+
+
+def test_meter_retention_covers_policy_accepted_before_work_can_start():
+    policy = _policy(expires_at=datetime.now(UTC) + timedelta(days=60))
+    target = flow_meter.meter_target(org_id=policy.org_id, flow_id="future", policy=policy)
+    assert target.ttl_seconds >= 60 * 86400
+
+
 async def test_redis_loss_cannot_reinitialize_an_existing_flow(meter):
     assert (await meter.store.reserve("spent-run", Decimal(20), [meter.target])).admitted
     await meter.client.flushdb()

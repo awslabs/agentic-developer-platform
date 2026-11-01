@@ -917,11 +917,11 @@
                 }
               },
               {
-                "name": "verify",
+                "name": "DevLake POC / verify",
                 "app_id": 15368,
                 "workflow": {
-                  "workflow_id": 379777787,
-                  "workflow_path": ".github/workflows/insights-ci.yml"
+                  "workflow_id": 399225481,
+                  "workflow_path": ".github/workflows/devlake-poc.yml"
                 }
               }
             ]

@@ -227,7 +227,33 @@ QUALIFIED_SOURCES["sha256:dbbf2eb4b51c61e387e6e4d13a2b141625ade8fa265d1d293fa6fc
 
 
 def qualified_source(image):
-    return QUALIFIED_SOURCES.get(image.rsplit("@", 1)[-1])
+    image_digest = image.rsplit("@", 1)[-1]
+    if image_digest != "sha256:9fd2a13be7c5e147fe00cf5433fcd792ab751d27cd5ce86206c1d9bc326212bb":
+        return QUALIFIED_SOURCES.get(image_digest)
+    # App-owned offline evidence ships through stage-contracts into the image.
+    # Only these exact bytes qualify this one source; caller evidence cannot add
+    # images or replace the established acquisition barrier.
+    import hashlib
+    import json
+    from pathlib import Path
+
+    here = Path(__file__).resolve()
+    path = here.parents[2] / "contracts/superplane-bootstrap-qualification.json"
+    if not path.is_file():
+        path = here.parents[4] / "modules/domain-apps/superplane/installation/evidence/bootstrap-worker-61fcfc.json"
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != "963989940765f029749141332eb0c31f55afd558dbbdcfb121d60440d831f81a":
+        raise ValueError("bootstrap source qualification manifest changed")
+    evidence = json.loads(raw)
+    prior = QUALIFIED_SOURCES["sha256:dbbf2eb4b51c61e387e6e4d13a2b141625ade8fa265d1d293fa6fcf0b968f5f1"]
+    if evidence["image_digest"] != image_digest or evidence["hashes"] != prior["hashes"]:
+        raise ValueError("bootstrap source differs from reviewed barrier")
+    return {
+        **prior,
+        "revision": evidence["revision"],
+        "hashes": {**prior["hashes"], **evidence["permission_boundary_hashes"]},
+        "precomponent_permission_refusal": True,
+    }
 
 
 def validate_attempt_extension(extension, subject=None, attempts=None, ceiling=None, *, acquisition=False):

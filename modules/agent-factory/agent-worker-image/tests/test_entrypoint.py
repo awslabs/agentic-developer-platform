@@ -62,6 +62,9 @@ def ready_gateway_proxy(monkeypatch):
     monkeypatch.setattr("entrypoint._start_sigv4_proxy", MagicMock())
     monkeypatch.setattr("entrypoint._stop_sigv4_proxy", MagicMock())
     monkeypatch.setattr("entrypoint.BootstrapLogger", MagicMock())
+    # Real repository reconciliation is exercised with Git histories separately.
+    monkeypatch.setattr("lib.branch_reconciliation.reconcile_git_branch", MagicMock(return_value={"status": "up_to_date"}))
+    monkeypatch.setattr("lib.branch_reconciliation.reconcile_mediated_branch", MagicMock(return_value={"status": "up_to_date", "head_revision": "a" * 40}))
     # Real durable-receipt behavior is covered in test_invocation_completion.py.
     monkeypatch.setattr("entrypoint.is_delivery_completed", MagicMock(return_value=False))
     monkeypatch.setattr("entrypoint.record_delivery_completed", MagicMock())
@@ -416,6 +419,9 @@ class TestEntrypointMain:
         assert main() == 0
 
         # Vault was called for github-app creds
+        from lib import branch_reconciliation
+        branch_reconciliation.reconcile_git_branch.assert_called_once_with(work_dir)
+        branch_reconciliation.reconcile_mediated_branch.assert_not_called()
         mock_vault.get_secret.assert_called_with("tenants/acme-corp/github-app")
         # Token was minted
         mock_mint.assert_called_once_with("123", "fake-key", 99887766)
@@ -4837,6 +4843,9 @@ def test_review_is_produced_and_uploaded_before_terminal_handlers(monkeypatch, t
     monkeypatch.setattr(entrypoint, "update_invocation_status", MagicMock())
     assert entrypoint.main() == agent_exit
     assert events == ["agent", "upload", "terminal"]
+    from lib import branch_reconciliation
+    branch_reconciliation.reconcile_git_branch.assert_not_called()
+    branch_reconciliation.reconcile_mediated_branch.assert_not_called()
 
 
 def test_developer_cause_is_in_the_first_terminal_status_write(monkeypatch):
@@ -5013,6 +5022,9 @@ def test_operations_main_captures_report_before_cleanup(monkeypatch, tmp_path, m
 
     def execute(command, **options):
         assert command == ["node", "/app/dist/operations-story-entry.js"]
+        from lib import branch_reconciliation
+        branch_reconciliation.reconcile_mediated_branch.assert_called_once_with()
+        branch_reconciliation.reconcile_git_branch.assert_not_called()
         path = Path(options["env"]["ADP_OPERATIONS_REPORT_FILE"])
         report_paths.append(path)
         assert path.stat().st_mode & 0o777 == 0o600
@@ -5061,6 +5073,44 @@ def test_operations_main_captures_report_before_cleanup(monkeypatch, tmp_path, m
             "Operations worker did not complete; report recorded" if has_report and mode != "report-refused"
             else "Operations report unavailable"
         )
+
+
+@pytest.mark.parametrize("persona,binary", [
+    ("operations", "/app/dist/operations-story-entry.js"),
+    ("agent-codex-operations", "/app/codex-harness/dist/github-entry.mjs"),
+])
+def test_both_operations_stacks_reconcile_before_model_start(monkeypatch, tmp_path, persona, binary):
+    import entrypoint
+    from lib import branch_reconciliation, mediated_github
+
+    envelope = {**SAMPLE_ENVELOPE, "persona": persona,
+                "orchestration": {"node_id": "node-1", "executor_role": "operate"}}
+    monkeypatch.setenv("QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/123/test-queue")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    monkeypatch.setattr(entrypoint, "_receive_one_message", lambda *_: (json.dumps(envelope), "receipt"))
+    monkeypatch.setattr(entrypoint, "_protected_worker", lambda: True)
+    monkeypatch.setattr(entrypoint, "_already_completed", lambda *a, **kw: False)
+    monkeypatch.setattr(entrypoint, "VisibilityHeartbeat", MagicMock())
+    monkeypatch.setattr(entrypoint, "WORK_DIR", tmp_path / "repo")
+    monkeypatch.setattr(entrypoint, "run_cmd", MagicMock(return_value=MagicMock(stdout="", stderr="", returncode=0)))
+    monkeypatch.setattr(mediated_github, "materialize_repository", MagicMock(return_value={"remote_head": "a" * 40}))
+    monkeypatch.setattr(entrypoint, "update_invocation_status", MagicMock())
+    monkeypatch.setattr(entrypoint.run_report, "begin_delivery", MagicMock())
+
+    class ReachedModel(Exception):
+        pass
+
+    def execute(command, **options):
+        assert command[:2] == ["node", binary]
+        branch_reconciliation.reconcile_mediated_branch.assert_called_once_with()
+        branch_reconciliation.reconcile_git_branch.assert_not_called()
+        assert not options["env"].get("GITHUB_TOKEN")
+        raise ReachedModel()
+
+    monkeypatch.setattr("lib.agent_process.run_agent", execute)
+    with pytest.raises(ReachedModel):
+        entrypoint.main()
 
 
 @pytest.mark.parametrize("persona", ["agent-codex-developer", "agent-codex-architect"])

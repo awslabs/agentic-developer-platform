@@ -28,7 +28,10 @@ from l5_services.models.receipt import RunReceipt
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.run import Run
 from l5_services.models.work import Work
-from l5_services.workers.execution import ExecutionService
+from l5_services.models.evidence import AssessmentResult
+from l5_services.findings import ResultStore
+from l5_services.run_access import RunStore
+from l5_services.workers.execution import AuthorityRevoked, ExecutionService
 from l5_services.workers.relay import repair_once
 
 NOW = datetime(2026, 10, 26, 9, 0, tzinfo=UTC)
@@ -41,7 +44,7 @@ async def scoped_test_budget(session, limits, scope, now, replay):
     return await replay()
 
 
-async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False):
+async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False, finish="collect"):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'devops.db'}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     scope = {"tenant_id": "tenant-one", "product_id": "product-one", "project_id": "project-one",
@@ -145,6 +148,8 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False):
             self.tasks = {}
             self.calls = 0
             self.lose_ack = lost_ack
+            self.read_calls = 0
+            self.cancel_calls = 0
 
         def get_agent_space(self, *, agentSpaceId):
             return {"agentSpace": {"agentSpaceId": agentSpaceId}}
@@ -162,11 +167,45 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False):
 
         def get_backlog_task(self, *, agentSpaceId, taskId):
             assert agentSpaceId == "space-one" and taskId == "task-one"
+            self.read_calls += 1
+            return {"task": next(iter(self.tasks.values()))}
+
+        def update_backlog_task(self, **selection):
+            assert selection["agentSpaceId"] == "space-one" and selection["taskId"] == "task-one"
+            assert selection["taskStatus"] == "CANCELED" and len(selection["clientToken"]) == 64
+            self.cancel_calls += 1
+            next(iter(self.tasks.values()))["status"] = "CANCELED"
+            if finish == "cancel-lost-ack":
+                raise ReadTimeoutError(endpoint_url="https://offline.invalid")
             return {"task": next(iter(self.tasks.values()))}
 
         def list_backlog_tasks(self, *, agentSpaceId, limit):
             assert agentSpaceId == "space-one" and limit == 100
             return {"tasks": list(self.tasks.values())}
+
+        def list_executions(self, **selection):
+            assert selection == {"agentSpaceId": "space-one", "taskId": "task-one", "limit": 100}
+            return {"executions": [{"agentSpaceId": "space-one", "executionId": "execution-one",
+                                    "executionStatus": "STOPPED", "updatedAt": NOW}]}
+
+        def list_journal_records(self, **selection):
+            assert selection == {"agentSpaceId": "space-one", "executionId": "execution-one", "limit": 100}
+            return {"records": [{"agentSpaceId": "space-one", "executionId": "execution-one",
+                                 "recordId": "record-one", "content": {"summary": "Configuration changed"},
+                                 "createdAt": NOW}]}
+
+        def list_recommendations(self, **selection):
+            assert selection == {"agentSpaceId": "space-one", "taskId": "task-one", "limit": 100}
+            return {"recommendations": [{"recommendationId": "recommendation-one", "version": 1,
+                                         "taskId": "task-one"}]}
+
+        def get_recommendation(self, **selection):
+            assert selection == {"agentSpaceId": "space-one", "recommendationId": "recommendation-one",
+                                 "recommendationVersion": 1}
+            return {"recommendation": {"agentSpaceArn": "arn:aws:aidevops:us-east-1:123456789012:agentspace/space-one",
+                                       "recommendationId": "recommendation-one", "version": 1,
+                                       "taskId": "task-one", "title": "Restore configuration",
+                                       "content": {"summary": "Restore the previous timeout"}}}
 
     provider = NativeProvider()
     provider_session = SimpleNamespace(account_id=provider_identity["account_id"],
@@ -174,9 +213,13 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False):
                                        role_arn=provider_identity["role_arn"],
                                        client=lambda service_name: provider if service_name == "devops-agent" else None)
 
+    authorization = {"active": True}
+
     async def provider_authorize(run, claim, action):
         assert run.admission["native_space_ref"] == native_space_ref
         assert run.admission["provider_identity"] == provider_identity
+        if not authorization["active"]:
+            raise AuthorityRevoked("current membership revoked")
         return provider_session
 
     class InterruptedAdapter(InvestigationAdapter):
@@ -259,6 +302,7 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False):
             assert attempt.input_hash == original_attempt.input_hash
             assert attempt.reconcile_checks == 1 and attempt.native_job_ref == stored.native_job_ref
         submitted = next(iter(provider.tasks.values()))
+        assert stored.native_job_ref["record_revision"] == submitted["taskId"]
         submitted_input = json.loads(submitted["description"])
         assert submitted_input["scope"] == stored.admission["scope"]
         assert submitted_input["resource_refs"] == stored.manifest["resource_refs"]
@@ -267,6 +311,91 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False):
         assert submitted_input["attempt_id"] == attempt.attempt_id
     assert provider.calls == 1
     assert not list(Draft202012Validator({**SCHEMA, "$ref": "#/$defs/Admission"}).iter_errors(stored.admission))
+    provider.tasks[attempt.idempotency_token]["status"] = "IN_PROGRESS"
+    observed_at = NOW + timedelta(minutes=25)
+    lifecycle = ExecutionService(sessions, None, InvestigationAdapter(clock=lambda: observed_at),
+                                 publish, provider_authorize, clock=lambda: observed_at)
+    if finish == "denied":
+        reads_before = provider.read_calls
+        authorization["active"] = False
+        assert await lifecycle.execute(messages[-1][0]) is True
+        async with sessions() as independent:
+            denied = await independent.get(Run, (stored.tenant_id, stored.run_id))
+            assert denied.state == "outcome_unknown" and denied.native_job_ref == stored.native_job_ref
+            assert denied.manifest == stored.manifest and denied.admission == stored.admission
+            assert (await independent.scalars(select(AssessmentResult))).all() == []
+        assert provider.read_calls == reads_before and provider.calls == 1 and provider.cancel_calls == 0
+        await engine.dispose()
+        return
+    if finish.startswith("cancel"):
+        async with sessions() as session:
+            store = RunStore(session, stored.tenant_id, stored.product_id, stored.project_id, "devops", "owner-one")
+            cancelled = await store.cancel_queued(stored.run_id, "stop investigation", "cancel-investigation-0001", now=observed_at)
+            assert cancelled["state"] == "cancel_requested"
+        assert await repair_once(lifecycle, now=observed_at) == 1
+        cancel_message = messages[-1][0]
+        if finish == "cancel-lost-ack":
+            with pytest.raises(ReadTimeoutError):
+                await lifecycle.execute(cancel_message)
+            assert await lifecycle.execute(cancel_message) is False
+            observed_at += timedelta(seconds=61)
+        assert await lifecycle.execute(cancel_message) is True
+        assert await lifecycle.execute(cancel_message) is False
+        async with sessions() as independent:
+            cancelled = await independent.get(Run, (stored.tenant_id, stored.run_id))
+            assert cancelled.state == "cancelled" and cancelled.provider_state == "stopped"
+            assert cancelled.native_job_ref == stored.native_job_ref and cancelled.manifest == stored.manifest
+            assert (await independent.scalars(select(WorkerAttempt))).one().attempt_id == attempt.attempt_id
+        assert provider.cancel_calls == provider.calls == 1
+        await engine.dispose()
+        return
+    assert await lifecycle.execute(messages[-1][0]) is True
+    async with sessions() as independent:
+        progressing = await independent.get(Run, (stored.tenant_id, stored.run_id))
+        assert progressing.state == "running" and progressing.native_job_ref == stored.native_job_ref
+    provider.tasks[attempt.idempotency_token]["status"] = "COMPLETED"
+    observed_at += timedelta(minutes=10)
+    assert await lifecycle.execute(messages[-1][0]) is True
+    collection_message = messages[-1][0]
+    assert await lifecycle.execute(collection_message) is True
+    assert await lifecycle.execute(collection_message) is False
+    async with sessions() as independent:
+        completed = await independent.get(Run, (stored.tenant_id, stored.run_id))
+        result = (await independent.scalars(select(AssessmentResult))).one()
+        assert completed.state == "succeeded" and completed.provider_state == "completed"
+        assert completed.native_job_ref == stored.native_job_ref and provider.calls == 1
+        assert (await independent.scalars(select(WorkerAttempt))).one().attempt_id == attempt.attempt_id
+        store = ResultStore(independent, [completed], service_id="devops")
+
+        class ReadBackend:
+            async def result_store(self, product_id, project_id, service_id):
+                if (product_id, project_id, service_id) != (completed.product_id, completed.project_id, "devops"):
+                    raise HTTPException(404, detail={"code": "not_found"})
+                return store
+
+        reader_app = FastAPI()
+        reader_app.include_router(create_router(lambda: ReadBackend()))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=reader_app), base_url="http://local.test") as reader:
+            result_path = path.removesuffix("/runs") + f"/results/{result.result_id}"
+            response = await reader.get(result_path)
+            assert response.status_code == 200
+            detail = response.json()
+            assert not list(Draft202012Validator({**SCHEMA, "$ref": "#/$defs/Result"}).iter_errors(detail))
+            assert detail["origin"] == "adp_submitted" and detail["finding_count"] == 0
+            assert detail["costs"] == [{"kind": "unknown", "currency": "USD"}]
+            assert (await reader.get(result_path.replace("product-one", "foreign-product"))).status_code == 404
+            assert (await reader.get(result_path.replace("project-one", "foreign-project"))).status_code == 404
+        reference, contents = await store.artifact(detail["evidence_ref"]["artifact_id"])
+        evidence = json.loads(contents)
+        assert sha256(contents).hexdigest() == reference["sha256"]
+        assert evidence["execution"]["executionId"] == "execution-one"
+        assert evidence["journal_records"][0]["content"]["summary"] == "Configuration changed"
+        assert evidence["operational_recommendations"][0]["title"] == "Restore configuration"
+        assert evidence["usage_coverage"]["status"] == "unavailable"
+        assert await store.findings(result.result_id) == []
+        with pytest.raises(HTTPException) as denied:
+            await ResultStore(independent, [], service_id="devops").artifact(reference["artifact_id"])
+        assert denied.value.status_code == 404
     adapter = InvestigationAdapter()
     assert (await adapter.reconcile_submit(stored, attempt, provider_session)).native_job_ref == stored.native_job_ref
     identity = {"run_id": attempt.run_id, "input_hash": attempt.input_hash,
@@ -301,6 +430,11 @@ async def test_immediate_admission(tmp_path, lost_ack, unresolved):
 @pytest.mark.asyncio
 async def test_submission_recovery(tmp_path):
     await _investigation_scenario(tmp_path, False, False, crash=True)
+
+
+@pytest.mark.parametrize("finish", ["cancel", "cancel-lost-ack", "denied"])
+async def test_durable_investigation_cancellation_and_revocation(tmp_path, finish):
+    await _investigation_scenario(tmp_path, False, False, finish=finish)
 
 
 @pytest.mark.asyncio
@@ -359,6 +493,7 @@ async def test_immediate_incident_admission(tmp_path):
                  "actor_type": "service", "configuration_id": "config-incident",
                  "configuration_revision": 1, "configuration_hash": "a" * 64,
                  "configuration_enabled": True, "event_id": event["event_id"],
+                 "event_source_ref": receipt.source_ref, "event_kind": receipt.event_kind,
                  "binding_id": "binding-incident", "binding_generation": 3,
                  "binding_state": "ready", "connection_ref": connection_ref,
                  "binding_connection_ref": connection_ref,
@@ -392,6 +527,8 @@ async def test_immediate_incident_admission(tmp_path):
         owed = (await independent.scalars(select(Work))).one()
         assert (stored.run_id, persisted.run_id, owed.run_id) == (run.run_id,) * 3
         assert persisted.admission["event_id"] == event["event_id"]
+        assert persisted.admission["event_source_ref"] == stored.source_ref == source
+        assert persisted.admission["event_kind"] == stored.event_kind == "native_event"
         assert persisted.input["devops_input"]["resource_refs"] == [reference]
         assert persisted.admission["scope"] == scope and persisted.binding_generation == 3
         assert messages == [({"schema_version": "1.0", "work_id": owed.work_id, "generation": 1}, 0)]

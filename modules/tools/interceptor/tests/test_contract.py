@@ -650,10 +650,12 @@ def test_knowledge_rpc_id_type_must_match_before_forwarding(kms, monkeypatch, si
     assert_denied(event, "tool_mismatch")
 
 
-def test_atlassian_read_interception_binds_scope_site_connection_and_receipt(kms, monkeypatch):
+@pytest.mark.parametrize("tool", ["atlassian___get_jira_issue", "atlassian___get_project_context"])
+def test_atlassian_read_interception_binds_scope_site_connection_and_receipt(kms, monkeypatch, tool):
     monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
     arguments = {"cloudId": "site-1"}
-    tool = "atlassian___get_jira_issue"
+    if tool == "atlassian___get_project_context":
+        arguments = {"product_id": "product", "project_id": "project", "view": "sources"}
     release = {"group_generation": 1, "backend_generation": 1}
     connection = {"id": "connection-1", "revision": "revision-1", "site_id": "site-1"}
     claims = {

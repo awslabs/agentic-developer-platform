@@ -4,11 +4,12 @@ import pytest
 
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_join_keeps_both_published_parent_histories():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["167_l5_wa_results"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("162_merge_connector_transform").down_revision == (
         "161_merge_connector_finops",
         "157_merge_transform_inquiry",

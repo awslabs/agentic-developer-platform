@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
 import pytest
+import httpx
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -525,7 +526,7 @@ async def test_poll_at_deadline_retains_expiry_and_sweep_recovery(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["timeout", "connection", "unknown"])
+@pytest.mark.parametrize("failure", ["timeout", "connection", "transport", "unknown"])
 @pytest.mark.parametrize("retry_window", ["active", "cancelled", "deadline"])
 async def test_failed_collection_retries_same_result_without_poll(work_db, failure, retry_window):
     native, poll_id = await accepted_poll(work_db)
@@ -541,6 +542,8 @@ async def test_failed_collection_retries_same_result_without_poll(work_db, failu
                 raise TimeoutError("synthetic lost collection response")
             if failure == "connection":
                 raise ConnectionError("synthetic collection connection failure")
+            if failure == "transport":
+                raise httpx.ConnectError("synthetic collection transport failure")
             return {"native_job_ref": native, "state": "unknown"}
         return await original_collect(intent=intent, authority=authority)
 
@@ -654,13 +657,15 @@ async def test_late_completion_is_observed_and_collected_after_local_cancel(work
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("readback", ["missing", "stale"])
+@pytest.mark.parametrize("readback", ["missing", "stale", "transport"])
 async def test_missing_native_readback_is_unknown_and_polling_is_bounded(work_db, readback):
     native, poll_id = await accepted_poll(work_db)
     bridge = ObservationBridge(native)
 
     async def missing(*, intent, authority):
         bridge.reads += 1
+        if readback == "transport":
+            raise httpx.ConnectError("synthetic native read transport failure")
         if readback == "missing":
             raise HTTPException(404, detail="native session not found")
         return {"executor_name": intent["executor_name"], "executor_uid": native["executor_uid"],
@@ -912,3 +917,43 @@ async def test_reconcile_readback_denial_does_not_replace_original_attempt(work_
         assert run.native_job_ref is None and saved.attempt_id == attempt.attempt_id
         assert run.monitoring["last_poll_error"] == {"code": "recovery_authority_unavailable"}
     assert bridge.launches == 0
+
+
+@pytest.mark.asyncio
+async def test_reconcile_transport_outage_preserves_original_paid_attempt(work_db):
+    original = await claim_work(work_db, "submit-a", 1, now=NOW)
+    attempt, _ = await prepare_submit_attempt(work_db, original, now=NOW)
+    next_id = await finish_work(work_db, original, state="outcome_unknown", provider_state="unknown",
+                                attempt_id=attempt.attempt_id, attempt_status="outcome_unknown",
+                                next_kind="reconcile", now=NOW)
+    bridge = LostAckBridge(work_db)
+
+    async def unavailable(*, intent, authority):
+        raise httpx.ConnectError("synthetic native read transport outage")
+
+    bridge.read_provider = unavailable
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-a", "run-a"))
+        run.state = "cancelled"
+        await session.commit()
+
+    async def authorize(run, claim, operation):
+        assert operation == "recover_reconcile"
+        return object()
+
+    published = []
+
+    async def publish(envelope, delay):
+        published.append(envelope)
+
+    worker = ExecutionService(work_db, None, object(), publish, authorize,
+                              transform_adapter=TransformAdapter(bridge), clock=lambda: NOW)
+    assert await worker.execute({"schema_version": "1.0", "work_id": next_id, "generation": 1})
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-a", "run-a"))
+        saved = await session.get(WorkerAttempt, ("tenant-a", attempt.attempt_id))
+        assert run.state == "cancelled" and run.native_job_ref is None
+        assert run.monitoring["last_poll_error"] == {"code": "native_readback_unavailable"}
+        assert saved.idempotency_token == attempt.idempotency_token
+        assert saved.native_job_ref is None
+    assert bridge.launches == 0 and len(published) == 1
