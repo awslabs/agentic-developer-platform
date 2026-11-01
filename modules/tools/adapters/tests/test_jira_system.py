@@ -42,8 +42,12 @@ def test_atlassian_ui_envelope_matches_the_tool_data_without_leaking_context():
         ("sprints", "listJiraBoardSprints", {"boardId": 5, "startAt": 2}),
     ],
 )
-def test_only_read_mcp_tools_are_called_and_pagination_is_forwarded(operation, tool, arguments):
+@pytest.mark.parametrize("description_changed", [False, True])
+def test_only_read_mcp_tools_are_called_and_pagination_is_forwarded(operation, tool, arguments, description_changed):
     schema = {"type": "object", "properties": {key: {} for key in [*arguments, "cloudId"]}, "required": ["cloudId"]}
+    reviewed = json.loads(json.dumps(schema))
+    if description_changed:
+        schema["properties"]["cloudId"]["description"] = "Updated provider help text"
     packets = []
 
     class Transport:
@@ -69,7 +73,7 @@ def test_only_read_mcp_tools_are_called_and_pagination_is_forwarded(operation, t
         operation=operation,
         arguments=arguments,
         site_id="site",
-        schemas={tool: schema},
+        schemas={tool: reviewed},
         deadline_at_ms=int(time.time() * 1000) + 10000,
     )
     result = jira_system.execute(body, key_loader=lambda _: "test-key", transport_factory=Transport)

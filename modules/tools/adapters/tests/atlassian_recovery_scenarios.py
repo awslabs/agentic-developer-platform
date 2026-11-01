@@ -133,7 +133,8 @@ class UncertainWriteRoute:
         self.provider["FIX-42"]["summary"] = "updated"
         raise TimeoutError("provider acknowledgement lost")
 
-    def _read(self, token, alias, arguments, pins, *, deadline):
+    def _read(self, token, alias, arguments, pins, *, deadline, reviewed_schemas):
+        assert reviewed_schemas == self.configuration.observation.read_schemas
         assert alias == "get_jira_issue" and token == "fixture-token"
         assert arguments == self.arguments and pins == self.configuration.observation.read_schemas_sha256
         self.read_count += 1
