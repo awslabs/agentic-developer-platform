@@ -1,6 +1,8 @@
 """GitLab administration for the isolated home reconciler only."""
 
 import hashlib
+import re
+import ssl
 from urllib.parse import quote
 
 import httpx
@@ -13,7 +15,11 @@ class ProvisioningError(Exception):
 
 
 class GitlabAdmin:
-    def __init__(self, url, token, *, transport=None):
+    def __init__(self, url, token, *, transport=None, ca_file=None):
+        try:
+            verification = ssl.create_default_context(cafile=ca_file) if ca_file is not None else True
+        except (OSError, ValueError):
+            raise ProvisioningError("gitlab_ca_not_verified") from None
         self.http = httpx.AsyncClient(
             base_url=host(url) + "/api/v4/",
             headers={"PRIVATE-TOKEN": token},
@@ -21,27 +27,45 @@ class GitlabAdmin:
             trust_env=False,
             timeout=15,
             transport=transport,
+            verify=verification,
         )
         self.owner_id = None
 
     async def __aenter__(self):
-        user = await self.request("GET", "user")
-        if not user.get("is_admin") or type(user.get("id")) is not int:
+        try:
+            user = await self.request("GET", "user")
+            if not isinstance(user, dict) or not user.get("is_admin") or type(user.get("id")) is not int:
+                raise ProvisioningError("admin_credential_required")
+            self.owner_id = user["id"]
+            return self
+        except Exception:
             await self.http.aclose()
-            raise ProvisioningError("admin_credential_required")
-        self.owner_id = user["id"]
-        return self
+            raise
 
     async def __aexit__(self, *args):
         await self.http.aclose()
 
     async def request(self, method, path, *, missing=False, **kwargs):
-        response = await self.http.request(method, path, **kwargs)
+        if (
+            not isinstance(path, str)
+            or not path
+            or not path[0].isalnum()
+            or not re.fullmatch(r"[A-Za-z0-9._/%~-]+", path)
+            or any(segment in {".", ".."} for segment in path.split("/"))
+        ):
+            raise ProvisioningError("gitlab_path_not_verified")
+        try:
+            response = await self.http.request(method, path, **kwargs)
+        except httpx.RequestError:
+            raise ProvisioningError("gitlab_transport_failure") from None
         if response.status_code == 404 and missing:
             return None
         if response.status_code not in (200, 201, 202, 204):
             raise ProvisioningError(f"gitlab_http_{response.status_code}")
-        return response.json() if response.content else None
+        try:
+            return response.json() if response.content else None
+        except ValueError:
+            raise ProvisioningError("invalid_gitlab_response") from None
 
     async def pages(self, path, **params):
         rows = []
