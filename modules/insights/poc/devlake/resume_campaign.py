@@ -33,7 +33,36 @@ def _read_private(path, kind):
         document.setdefault("isolation", None)
         document.setdefault("continuation", {})
     campaign.campaign_schema.validate(document, kind)
+    if kind == "checkpoint":
+        _verify_checkpoint_sources(path.parent, document)
     return document
+
+
+def _verify_checkpoint_sources(directory, state):
+    batch_ids = [f"window-{window:02}" for window in range(len(state["batches"]))]
+    if len(batch_ids) > WINDOWS or set(state["batches"]) != set(batch_ids):
+        raise ValueError("checkpoint window inventory is inconsistent with original observations")
+    aggregate = {"reads": [], "query_seconds": [], "jobs": [], "storage_gib_per_cell": [],
+                 "cost_usd": None, "recovery": {}, "upgrade": None, "isolation": None,
+                 "continuation": {}}
+    for batch_id in batch_ids:
+        batch = _read_private(directory / f"{batch_id}.json", "batch")
+        if batch["batch_id"] != batch_id or campaign._digest(batch) != state["batches"][batch_id]:
+            raise ValueError("checkpoint batch is inconsistent with original observation source")
+        aggregate["reads"].extend(batch["reads"])
+        measurements = batch.get("measurements", {})
+        for field in ("query_seconds", "jobs", "storage_gib_per_cell"):
+            aggregate[field].extend(measurements.get(field, []))
+        if "cost_usd" in measurements:
+            aggregate["cost_usd"] = measurements["cost_usd"]
+        aggregate["recovery"].update(batch.get("recovery", {}))
+        if batch.get("upgrade") is not None:
+            aggregate["upgrade"] = batch["upgrade"]
+        if batch.get("isolation") is not None:
+            aggregate["isolation"] = batch["isolation"]
+        aggregate["continuation"].update(batch.get("continuation", {}))
+    if any(state[field] != value for field, value in aggregate.items()):
+        raise ValueError("checkpoint evidence differs from original observation sources; checkpoint inconsistent")
 
 
 def admitted(root, campaign_id, revision, now, allow_expired=False):
@@ -64,6 +93,30 @@ def admitted(root, campaign_id, revision, now, allow_expired=False):
     return directory, frozen, limits, start
 
 
+def campaign_from_manifest(root, manifest_path, revision, clock=_clock):
+    """Bind an authored manifest to one private, already-admitted campaign."""
+    root = Path(root)
+    manifest_path = Path(manifest_path)
+    if (not root.is_absolute() or not manifest_path.is_absolute() or
+            manifest_path.name != "manifest.json" or manifest_path.parent.parent != root or
+            manifest_path.parent.is_symlink() or manifest_path.is_symlink()):
+        raise ValueError("launch manifest must be inside the protected campaign root")
+    campaign_id = manifest_path.parent.name
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", campaign_id):
+        raise ValueError("invalid campaign ID in launch manifest path")
+    if not manifest_path.is_file() or stat.S_IMODE(manifest_path.stat().st_mode) & 0o077:
+        raise ValueError("private launch manifest is missing or not mode 0600")
+    try:
+        manifest = json.loads(manifest_path.read_text())
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError("private launch manifest is invalid") from error
+    if (not isinstance(manifest, dict) or manifest.get("campaign_id") != campaign_id or
+            manifest.get("source_revision") != revision):
+        raise ValueError("launch manifest campaign or source revision differs")
+    admitted(root, campaign_id, revision, clock())
+    return campaign_id
+
+
 def run_window(root, campaign_id, revision, window, clock=_clock, sleeper=time.sleep):
     """Wait for one real observation window, then checkpoint only its frozen updates."""
     if window not in range(WINDOWS):
@@ -73,24 +126,24 @@ def run_window(root, campaign_id, revision, window, clock=_clock, sleeper=time.s
     if clock() < end - timedelta(hours=WINDOW_HOURS, minutes=5):
         raise ValueError("measurement window has not started")
     checkpoint = directory / "checkpoint.json"
-    if window:
-        if not checkpoint.exists():
-            raise ValueError("predecessor window is not checkpointed")
-        history = _read_private(checkpoint, "checkpoint")
-        if f"window-{window - 1:02}" not in history["batches"]:
-            raise ValueError("predecessor window is not checkpointed")
+    history = _read_private(checkpoint, "checkpoint") if checkpoint.exists() else {"batches": {}}
+    if window and f"window-{window - 1:02}" not in history["batches"]:
+        raise ValueError("predecessor window is not checkpointed")
+    batch_id = f"window-{window:02}"
+    deadline = end + timedelta(minutes=BATCH_GRACE_MINUTES)
     while True:
         remaining = (end - clock()).total_seconds()
         if remaining <= 0:
             break
         sleeper(min(60, remaining))
     batch_path = directory / f"window-{window:02}.json"
-    deadline = end + timedelta(minutes=BATCH_GRACE_MINUTES)
     while not batch_path.exists():
         remaining = (deadline - clock()).total_seconds()
         if remaining <= 0:
             break
         sleeper(min(60, remaining))
+    if batch_path.exists() and clock() > deadline and batch_id not in history["batches"]:
+        raise ValueError("observation source missed the approved checkpoint window")
     batch = _read_private(batch_path, "batch")
     if batch.get("batch_id") != f"window-{window:02}":
         raise ValueError("observation batch differs from scheduled window")
@@ -242,7 +295,9 @@ def qualify_unattended(root, campaign_id, revision, clock=_clock):
 def main(clock=_clock):
     parser = argparse.ArgumentParser(description="Consume only privately bound, checkpointed four-hour evidence")
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--campaign-id", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--campaign-id")
+    source.add_argument("--launch-manifest", type=Path)
     parser.add_argument("--revision", required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--window", type=int)
@@ -252,6 +307,8 @@ def main(clock=_clock):
     mode.add_argument("--isolation", action="store_true")
     mode.add_argument("--unattended", action="store_true")
     arguments = parser.parse_args()
+    if arguments.launch_manifest is not None:
+        arguments.campaign_id = campaign_from_manifest(arguments.root, arguments.launch_manifest, arguments.revision, clock)
     if arguments.qualify:
         result = qualify(arguments.root, arguments.campaign_id, arguments.revision, clock=clock)
     elif arguments.recovery:

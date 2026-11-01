@@ -9,7 +9,8 @@
     "target",
     "connection_id",
     "resource_id",
-    "launch_manifest"
+    "launch_manifest",
+    "approved_source_workflow_bindings"
   ],
   "initial_owner_decisions": [
     "pilot scope and actual component/acceptance owners",

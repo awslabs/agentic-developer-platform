@@ -13,6 +13,47 @@ LIMITS = {"controlled_updates": 20, "minimum_observation_hours": 48, "freshness_
           "incremental_storage_gib_per_cell": 10, "total_incremental_budget_usd": 100}
 
 
+import json
+import subprocess
+import sys
+import tempfile
+
+class PilotCLITests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.manifest = Path(self.directory.name) / "manifest.json"
+        self.plan = Path(__file__).resolve().parents[4] / "docs" / "engineering-insights" / "devlake-poc" / "delivery-flow" / "acceptance-mapping.json"
+
+    def run_cli(self, phase="pilot"):
+        return subprocess.run([sys.executable, str(SOURCE), "--phase", phase,
+                               "--manifest", str(self.manifest), "--plan", str(self.plan)],
+                              capture_output=True, text=True, check=False)
+
+    def test_absent_and_malformed_manifest_fail_without_summary(self):
+        for content in (None, "{invalid"):
+            if content is not None:
+                self.manifest.write_text(content)
+            result = self.run_cli()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("manifest is missing or invalid JSON", result.stderr)
+            self.assertEqual(result.stdout, "")
+
+    def test_unknown_phase_fails(self):
+        self.manifest.write_text("{}")
+        result = self.run_cli("unrecognized")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid choice", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_missing_criteria_fail_without_passing_summary(self):
+        self.manifest.write_text(json.dumps({"criteria": {}}))
+        result = self.run_cli()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("41 required criteria", result.stderr)
+        self.assertNotIn("PASS", result.stdout + result.stderr)
+
+
 class FreshnessTests(unittest.TestCase):
     def setUp(self):
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -591,6 +632,55 @@ class FreshnessWindowTests(unittest.TestCase):
             self.run_at(0)
         self.assertFalse((self.pilot / "checkpoint.json").exists())
 
+    def test_interrupted_report_write_resumes_exact_original_checkpoint(self):
+        import json
+
+        first = self.run_at(0)
+        checkpoint = self.pilot / "checkpoint.json"
+        report = self.pilot / "report.json"
+        original = checkpoint.read_bytes()
+        report.unlink()
+        retry_at = self.start + timedelta(hours=4, minutes=30)
+        self.assertEqual(self.run_window(self.root, "pilot-fixture", self.revision, 0,
+                                         clock=lambda: retry_at), first)
+        self.assertEqual(checkpoint.read_bytes(), original)
+        self.assertEqual(json.loads(report.read_text()), first)
+        self.assertEqual(self.run_at(1)["batch_count"], 2)
+        self.assertEqual(json.loads(checkpoint.read_text())["reads"][:len(self.batches[0]["reads"])],
+                         self.batches[0]["reads"])
+
+    def test_late_first_observation_cannot_be_backfilled_as_on_time(self):
+        late = self.start + timedelta(hours=4, minutes=21)
+        with self.assertRaisesRegex(ValueError, "missed the approved checkpoint window"):
+            self.run_window(self.root, "pilot-fixture", self.revision, 0, clock=lambda: late)
+        self.assertFalse((self.pilot / "checkpoint.json").exists())
+
+    def test_resume_refuses_missing_or_modified_original_batch(self):
+        import copy
+        import json
+
+        self.run_at(0)
+        checkpoint = self.pilot / "checkpoint.json"
+        original = checkpoint.read_bytes()
+        batch_path = self.pilot / "window-00.json"
+        batch_path.unlink()
+        with self.assertRaisesRegex(ValueError, "private campaign input"):
+            self.run_at(1)
+        self.write_private(batch_path, self.batches[0])
+        changed = copy.deepcopy(self.batches[0])
+        changed["reads"][0]["evidence_ref"] = "different-source"
+        self.write_private(batch_path, changed)
+        with self.assertRaisesRegex(ValueError, "inconsistent with original observation"):
+            self.run_at(1)
+        self.write_private(batch_path, self.batches[0])
+        state = json.loads(original)
+        state["reads"][0]["evidence_ref"] = "different-source"
+        self.write_private(checkpoint, state)
+        with self.assertRaisesRegex(ValueError, "evidence differs"):
+            self.run_at(1)
+        self.assertEqual(json.loads(checkpoint.read_text()), state)
+        self.assertNotIn("window-01", json.loads(checkpoint.read_text())["batches"])
+
     def test_workflow_has_twelve_sequential_capped_jobs(self):
         import re
 
@@ -858,11 +948,35 @@ class RecoveryWindowTests(FreshnessWindowTests):
         self.assertEqual(json.loads(output.getvalue())["status"], "pass")
         self.assertEqual(json.loads(output.getvalue())["window_count"], 2)
 
+    def test_missing_source_blocks_qualification_without_masking_failed_finalization(self):
+        import json
+
+        self.run_at(0)
+        checkpoint = self.pilot / "checkpoint.json"
+        preserved = checkpoint.read_bytes()
+        (self.pilot / "window-01.json").unlink()
+        with self.assertRaisesRegex(ValueError, "private campaign input"):
+            self.run_window(self.root, "pilot-fixture", self.revision, 1,
+                            clock=lambda: self.start + timedelta(hours=8, minutes=21))
+        self.assertEqual(checkpoint.read_bytes(), preserved)
+        with self.assertRaisesRegex(ValueError, "cases are incomplete"):
+            self.check_recovery()
+        with self.assertRaisesRegex(ValueError, "required windows"):
+            self.qualify(self.root, "pilot-fixture", self.revision,
+                         clock=lambda: self.start + timedelta(hours=49))
+        finalizer_workflow = (SOURCE.parents[4] / ".github/workflows/insights-poc-finalize.yml").read_text()
+        self.assertIn("options: [probe, abort, failure, hold]", finalizer_workflow)
+        self.assertIn("environment: adp-devlake-finalizer", finalizer_workflow)
+        self.assertIn('finalize.py --mode manual --action "$ACTION"', finalizer_workflow)
+        self.assertEqual(json.loads(checkpoint.read_text())["batches"], {"window-00":
+                         self.campaign._digest(self.batches[0])})
+
     def test_missing_or_failed_recovery_does_not_qualify(self):
         self.run_at(0)
         del self.batches[1]["recovery"]["finalization"]
         self.write_private(self.pilot / "window-01.json", self.batches[1])
-        self.run_at(1)
+        report = self.run_at(1)
+        self.assertEqual(report["recovery"]["checks"]["finalization"], "unavailable")
         with self.assertRaisesRegex(ValueError, "cases are incomplete"):
             self.check_recovery()
 
@@ -1378,3 +1492,958 @@ class CompletionConsumerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PilotEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.plan = json.loads((SOURCE.parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json").read_text())
+        self.rows = [row for row in self.plan["criteria"] if row["story"] != "S08"]
+        self.pins = {"source_revision": "a" * 40, "definition_revision": "b" * 40,
+                     "run_id": "123", "run_attempt": "2",
+                     "component_digests": {name: "c" * 64 for name in VERIFY.COMPONENTS}}
+        self.readbacks = {}
+        self.manifest = {**self.pins, "criteria": {}}
+        for row in self.rows:
+            criterion_id = row["criterion_id"]
+            receipt = {**self.pins, "criterion_id": criterion_id, "scenario_id": row["scenario_id"],
+                       "outcome": "pass", "observer": "independent-test-reader",
+                       "evidence_ref": "protected-observation"}
+            raw = json.dumps(receipt, sort_keys=True).encode()
+            self.readbacks[criterion_id] = raw
+            self.manifest["criteria"][criterion_id] = {
+                "ref": criterion_id, "sha256": VERIFY.hashlib.sha256(raw).hexdigest()}
+
+    def evaluate(self):
+        return VERIFY.pilot_document(self.manifest, self.plan, self.readbacks.__getitem__)
+
+    def test_all_original_required_criteria_produce_schema_valid_offline_summary(self):
+        self.assertEqual(len(self.rows), 41)
+        summary = self.evaluate()
+        self.assertEqual((summary["status"], summary["required_passed"], summary["required_not_run"]),
+                         ("pass", 41, 0))
+        self.assertEqual(summary["independent_verification"], "offline-only")
+        import jsonschema
+        schema = json.loads(SOURCE.with_name("campaign.schema.json").read_text())
+        jsonschema.Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/pilot_summary"}).validate(summary)
+        with self.assertRaisesRegex(ValueError, "independent pilot observations"):
+            VERIFY.pilot_document(self.manifest, self.plan)
+
+    def test_missing_and_failed_criteria_cannot_pass(self):
+        removed = self.rows[0]["criterion_id"]
+        self.manifest["criteria"].pop(removed)
+        with self.assertRaisesRegex(ValueError, "missing 1 required criteria"):
+            self.evaluate()
+        self.manifest["criteria"][removed] = {"ref": removed,
+                                                 "sha256": VERIFY.hashlib.sha256(self.readbacks[removed]).hexdigest()}
+        for outcome, count in (("fail", "required_failed"), ("skipped", "required_skipped"),
+                               ("not-run", "required_not_run")):
+            with self.subTest(outcome=outcome):
+                receipt = json.loads(self.readbacks[removed])
+                receipt["outcome"] = outcome
+                self.readbacks[removed] = json.dumps(receipt, sort_keys=True).encode()
+                self.manifest["criteria"][removed]["sha256"] = VERIFY.hashlib.sha256(self.readbacks[removed]).hexdigest()
+                summary = self.evaluate()
+                self.assertEqual((summary["status"], summary[count], summary["required_passed"]),
+                                 ("fail", 1, 40))
+
+    def test_missing_independent_source_and_changed_scenario_fail(self):
+        criterion_id = self.rows[0]["criterion_id"]
+        self.readbacks.pop(criterion_id)
+        with self.assertRaisesRegex(ValueError, "independent readback is missing"):
+            self.evaluate()
+        receipt = {**self.pins, "criterion_id": criterion_id, "scenario_id": "different",
+                   "outcome": "pass", "observer": "independent-test-reader",
+                   "evidence_ref": "protected-observation"}
+        self.readbacks[criterion_id] = json.dumps(receipt, sort_keys=True).encode()
+        self.manifest["criteria"][criterion_id]["sha256"] = VERIFY.hashlib.sha256(self.readbacks[criterion_id]).hexdigest()
+        with self.assertRaisesRegex(ValueError, "provenance"):
+            self.evaluate()
+
+    def test_changed_readback_or_run_revision_and_component_pins_refuse(self):
+        criterion_id = self.rows[0]["criterion_id"]
+        self.readbacks[criterion_id] += b" "
+        with self.assertRaisesRegex(ValueError, "digest differs"):
+            self.evaluate()
+        self.readbacks[criterion_id] = self.readbacks[criterion_id].strip()
+        for field, value in (("run_id", "456"), ("source_revision", "different"),
+                             ("definition_revision", "different"), ("run_attempt", "3"),
+                             ("component_digests", {**self.pins["component_digests"], "mapper": "d" * 64})):
+            with self.subTest(field=field):
+                self.manifest[field] = value
+                with self.assertRaisesRegex(ValueError, "provenance"):
+                    self.evaluate()
+                self.manifest[field] = self.pins[field]
+
+
+class PilotWorkflowContractTests(FreshnessWindowTests):
+    def test_private_manifest_is_bound_to_admitted_campaign(self):
+        from resume_campaign import campaign_from_manifest
+
+        path = self.pilot / "manifest.json"
+        self.write_private(path, {"campaign_id": "pilot-fixture", "source_revision": self.revision})
+        clock = lambda: self.start + timedelta(hours=1)
+        self.assertEqual(campaign_from_manifest(self.root, path, self.revision, clock), "pilot-fixture")
+        for altered in ({"campaign_id": "other", "source_revision": self.revision},
+                        {"campaign_id": "pilot-fixture", "source_revision": "other"}):
+            self.write_private(path, altered)
+            with self.assertRaisesRegex(ValueError, "campaign or source revision"):
+                campaign_from_manifest(self.root, path, self.revision, clock)
+        with self.assertRaisesRegex(ValueError, "protected campaign root"):
+            campaign_from_manifest(self.root, self.root / "outside.json", self.revision, clock)
+
+    def test_dispatch_job_and_artifact_match_native_pilot_contract(self):
+        proposal = json.loads((SOURCE.parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/proposal.authored.json").read_text())
+
+        def find_pilot(value):
+            if isinstance(value, dict):
+                if value.get("criterion_id") == "pilot.workflow":
+                    return value
+                for item in value.values():
+                    found = find_pilot(item)
+                    if found:
+                        return found
+            elif isinstance(value, list):
+                for item in value:
+                    found = find_pilot(item)
+                    if found:
+                        return found
+            return None
+
+        native = find_pilot(proposal)
+        self.assertEqual(native["required_jobs"], ["qualify"])
+        self.assertEqual(native["artifacts"][0]["name"], "devlake-pilot-{run_id}-{run_attempt}")
+        workflow = (SOURCE.parents[4] / native["path"]).read_text()
+        reusable = (SOURCE.parents[4] / ".github/workflows/_devlake-poc-window.yml").read_text()
+        self.assertIn("phase:\n        description: Qualification phase", workflow)
+        self.assertIn("options: [pilot]", workflow)
+        self.assertIn("launch_manifest: ${{ inputs.launch_manifest }}", workflow)
+        self.assertIn("  qualify:\n", workflow)
+        self.assertIn("needs: [window-11]", workflow)
+        self.assertIn("name: devlake-pilot-${{ github.run_id }}-${{ github.run_attempt }}", workflow)
+        self.assertIn("path: ${{ runner.temp }}/summary.json", workflow)
+        self.assertIn("if-no-files-found: error", workflow)
+        self.assertIn("--output \"$RUNNER_TEMP/summary.json\"", workflow)
+        self.assertIn("--launch-manifest \"$LAUNCH_MANIFEST\"", workflow)
+        self.assertIn("--launch-manifest \"$LAUNCH_MANIFEST\"", reusable)
+        self.assertNotIn("--campaign-id", workflow + reusable)
+
+
+class SourceWorkflowReadbackTests(unittest.TestCase):
+    def setUp(self):
+        PilotEvidenceTests.setUp(self)
+        import io
+        import zipfile
+        source_spec = importlib.util.spec_from_file_location("source_reader", SOURCE.with_name("source_reader.py"))
+        source_reader = importlib.util.module_from_spec(source_spec)
+        source_spec.loader.exec_module(source_reader)
+
+        self.reader_module = source_reader
+        self.source_run = 200
+        self.source_attempt = 1
+        self.bindings = {}
+        self.by_artifact = {}
+        for index, row in enumerate(self.rows):
+            receipt = json.loads(self.readbacks[row["criterion_id"]])
+            receipt["observations"] = {"probe": {"measured": 1}}
+            self.readbacks[row["criterion_id"]] = json.dumps(receipt, sort_keys=True).encode()
+            self.manifest["criteria"][row["criterion_id"]]["sha256"] = VERIFY.hashlib.sha256(self.readbacks[row["criterion_id"]]).hexdigest()
+            criterion_id = row["criterion_id"]
+            artifact_id = str(1000 + index)
+            self.manifest["criteria"][criterion_id]["ref"] = artifact_id
+            self.by_artifact[artifact_id] = self.readbacks[criterion_id]
+            self.bindings[criterion_id] = {"workflow": ".github/workflows/approved-source.yml",
+                                           "job": "live-observe", "artifact": f"{criterion_id}-{{run_id}}-{{run_attempt}}"}
+        self.native = {**self.pins, "observer": "protected-native-source", "evidence_ref": "protected-native-readback",
+                       "unresolved_operations": [], "authority_snapshot_valid": True,
+                       "requirements_snapshot_matches": True, "human_interventions": 0,
+                       "live_profile_contract_verified": True,
+                       "unattended": {"resume_qualified": True, "repair_qualified": True},
+                       "observations": {"authority": {"measured": 1}}}
+        native_raw = json.dumps(self.native, sort_keys=True).encode()
+        self.manifest["native_receipt"] = {"ref": "2042", "sha256": VERIFY.hashlib.sha256(native_raw).hexdigest()}
+        self.by_artifact["2042"] = native_raw
+        self.bindings["native"] = {"workflow": ".github/workflows/approved-source.yml",
+                                   "job": "live-observe", "artifact": "native-{run_id}-{run_attempt}"}
+        self.selected = {field: self.pins[field] for field in ("source_revision", "definition_revision",
+                                                                "run_id", "run_attempt")}
+        self.artifact_name = "devlake-pilot-123-2"
+        self.zipfile = zipfile
+        self.io = io
+
+    def github(self, path):
+        prefix = "repos/aws-e/adp/actions/"
+        self.assertTrue(path.startswith(prefix))
+        item = path.removeprefix(prefix)
+        if item.startswith("artifacts/"):
+            artifact_id = item.split("/")[1]
+            if item.endswith("/zip"):
+                archive = self.io.BytesIO()
+                with self.zipfile.ZipFile(archive, "w") as bundle:
+                    bundle.writestr("observation.json", self.by_artifact[artifact_id])
+                return archive.getvalue()
+            criterion_id = next((key for key, spec in self.manifest["criteria"].items()
+                                 if spec["ref"] == artifact_id), "native")
+            name = f"{criterion_id}-200-1"
+            metadata = {"name": name, "expired": False,
+                        "workflow_run": {"id": 200, "head_sha": self.pins["source_revision"]}}
+        elif item == "runs/200":
+            metadata = {"id": 200, "head_sha": self.pins["source_revision"],
+                        "conclusion": "success", "event": "workflow_dispatch", "run_attempt": 1,
+                        "path": ".github/workflows/approved-source.yml@refs/heads/main"}
+        elif item == "runs/200/jobs?per_page=100":
+            metadata = {"total_count": 1, "jobs": [{"name": "live-observe", "conclusion": "success",
+                                                  "run_id": 200, "runner_name": "protected-runner"}]}
+        else:
+            self.fail(f"unexpected source path: {path}")
+        return json.dumps(metadata).encode()
+
+    def test_bound_source_artifacts_match_native_envelope_in_synthetic_contract(self):
+        reader = self.reader_module.approved_reader(self.manifest, self.plan, self.bindings, self.github)
+        result = VERIFY.live_pilot_document(self.manifest, self.plan, reader, self.selected, self.artifact_name)
+        self.assertEqual((result["independent_verification"], result["required_passed"]), ("confirmed", 41))
+        self.assertEqual(result["gateway_revision"], result["source_revision"])
+        self.assertNotIn("evidence_ref", result["criteria"][self.rows[0]["criterion_id"]])
+
+    def test_missing_binding_or_wrong_artifact_and_provenance_refuse(self):
+        first = self.rows[0]["criterion_id"]
+        missing = dict(self.bindings)
+        missing.pop(first)
+        with self.assertRaisesRegex(ValueError, "inventory is incomplete"):
+            self.reader_module.approved_reader(self.manifest, self.plan, missing, self.github)
+        reader = self.reader_module.approved_reader(self.manifest, self.plan, self.bindings, self.github)
+        with self.assertRaisesRegex(ValueError, "artifact name"):
+            VERIFY.live_pilot_document(self.manifest, self.plan, reader, self.selected, "devlake-pilot-123-3")
+        for field in ("run_id", "source_revision", "definition_revision", "run_attempt"):
+            with self.subTest(field=field):
+                changed = dict(self.selected)
+                changed[field] = "999" if field in ("run_id", "run_attempt") else "d" * 40
+                with self.assertRaisesRegex(ValueError, field):
+                    VERIFY.live_pilot_document(self.manifest, self.plan, reader, changed, f"devlake-pilot-{changed['run_id']}-{changed['run_attempt']}")
+        self.bindings[first]["artifact"] = "wrong-{run_id}-{run_attempt}"
+        reader = self.reader_module.approved_reader(self.manifest, self.plan, self.bindings, self.github)
+        with self.assertRaisesRegex(ValueError, "approved bindings"):
+            reader(self.manifest["criteria"][first]["ref"])
+
+    def test_private_fixture_without_github_context_never_writes_artifact(self):
+        import os
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest.json"
+            output = Path(directory) / "summary.json"
+            manifest.write_text(json.dumps(self.manifest))
+            with patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}):
+                result = subprocess.run([sys.executable, str(SOURCE), "--phase", "pilot",
+                                         "--manifest", str(manifest), "--plan", str(SOURCE.parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/acceptance-mapping.json"),
+                                         "--output", str(output)], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("protected GitHub Actions context", result.stderr)
+            self.assertFalse(output.exists())
+
+    def test_cli_writes_sanitized_artifact_only_after_bound_sources(self):
+        import os
+        from unittest.mock import patch
+
+        original = self.reader_module.approved_reader
+        with tempfile.TemporaryDirectory() as directory:
+            manifest_path = Path(directory) / "manifest.json"
+            plan_path = Path(directory) / "plan.json"
+            output_path = Path(directory) / "summary.json"
+            manifest_path.write_text(json.dumps(self.manifest))
+            plan_path.write_text(json.dumps(self.plan))
+            environ = {"GITHUB_ACTIONS": "true", "GITHUB_SHA": self.pins["source_revision"],
+                       "ADP_DEVLAKE_WORKFLOW_SHA": self.pins["definition_revision"],
+                       "GITHUB_RUN_ID": self.pins["run_id"], "GITHUB_RUN_ATTEMPT": self.pins["run_attempt"],
+                       "ADP_DEVLAKE_SOURCE_BINDINGS": json.dumps(self.bindings)}
+            with patch.dict(os.environ, environ), patch.dict(sys.modules, {"source_reader": self.reader_module}), \
+                    patch.object(self.reader_module, "approved_reader",
+                                 side_effect=lambda manifest, plan, bindings: original(manifest, plan, bindings, self.github)), \
+                    patch("sys.stdout", self.io.StringIO()):
+                self.assertEqual(VERIFY.main(["--phase", "pilot", "--manifest", str(manifest_path),
+                                              "--plan", str(plan_path), "--output", str(output_path)]), 0)
+            summary = json.loads(output_path.read_text())
+            self.assertEqual(summary["required_passed"], 41)
+            self.assertNotIn("evidence_ref", summary["criteria"][self.rows[0]["criterion_id"]])
+            import jsonschema
+            schema = json.loads(SOURCE.with_name("campaign.schema.json").read_text())
+            jsonschema.Draft202012Validator({"$defs": schema["$defs"],
+                                              "$ref": "#/$defs/pilot_artifact"}).validate(summary)
+
+    def test_cli_refuses_wrong_source_provenance_without_writing(self):
+        first = self.rows[0]["criterion_id"]
+        artifact_id = self.manifest["criteria"][first]["ref"]
+        original = self.github
+
+        def changed(path):
+            result = original(path)
+            if path.endswith(f"/artifacts/{artifact_id}"):
+                metadata = json.loads(result)
+                metadata["workflow_run"]["head_sha"] = "wrong"
+                return json.dumps(metadata).encode()
+            return result
+
+        reader = self.reader_module.approved_reader(self.manifest, self.plan, self.bindings, changed)
+        with self.assertRaisesRegex(ValueError, "different release"):
+            VERIFY.live_pilot_document(self.manifest, self.plan, reader, self.selected, self.artifact_name)
+
+
+class ProviderProfileSourceTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        import io
+        self.patch = patch
+        self.io = io
+        source = Path(__file__).resolve().parents[2] / "poc" / "devlake" / "provider_profile_source.py"
+        spec = importlib.util.spec_from_file_location("provider_profile_source", source)
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+        self.config = {
+            "source_revision": "a" * 40,
+            "allowed_hosts": ["api.github.com", "jira.invalid", "gateway.invalid"],
+            "providers": {
+                "github": {"url": "https://api.github.com/repos/example/repo", "authorization": "Bearer private-provider",
+                           "native_id": "35"},
+                "jira": {"url": "https://jira.invalid/rest/api/3/project/example", "authorization": "Bearer private-provider",
+                         "native_id": "12"},
+            },
+            "gateway": {"profile_url": "https://gateway.invalid/api/v1/products/p/projects/q",
+                        "bindings_url": "https://gateway.invalid/api/v1/products/p/projects/q/bindings",
+                        "authorization": "Bearer private-gateway", "product_id": "p", "project_id": "q"},
+        }
+        self.responses = {
+            self.config["providers"]["github"]["url"]: {"id": 35, "name": "repo"},
+            self.config["providers"]["jira"]["url"]: {"id": 12, "name": "Project"},
+        }
+        refs = {}
+        proofs = []
+        bindings = []
+        for provider, kind, field, native_id in (("github", "repository", "repositories", "35"),
+                                                 ("jira", "tracker", "trackers", "12")):
+            ref = {"record_type": kind, "record_id": native_id, "project_id": "q"}
+            refs[field] = [ref]
+            proofs.append({"paths": ["/configuration/basic/" + field], "source_refs": [ref],
+                           "state": "accepted", "method": "connector", "coverage": "complete",
+                           "binding_id": provider + "-binding"})
+            bindings.append({"id": provider + "-binding", "project_id": "q", "generation": 1,
+                             "revision": 1, "status": "healthy",
+                             "selection": {"provider": provider, "kind": kind, "native_id": native_id}})
+        self.responses[self.config["gateway"]["profile_url"]] = {
+            "product_id": "p", "project_id": "q", "revision": 5,
+            "configuration": {"basic": refs}, "provenance": proofs}
+        self.responses[self.config["gateway"]["bindings_url"]] = {"items": bindings, "next_cursor": None}
+        self.calls = []
+
+    def read(self, url, authorization, hosts):
+        self.calls.append(url)
+        return self.responses[url], "f" * 64
+
+    def test_two_providers_and_profile_readbacks_produce_only_measurements(self):
+        for binding in self.responses[self.config["gateway"]["bindings_url"]]["items"]:
+            self.assertNotIn("provider", binding)
+        result = self.module.collect(self.config, "a" * 40, self.read)
+        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(set(result["observations"]), {"github", "jira", "profile"})
+        self.assertEqual(result["observations"]["profile"]["revision"], 5)
+        self.assertNotIn("outcome", json.dumps(result))
+        self.assertNotIn("private", json.dumps(result))
+        self.assertNotIn("\"native_id\":", json.dumps(result))
+
+    def test_malformed_and_mismatched_binding_selections_are_rejected(self):
+        for binding in self.responses[self.config["gateway"]["bindings_url"]]["items"]:
+            selection = binding["selection"]
+            missing_provider = {key: value for key, value in selection.items() if key != "provider"}
+            for invalid in (None, [], "invalid", {}, missing_provider,
+                            {**selection, "provider": "other"},
+                            {**selection, "kind": "other"},
+                            {**selection, "native_id": "other"}):
+                with self.subTest(provider=selection["provider"], selection=invalid):
+                    with self.patch.dict(binding, {"provider": selection["provider"], "selection": invalid}):
+                        with self.assertRaisesRegex(ValueError, "independent provider, binding and Profile API readbacks differ"):
+                            self.module.collect(self.config, "a" * 40, self.read)
+
+    def test_unhealthy_bindings_are_rejected(self):
+        for binding in self.responses[self.config["gateway"]["bindings_url"]]["items"]:
+            for status in (None, "degraded", "restricted", "revoked", "unlinked"):
+                with self.subTest(provider=binding["selection"]["provider"], status=status):
+                    with self.patch.dict(binding, {"status": status}):
+                        with self.assertRaisesRegex(ValueError, "independent provider, binding and Profile API readbacks differ"):
+                            self.module.collect(self.config, "a" * 40, self.read)
+
+    def test_missing_and_mismatched_sources_never_produce_measurements(self):
+        import copy
+        for mutation in (lambda config, responses: config["providers"].pop("jira"),
+                         lambda config, responses: responses.pop(config["providers"]["jira"]["url"]),
+                         lambda config, responses: responses[config["providers"]["github"]["url"]].update(id=99),
+                         lambda config, responses: responses.pop(config["gateway"]["profile_url"]),
+                         lambda config, responses: responses[config["gateway"]["profile_url"]].update(project_id="other"),
+                         lambda config, responses: responses[config["gateway"]["profile_url"]]["provenance"].clear(),
+                         lambda config, responses: responses[config["gateway"]["bindings_url"]].update(items=[])):
+            config, responses = copy.deepcopy(self.config), copy.deepcopy(self.responses)
+            mutation(config, responses)
+            def optional_read(url, authorization, hosts):
+                if url not in responses:
+                    raise ValueError("live source is unavailable")
+                return responses[url], "f" * 64
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                self.module.collect(config, "a" * 40, optional_read)
+        with self.assertRaisesRegex(ValueError, "source revision"):
+            self.module.collect(self.config, "b" * 40, self.read)
+
+    def test_https_host_and_redirect_guard_precede_readback(self):
+        with self.assertRaisesRegex(ValueError, "approved HTTPS"):
+            self.module.read_json("http://api.github.com/anything", "Bearer private", ["api.github.com"])
+        with self.assertRaisesRegex(ValueError, "approved HTTPS"):
+            self.module.read_json("https://other.invalid/anything", "Bearer private", ["api.github.com"])
+        with self.assertRaisesRegex(ValueError, "redirected"):
+            self.module.NoRedirect().redirect_request(None, None, None, None, None, None)
+
+    def test_command_rejects_missing_private_source_before_writing_artifact(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest.json"
+            config = Path(directory) / "config.json"
+            output = Path(directory) / "observation.json"
+            manifest.write_text(json.dumps({"source_revision": "a" * 40}))
+            config.write_text(json.dumps(self.config))
+            manifest.chmod(0o600)
+            config.chmod(0o600)
+            with self.patch.object(self.module, "read_json", side_effect=ValueError("live source is unavailable")) as mocked:
+                with self.patch("sys.stderr", new_callable=self.io.StringIO) as stderr:
+                    result = self.module.main(["--config", str(config), "--manifest", str(manifest),
+                                               "--revision", "a" * 40, "--output", str(output)])
+            self.assertEqual(result, 1)
+            self.assertIn("live source is unavailable", stderr.getvalue())
+            self.assertFalse(output.exists())
+            mocked.assert_called_once()
+
+    def test_request_uses_no_redirect_and_approved_authorization(self):
+        from unittest.mock import Mock
+        response = self.io.BytesIO(b'{"id":35,"name":"repo"}')
+        response.status = 200
+        opener = Mock()
+        opener.open.return_value = response
+        with self.patch.object(self.module, "build_opener", return_value=opener) as factory:
+            document, digest = self.module.read_json(
+                self.config["providers"]["github"]["url"], "Bearer private-provider", ["api.github.com"])
+        self.assertEqual(document["id"], 35)
+        self.assertEqual(len(digest), 64)
+        self.assertIsInstance(factory.call_args.args[0], self.module.NoRedirect)
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.get_header("Authorization"), "Bearer private-provider")
+        with self.assertRaisesRegex(ValueError, "source access"):
+            self.module.read_json("https://api.github.com/anything", "", ["api.github.com"])
+
+    def test_workflow_uploads_only_successful_private_measurement(self):
+        workflow = Path(__file__).resolve().parents[4] / ".github" / "workflows" / "devlake-poc-provider-profile.yml"
+        contents = workflow.read_text()
+        self.assertIn("environment: adp-devlake-campaign", contents)
+        self.assertIn("secrets.ADP_DEVLAKE_PROBE_CONFIG", contents)
+        self.assertIn("--revision \"$GITHUB_SHA\"", contents)
+        self.assertIn("devlake-provider-profile-${{ github.run_id }}-${{ github.run_attempt }}", contents)
+        self.assertIn("if-no-files-found: error", contents)
+
+    def test_command_writes_bounded_private_measurement_not_criterion_receipt(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest.json"
+            config = Path(directory) / "config.json"
+            output = Path(directory) / "observation.json"
+            manifest.write_text(json.dumps({"source_revision": "a" * 40}))
+            config.write_text(json.dumps(self.config))
+            manifest.chmod(0o600)
+            config.chmod(0o600)
+            def local_read(url, authorization, hosts):
+                self.assertIn(url.split("/")[2], hosts)
+                self.assertTrue(authorization.startswith("Bearer "))
+                return self.responses[url], "f" * 64
+            with self.patch.object(self.module, "read_json", side_effect=local_read) as mocked:
+                self.assertEqual(self.module.main(["--config", str(config), "--manifest", str(manifest),
+                                                   "--revision", "a" * 40, "--output", str(output)]), 0)
+            self.assertEqual(mocked.call_count, 4)
+            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+            result = json.loads(output.read_text())
+            self.assertEqual(result["scope"], "live-source-measurement")
+            self.assertNotIn("criterion_id", result)
+            self.assertNotIn("outcome", result)
+            self.assertNotIn("private", output.read_text())
+
+
+class InfrastructureSourceTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        self.patch = patch
+        source = SOURCE.with_name("infrastructure_source.py")
+        sys.path.insert(0, str(source.parent))
+        self.addCleanup(lambda: sys.path.remove(str(source.parent)))
+        spec = importlib.util.spec_from_file_location("infrastructure_source", source)
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+        self.revision = "a" * 40
+        self.account = "123456789012"
+        self.scope = {"account": self.account, "role": "observer-role", "label": "private-label",
+                      "region": "us-east-1", "resource_id": "db-TESTID"}
+        self.iam = {**self.scope, "worker_role": "worker-role", "writer_username": "writer",
+                    "forbidden_username": "unselected"}
+        self.database = {**self.scope, "host": "test.rds.amazonaws.com", "database": "db",
+                         "cell": "cell", "username": "reader", "ca_path": "/private/ca.pem"}
+        self.config = {"source_revision": self.revision, "iam": self.iam, "database": self.database,
+                       "lineage": {**self.scope, "bucket": "private-test", "tenant_id": "example-tenant",
+                                   "project_id": "example-project", "dataset_version": "example-dataset-1",
+                                   **{kind + "_version": kind + "-version" for kind in
+                                      ("pointer", "snapshot", "policy", "quality")}}}
+
+    def test_iam_simulation_requires_exact_role_and_unselected_user_denial(self):
+        writer = f"arn:aws:rds-db:us-east-1:{self.account}:dbuser:db-TESTID/writer"
+        denied = writer.replace("/writer", "/unselected")
+        def aws(label, service, operation, *args):
+            self.assertEqual((service, operation), ("iam", "simulate-principal-policy"))
+            self.assertEqual(args[-2:], (writer, denied))
+            return {"EvaluationResults": [{"EvalActionName": "rds-db:connect", "EvalResourceName": resource,
+                                           "EvalDecision": verdict} for resource, verdict in
+                                          ((writer, "allowed"), (denied, decision))]}
+        with self.patch.object(self.module, "selected_role") as identity:
+            for decision in ("implicitDeny", "explicitDeny"):
+                self.assertEqual(self.module.iam_policy(self.iam, aws)["scope"], "policy-simulation-only")
+            decision = "allowed"
+            with self.assertRaisesRegex(ValueError, "did not deny"):
+                self.module.iam_policy(self.iam, aws)
+            identity.assert_called()
+        with self.assertRaisesRegex(ValueError, "exact role"):
+            self.module.selected_role(self.account, "observer-role", "private-label",
+                                      lambda *args: json.dumps({"Account": self.account,
+                                          "Arn": f"arn:aws:sts::{self.account}:assumed-role/other/fixture"}))
+
+    def test_versioned_lineage_validates_real_dependency_closure_and_missing_objects(self):
+        from modules.insights.tests.test_results_read import fixture, shared_policy
+        import hashlib
+        snapshot = fixture()
+        policy = shared_policy(snapshot)
+        quality = {"dataset_version": snapshot["dataset_version"], "coverage": "complete",
+                   "cost_basis": "actual_charge", "source_scope": "source-policy",
+                   "evidence_scope": "evidence-policy"}
+        digest = lambda document: hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
+        pointer = {"schema_version": "results-publication/1.0", "dataset_version": snapshot["dataset_version"],
+                   "snapshot_sha256": digest(snapshot), "policy_sha256": digest(policy),
+                   "quality_sha256": digest(quality)}
+        objects = {"published.json": pointer, "/snapshots/": snapshot,
+                   "/policies/": policy, "/quality/": quality}
+        def read(config, key, version, limit):
+            self.assertTrue(version.endswith("-version"))
+            document = next((value for suffix, value in objects.items() if suffix in key), None)
+            if document is None:
+                raise ValueError("lineage object missing")
+            return document, digest(document)
+        with self.patch.object(self.module, "selected_role"):
+            observed = self.module.lineage(self.config["lineage"], read)
+            self.assertGreater(observed["dependency_count"], 0)
+            del objects["/policies/"]
+            with self.assertRaisesRegex(ValueError, "lineage object missing"):
+                self.module.lineage(self.config["lineage"], read)
+            objects["/policies/"] = {**policy, "envelopes": []}
+            with self.assertRaisesRegex(ValueError, "digest differs"):
+                self.module.lineage(self.config["lineage"], read)
+        with self.assertRaisesRegex(ValueError, "versioned lineage"):
+            self.module.lineage({"bucket": "private-test"}, read)
+
+    def test_cleanup_is_read_only_and_rejects_missing_or_incomplete_terminal_state(self):
+        artifact = {"state": "cleaned", "receipt": {"outcome": "absent"}, "digest": "sha256:" + "b" * 64}
+        record = {"finalizer_revision": self.revision, "finalization_requested": {"reason": "failure"},
+                  "finalization_complete": {"at": "2026-11-01T00:00:00Z"}, "artifacts": {"api": artifact}}
+        def read(role, allow_expired=False):
+            self.assertEqual((role, allow_expired), ("finalizer", True))
+            return (("devlake-" + self.revision, "table", "123456789012", "us-east-1"), None, record)
+        self.assertEqual(self.module.finalized_cleanup(self.revision, read, lambda *args: None),
+                         {"scope": "registered-artifacts-only", "states": {"api": "absent"},
+                          "pilot_id": "devlake-" + self.revision,
+                          "account_id": "123456789012", "region": "us-east-1"})
+        for change in (lambda item: item.pop("finalization_complete"),
+                       lambda item: item.update(optional_resources={"worker": "pending"}),
+                       lambda item: item["artifacts"]["api"].update(state="accepted")):
+            import copy
+            record = copy.deepcopy(record)
+            change(record)
+            with self.assertRaisesRegex(ValueError, "cleanup|artifact"):
+                self.module.finalized_cleanup(self.revision, read, lambda *args: "sha256:" + "b" * 64)
+
+    def test_active_phase_requires_every_source_and_private_output(self):
+        with self.patch.object(self.module, "iam_policy", return_value={"scope": "policy-simulation-only"}), \
+                self.patch.object(self.module.migration_receipt, "verify_migrated", return_value="f" * 64), \
+                self.patch.object(self.module, "lineage", return_value={"dependency_count": 2}), \
+                self.patch.object(self.module, "finalized_cleanup", return_value={"states": {"api": "absent"}}):
+            active = self.module.collect(self.config, self.revision, "active")
+            self.assertEqual(set(active["observations"]), {"iam", "database", "lineage"})
+            self.assertNotIn("outcome", active)
+            self.assertEqual(set(self.module.collect(self.config, self.revision, "finalized")["observations"]),
+                             {"cleanup"})
+            import copy
+            absent = copy.deepcopy(self.config)
+            absent.pop("database")
+            with self.assertRaisesRegex(ValueError, "live database"):
+                self.module.collect(absent, self.revision, "active")
+            absent = copy.deepcopy(self.config)
+            absent["iam"]["resource_id"] = "db-OTHER"
+            with self.assertRaisesRegex(ValueError, "pins differ"):
+                self.module.collect(absent, self.revision, "active")
+            with self.assertRaisesRegex(ValueError, "source revision"):
+                self.module.collect(self.config, "b" * 40, "active")
+
+    def test_workflow_uses_separate_protected_phases_and_attempt_artifact(self):
+        workflow = SOURCE.parents[4] / ".github/workflows/devlake-poc-infrastructure-source.yml"
+        text = workflow.read_text()
+        self.assertIn("adp-devlake-finalizer", text)
+        self.assertIn("adp-devlake-campaign", text)
+        self.assertIn("secrets.ADP_DEVLAKE_SOURCE_CONFIG", text)
+        self.assertIn("devlake-infrastructure-${{ inputs.phase }}-${{ github.run_id }}-${{ github.run_attempt }}", text)
+        self.assertIn("if-no-files-found: error", text)
+
+    def test_versioned_s3_reader_refuses_missing_or_mismatched_objects(self):
+        import hashlib
+        raw = b'{"dataset_version":"example-dataset-1"}'
+        document = json.loads(raw)
+        calls = []
+        def broker(label, *args):
+            self.assertEqual(label, "private-label")
+            calls.append(args)
+            if args[2] == "head-object":
+                return json.dumps({"VersionId": "selected-version", "ContentLength": len(raw)})
+            self.assertEqual(args[2], "get-object")
+            Path(args[-3]).write_bytes(raw)
+            return json.dumps({"VersionId": "selected-version"})
+        config = self.config["lineage"]
+        self.assertEqual(self.module.s3_document(config, "results/v1/example/a.json", "selected-version",
+                                                 4096, broker), (document, hashlib.sha256(raw).hexdigest()))
+        self.assertEqual([call[2] for call in calls], ["head-object", "get-object"])
+        self.assertTrue(all("--version-id" in call for call in calls))
+        with self.assertRaisesRegex(ValueError, "version IDs"):
+            self.module.s3_document(config, "results/v1/example/a.json", "latest", 4096, broker)
+        with self.assertRaisesRegex(ValueError, "version or size"):
+            self.module.s3_document(config, "results/v1/example/a.json", "selected-version", 1, broker)
+
+    def test_cli_refuses_missing_live_sources_before_upload(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest.json"
+            config = Path(directory) / "config.json"
+            output = Path(directory) / "observation.json"
+            manifest.write_text(json.dumps({"source_revision": self.revision}))
+            config.write_text(json.dumps(self.config))
+            manifest.chmod(0o600)
+            config.chmod(0o600)
+            with self.patch.object(self.module, "iam_policy", side_effect=ValueError("IAM source denied")):
+                with self.patch("sys.stderr", new_callable=__import__("io").StringIO) as stderr:
+                    result = self.module.main(["--config", str(config), "--manifest", str(manifest),
+                                               "--revision", self.revision, "--phase", "active",
+                                               "--output", str(output)])
+            self.assertEqual(result, 1)
+            self.assertIn("IAM source denied", stderr.getvalue())
+            self.assertFalse(output.exists())
+
+
+class NativeSourceTests(unittest.TestCase):
+    def setUp(self):
+        import copy
+        import sys
+        source = SOURCE.with_name("native_source.py")
+        sys.path.insert(0, str(source.parent))
+        self.addCleanup(lambda: sys.path.remove(str(source.parent)))
+        spec = importlib.util.spec_from_file_location("native_source", source)
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+        self.copy = copy.deepcopy
+        self.flow_id = "00000000-0000-4000-8000-000000000001"
+        self.node_id = "00000000-0000-4000-8000-000000000002"
+        self.gateway = {"url": "https://gateway.example.invalid", "allowed_hosts": ["gateway.example.invalid"],
+                        "authorization": "Bearer example-test-only", "flow_id": self.flow_id,
+                        "node_id": self.node_id, "node_cycle": 1, "node_attempts": 2,
+                        "plan_version": 3, "plan_hash": "c" * 64, "decision_id": "approved-decision"}
+        self.pins = {"run_id": "123", "run_attempt": "2", "source_revision": "a" * 40,
+                     "definition_revision": "b" * 40,
+                     "component_digests": {component: "c" * 64 for component in VERIFY.COMPONENTS}}
+
+    def test_native_gateway_reads_selected_plan_execution_and_recovery_snapshots(self):
+        documents = {
+            "/plans": [{"version": 3, "plan_hash": "c" * 64,
+                        "accepted_by_decision_id": "approved-decision", "superseded_at": None}],
+            "/execution?limit=200&offset=0": {"flow_id": self.flow_id, "legacy": False, "offset": 0,
+                                                 "total": 1, "executions": [
+                                                     {"node_id": self.node_id, "cycle": 1,
+                                                      "action_overflow": False, "actions": [
+                                                          {"resolved": True, "receipt_ref": "receipt"}]}]},
+            "/recovery?flow_id=" + self.flow_id: {"contract": "node-recovery-v1",
+                                                       "flow_id": self.flow_id, "node_id": self.node_id,
+                                                       "attempts": 2, "revision": "d" * 64},
+        }
+        seen = []
+        def read(url, authorization, allowed_hosts):
+            self.assertEqual((authorization, allowed_hosts),
+                             ("Bearer example-test-only", ["gateway.example.invalid"]))
+            seen.append(url)
+            for suffix, document in documents.items():
+                if url.endswith(suffix):
+                    return document, "e" * 64
+            self.fail("unexpected native gateway endpoint")
+        result = self.module.flow_observation(self.gateway, read)
+        self.assertEqual((result["observed_action_count"], result["unresolved_action_count"]), (1, 0))
+        self.assertEqual(len(seen), 3)
+        self.assertNotIn("authority_snapshot_valid", result)
+        for key, value, message in (("plan_hash", "f" * 64, "plan"),
+                                    ("decision_id", "different", "plan"),
+                                    ("node_attempts", 3, "recovery"),
+                                    ("node_id", "00000000-0000-4000-8000-000000000003", "recovery")):
+            changed = {**self.gateway, key: value}
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, message):
+                self.module.flow_observation(changed, read)
+        for suffix in documents:
+            removed = {key: value for key, value in documents.items() if key != suffix}
+            def missing_read(url, *_args):
+                for key, value in removed.items():
+                    if url.endswith(key):
+                        return value, "e" * 64
+                raise ValueError("native gateway read unavailable")
+            with self.subTest(missing=suffix), self.assertRaisesRegex(ValueError, "unavailable"):
+                self.module.flow_observation(self.gateway, missing_read)
+
+    def test_actions_readback_rejects_changed_run_attempt_or_missing_window(self):
+        run = {"id": 123, "run_attempt": 2, "head_sha": "a" * 40, "event": "workflow_dispatch",
+               "path": ".github/workflows/devlake-poc-qualify.yml@refs/heads/main", "conclusion": None}
+        jobs = {"jobs": [{"name": f"window-{index:02} / observe", "run_id": 123,
+                          "conclusion": "success"} for index in range(12)], "total_count": 12}
+        def read(path):
+            self.assertIn("/runs/123", path)
+            return (jobs if "/jobs?" in path else run), "f" * 64
+        self.assertEqual(self.module.workflow_observation(self.pins, read)["window_count"], 12)
+        for document, key, value in ((run, "run_attempt", 1), (run, "head_sha", "f" * 40),
+                                     (jobs, "total_count", 11)):
+            document[key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "run, attempt or job"):
+                self.module.workflow_observation(self.pins, read)
+            document[key] = 2 if key == "run_attempt" else "a" * 40 if key == "head_sha" else 12
+        jobs["jobs"].pop()
+        jobs["total_count"] = 11
+        with self.assertRaisesRegex(ValueError, "observation windows"):
+            self.module.workflow_observation(self.pins, read)
+
+    def test_missing_checkpoint_or_changed_pins_refuse_native_measurement(self):
+        manifest = self.copy(self.pins)
+        config = {"source_revision": manifest["source_revision"],
+                  "definition_revision": manifest["definition_revision"], "gateway": self.gateway}
+        def workflow(_pins):
+            return {"window_count": 12}
+        def checkpoint(*_args):
+            return {"window_count": 12, "scope": "offline-checkpoint-correlated-with-native-readbacks"}
+        def flow(_config):
+            return {"observed_action_count": 1, "unresolved_action_count": 0}
+        result = self.module.collect(manifest, config, "/private", "/private/manifest.json",
+                                     workflow, flow, checkpoint)
+        self.assertEqual(result["scope"], "live-source-measurement")
+        self.assertNotIn("authority_snapshot_valid", json.dumps(result))
+        self.assertNotIn("resume_qualified", json.dumps(result))
+        with self.assertRaisesRegex(ValueError, "revision pins"):
+            self.module.collect(manifest, {**config, "definition_revision": "changed"}, "", "",
+                                workflow, flow, checkpoint)
+        with self.assertRaisesRegex(ValueError, "checkpoint windows"):
+            self.module.collect(manifest, config, "", "", workflow, flow,
+                                lambda *_args: {"window_count": 11})
+        with self.assertRaisesRegex(ValueError, "checkpoint unavailable"):
+            self.module.collect(manifest, config, "", "", workflow, flow,
+                                lambda *_args: (_ for _ in ()).throw(ValueError("checkpoint unavailable")))
+
+    def test_checkpoint_readback_is_explicitly_offline(self):
+        from unittest.mock import patch
+        root = "/private"
+        manifest = "/private/campaign/manifest.json"
+        with patch.object(self.module.resume_campaign, "campaign_from_manifest", return_value="campaign"), \
+                patch.object(self.module.resume_campaign, "qualify_unattended", return_value={"status": "pass"}), \
+                patch.object(self.module.resume_campaign, "_read_private", side_effect=[
+                    {"batches": {f"window-{index:02}": {} for index in range(12)}}, {"sample_sha256": "f" * 64}]):
+            result = self.module.checkpoint_observation(root, manifest, "a" * 40)
+        self.assertEqual(result["window_count"], 12)
+        self.assertTrue(result["scope"].startswith("offline-"))
+        with patch.object(self.module.resume_campaign, "campaign_from_manifest", side_effect=ValueError("no launch")):
+            with self.assertRaisesRegex(ValueError, "no launch"):
+                self.module.checkpoint_observation(root, manifest, "a" * 40)
+
+    def test_protected_native_job_outputs_measurements_not_pilot_predicates(self):
+        workflow = SOURCE.parents[4] / ".github/workflows/devlake-poc-native-source.yml"
+        text = workflow.read_text()
+        self.assertIn("secrets.ADP_DEVLAKE_NATIVE_SOURCE_CONFIG", text)
+        self.assertIn("environment: adp-devlake-campaign", text)
+        self.assertIn("devlake-native-readback-${{ github.run_id }}-${{ github.run_attempt }}", text)
+        self.assertIn("if-no-files-found: error", text)
+
+
+class GenericDeliveryTests(unittest.TestCase):
+    def setUp(self):
+        SourceWorkflowReadbackTests.setUp(self)
+        sys.path.insert(0, str(SOURCE.parent))
+        self.addCleanup(lambda: sys.path.remove(str(SOURCE.parent)))
+        import delivery_receipt
+
+        self.delivery = delivery_receipt
+        self.target = {"account_id": "123456789012", "region": "us-east-1",
+                       "resource_kind": "engineering-poc", "resource_id": "devlake-" + "a" * 40,
+                       "component": "devlake-poc"}
+        self.environment = {"adp_source_revision": "a" * 40, "adp_definition_revision": "b" * 40,
+                            "GITHUB_SHA": "a" * 40, "ADP_DEVLAKE_WORKFLOW_SHA": "b" * 40,
+                            "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2",
+                            "GITHUB_REPOSITORY": "aws-e/adp", "GITHUB_REPOSITORY_ID": "12345",
+                            "adp_contract_digest": "d" * 64, "adp_correlation": "sample-operation"}
+        self.cleanup = {"scope": "live-source-measurement", "source_revision": "a" * 40,
+                        "phase": "finalized", "observed_at": "2026-11-01T00:00:00Z",
+                        "observations": {"cleanup": {
+                            "scope": "registered-artifacts-only", "states": {"api": "absent"},
+                            "pilot_id": self.target["resource_id"],
+                            "account_id": self.target["account_id"], "region": self.target["region"]}}}
+        self.cleanup_raw = json.dumps(self.cleanup, sort_keys=True).encode()
+        self.manifest["delivery_cleanup_receipt"] = {
+            "ref": "2043", "sha256": VERIFY.hashlib.sha256(self.cleanup_raw).hexdigest()}
+        self.bindings["delivery_cleanup"] = {
+            "workflow": ".github/workflows/devlake-poc-infrastructure-source.yml",
+            "job": "observe", "artifact": "devlake-infrastructure-finalized-{run_id}-{run_attempt}"}
+        self.by_artifact["2043"] = self.cleanup_raw
+        self.summary = VERIFY.live_pilot_document(
+            self.manifest, self.plan, self.by_artifact.__getitem__, self.selected, self.artifact_name)
+
+    def receipt(self):
+        return self.delivery.receipt(self.summary, self.manifest, self.plan, self.cleanup_raw,
+                                     self.target, self.environment)
+
+    def github(self, path):
+        if path == "repos/aws-e/adp/actions/artifacts/2043":
+            return json.dumps({"name": "devlake-infrastructure-finalized-201-1", "expired": False,
+                               "workflow_run": {"id": 201, "head_sha": "a" * 40}}).encode()
+        if path == "repos/aws-e/adp/actions/runs/201":
+            return json.dumps({"id": 201, "head_sha": "a" * 40, "conclusion": "success",
+                               "event": "workflow_dispatch", "run_attempt": 1,
+                               "path": ".github/workflows/devlake-poc-infrastructure-source.yml@refs/heads/main"}).encode()
+        if path == "repos/aws-e/adp/actions/runs/201/jobs?per_page=100":
+            return json.dumps({"total_count": 1, "jobs": [
+                {"name": "observe", "conclusion": "success", "run_id": 201,
+                 "runner_name": "protected-test-runner"}]}).encode()
+        return SourceWorkflowReadbackTests.github(self, path)
+
+    def test_receipt_matches_generic_contract_with_independent_finalizer_source(self):
+        proposal = json.loads((SOURCE.parents[4] / "docs/engineering-insights/devlake-poc/delivery-flow/proposal.authored.json").read_text())
+        def find_contract(value):
+            if isinstance(value, dict):
+                if value.get("evidence_artifact") == "devlake-pilot-delivery":
+                    return value
+                for item in value.values():
+                    result = find_contract(item)
+                    if result is not None:
+                        return result
+            elif isinstance(value, list):
+                for item in value:
+                    result = find_contract(item)
+                    if result is not None:
+                        return result
+            return None
+        contract = find_contract(proposal)
+        self.assertIsNotNone(contract)
+        self.assertTrue(contract["cleanup_required"])
+        self.assertEqual(list(self.delivery.CHECKS), contract["required_checks"])
+        workflow = (SOURCE.parents[4] / ".github/workflows/devlake-poc-qualify.yml").read_text()
+        for name in ("adp_correlation", "adp_source_revision", "adp_definition_revision", "adp_contract_digest"):
+            self.assertIn(name + ": ${{ inputs." + name + " }}", workflow)
+        self.assertIn("name: devlake-pilot-delivery-${{ github.run_attempt }}", workflow)
+        self.assertIn("path: ${{ runner.temp }}/delivery.json", workflow)
+        self.assertIn("--summary \"$RUNNER_TEMP/summary.json\"", workflow)
+        reader = self.reader_module.approved_reader(self.manifest, self.plan, self.bindings, self.github)
+        result = self.delivery.receipt(self.summary, self.manifest, self.plan, reader("2043"),
+                                       self.target, self.environment)
+        self.assertEqual(result["cleanup"], "passed")
+        self.assertEqual([item["id"] for item in result["checks"]], contract["required_checks"])
+        self.assertEqual({item["outcome"] for item in result["checks"]}, {"passed"})
+        self.assertEqual((result["run_id"], result["run_attempt"], result["actual_revision"]),
+                         (123, 2, "a" * 40))
+        self.assertEqual(result["resource_id"], self.target["resource_id"])
+
+    def test_missing_or_failed_check_and_cleanup_never_publish(self):
+        self.manifest.pop("delivery_cleanup_receipt")
+        with self.assertRaisesRegex(ValueError, "cleanup receipt"):
+            self.receipt()
+        self.manifest["delivery_cleanup_receipt"] = {
+            "ref": "2043", "sha256": VERIFY.hashlib.sha256(self.cleanup_raw).hexdigest()}
+        self.summary["criteria"].pop(next(iter(self.summary["criteria"])))
+        with self.assertRaisesRegex(ValueError, "pilot artifact"):
+            self.receipt()
+        self.summary = VERIFY.live_pilot_document(
+            self.manifest, self.plan, self.by_artifact.__getitem__, self.selected, self.artifact_name)
+        for changed in ("source_revision", "phase"):
+            with self.subTest(changed=changed):
+                original = self.cleanup[changed]
+                self.cleanup[changed] = "wrong"
+                raw = json.dumps(self.cleanup).encode()
+                self.manifest["delivery_cleanup_receipt"]["sha256"] = VERIFY.hashlib.sha256(raw).hexdigest()
+                with self.assertRaisesRegex(ValueError, "cleanup|identity"):
+                    self.delivery.receipt(self.summary, self.manifest, self.plan, raw,
+                                          self.target, self.environment)
+                self.cleanup[changed] = original
+        self.cleanup["observations"]["cleanup"]["states"] = {}
+        raw = json.dumps(self.cleanup).encode()
+        self.manifest["delivery_cleanup_receipt"]["sha256"] = VERIFY.hashlib.sha256(raw).hexdigest()
+        with self.assertRaisesRegex(ValueError, "cleanup"):
+            self.delivery.receipt(self.summary, self.manifest, self.plan, raw, self.target, self.environment)
+
+    def test_wrong_source_binding_transport_and_target_refuse(self):
+        binding = self.bindings["delivery_cleanup"].copy()
+        self.bindings["delivery_cleanup"]["artifact"] = "unrelated-{run_id}-{run_attempt}"
+        with self.assertRaisesRegex(ValueError, "finalized infrastructure source"):
+            self.reader_module.approved_reader(self.manifest, self.plan, self.bindings, self.github)
+        self.bindings["delivery_cleanup"] = binding
+        for field, value in (("adp_contract_digest", "wrong"), ("GITHUB_RUN_ATTEMPT", "3"),
+                             ("adp_definition_revision", "c" * 40)):
+            with self.subTest(field=field):
+                original = self.environment[field]
+                self.environment[field] = value
+                with self.assertRaises(ValueError):
+                    self.receipt()
+                self.environment[field] = original
+        self.target["resource_id"] = "wrong-target"
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.receipt()
+
+    def test_cli_missing_finalized_source_does_not_write_receipt(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            manifest_path = Path(directory) / "manifest.json"
+            plan_path = Path(directory) / "plan.json"
+            summary_path = Path(directory) / "summary.json"
+            output = Path(directory) / "delivery.json"
+            for path, content in ((manifest_path, self.manifest), (plan_path, self.plan),
+                                  (summary_path, self.summary)):
+                path.write_text(json.dumps(content))
+            manifest_path.chmod(0o600)
+            with patch.dict("os.environ", {**self.environment, "ADP_DEVLAKE_DELIVERY_TARGET": json.dumps(self.target),
+                                            "ADP_DEVLAKE_SOURCE_BINDINGS": "{}"}):
+                self.assertEqual(self.delivery.main(["--manifest", str(manifest_path), "--plan", str(plan_path),
+                                                     "--summary", str(summary_path), "--output", str(output)]), 1)
+            self.assertFalse(output.exists())
+
+    def test_cli_upload_input_is_private_and_schema_shaped(self):
+        import stat
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            manifest_path = Path(directory) / "manifest.json"
+            plan_path = Path(directory) / "plan.json"
+            summary_path = Path(directory) / "summary.json"
+            output = Path(directory) / "delivery.json"
+            for path, content in ((manifest_path, self.manifest), (plan_path, self.plan),
+                                  (summary_path, self.summary)):
+                path.write_text(json.dumps(content))
+            manifest_path.chmod(0o600)
+            with patch.dict("os.environ", {**self.environment, "ADP_DEVLAKE_DELIVERY_TARGET": json.dumps(self.target),
+                                            "ADP_DEVLAKE_SOURCE_BINDINGS": json.dumps(self.bindings)}), \
+                    patch.object(self.delivery, "approved_reader", return_value=lambda ref: self.cleanup_raw):
+                self.assertEqual(self.delivery.main(["--manifest", str(manifest_path), "--plan", str(plan_path),
+                                                     "--summary", str(summary_path), "--output", str(output)]), 0)
+            self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
+            result = json.loads(output.read_text())
+            self.assertEqual(set(result), {"schema_version", "contract_digest", "correlation", "repository_id",
+                                           "run_id", "run_attempt", "workflow_path", "workflow_revision",
+                                           "source_revision", "actual_revision", "account_id", "region",
+                                           "resource_kind", "resource_id", "component", "checks", "cleanup",
+                                           "produced_at"})
+            self.assertEqual(result["schema_version"], 2)
+            self.assertEqual(result["workflow_path"], ".github/workflows/devlake-poc-qualify.yml")

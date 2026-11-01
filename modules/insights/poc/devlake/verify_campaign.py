@@ -2,8 +2,14 @@
 
 import base64
 import binascii
+import argparse
+import hashlib
+import json
+import os
 import math
+import sys
 from datetime import datetime
+from pathlib import Path
 
 
 def _instant(value):
@@ -412,3 +418,217 @@ def isolation(observations, pinned):
     status = ("fail" if "fail" in checks.values() else "unavailable" if "unavailable" in checks.values()
               else "pass")
     return {"scope": "offline-evidence-evaluation", "status": status, "checks": checks}
+
+
+def _load_document(path, label):
+    try:
+        document = json.loads(path.read_text())
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"{label} is missing or invalid JSON") from error
+    if not isinstance(document, dict):
+        raise ValueError(f"{label} must be a JSON object")
+    return document
+
+
+COMPONENTS = ("gateway", "connector", "collector", "schema", "mapper", "configuration")
+
+
+def _pilot_pins(manifest):
+    pins = {field: manifest.get(field) for field in ("source_revision", "definition_revision",
+                                                      "run_id", "run_attempt")}
+    components = manifest.get("component_digests")
+    if any(not isinstance(pins[field], str) or not pins[field].isdecimal() or len(pins[field]) > 20 or int(pins[field]) == 0
+           for field in ("run_id", "run_attempt")):
+        raise ValueError("numeric workflow run and attempt pins are required")
+    if (any(not isinstance(value, str) or not value for value in pins.values()) or
+            not isinstance(components, dict) or set(components) != set(COMPONENTS) or
+            any(not isinstance(value, str) or len(value) != 64 or
+                any(character not in "0123456789abcdef" for character in value)
+                for value in components.values())):
+        raise ValueError("source, workflow, run and component pins are required")
+    return {**pins, "component_digests": components}
+
+
+def required_pilot_criteria(plan):
+    rows = plan.get("criteria")
+    if not isinstance(rows, list) or not rows or any(
+            not isinstance(row, dict) or not isinstance(row.get("criterion_id"), str)
+            or not row["criterion_id"] or not isinstance(row.get("scenario_id"), str)
+            or not row["scenario_id"] or not isinstance(row.get("story"), str)
+            for row in rows):
+        raise ValueError("acceptance plan has no valid criterion inventory")
+    required = {row["criterion_id"]: row for row in rows if row["story"] != "S08"}
+    if len(required) != sum(row["story"] != "S08" for row in rows):
+        raise ValueError("acceptance plan repeats a required criterion")
+    return required
+
+
+def pilot_document(manifest, plan, read_receipt=None):
+    """Evaluate exact external readbacks; this offline result is never live attestation."""
+    required = required_pilot_criteria(plan)
+    criteria = manifest.get("criteria")
+    if not isinstance(criteria, dict):
+        raise ValueError(f"pilot evidence missing {len(required)} required criteria")
+    missing = sorted(set(required) - set(criteria))
+    if missing:
+        raise ValueError(f"pilot evidence missing {len(missing)} required criteria (first: {missing[0]})")
+    pins = _pilot_pins(manifest)
+    if read_receipt is None:
+        raise ValueError("independent pilot observations are required before acceptance")
+    results = {}
+    for criterion_id, row in required.items():
+        reference = criteria[criterion_id]
+        if (not isinstance(reference, dict) or not isinstance(reference.get("ref"), str) or
+                not reference["ref"] or not isinstance(reference.get("sha256"), str)):
+            raise ValueError(f"criterion {criterion_id} has no pinned readback")
+        try:
+            raw = read_receipt(reference["ref"])
+        except (KeyError, OSError) as error:
+            raise ValueError(f"criterion {criterion_id} independent readback is missing") from error
+        if (not isinstance(raw, bytes) or
+                hashlib.sha256(raw).hexdigest() != reference["sha256"]):
+            raise ValueError(f"criterion {criterion_id} readback digest differs")
+        try:
+            observation = json.loads(raw)
+        except (UnicodeError, json.JSONDecodeError) as error:
+            raise ValueError(f"criterion {criterion_id} readback is invalid") from error
+        if (not isinstance(observation, dict) or observation.get("criterion_id") != criterion_id or
+                observation.get("scenario_id") != row["scenario_id"] or
+                any(observation.get(field) != value for field, value in pins.items()) or
+                not isinstance(observation.get("observer"), str) or not observation["observer"] or
+                not isinstance(observation.get("evidence_ref"), str) or not observation["evidence_ref"] or
+                observation.get("outcome") not in ("pass", "fail", "skipped", "not-run")):
+            raise ValueError(f"criterion {criterion_id} readback provenance or outcome differs")
+        results[criterion_id] = {"outcome": observation["outcome"], "scenario_id": row["scenario_id"],
+                                 "evidence_ref": observation["evidence_ref"]}
+    counts = {outcome: sum(value["outcome"] == outcome for value in results.values())
+              for outcome in ("pass", "fail", "skipped", "not-run")}
+    summary = {"scope": "offline-evidence-evaluation", "phase": "pilot",
+               "status": "pass" if counts["pass"] == len(required) else "fail",
+               "independent_verification": "offline-only", "criteria": results,
+               "required_passed": counts["pass"], "required_failed": counts["fail"],
+               "required_skipped": counts["skipped"], "required_not_run": counts["not-run"],
+               **pins}
+    from jsonschema import Draft202012Validator
+    schema = json.loads(Path(__file__).with_name("campaign.schema.json").read_text())
+    if not Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/pilot_summary"}).is_valid(summary):
+        raise ValueError("pilot summary does not match campaign schema")
+    return summary
+
+
+def native_pilot_artifact(summary, selected, artifact_name, plan):
+    """Check the envelope independently required by the native workflow reader."""
+    expected_name = f"devlake-pilot-{selected['run_id']}-{selected['run_attempt']}"
+    if artifact_name != expected_name:
+        raise ValueError("pilot artifact name does not match selected run and attempt")
+    for field in ("source_revision", "definition_revision", "run_id", "run_attempt"):
+        if not isinstance(selected.get(field), str) or summary.get(field) != selected[field]:
+            raise ValueError(f"pilot artifact {field} differs from selected workflow")
+    if summary.get("gateway_revision") != selected["source_revision"]:
+        raise ValueError("pilot artifact gateway revision differs from selected source")
+    required = set(required_pilot_criteria(plan))
+    results = summary.get("criteria")
+    if (not isinstance(results, dict) or set(results) != required or
+            summary.get("status") != "pass" or summary.get("scope") != "live-evidence-evaluation" or
+            any(not isinstance(result, dict) or result.get("outcome") != "pass"
+                for result in results.values()) or
+            summary.get("phase") != "pilot" or
+            summary.get("independent_verification") != "confirmed" or
+            any(summary.get(field) != 0 for field in ("required_failed", "required_skipped",
+                                                     "required_not_run", "human_interventions")) or
+            summary.get("required_passed") != len(required) or
+            summary.get("unresolved_operations") != [] or
+            summary.get("authority_snapshot_valid") is not True or
+            summary.get("requirements_snapshot_matches") is not True or
+            summary.get("live_profile_contract_verified") is not True or
+            not isinstance(summary.get("unattended"), dict) or
+            summary["unattended"].get("resume_qualified") is not True or
+            summary["unattended"].get("repair_qualified") is not True):
+        raise ValueError("pilot artifact has missing, failed or unverified native predicates")
+    from jsonschema import Draft202012Validator
+    schema = json.loads(Path(__file__).with_name("campaign.schema.json").read_text())
+    if not Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/pilot_artifact"}).is_valid(summary):
+        raise ValueError("pilot artifact does not match campaign schema")
+    return True
+
+
+def live_pilot_document(manifest, plan, read_receipt, selected, artifact_name):
+    """Publish only from individually approved source workflows and a separate native readback."""
+    offline = pilot_document(manifest, plan, read_receipt)
+    if offline["status"] != "pass":
+        raise ValueError("pilot criteria have failed, skipped or not-run observations")
+    reference = manifest.get("native_receipt")
+    if not isinstance(reference, dict) or not isinstance(reference.get("ref"), str):
+        raise ValueError("independent native readback is missing")
+    raw = read_receipt(reference["ref"])
+    if (not isinstance(raw, bytes) or not isinstance(reference.get("sha256"), str) or
+            hashlib.sha256(raw).hexdigest() != reference["sha256"]):
+        raise ValueError("independent native readback digest differs")
+    try:
+        proof = json.loads(raw)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError("independent native readback is invalid") from error
+    if (not isinstance(proof, dict) or
+            any(proof.get(field) != value for field, value in _pilot_pins(manifest).items()) or
+            not isinstance(proof.get("observer"), str) or not proof["observer"] or
+            not isinstance(proof.get("evidence_ref"), str) or not proof["evidence_ref"]):
+        raise ValueError("independent native readback has changed pins or no observation")
+    summary = {**offline, "scope": "live-evidence-evaluation", "gateway_revision": manifest["source_revision"],
+               "independent_verification": "confirmed",
+               "criteria": {criterion_id: {"outcome": result["outcome"]}
+                            for criterion_id, result in offline["criteria"].items()},
+               **{field: proof.get(field) for field in ("unresolved_operations", "authority_snapshot_valid",
+                   "requirements_snapshot_matches", "human_interventions", "live_profile_contract_verified",
+                   "unattended")}}
+    native_pilot_artifact(summary, selected, artifact_name, plan)
+    return summary
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Verify independent DevLake campaign evidence")
+    parser.add_argument("--phase", required=True, choices=("pilot", "closure"))
+    parser.add_argument("--manifest", required=True, type=Path)
+    parser.add_argument("--plan", required=True, type=Path)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        manifest = _load_document(args.manifest, "manifest")
+        plan = _load_document(args.plan, "acceptance plan")
+        if args.phase != "pilot":
+            raise ValueError("closure evidence verification is not available")
+        if not isinstance(manifest.get("criteria"), dict):
+            pilot_document(manifest, plan)
+        required = set(required_pilot_criteria(plan))
+        missing = sorted(required - set(manifest["criteria"]))
+        if missing:
+            raise ValueError(f"pilot evidence missing {len(missing)} required criteria (first: {missing[0]})")
+        if os.environ.get("GITHUB_ACTIONS") != "true":
+            raise ValueError("protected GitHub Actions context and independent sources are required")
+        selected = {field: os.environ.get(environment) for field, environment in (
+            ("source_revision", "GITHUB_SHA"), ("definition_revision", "ADP_DEVLAKE_WORKFLOW_SHA"),
+            ("run_id", "GITHUB_RUN_ID"), ("run_attempt", "GITHUB_RUN_ATTEMPT"))}
+        if any(manifest.get(field) != value or not value for field, value in selected.items()):
+            raise ValueError("launch manifest differs from selected workflow revision or run")
+        try:
+            bindings = json.loads(os.environ.get("ADP_DEVLAKE_SOURCE_BINDINGS", ""))
+        except json.JSONDecodeError as error:
+            raise ValueError("approved independent source bindings are missing") from error
+        from source_reader import approved_reader
+        reader = approved_reader(manifest, plan, bindings)
+        artifact_name = f"devlake-pilot-{selected['run_id']}-{selected['run_attempt']}"
+        summary = live_pilot_document(manifest, plan, reader, selected, artifact_name)
+        if args.output is not None:
+            with args.output.open("x") as handle:
+                json.dump(summary, handle, sort_keys=True)
+        print(f"PASS pilot: {summary['required_passed']} required criteria; 0 failed/skipped/not-run")
+    except OSError:
+        print(f"FAIL {args.phase}: private input, source readback or output is unavailable", file=sys.stderr)
+        return 1
+    except ValueError as error:
+        print(f"FAIL {args.phase}: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

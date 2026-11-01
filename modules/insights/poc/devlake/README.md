@@ -449,6 +449,66 @@ pool with a persistent mode-0700 shared private mount, the protected
 These resources and their permissions have **not** been verified or created by
 this code. Configure them privately; never put their values in the repository.
 
+A separate `devlake-poc-provider-profile.yml` source workflow can measure the
+existing GitHub and Jira provider objects and the served Product Profile and
+source bindings without creating resources. Its protected environment secret
+`ADP_DEVLAKE_PROBE_CONFIG` must point to an absolute, owner-owned mode-0600
+JSON file on that runner. The file supplies `source_revision`, `allowed_hosts`
+(an explicit list of approved HTTPS hostnames), `providers.github` and
+`providers.jira` (each with `url`, `native_id` and a private `authorization`
+header), plus `gateway` (`profile_url`, `bindings_url`, `authorization`,
+`product_id`, `project_id`). The dispatch input `launch_manifest` points to
+the private mode-0600 manifest with the same selected source revision. The
+source job checks the two upstream IDs against the scoped binding and Profile
+readbacks and uploads only digests and an observation timestamp; missing
+approved configuration, an endpoint, a required source or a matching binding fails the job.
+Its `observation.json` is an intermediate source measurement, **not** a
+criterion pass receipt or live pilot acceptance. Full scenario producers must
+still collect and validate each acceptance criterion before the pilot reader
+can accept a summary. No source targets or credentials are supplied here.
+
+`devlake-poc-infrastructure-source.yml` has two separate protected dispatches:
+`active` reads the selected IAM policy simulation, the live RDS schema receipt
+through a fresh IAM token and verified TLS, and the versioned, published S3
+snapshot, policy and quality lineage; `finalized` reads the protected finalizer
+ledger and independently checks registered ECR image absence or approved holds.
+The former uses `adp-devlake-campaign`; the latter uses the existing
+`adp-devlake-finalizer` environment and its selected finalizer connection.
+Each environment must privately provide `ADP_DEVLAKE_SOURCE_CONFIG` as a path
+to an owner-owned mode-0600 JSON file. It includes `source_revision`; for
+`active`, `database` names the scoped host, database, cell, resource ID,
+username, CA path, region, account, exact role and broker label. `iam` names
+the same account, region and resource ID plus the observer role, broker label,
+worker role, allowed writer and forbidden username. `lineage` names the
+selected account, exact role and broker label, region, bucket, tenant, project,
+dataset version, and exact pointer/snapshot/policy/quality object version IDs.
+The `finalized` configuration needs the source revision and the pre-existing
+finalizer environment variables and connection; it refuses unqualified optional
+resources. Neither policy simulation nor registered-image readback proves an
+actual database denial, IAM renewal by all deployed clients, optional-resource
+cleanup or complete pilot acceptance. The workflow uploads source measurements,
+not criterion verdicts; absent sources or incorrect scope fail before upload.
+
+
+The protected pilot qualification needs a separate, approved `delivery_cleanup`
+source binding for the finalized infrastructure workflow (`observe` job,
+`devlake-infrastructure-finalized-{run_id}-{run_attempt}` artifact). The private
+campaign manifest must pin its actual artifact ID and SHA-256 under
+`delivery_cleanup_receipt`. Dispatch the finalized source under its authorized
+environment after finalization; a missing source, an incomplete ledger, optional
+resources without qualified cleanup, or different registered-image readback
+prevents the generic delivery receipt. The protected campaign environment also
+requires `ADP_DEVLAKE_DELIVERY_TARGET`, a private JSON object with `account_id`,
+`region`, `resource_kind` (`engineering-poc`), `resource_id` (the registered
+pilot ID), and `component` (`devlake-poc`); its identity must match the finalizer
+readback and the coordinator's accepted delivery contract. The engine supplies
+`adp_correlation`, `adp_source_revision`, `adp_definition_revision`, and
+`adp_contract_digest` at dispatch. Only after the pilot summary and independent
+finalization readback pass does qualification upload the separate
+`devlake-pilot-delivery-{run_attempt}` artifact containing `delivery.json`.
+This registered-artifact check does not replace independent optional-resource or
+off-state acceptance; missing evidence remains failed.
+
 The root contains a safe campaign-ID directory with mode-0600 `launch.json`,
 `frozen.json`, `approved-limits.json` and independently supplied numbered
 window files. Launch pins the ID and reviewed code revision, SHA-256 digests of

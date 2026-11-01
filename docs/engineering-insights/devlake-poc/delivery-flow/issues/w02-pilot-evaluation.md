@@ -15,6 +15,15 @@ The operation runs the product checker before success; the machine evaluator ind
 5. The same reader reports at least 20 controlled updates over at least 48 hours, p95 freshness <=15 minutes, S01 resource/cost bounds met, all isolation/fault/upgrade/rollback checks passed and independently reachable failure/abort/expiry cleanup while off. Source: S07 AC-01..04. Retain timestamps, actual adverse outcomes and cleanup receipts.
 6. Live API contract: the reader uses established adp-cred authentication to call the real Profile endpoints, checks every required frontend-interface field exists in the response and asserts fixture keys are a subset of live keys. Source: S11's backend schema, implemented TS interfaces and `modules/insights/tests/devlake_poc/profile-contract-fields.json`. S11/S07 derive, pin and publish the inventory automatically from reviewed interfaces, and compare it to live response keys. No manual issue edit or suite amendment gates execution. Missing inventory or fields fails the check.
 
+The code repair requires an admitted, private campaign manifest and a separately
+approved protected source-workflow binding for every required criterion and the
+native cross-check. Bind only source jobs that actually probe live provider, DB,
+Profile and cleanup behavior; a fixture job cannot establish this evidence.
+Missing binding, source artifact, provenance or job success is a failed check,
+not permission for this run-only evaluation to create a validation service.
+The generic v2 delivery receipt is separate from the native `summary.json`
+artifact and must also be present before operation completion.
+
 ## Defect protocol
 
 Product checks run before the operations owner can finish, so normal failures stay in its bounded repair/CI/merge/retry loop. The native read-only evaluator only retries observation; it cannot resurrect a passed operation. A remaining provenance/authority or unsupported-scope failure is an explicit exception. If an evaluation check fails:

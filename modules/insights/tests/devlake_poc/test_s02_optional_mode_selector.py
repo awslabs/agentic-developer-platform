@@ -42,6 +42,7 @@ class OptionalModeSelectorTest(unittest.TestCase):
                 dict(pins={**fixture["pins"], "mode": "0" * 64}),
                 dict(pins={**fixture["pins"], "intent_tests": "0" * 64}),
                 dict(pins={**fixture["pins"], "artifact_finalizer": "0" * 64}),
+                dict(pins={**fixture["pins"], "artifact_tests": "0" * 64}),
                 dict(modes={**fixture["modes"], "connector-only": ["false", "true"]}),
                 dict(poll_seconds=1), dict(deadline_seconds=3600),
                 dict(checks=list(scenario.CHECKS[:-1])), dict(scope="live-mode-proof"),
