@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-11-01T18:39:39.713Z",
+  "updated_at": "2026-11-01T18:47:43.684Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/jira-shared-release-guide",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "plan": [
@@ -90,12 +90,12 @@
     {
       "id": "verify",
       "title": "Validate and publish the documentation without changing the deployment",
-      "status": "in_progress",
+      "status": "done",
       "taskIds": [
         "AC-03-t2",
         "AC-03-t3"
       ],
-      "completed": 1,
+      "completed": 2,
       "total": 2
     }
   ],
@@ -743,7 +743,7 @@
       "kind": "test",
       "criterion": "AC-03",
       "title": "Confirm maintained Tools CI Forge and verify jobs on the ready PR",
-      "status": "in_progress",
+      "status": "done",
       "covers": [
         "AC-03-c2",
         "AC-03-c3"
@@ -751,16 +751,16 @@
       "files": [
         "modules/tools/atlassian-forge/README.md"
       ],
-      "note": "PR #9444 forge job passed in maintained Node 22 CI; verify was still running at last read. Native controller owns final CI confirmation.",
+      "note": "At PR #9444 head bf6e573e8, maintained Node 22 CI forge and verify check-runs both completed successfully; PR remains open and ready.",
       "planStep": {
         "id": "verify",
         "title": "Validate and publish the documentation without changing the deployment"
       },
       "started_at": "2026-11-01T18:36:37.706Z",
-      "finished_at": null,
+      "finished_at": "2026-11-01T18:47:43.684Z",
       "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
       "attempt": 1,
-      "checkpoint_note": "PR #9444 forge job passed in maintained Node 22 CI; verify was still running at last read. Native controller owns final CI confirmation."
+      "checkpoint_note": "At PR #9444 head bf6e573e8, maintained Node 22 CI forge and verify check-runs both completed successfully; PR remains open and ready."
     }
   ]
 }
