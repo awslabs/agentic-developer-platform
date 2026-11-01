@@ -6,6 +6,7 @@ from l5_services.configuration_readiness import transform_capability_readiness
 from l5_services.devops_configuration import validate_devops_selection
 from l5_services.run_input import WellArchitectedSettings
 from l5_services.transform_contract import TransformConfigurationDraftInput
+from l5_services.well_architected_sources import canonical_choices, canonical_source, repository_pin_missing
 
 REFERENCE_FIELDS = frozenset({
     "tenant_id", "project_id", "source_connection_id",
@@ -90,6 +91,8 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
     if complete:
         for item in available_sources.get("items", []):
             for reference in item.get("resources", []):
+                if service_id == "well_architected":
+                    reference = canonical_source(reference)
                 if (_scoped_ref(reference, tenant_id, project_id)
                     and reference["record_type"] in source_types and reference not in sources):
                     sources.append(deepcopy(reference))
@@ -115,6 +118,8 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
     if service_id == "well_architected":
         if not capabilities:
             reasons.append("capability_not_selected")
+        if repository_pin_missing(sources):
+            reasons.append("repository_revision_unpinned")
         reasons.append("provider_unqualified")
     if not complete:
         reasons.append("source_coverage_incomplete")
@@ -141,6 +146,8 @@ def populate_settings(
     *, refreshing: bool = False,
 ) -> tuple[dict, list[str]]:
     """Inherit only currently authorized Profile references; never guess a connection."""
+    if service_id == "well_architected":
+        choices = canonical_choices(choices)
     source_types = ({"environment"} if service_id == "devops" else
                     {"repository", "repository_commit"} if service_id == "transform" else SOURCE_TYPES)
     if service_id == "devops" and not any(
@@ -239,6 +246,8 @@ def populate_settings(
     authorized = set()
     for item in available_sources.get("items", []):
         for reference in item.get("resources", []):
+            if service_id == "well_architected":
+                reference = canonical_source(reference)
             if _scoped_ref(reference, tenant_id, project_id) and reference["record_type"] in source_types:
                 authorized.add(_ref_key(reference))
 
@@ -247,6 +256,8 @@ def populate_settings(
     inherited_sources = []
     for field in (("environments",) if service_id == "devops" else () if service_id == "finops" else ("repositories", "documents")):
         for reference in section.get(field) or []:
+            if service_id == "well_architected":
+                reference = canonical_source(reference)
             if _scoped_ref(reference, tenant_id, project_id) and _ref_key(reference) in authorized and reference not in inherited_sources:
                 inherited_sources.append(deepcopy(reference))
     if service_id == "devops" and not refreshing and len(inherited_sources) > 1 and "source_refs" not in choices:

@@ -1,5 +1,6 @@
-"""Consent for one new DevOps space, with no content or execution authority."""
+"""Consent to create or read/link one space, without execution or UI authority."""
 
+import re
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
@@ -15,6 +16,27 @@ from src.shared.identity.product_scope import owner_scope, product_member
 RESOURCE_OPERATIONS = ["binding:verify-resource", "credential:session"]
 
 SETUP_OPERATIONS = ["binding:create", "credential:session"]
+LINK_OPERATIONS = ["binding:link", "credential:session"]
+
+
+def setup_target(settings):
+    selected = settings.get("devops") or {}
+    if selected.get("space_mode") == "adopt":
+        space = selected.get("existing_space_id")
+        if not isinstance(space, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", space):
+            return None
+        return {
+            "setup_action": "link",
+            "native_resource_ref": {
+                **(selected.get("hosting_connection_ref") or {}),
+                "record_type": "agent_space",
+                "record_id": space,
+                "record_revision": space,
+            },
+        }
+    if selected.get("space_mode") == "create" and not selected.get("existing_space_id"):
+        return {"setup_action": "create", "native_resource_ref": None}
+    return None
 
 
 def setup_selection_valid(settings):
@@ -23,14 +45,17 @@ def setup_selection_valid(settings):
         settings.get("enabled") is False
         and settings.get("capabilities") == ["investigation"]
         and not settings.get("triggers")
-        and selected.get("space_mode") == "create"
-        and not selected.get("existing_space_id")
+        and setup_target(settings) is not None
         and not selected.get("integrations")
         and not selected.get("trigger_policies")
         and not selected.get("incident_sources")
         and not selected.get("prevention_enabled")
         and not (selected.get("prevention_policy") or {}).get("enabled")
-        and selected.get("browser_launch_policy") in {None, "disabled"}
+        and (
+            selected.get("browser_launch_policy") in {None, "disabled"}
+            or selected.get("browser_launch_policy") == "scoped_session"
+            and selected.get("authentication_mode") == "scoped_iam_federation"
+        )
         and not selected.get("permitted_native_actions")
     )
 
@@ -43,14 +68,18 @@ def is_devops_resource_scope(grant):
     return isinstance(grant.execution_scope, dict) and grant.execution_scope.get("purpose") == "devops_resource_verification"
 
 
-async def current_devops_setup_scope(db, grant, *, action="create", binding_generation=1, resource=False, admitted=None):
+async def current_devops_setup_scope(db, grant, *, action=None, binding_generation=1, resource=False, admitted=None):
     if not (is_devops_resource_scope(grant) if resource else is_devops_setup_scope(grant)):
         return False
     scope = grant.execution_scope
+    expected_action = "check" if resource else scope.get("setup_action", "create")
+    expected_operations = RESOURCE_OPERATIONS if resource else LINK_OPERATIONS if expected_action == "link" else SETUP_OPERATIONS
     expiry = grant.expires_at.replace(tzinfo=UTC) if grant.expires_at.tzinfo is None else grant.expires_at
     if (
         grant.service_id != worker_id("devops")
-        or action != ("check" if resource else "create")
+        or expected_action not in {"check", "create", "link"}
+        or action is not None
+        and action != expected_action
         or binding_generation != grant.binding_generation
         or (not resource and grant.binding_generation != 1)
         or grant.revoked_at is not None
@@ -60,7 +89,7 @@ async def current_devops_setup_scope(db, grant, *, action="create", binding_gene
         )
         or scope.get("control_action") != ("devops_resource_verification" if resource else "devops_setup")
         or (not resource and scope.get("binding_id") is not None)
-        or grant.operations != (RESOURCE_OPERATIONS if resource else SETUP_OPERATIONS)
+        or grant.operations != expected_operations
         or grant.capabilities != []
         or any(
             scope.get(field) != getattr(grant, field)
@@ -132,6 +161,9 @@ async def current_devops_setup_scope(db, grant, *, action="create", binding_gene
     version = await db.get(ConfigurationVersion, (grant.tenant_id, config.configuration_id, config.current_revision), populate_existing=True)
     if version is None or version.hash != scope.get("configuration_hash") or not setup_selection_valid(version.settings):
         return False
+    target = setup_target(version.settings)
+    if not resource and (target["setup_action"] != expected_action or target["native_resource_ref"] != scope.get("native_resource_ref")):
+        return False
     try:
         credential = await owned_aws_connection(db, grant.credential_id, grant.created_by, grant.tenant_id)
         verified_connection_evidence(credential)
@@ -154,22 +186,13 @@ async def current_devops_setup_scope(db, grant, *, action="create", binding_gene
             resource_selection_valid(
                 scope.get("resource_selection"), binding, config, version, credential, generation=grant.binding_generation, admitted=admitted
             )
-            from l5_services.api.bindings import _intent_hash
-            from l5_services.models.setup import SetupIntent
+            from l5_services.devops.setup import original_setup
 
             if not await current_resource_environment(db, tenant_id=grant.tenant_id, project_id=grant.project_id, settings=version.settings):
                 return False
-            receipt = binding.creation_receipt
-            original = await db.get(SetupIntent, (grant.tenant_id, receipt.get("operation_id")), populate_existing=True)
-            if (
-                original is None
-                or original.configuration_id != config.configuration_id
-                or original.request.get("action") != "create"
-                or original.scope != binding.scope
-                or original.intent_hash != receipt.get("intent_hash")
-                or original.intent_hash != _intent_hash(original)
-            ):
-                return False
+            await original_setup(
+                db, binding, configuration=config, settings=version.settings, require_setup_consent=binding.ownership == "customer_linked"
+            )
         except (ValueError, TypeError, KeyError):
             return False
     return (
@@ -189,7 +212,7 @@ async def require_devops_setup_scope(db, grant, **target):
             detail={
                 "code": "setup_consent_required",
                 "message": (
-                    "Review current owner consent for creation of one disabled DevOps space. "
+                    "Review current owner consent to create or link the exact disabled DevOps space. "
                     "This consent cannot authorize execution or native UI access."
                 ),
             },

@@ -71,6 +71,7 @@ async def current_selection(backend, receipt):
         or (receipt.run_input or {}).get("sources") != settings.get("source_refs")
     ):
         raise HTTPException(409, detail={"code": "configuration_disabled"})
+    backend._require_execution_inputs(settings, configuration)
     trigger = triggers[0]
     binding = await db.get(Binding, (receipt.tenant_id, trigger.get("binding_id")), populate_existing=True)
     connection = settings.get("connection_ref") or {}

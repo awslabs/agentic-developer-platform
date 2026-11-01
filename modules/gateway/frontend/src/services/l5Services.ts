@@ -94,7 +94,7 @@ export const checkWellArchitectedConfiguration = (productId: string, projectId: 
   apiClient.post<{ ready: boolean; gaps: string[] }>(`${wellArchitectedPath(productId, projectId)}/configuration/check`);
 export const saveWellArchitectedConfiguration = (
   productId: string, projectId: string, choices: { service_id: 'well_architected'; capabilities: ['architecture_review']; enabled: boolean;
-    source_refs?: RecordReference[]; connection_ref?: RecordReference; region?: string;
+    source_refs?: RecordReference[]; connection_ref?: RecordReference; region?: string; classification?: string; limits?: SecurityLimits;
     well_architected: WellArchitectedSettings; overrides?: SecuritySettings['overrides']; triggers?: SecuritySettings['triggers'] },
   etag?: string, receipt = productReceipt(),
 ) => apiClient.requestWithEtag<WellArchitectedConfiguration>(`${wellArchitectedPath(productId, projectId)}/configuration`, {
@@ -303,6 +303,45 @@ export const getSecurityOptions = (productId: string, projectId: string) =>
 
 export const getSecurityConfiguration = (productId: string, projectId: string) =>
   apiClient.requestWithEtag<SecurityConfiguration>(`${securityPath(productId, projectId)}/configuration`);
+
+export interface SourceCapturePreflightResult {
+  configuration_id: string;
+  configuration_revision: number;
+  observed_at: string;
+  status: 'not_applicable' | 'unknown' | 'exceeds_limits' | 'within_limits';
+  limits: { max_bytes: number; max_files: number };
+  advisory_only: true;
+  content_captured: false;
+  run_authority_checked: false;
+  limitations: string[];
+  combined_repositories: {
+    metadata_coverage: 'complete' | 'partial';
+    known_selected_files: number;
+    known_selected_bytes: number;
+    snapshot_archive_bytes: number;
+    native_combined_archive_bytes: null;
+    reasons: string[];
+  };
+  sources: {
+    source_ref: RecordReference;
+    status: 'unknown' | 'exceeds_limits' | 'within_limits';
+    metadata_coverage: 'complete' | 'unknown';
+    coverage_scope?: 'selected_paths' | 'whole_repository';
+    selected_files?: number;
+    selected_bytes?: number;
+    archive_bytes?: number;
+    excluded_entries?: number;
+    exclusions?: string[];
+    limits?: { max_bytes: number; max_files: number };
+    reasons: string[];
+    oversized_files?: { path: string; bytes: number }[];
+    oversized_file_count?: number;
+    oversized_files_truncated?: boolean;
+  }[];
+}
+
+export const getSecuritySourcePreflight = (productId: string, projectId: string, configurationRevision: number) =>
+  apiClient.get<SourceCapturePreflightResult>(`${securityPath(productId, projectId)}/configuration/source-preflight?configuration_revision=${configurationRevision}`);
 
 export const refreshSecurityProfile = (productId: string, projectId: string, profileRef: RecordReference, etag: string, receipt: string) =>
   apiClient.requestWithEtag<SecurityConfiguration>(`${securityPath(productId, projectId)}/configuration/refresh`, {

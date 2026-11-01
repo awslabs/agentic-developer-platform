@@ -90,7 +90,9 @@ async def current_profile_revision(db, configuration, version, profile):
             "record_id": linked.configuration_id,
             "record_revision": str(linked_version.revision),
         }
-        capabilities = [linked.service_id] if linked.service_id in {"devops", "finops"} else linked_version.settings.get("capabilities")
+        capabilities = (
+            [linked.service_id] if linked.service_id in {"devops", "finops", "well_architected"} else linked_version.settings.get("capabilities")
+        )
         if linked_ref != expected_ref or not capabilities or request.get("capabilities") != capabilities:
             return False
     return True

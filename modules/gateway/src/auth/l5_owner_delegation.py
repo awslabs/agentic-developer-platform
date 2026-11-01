@@ -24,7 +24,7 @@ from src.auth.l5_cleanup_scope import CLEANUP_OPERATIONS, SUPPORTED_SERVICES, ow
 from src.auth.l5_delegation import required_l5_work_operations
 from src.auth.l5_devops_knowledge_scope import OPERATIONS as KNOWLEDGE_OPERATIONS
 from src.auth.l5_devops_knowledge_scope import knowledge_binding_selection
-from src.auth.l5_devops_setup_scope import RESOURCE_OPERATIONS, SETUP_OPERATIONS, setup_selection_valid
+from src.auth.l5_devops_setup_scope import LINK_OPERATIONS, RESOURCE_OPERATIONS, SETUP_OPERATIONS, setup_selection_valid, setup_target
 from src.auth.l5_transform_branch_scope import BRANCHES, branch_selections
 from src.l5_service_identity import WORKER_IDS, worker_id
 from src.products.models import Product, Project
@@ -115,7 +115,7 @@ async def delegation_scope(
     if resource_selection is not None and not resource:
         raise _error(422, "resource_scope_invalid", "Resource selection requires resource verification consent.")
     if setup and (service_id != "devops" or not for_control or binding_id is not None or not setup_selection_valid(version.settings)):
-        raise _error(422, "setup_scope_invalid", "Select a disabled DevOps investigation draft and authorize creation of one new space.")
+        raise _error(422, "setup_scope_invalid", "Select a disabled DevOps investigation draft and the exact space to create or link.")
     if (
         control_action is not None
         and not (setup or resource or knowledge)
@@ -186,6 +186,22 @@ async def delegation_scope(
             raise _error(
                 422, "resource_scope_invalid", "Select the exact Lambda and log ARNs with a distinct resource role on this connection."
             ) from None
+        from l5_services.devops.setup import original_setup
+
+        try:
+            await original_setup(
+                backend.db,
+                binding,
+                configuration=configuration,
+                settings=version.settings,
+                require_setup_consent=binding.ownership == "customer_linked",
+            )
+        except (ValueError, TypeError, KeyError):
+            raise _error(
+                409,
+                "setup_provenance_unavailable",
+                "Read the binding's original successful create or exact-space link operation before verifying resources.",
+            ) from None
     knowledge_selection = None
     if knowledge:
         try:
@@ -204,7 +220,7 @@ async def delegation_scope(
         if knowledge
         else RESOURCE_OPERATIONS
         if resource
-        else SETUP_OPERATIONS
+        else (LINK_OPERATIONS if setup_target(settings)["setup_action"] == "link" else SETUP_OPERATIONS)
         if setup
         else CLEANUP_OPERATIONS
         if cleanup
@@ -235,6 +251,7 @@ async def delegation_scope(
             else {}
         ),
         **({"purpose": "devops_setup", "control_action": "devops_setup"} if setup else {}),
+        **(setup_target(settings) if setup and setup_target(settings)["setup_action"] == "link" else {}),
         **(
             {"purpose": "devops_knowledge_publication", "control_action": "devops_knowledge_publication", "knowledge_selection": knowledge_selection}
             if knowledge

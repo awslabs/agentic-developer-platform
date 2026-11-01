@@ -19,12 +19,17 @@ from fastapi import HTTPException
 from src.admin.connections.github_client import GitHubAppClient, github_account_id
 from src.products.github_documents import document_location, read_document_bytes
 from src.products.l5_branch_sources import repository_owned_by_mapping
+from src.products.source_capture_metadata import (
+    MAX_ARCHIVE,
+    MAX_CONTENT,
+    MAX_FILES,
+    MAX_TREE_BYTES,
+    excluded_path,
+    selected_repository_metadata,
+    validate_exclusions,
+)
 from src.products.source_snapshots import ArtifactRef, CapturedSource, SourceSnapshotRequest
 from src.shared.models.base import new_uuid
-
-MAX_CONTENT = 6 * 1024 * 1024
-MAX_ARCHIVE = 12 * 1024 * 1024
-MAX_FILES = 1000
 
 
 def refused(code: str, status: int = 422) -> HTTPException:
@@ -141,23 +146,14 @@ def canonical_repository(archive: bytes, request: SourceSnapshotRequest) -> tupl
 
 
 def validate_repository_exclusions(exclusions):
-    # The worker uses exact file names and directory prefixes, not glob syntax.
-    for excluded in exclusions:
-        path = excluded.rstrip("/")
-        if (
-            not path
-            or path.startswith("/")
-            or "\\" in path
-            or "//" in excluded
-            or any(character in path for character in "*?[:")
-            or any(ord(character) < 32 for character in path)
-            or any(part in {"", ".", ".."} for part in path.split("/"))
-        ):
-            raise refused("unsupported_source_snapshot")
+    try:
+        validate_exclusions(exclusions)
+    except ValueError as exc:
+        raise refused("unsupported_source_snapshot") from exc
 
 
 def excluded_repository_path(path, exclusions):
-    return any(path == excluded or path.startswith(excluded.rstrip("/") + "/") for excluded in exclusions)
+    return excluded_path(path, exclusions)
 
 
 async def github_selected_tree(client, name, headers, commit, request):
@@ -168,49 +164,17 @@ async def github_selected_tree(client, name, headers, commit, request):
         raise refused("immutable_source_required")
     response = await client._http_client.get(f"/repos/{name}/git/trees/{tree_sha}", params={"recursive": "1"}, headers=headers)
     response.raise_for_status()
-    if len(response.content) > 16 * 1024 * 1024:
+    if len(response.content) > MAX_TREE_BYTES:
         raise refused("unsupported_source_snapshot")
-    tree = response.json()
+    try:
+        selected, _ = selected_repository_metadata(response.json(), tree_sha, request.exclusions)
+    except ValueError as exc:
+        raise refused("unsupported_source_snapshot") from exc
     if (
-        not isinstance(tree, dict)
-        or tree.get("sha") != tree_sha
-        or tree.get("truncated") is not False
-        or not isinstance(tree.get("tree"), list)
-        or len(tree["tree"]) > 100000
+        not selected
+        or sum(item["size"] for item in selected) > min(request.max_bytes, MAX_CONTENT)
+        or len(selected) > min(request.max_files, MAX_FILES)
     ):
-        raise refused("unsupported_source_snapshot")
-    selected, seen, total = [], set(), 0
-    for item in tree["tree"]:
-        path = item.get("path") if isinstance(item, dict) else None
-        if (
-            not isinstance(path, str)
-            or not path
-            or len(path) > 1024
-            or path.startswith("/")
-            or "\\" in path
-            or ":" in path.split("/", 1)[0]
-            or any(ord(character) < 32 for character in path)
-            or any(part in {"", ".", ".."} for part in path.split("/"))
-            or path in seen
-        ):
-            raise refused("unsupported_source_snapshot")
-        seen.add(path)
-        if excluded_repository_path(path, request.exclusions) or item.get("type") == "tree":
-            continue
-        if (
-            item.get("type") != "blob"
-            or item.get("mode") not in {"100644", "100755"}
-            or not isinstance(item.get("sha"), str)
-            or not re.fullmatch(r"[a-f0-9]{40}", item["sha"])
-            or type(item.get("size")) is not int
-            or item["size"] < 0
-        ):
-            raise refused("unsupported_source_snapshot")
-        total += item["size"]
-        selected.append(item)
-        if total > min(request.max_bytes, MAX_CONTENT) or len(selected) > min(request.max_files, MAX_FILES):
-            raise refused("unsupported_source_snapshot")
-    if not selected:
         raise refused("unsupported_source_snapshot")
     concurrency = asyncio.Semaphore(4)
 

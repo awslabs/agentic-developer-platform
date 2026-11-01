@@ -1,25 +1,29 @@
 # DevOps setup consent and manual activation
 
-A disabled DevOps draft can authorize creation of one native space without
-authorizing investigation, Product content access, integrations, native UI access,
-or schedule enablement. The default configuration remains disabled.
+A disabled DevOps draft can authorize creation of one native space or read-only
+linking of one explicitly selected existing space. Setup consent does not authorize
+investigation, Product content access, integrations, native UI access, or schedule
+enablement. The default configuration remains disabled.
 
 The Product owner uses the existing service APIs under
 `/v1/products/{product_id}/projects/{project_id}/services/devops`:
 
 1. Select DevOps in the Product Profile, verify the hosting connection, and select
    the current Product environment. Save an `investigation` configuration with
-   `enabled: false`, `space_mode: create`, and native automation and browser launch
-   disabled.
+   `enabled: false` and native automation disabled. Choose `space_mode: create`,
+   or `space_mode: adopt` with an exact `existing_space_id`. A separately configured
+   `scoped_iam_federation` / `scoped_session` policy may remain saved; setup does
+   not grant native UI access.
 2. Read `GET /delegation-scope?for_control=true&control_action=devops_setup`.
    Review the exact owner, configuration revision/hash, connection version,
    account, region and expiry. Submit that digest to `POST /delegations` with
    `for_control: true`, `control_action: devops_setup`, the configuration ETag and
    an idempotency key.
-3. Submit `POST /binding-operations` with `action: create` and the configuration
-   revision. Keep its operation ID and original key. A lost response must reuse
-   that operation or its reconcile path; another key cannot create another space
-   for the same configuration.
+3. Submit `POST /binding-operations` with the configuration revision and either
+   `action: create`, or `action: link` with the exact `native_resource_ref` returned
+   in the consent preview. Link consent binds that space ID, owner, Product/project,
+   connection revision, account/Region and configuration hash. Keep the original
+   operation and key; another create/link key cannot replace them.
 4. After setup succeeds, conditionally save the configuration with `enabled:
    true` and one manual investigation trigger selecting that binding, the current
    environment and a nonempty authorized resource selection. The existing
@@ -27,15 +31,22 @@ The Product owner uses the existing service APIs under
 5. Revoke the setup grant. Review and issue ordinary execution consent for the
    new configuration revision and exact binding before submitting a run.
 
-Setup consent contains only `binding:create` and `credential:session`. Every
+Creation consent contains only `binding:create` and `credential:session`.
+Link consent contains only `binding:link` and `credential:session`. Every
 setup admission and broker request checks its purpose, current owner membership,
 configuration, provider connection, durable intent, lease and fence. The native
-session policy permits fingerprint-tagged space creation, bounded reads, and
-disabling observed goals. It does not permit task submission, integrations,
-IAM writes, native UI sessions, or deletion.
+creation policy permits fingerprint-tagged space creation, bounded reads, and
+disabling observed goals on that created space. The linking policy permits only
+`GetAgentSpace` and `ListGoals` on the exact selected ARN. It cannot create spaces,
+change goals, submit tasks, manage integrations or IAM, open native UI sessions,
+or delete resources.
 
-Activation requires a matching successful retained setup operation and creation
-receipt, plus a native goal readback from the last 15 minutes confirming that
+Activation requires the original successful setup operation: a matching creation
+receipt for an ADP-created space, or the exact successful link for a customer space.
+The durable adoption record remains `customer_linked`, without a fabricated
+creation receipt or cleanup rights. Later checks and configuration revisions
+refresh its observations while retaining the original link identity.
+Activation also needs a native goal readback from the last 15 minutes confirming that
 every observed goal is disabled. Missing, empty, stale or mismatched goal evidence
 fails closed. It also requires a current selected environment, the exact verified
 hosting connection, a finite USD reservation under a hard organization budget,
@@ -45,7 +56,12 @@ Run admission separately checks remaining budget and current execution consent.
 The ADP reservation is not a provider billing cap.
 
 The initial activation transition does not enable integrations, incident
-automation, prevention, release gates or native browser access. Configuration
+automation, prevention, release gates or native browser access. Existing separate
+SSO settings must remain unchanged. An enabled goal on an adopted space keeps the
+binding blocked; linking never pauses it. After a separately authorized owner
+change disables the goal, a fresh resource-verification check can make the same
+binding ready. Unstarted expired link consent can use the same explicit authority
+continuation as creation; started work cannot be restarted through that path. Configuration
 readiness is not whole-service qualification. Product AWS discovery currently
 exposes verified environment selections; an environment reference is not evidence
 of an exact deployed workload. Real workload acceptance additionally needs a

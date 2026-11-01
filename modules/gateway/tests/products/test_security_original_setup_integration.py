@@ -239,7 +239,15 @@ async def original_setup(test_client, app, test_engine, db_session_factory, monk
                 {"field": field, "value": value, "reason": "Owner-selected offline setup"}
                 for field, value in (("connection_ref", connection_ref), ("region", "us-east-1"), ("source_refs", [source]))
             ],
-            "limits": {"max_attempts": 3, "deadline_seconds": 300, "max_spend_usd": "1.00"},
+            "limits": {
+                "deadline_seconds": 300,
+                "max_provider_attempts": 3,
+                "max_polls": 30,
+                "concurrency": 1,
+                "max_cost": "1.00",
+                "currency": "USD",
+                "policy_ref": {**connection_ref, "record_type": "policy", "record_id": "example-budget", "record_revision": "budget-policy-v1"},
+            },
             "triggers": [],
         }
         saved = await test_client.put(

@@ -11,6 +11,7 @@ import WellArchitectedRunsResults from './WellArchitectedRunsResults';
 import WellArchitectedScheduleEditor, { sameScheduleTriggers, type SaveWellArchitectedSchedules } from './WellArchitectedScheduleEditor';
 import { providerAction, sameReference, scopedReference, validProviderInput, validProviderSelection } from './wellArchitectedProvider';
 import { CapabilitySummary, ProfileSetupSummary, ServiceJourney, ServiceSection } from './L5ServiceJourney';
+import SecurityLimits, { limitsDraft, parseLimits } from './SecurityLimits';
 
 interface Props { productId: string; projectId: string; tenantId: string }
 const pillars: WellArchitectedSettings['pillars'] = [
@@ -31,6 +32,10 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
   const [connection, setConnection] = useState('');
   const [region, setRegion] = useState('');
   const [reason, setReason] = useState('');
+  const [classification, setClassification] = useState('');
+  const [classificationTouched, setClassificationTouched] = useState(false);
+  const [limits, setLimits] = useState(limitsDraft());
+  const [limitsTouched, setLimitsTouched] = useState(false);
   const [executionRole, setExecutionRole] = useState('');
   const [sourceBucket, setSourceBucket] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -57,6 +62,7 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
       && settings.profile_ref.record_type === 'product' && settings.profile_ref.record_id === productId
       && Array.isArray(settings.source_refs) && settings.source_refs.every(scoped)
       && (!settings.connection_ref || (scoped(settings.connection_ref) && settings.connection_ref.record_type === 'connection'))
+      && (!settings.limits?.policy_ref || scoped(settings.limits.policy_ref))
       && review?.review_mode === 'source_only' && Array.isArray(review.goal_refs) && review.goal_refs.every(ref => scoped(ref) && ref.record_type === 'document')
       && (!role && !store || !!settings.connection_ref && !!role && !!store && validProviderInput({ connection_ref: settings.connection_ref,
         region: settings.region ?? '', execution_role_arn: role.record_id, source_bucket: store.record_id })
@@ -74,6 +80,7 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
     invalidateProvider();
     setOptions(null); setConfiguration(null); setSelectedSources([]); setSelectedPillars([]);
     setConnection(''); setRegion(''); setExecutionRole(''); setSourceBucket(''); setReason(''); setEnabled(false); setBusy(false);
+    setClassification(''); setClassificationTouched(false); setLimits(limitsDraft()); setLimitsTouched(false);
     setRevoked(true); setError('Well-Architected access is unavailable. Previously shown details were removed.');
   }, [invalidateProvider]);
 
@@ -100,6 +107,8 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
         setSelectedSources(current?.value.settings.source_refs ?? []);
         setSelectedPillars(current?.value.settings.well_architected.pillars ?? []);
         setRegion(current?.value.settings.region ?? '');
+        setClassification(current?.value.settings.classification ?? ''); setClassificationTouched(false);
+        setLimits(limitsDraft(current?.value.settings.limits)); setLimitsTouched(false);
         setExecutionRole(current?.value.settings.well_architected.execution_role_ref?.record_id ?? '');
         setSourceBucket(current?.value.settings.well_architected.source_store_ref?.record_id ?? '');
         setEnabled(current?.value.settings.enabled ?? false); setReason('');
@@ -165,13 +174,20 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
     if ((providerEdited || newlyEnabled || selection) && (!selection || !reviewed)) {
       setError('Validate the provider resources and confirm their pinned references before saving these changes.'); return;
     }
+    let selectedLimits;
+    try { selectedLimits = limitsTouched ? parseLimits(limits, tenantId, projectId) : undefined; }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Review the assessment limits.'); return; }
+    const classificationChanged = classificationTouched && classification.trim() !== (configuration?.value.settings.classification ?? '');
     const sourceOverride = { field: 'source_refs', reason: reason.trim(), value: selectedSources };
     await persistConfiguration({
         service_id: 'well_architected', capabilities: ['architecture_review'], enabled,
         source_refs: selectedSources, connection_ref: chosenConnection, region: region.trim(),
-        overrides: [...(configuration?.value.settings.overrides ?? []).filter(item => !['source_refs', 'connection_ref', 'region'].includes(item.field)),
+        ...(classificationChanged ? { classification: classification.trim() } : {}),
+        ...(selectedLimits ? { limits: selectedLimits } : {}),
+        overrides: [...(configuration?.value.settings.overrides ?? []).filter(item => !['source_refs', 'connection_ref', 'region', ...(classificationChanged ? ['classification'] : [])].includes(item.field)),
           sourceOverride, { field: 'connection_ref', reason: reason.trim(), value: chosenConnection },
-          { field: 'region', reason: reason.trim(), value: region.trim() }],
+          { field: 'region', reason: reason.trim(), value: region.trim() },
+          ...(classificationChanged ? [{ field: 'classification', reason: reason.trim(), value: classification.trim() }] : [])],
         well_architected: { goal_refs: [], ...savedReview,
           ...(selection ? { execution_role_ref: selection.execution_role_ref, source_store_ref: selection.source_store_ref } : {}),
           review_mode: 'source_only', pillars: selectedPillars },
@@ -198,7 +214,11 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
       previouslyRead.current = true;
       invalidateProvider();
       setConfiguration(saved);
-      if (kind === 'review') setEnabled(saved.value.settings.enabled);
+      if (kind === 'review') {
+        setEnabled(saved.value.settings.enabled);
+        setClassification(saved.value.settings.classification ?? ''); setClassificationTouched(false);
+        setLimits(limitsDraft(saved.value.settings.limits)); setLimitsTouched(false);
+      }
       setMessage(kind === 'schedule' ? `Schedule changes saved in configuration revision ${saved.value.revision}. No review was started. Each occurrence still requires current readiness and owner consent.` : `Configuration revision ${saved.value.revision} saved; ${saved.value.settings.enabled ? 'enabled' : 'disabled'}. Check readiness before running a review. Saving may revalidate the explicit resources; no review or AWS discovery was started.`);
       return true;
     } catch (saveError) {
@@ -256,6 +276,14 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
           <option value="">Select a connection</option>{options.connections.map((ref, index) => <option key={index} value={index}>{ref.record_id} ({ref.record_revision})</option>)}
         </select></label>
         <label>Provider region <input disabled={busy || conflicted} value={region} onChange={event => { invalidateProvider(); setRegion(event.target.value); }} /></label>
+        <fieldset disabled={busy || conflicted}><legend>Review data and execution limits</legend>
+          <p>Classification and assessment limits are required before a review can run. An incomplete draft keeps its missing inputs visible.</p>
+          <label>Data classification <select value={classification} onChange={event => { setClassification(event.target.value); setClassificationTouched(true); }}>
+            <option value="">Select classification</option>
+            {['public', 'internal', 'confidential', 'restricted'].map(value => <option key={value} value={value}>{value}</option>)}
+          </select></label>
+          <SecurityLimits value={limits} onChange={value => { setLimits(value); setLimitsTouched(true); }} />
+        </fieldset>
         <label>Reason for explicit choices <input disabled={busy || conflicted} value={reason} onChange={event => setReason(event.target.value)} /></label>
     </> : <p>{revoked ? 'Setup details are unavailable for this workspace.' : busy ? 'Loading authorized setup choices.' : 'Setup choices are unavailable. Refresh access to try again.'}</p>}
   </>;

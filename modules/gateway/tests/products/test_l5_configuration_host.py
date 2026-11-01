@@ -1648,24 +1648,20 @@ async def test_normal_mounted_devops_launch_uses_durable_product_scope(
         )
         if setup_history in {"checked", "checked_stale_delegation"}:
             store = BindingStore(session, l5_owner.org_id, scope.product_id, scope.project_id, "devops")
+            native_reference = {**scope.reference, "record_type": "agent_space", "record_id": "native-space", "record_revision": "native-space"}
             verified = {
                 "configuration_id": scope.config_id,
                 "configuration_revision": 1,
+                "binding_id": binding.binding_id,
                 "scope": scope.scope,
                 "connection_ref": scope.reference,
                 **binding.provider_identity,
                 "authorization": {"actor_id": l5_owner.user_id, "delegation_id": grant.id, "delegation_revision": grant.revision},
             }
-            operation = await store.control(
-                {"action": "check", "configuration_revision": 1, "binding_id": binding.binding_id},
-                "check_before_browser_launch",
-                '"1"',
-                verified,
-            )
             native = AsyncMock(
                 read=AsyncMock(
                     return_value={
-                        "native_resource_ref": binding.native_resource_ref,
+                        "native_resource_ref": native_reference,
                         "provider_identity": binding.provider_identity,
                         "state": "ready",
                         "readiness": [],
@@ -1678,9 +1674,42 @@ async def test_normal_mounted_devops_launch_uses_durable_product_scope(
                     }
                 )
             )
+            # The browser-only legacy fixture has no original setup operation.
+            # CHECK needs a real retained link, including its successful intent;
+            # build it through the store with the historical authorization shape.
+            receipt = await session.scalar(
+                select(DevopsSpaceIntent).where(
+                    DevopsSpaceIntent.tenant_id == l5_owner.org_id,
+                    DevopsSpaceIntent.selection["binding_id"].as_string() == binding.binding_id,
+                )
+            )
+            await session.delete(receipt)
+            await session.delete(binding)
+            await session.flush()
+            original = await store.start(
+                {"action": "link", "configuration_revision": 1, "native_resource_ref": native_reference},
+                "link_before_browser_check",
+                verified,
+            )
+            original = await store.finish_link(original.operation_id, verified, native)
+            assert original.state == "succeeded"
+            binding = await store.binding(scope.selection.binding_id)
+            assert binding.ownership == "customer_linked" and binding.creation_receipt is None
+            operation = await store.control(
+                {"action": "check", "configuration_revision": 1, "binding_id": binding.binding_id},
+                "check_before_browser_launch",
+                '"1"',
+                verified,
+            )
             await store.finish_control(operation.operation_id, verified, native)
             await session.refresh(binding)
             assert binding.revision == 3
+            from l5_services.devops.setup import original_setup
+
+            retained = await original_setup(session, binding, require_setup_consent=False)
+            assert retained.operation_id == original.operation_id
+            with pytest.raises(ValueError, match="setup_provenance_unavailable"):
+                await original_setup(session, binding)
             if setup_history == "checked":
                 grant.binding_generation = binding.generation
         elif setup_history in {"adopted", "adopted_legacy"}:
@@ -2163,10 +2192,13 @@ async def test_well_architected_configuration_handoff_is_conditional(
         "record_id": "architecture-document",
         "record_revision": "revision-1",
     }
-    monkeypatch.setattr(l5_integration, "permitted_source_refs", AsyncMock(return_value={("fixture-connection", "architecture-document")}))
+    repository = {**document, "record_type": "repository", "record_id": "architecture-repository", "record_revision": "a" * 40}
+    sources = [{**repository, "record_type": "repository_commit"}, document]
+    allowed = {("fixture-connection", source["record_id"]) for source in sources}
+    monkeypatch.setattr(l5_integration, "permitted_source_refs", AsyncMock(return_value=allowed))
     from src.products import source_routes
 
-    monkeypatch.setattr(source_routes, "permitted_source_refs", AsyncMock(return_value={("fixture-connection", "architecture-document")}))
+    monkeypatch.setattr(source_routes, "permitted_source_refs", AsyncMock(return_value=allowed))
     monkeypatch.setattr(
         l5_integration,
         "authorized_connections",
@@ -2176,13 +2208,14 @@ async def test_well_architected_configuration_handoff_is_conditional(
         f"{profile_path}/configuration",
         json={
             "configuration": {
-                "basic": {"documents": [document]},
-                "selected_capabilities": [{"capability": "architecture_review", "ownership_mode": "managed"}],
+                "basic": {"repositories": [repository], "documents": [document]},
+                "selected_capabilities": [{"capability": "well_architected", "ownership_mode": "integrated"}],
             }
         },
         headers={"Idempotency-Key": "wa02_select_cap_00001", "If-Profile-Revision": "1"},
     )
     assert patched.status_code == 200, patched.text
+    assert (await test_client.get(f"{profile_path}/services/well_architected/configuration/options")).json()["sources"] == sources
 
     actual_link = l5_integration.link_l5_configuration
     calls = []
@@ -2204,7 +2237,31 @@ async def test_well_architected_configuration_handoff_is_conditional(
     )
     assert saved.status_code == 201, saved.text
     assert saved.json()["handoff_state"] == "conflict"
-    assert saved.json()["settings"]["source_refs"] == [document]
+    assert saved.json()["settings"]["source_refs"] == sources
+    from l5_services.run_input import WellArchitectedRunInput
+
+    run_input = WellArchitectedRunInput.model_validate(
+        {
+            "service_id": "well_architected",
+            "configuration_revision": 1,
+            "binding_id": "selected-binding",
+            "capability": "architecture_review",
+            "sources": saved.json()["settings"]["source_refs"],
+        }
+    )
+    assert run_input.model_dump()["sources"] == sources
+    grant = SimpleNamespace(tenant_id=l5_owner.org_id, project_id=project_id, sources=sources, execution_scope={})
+    source_binding = SimpleNamespace(
+        tenant_id=l5_owner.org_id,
+        project_id=project_id,
+        kind="repository",
+        installation_id="fixture-connection",
+        credential_id=None,
+        native_id=repository["record_id"],
+        desired={},
+        observed={"source_revision": "a" * 40},
+    )
+    assert source_routes.allowed_source_ref(grant, source_binding) == sources[0]
     assert (await test_client.get(path)).json()["hash"] == saved.json()["hash"]
     monkeypatch.setattr(l5_integration, "link_l5_configuration", actual_link)
     retry = await test_client.post(f"{path}/handoff", headers={"Idempotency-Key": "wa02_retry_link_00001", "If-Match": saved.headers["ETag"]})
@@ -2214,6 +2271,7 @@ async def test_well_architected_configuration_handoff_is_conditional(
     assert (await test_client.get(path)).status_code == 200
     current_profile = await test_client.get(profile_path)
     assert current_profile.status_code == 200, current_profile.text
+    assert current_profile.json()["configuration"]["basic"]["repositories"] == [repository]
     new_ref = {**saved.json()["settings"]["profile_ref"], "record_revision": str(current_profile.json()["revision"])}
     stale = await test_client.post(
         f"{path}/refresh", json={"profile_ref": new_ref}, headers={"Idempotency-Key": "wa02_stale_edit_0001", "If-Match": '"old-hash"'}
@@ -2237,7 +2295,7 @@ async def test_well_architected_configuration_handoff_is_conditional(
     db_session.expire_all()
     project = await db_session.get(Project, (l5_owner.org_id, project_id))
     selection = project.configuration["selected_capabilities"][0]
-    assert selection["capability"] == "architecture_review"
+    assert selection["capability"] == "well_architected"
     assert selection["configuration_ref"]["record_id"] == saved.json()["configuration_id"]
 
 

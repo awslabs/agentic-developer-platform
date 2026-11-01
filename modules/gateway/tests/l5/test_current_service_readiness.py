@@ -120,7 +120,15 @@ async def readiness(monkeypatch):
             "connection_ref": CONNECTION,
             "profile_ref": {"record_revision": "2"},
             "region": "us-east-1",
-            "limits": {"deadline_seconds": 3600},
+            "limits": {
+                "deadline_seconds": 3600,
+                "max_provider_attempts": 1,
+                "max_polls": 30,
+                "concurrency": 1,
+                "max_cost": "1.00",
+                "currency": "USD",
+                "policy_ref": {**CONNECTION, "record_type": "policy", "record_id": "example-budget", "record_revision": "1"},
+            },
             "capabilities": ["threat_model"],
             "source_refs": [DOCUMENT],
             "triggers": [

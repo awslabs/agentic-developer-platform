@@ -203,7 +203,15 @@ async def test_mounted_security_code_review_admission(
         "purpose": "Review",
         "classification": "internal",
         "visibility": "only_me",
-        "limits": {"deadline_seconds": 3600},
+        "limits": {
+            "deadline_seconds": 3600,
+            "max_provider_attempts": 1,
+            "max_polls": 30,
+            "concurrency": 1,
+            "max_cost": "1.00",
+            "currency": "USD",
+            "policy_ref": {**connection_ref, "record_type": "policy", "record_id": "example-budget"},
+        },
     }
     version = ConfigurationVersion(
         tenant_id=tenant_id,

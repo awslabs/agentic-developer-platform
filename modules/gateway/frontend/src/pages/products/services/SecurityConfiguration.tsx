@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, useId, type FormEvent, type R
 import SecurityEvidencePanel from './SecurityEvidencePanel';
 import SecurityLimits, { limitsDraft, parseLimits } from './SecurityLimits';
 import SecurityProfileRefresh from './SecurityProfileRefresh';
+import SourceCapturePreflight from './SourceCapturePreflight';
 import { ServiceSection, ProfileSetupSummary, CapabilitySummary } from './L5ServiceJourney';
 import type { RecordReference } from '@/services/products';
 import { isSecurityCapability } from '@/services/securityCapabilityReadiness';
@@ -296,6 +297,9 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   return <section aria-label="Security configuration" className="space-y-5">
     <ServiceSection service="security" step="setup" description="Review the Product context, choose the AWS connection and prepare the provider binding.">
       <ProfileSetupSummary configuration={configuration?.value ?? null} productId={productId} projectId={projectId} />
+      {configuration && <SourceCapturePreflight productId={productId} projectId={projectId}
+        configurationId={configuration.value.configuration_id} configurationRevision={configuration.value.revision}
+        disabled={busy || conflicted || evidenceUncertain || editedSinceRefresh} />}
       <h3>Security configuration</h3>
       {configuration && <dl>
         <div><dt>Configured state</dt><dd>{configuration.value.state}</dd></div>

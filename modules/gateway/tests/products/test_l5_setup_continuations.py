@@ -19,9 +19,19 @@ __all__ = ["api_setup", "l5_owner"]
 
 async def accepted_setup(client, setup, db):
     consent = await setup_consent(client, setup)
-    response = await client.post(
-        setup.path + "/binding-operations", json={"action": "create", "configuration_revision": 1}, headers={"Idempotency-Key": CREATE_KEY}
-    )
+    selected = setup.draft["settings"]["devops"]
+    body = {"action": "create", "configuration_revision": 1}
+    if selected["space_mode"] == "adopt":
+        body.update(
+            action="link",
+            native_resource_ref={
+                **setup.fixture.reference,
+                "record_type": "agent_space",
+                "record_id": selected["existing_space_id"],
+                "record_revision": selected["existing_space_id"],
+            },
+        )
+    response = await client.post(setup.path + "/binding-operations", json=body, headers={"Idempotency-Key": CREATE_KEY})
     assert response.status_code == 202, response.text
     operation_id = response.json()["operation_id"]
     intent = await db.get(SetupIntent, (setup.tenant, operation_id))
@@ -74,7 +84,7 @@ async def prepared(client, setup, db):
     assert original.json() == {
         "operation_id": intent.operation_id,
         "intent_hash": intent.intent_hash,
-        "original_request": {"action": "create", "configuration_revision": 1},
+        "original_request": intent.request,
         "original_idempotency_key": CREATE_KEY,
         "items": [],
     }
@@ -175,6 +185,7 @@ async def test_revocation_between_provider_calls_preserves_uncertain_creation(te
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("api_setup", ["create", "adopt"], indirect=True)
 async def test_continuation_preserves_identity_then_original_worker_completes(test_client, api_setup, db_session):
     setup = api_setup
     intent, fresh, payload = await prepared(test_client, setup, db_session)
@@ -189,18 +200,18 @@ async def test_continuation_preserves_identity_then_original_worker_completes(te
     assert replay.status_code == 200 and replay.json() == response.json()
     changed = await continue_request(test_client, setup, intent, {**payload, "reason": "different"})
     assert changed.status_code == 409 and changed.json()["detail"]["code"] == "idempotency_conflict"
-    accepted = await test_client.post(
-        setup.path + "/binding-operations", json={"action": "create", "configuration_revision": 1}, headers={"Idempotency-Key": CREATE_KEY}
-    )
+    accepted = await test_client.post(setup.path + "/binding-operations", json=intent.request, headers={"Idempotency-Key": CREATE_KEY})
     assert accepted.status_code == 202 and accepted.json()["operation_id"] == intent.operation_id
     changed_create = await test_client.post(
-        setup.path + "/binding-operations", json={"action": "create", "configuration_revision": 2}, headers={"Idempotency-Key": CREATE_KEY}
+        setup.path + "/binding-operations", json={**intent.request, "configuration_revision": 2}, headers={"Idempotency-Key": CREATE_KEY}
     )
     assert changed_create.status_code in {409, 412}
     assert await setup.worker.execute(envelope)
     readback = await test_client.get(setup.path + "/binding-operations/" + intent.operation_id)
     assert readback.json()["state"] == "succeeded", readback.text
-    assert setup.native.create_agent_space.call_count == 1
+    assert setup.native.create_agent_space.call_count == int(intent.request["action"] == "create")
+    if intent.request["action"] == "link":
+        assert {call[0] for call in setup.native.mock_calls} == {"get_agent_space", "list_goals"}
     await db_session.refresh(intent)
     assert {key: getattr(intent, key) for key in before} == before
     assert await db_session.scalar(select(func.count()).select_from(SetupIntent)) == 1

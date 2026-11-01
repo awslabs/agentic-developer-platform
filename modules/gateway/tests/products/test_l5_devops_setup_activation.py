@@ -30,7 +30,7 @@ __all__ = ["l5_owner"]
 
 
 @pytest.fixture
-async def api_setup(test_client, test_engine, db_session, app, l5_owner, monkeypatch):
+async def api_setup(test_client, test_engine, db_session, app, l5_owner, monkeypatch, request):
     async with test_engine.begin() as connection:
         await connection.run_sync(L5Base.metadata.create_all)
     tenant = l5_owner.org_id
@@ -104,6 +104,7 @@ async def api_setup(test_client, test_engine, db_session, app, l5_owner, monkeyp
     options = await test_client.get(path + "/configuration/options")
     assert options.status_code == 200, options.text
     reference, environment = options.json()["connections"][0], options.json()["sources"][0]
+    adopted = getattr(request, "param", "create") in {"adopt", "adopt_enabled"}
     draft = await test_client.put(
         path + "/configuration",
         json={
@@ -113,10 +114,11 @@ async def api_setup(test_client, test_engine, db_session, app, l5_owner, monkeyp
             "devops": {
                 "hosting_connection_ref": reference,
                 "region": "us-east-1",
-                "space_mode": "create",
+                "space_mode": "adopt" if adopted else "create",
+                **({"existing_space_id": "new-space", "authentication_mode": "scoped_iam_federation"} if adopted else {}),
                 "accounts": [{"account_id": "123456789012", "environments": [{"environment_ref": environment}]}],
                 "integrations": [],
-                "browser_launch_policy": "disabled",
+                "browser_launch_policy": "scoped_session" if adopted else "disabled",
                 "prevention_enabled": False,
             },
         },
@@ -193,6 +195,8 @@ async def api_setup(test_client, test_engine, db_session, app, l5_owner, monkeyp
         ),
     )
     state = {"space": {"agentSpaceId": "new-space", "name": "adopted-space"}, "tags": {}, "timeout": False, "goal_state": "DISABLED"}
+    if getattr(request, "param", "create") == "adopt_enabled":
+        state["goal_state"] = "ENABLED"
     native = Mock()
 
     def create_space(**payload):
@@ -258,9 +262,21 @@ async def setup_consent(client, setup):
 
 async def complete_setup(client, setup):
     consent = await setup_consent(client, setup)
+    selected = setup.draft["settings"]["devops"]
+    request = {"action": "create", "configuration_revision": setup.draft["revision"]}
+    if selected["space_mode"] == "adopt":
+        request.update(
+            action="link",
+            native_resource_ref={
+                **setup.fixture.reference,
+                "record_type": "agent_space",
+                "record_id": selected["existing_space_id"],
+                "record_revision": selected["existing_space_id"],
+            },
+        )
     accepted = await client.post(
         setup.path + "/binding-operations",
-        json={"action": "create", "configuration_revision": 1},
+        json=request,
         headers={"Idempotency-Key": "devops_api_creation_0001"},
     )
     assert accepted.status_code == 202, accepted.text
@@ -311,11 +327,15 @@ async def activation_settings(db, setup, operation):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("api_setup", ["create", "adopt"], indirect=True)
 async def test_real_api_draft_setup_activation_and_new_owner_consent(test_client, db_session, api_setup):
     setup = api_setup
     grant_view, operation = await complete_setup(test_client, setup)
     grant = await db_session.get(CredentialServiceDelegation, grant_view["delegation_id"], populate_existing=True)
-    assert grant.operations == ["binding:create", "credential:session"] and grant.capabilities == []
+    action = "link" if setup.draft["settings"]["devops"]["space_mode"] == "adopt" else "create"
+    assert grant.operations == [f"binding:{action}", "credential:session"] and grant.capabilities == []
+    if action == "create":
+        assert "setup_action" not in grant.execution_scope and "native_resource_ref" not in grant.execution_scope
     assert not await current_execution_scope(db_session, grant)
     settings = await activation_settings(db_session, setup, operation)
     setup.native.reset_mock()
@@ -448,6 +468,127 @@ async def test_setup_consent_isolated_from_other_service_operations(test_client,
     )
     assert replay.status_code == 202 and replay.json() == accepted.json()
     assert len(setup.messages) == 1
+
+
+@pytest.mark.parametrize("api_setup", ["adopt"], indirect=True)
+@pytest.mark.parametrize("enabled_goal", [False, True])
+async def test_exact_adoption_is_read_only_idempotent_and_never_creation(test_client, db_session, api_setup, enabled_goal):
+    from l5_services.devops.setup import original_setup
+    from l5_services.models.binding import Binding
+
+    setup = api_setup
+    setup.state["goal_state"] = "ENABLED" if enabled_goal else "DISABLED"
+    view = await setup_consent(test_client, setup)
+    grant = await db_session.get(CredentialServiceDelegation, view["delegation_id"])
+    assert grant.operations == ["binding:link", "credential:session"]
+    reference = grant.execution_scope["native_resource_ref"]
+    body = {"action": "link", "configuration_revision": 1, "native_resource_ref": reference}
+    for changed in ({**body, "native_resource_ref": {**reference, "record_id": "other-space"}}, {"action": "create", "configuration_revision": 1}):
+        denied = await test_client.post(setup.path + "/binding-operations", json=changed, headers={"Idempotency-Key": "devops_adoption_wrong_01"})
+        assert denied.status_code == 403, denied.text
+    accepted = await test_client.post(setup.path + "/binding-operations", json=body, headers={"Idempotency-Key": "devops_adoption_exact_01"})
+    assert accepted.status_code == 202, accepted.text
+    replay = await test_client.post(setup.path + "/binding-operations", json=body, headers={"Idempotency-Key": "devops_adoption_exact_01"})
+    assert replay.json() == accepted.json() and len(setup.messages) == 1
+    another = await test_client.post(setup.path + "/binding-operations", json=body, headers={"Idempotency-Key": "devops_adoption_exact_02"})
+    assert another.status_code == 409 and another.json()["detail"]["code"] == "setup_already_retained"
+    assert await setup.worker.execute(setup.messages.pop())
+    readback = (await test_client.get(setup.path + "/binding-operations/" + accepted.json()["operation_id"])).json()
+    binding = await db_session.get(Binding, (setup.tenant, readback["binding_id"]), populate_existing=True)
+    assert binding.ownership == "customer_linked" and binding.creation_receipt is None
+    assert binding.state == ("blocked" if enabled_goal else "ready")
+    assert (await original_setup(db_session, binding)).operation_id == readback["operation_id"]
+    assert setup.state["goal_state"] == ("ENABLED" if enabled_goal else "DISABLED")
+    assert {call[0] for call in setup.native.mock_calls} == {"get_agent_space", "list_goals"}
+    policy = json.loads(setup.assumed.call_args.kwargs["session_policy"])
+    assert [statement["Action"] for statement in policy["Statement"]] == [["aidevops:GetAgentSpace", "aidevops:ListGoals"]]
+    assert all(statement["Resource"].endswith("/new-space") for statement in policy["Statement"])
+    cleanup = await test_client.get(
+        setup.path + "/delegation-scope",
+        params={
+            "binding_id": binding.binding_id,
+            "for_control": "true",
+            "control_action": "cleanup",
+        },
+    )
+    assert cleanup.status_code == 422 and cleanup.json()["detail"]["code"] == "cleanup_scope_invalid"
+    setup.native.delete_agent_space.assert_not_called()
+    if enabled_goal:
+        settings = await activation_settings(db_session, setup, readback)
+        activation = await test_client.put(
+            setup.path + "/configuration",
+            json=settings,
+            headers={"If-Match": '"' + setup.draft["hash"] + '"', "Idempotency-Key": "devops_adoption_blocked_01"},
+        )
+        assert activation.status_code == 409
+
+
+@pytest.mark.parametrize("api_setup", ["adopt"], indirect=True)
+@pytest.mark.parametrize("change", ["native_id", "configuration_space", "connection_revision", "missing_action", "missing_reference", "revoked"])
+async def test_adoption_worker_rechecks_exact_consent_before_provider_io(test_client, db_session, api_setup, change):
+    setup = api_setup
+    view = await setup_consent(test_client, setup)
+    grant = await db_session.get(CredentialServiceDelegation, view["delegation_id"])
+    body = {"action": "link", "configuration_revision": 1, "native_resource_ref": grant.execution_scope["native_resource_ref"]}
+    accepted = await test_client.post(setup.path + "/binding-operations", json=body, headers={"Idempotency-Key": "devops_adoption_recheck_01"})
+    assert accepted.status_code == 202, accepted.text
+    scope = deepcopy(grant.execution_scope)
+    if change == "native_id":
+        scope["native_resource_ref"]["record_id"] = "different-space"
+    elif change == "configuration_space":
+        from l5_services.models.configuration import ConfigurationVersion
+
+        version = await db_session.get(ConfigurationVersion, (setup.tenant, setup.draft["configuration_id"], 1))
+        version.settings = {**version.settings, "devops": {**version.settings["devops"], "existing_space_id": "different-space"}}
+    elif change == "connection_revision":
+        setup.fixture.credential.aws_verified_version_id = "changed"
+    elif change == "missing_action":
+        del scope["setup_action"]
+    elif change == "missing_reference":
+        del scope["native_resource_ref"]
+    else:
+        grant.revoked_at = datetime.now(UTC)
+    grant.execution_scope = scope
+    await db_session.commit()
+    assert not await setup.worker.execute(setup.messages.pop())
+    assert setup.native.mock_calls == []
+    setup.assumed.assert_not_called()
+
+
+@pytest.mark.parametrize("api_setup", ["adopt"], indirect=True)
+@pytest.mark.parametrize("change", ["native_id", "connection_revision", "duplicate_original", "original_action"])
+async def test_adoption_provenance_rejects_changed_or_ambiguous_original(test_client, db_session, api_setup, change):
+    from l5_services.api.bindings import _intent_hash
+    from l5_services.devops.setup import original_setup
+    from l5_services.models.binding import Binding
+    from l5_services.models.setup import BindingOperation, SetupIntent
+
+    setup = api_setup
+    _, completed = await complete_setup(test_client, setup)
+    binding = await db_session.get(Binding, (setup.tenant, completed["binding_id"]))
+    original = await db_session.get(SetupIntent, (setup.tenant, completed["operation_id"]))
+    if change == "native_id":
+        binding.native_resource_ref = {**binding.native_resource_ref, "record_id": "another-space"}
+    elif change == "connection_revision":
+        binding.connection_ref = {**binding.connection_ref, "record_revision": "another-version"}
+    elif change == "original_action":
+        original.request = {**original.request, "action": "create"}
+    else:
+        new_id = str(uuid4())
+
+        def copy_row(row, **overrides):
+            return type(row)(**{column.name: deepcopy(getattr(row, column.name)) for column in row.__table__.columns} | overrides)
+
+        duplicate = copy_row(original, operation_id=new_id, idempotency_key="another_original_01")
+        duplicate.intent_hash = _intent_hash(duplicate)
+        operation = await db_session.get(BindingOperation, (setup.tenant, completed["operation_id"]))
+        receipt = await db_session.get(DevopsSpaceIntent, (setup.tenant, completed["operation_id"]))
+        db_session.add_all(
+            [duplicate, copy_row(operation, operation_id=new_id), copy_row(receipt, operation_id=new_id, intent_hash=duplicate.intent_hash)]
+        )
+    await db_session.commit()
+    with pytest.raises(ValueError, match="setup_provenance_unavailable"):
+        await original_setup(db_session, binding)
 
 
 @pytest.mark.asyncio

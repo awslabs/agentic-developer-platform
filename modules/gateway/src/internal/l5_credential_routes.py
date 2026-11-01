@@ -445,7 +445,8 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
     ):
         raise denied
     if setup_only and (
-        operation.action != "create"
+        operation.action != grant.execution_scope.get("setup_action", "create")
+        or intent.request.get("native_resource_ref") != grant.execution_scope.get("native_resource_ref")
         or intent.authorization.get("control_action") != "devops_setup"
         or intent.authorization.get("purpose") != "devops_setup"
     ):
@@ -458,7 +459,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
                     SetupIntent.tenant_id == grant.tenant_id,
                     SetupIntent.configuration_id == intent.configuration_id,
                     SetupIntent.service_id == "devops",
-                    SetupIntent.request["action"].as_string() == "create",
+                    SetupIntent.request["action"].as_string().in_(("create", "link")),
                 )
                 .limit(2)
             )

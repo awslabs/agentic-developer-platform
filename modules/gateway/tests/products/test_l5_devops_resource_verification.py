@@ -124,6 +124,7 @@ async def begin_verification(client, db, fixture):
     return grant, accepted.json()
 
 
+@pytest.mark.parametrize("api_setup", ["create", "adopt"], indirect=True)
 async def test_resource_worker_and_authentic_selection(test_client, db_session, resource_setup):
     item, setup = resource_setup, resource_setup.setup
     before = await db_session.get(DevopsSpaceIntent, (setup.tenant, item.operation["operation_id"]), populate_existing=True)
@@ -142,7 +143,7 @@ async def test_resource_worker_and_authentic_selection(test_client, db_session, 
     refreshed = await db_session.get(DevopsSpaceIntent, (setup.tenant, item.operation["operation_id"]), populate_existing=True)
     assert refreshed.prevention_observation["observed_at"] > old_goal
     assert refreshed.resource_observation["effective_scope"]["policy_snapshot"]["role_arn"] == item.selection["role_arn"]
-    setup.native.create_agent_space.assert_called_once()
+    assert setup.native.create_agent_space.call_count == int(setup.draft["settings"]["devops"]["space_mode"] == "create")
     setup.native.update_goal.assert_not_called()
     setup.native.create_backlog_task.assert_not_called()
     setup.native.associate_service.assert_called_once_with(agentSpaceId="new-space", serviceId="aws", configuration=item.association["configuration"])
@@ -251,11 +252,45 @@ async def test_resource_worker_and_authentic_selection(test_client, db_session, 
         headers={"If-Match": '"' + disabled.json()["hash"] + '"', "Idempotency-Key": "devops_resource_reactivate_01"},
     )
     assert reactivated.status_code == 200, reactivated.text
-    setup.native.create_agent_space.assert_called_once()
+    assert setup.native.create_agent_space.call_count == int(setup.draft["settings"]["devops"]["space_mode"] == "create")
     setup.native.associate_service.assert_called_once()
     setup.native.create_backlog_task.assert_not_called()
     original = await db_session.get(DevopsSpaceIntent, (setup.tenant, item.operation["operation_id"]), populate_existing=True)
     assert original.configuration_revision == 1 and original.prevention_observation["configuration_revision"] == 3
+
+
+@pytest.mark.parametrize("api_setup", ["adopt_enabled"], indirect=True)
+async def test_adoption_recovers_same_link_after_separately_disabled_goal(test_client, db_session, resource_setup):
+    from l5_services.devops.setup import original_setup
+    from l5_services.models.setup import BindingOperation, SetupIntent
+    from sqlalchemy import select
+
+    item, setup = resource_setup, resource_setup.setup
+    binding = await db_session.get(Binding, (setup.tenant, item.operation["binding_id"]), populate_existing=True)
+    assert binding.state == "blocked" and binding.gaps == ["native_prevention_enabled"]
+    original = await original_setup(db_session, binding)
+    assert original.operation_id == item.operation["operation_id"]
+    assert original.prevention_observation["native_schedule"]["enabled"] is True
+    setup.native.update_goal.assert_not_called()
+    # Model an independently authorized owner action outside ADP's link/check path.
+    setup.state["goal_state"] = "DISABLED"
+    _, checked = await begin_verification(test_client, db_session, item)
+    assert await setup.worker.execute(setup.messages.pop())
+    completed = await test_client.get(setup.path + "/binding-operations/" + checked["operation_id"])
+    assert completed.json()["state"] == "succeeded", completed.text
+    await db_session.refresh(binding)
+    assert binding.state == "ready" and binding.gaps == []
+    refreshed = await original_setup(db_session, binding)
+    assert refreshed.operation_id == original.operation_id and refreshed.configuration_revision == 1
+    assert refreshed.prevention_observation["native_schedule"]["enabled"] is False
+    links = (await db_session.scalars(select(SetupIntent).where(SetupIntent.request["action"].as_string() == "link"))).all()
+    assert [row.operation_id for row in links] == [original.operation_id]
+    linked = await db_session.get(BindingOperation, (setup.tenant, original.operation_id), populate_existing=True)
+    assert linked.state == "succeeded" and not linked.gaps
+    assert binding.ownership == "customer_linked" and binding.creation_receipt is None
+    setup.native.create_agent_space.assert_not_called()
+    setup.native.update_goal.assert_not_called()
+    setup.native.delete_agent_space.assert_not_called()
 
 
 @pytest.mark.parametrize("change", ["revoke", "connection", "purpose", "operations", "role", "membership"])

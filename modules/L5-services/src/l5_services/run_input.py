@@ -28,6 +28,29 @@ class RecordRef(BaseModel):
         return value
 
 
+class ExecutionLimits(BaseModel):
+    """Runtime counterpart of the shared v1 Limits contract; no defaults grant budget."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    deadline_seconds: Annotated[int, Field(ge=60, le=86400)]
+    max_provider_attempts: Annotated[int, Field(ge=1, le=10)]
+    max_polls: Annotated[int, Field(ge=1, le=2880)]
+    concurrency: Annotated[int, Field(ge=1, le=10)]
+    max_cost: Annotated[str, Field(pattern=r"^[0-9]+(\.[0-9]{1,6})?$")]
+    currency: Literal["USD"]
+    policy_ref: RecordRef
+
+
+class ExecutionSettings(BaseModel):
+    """Shared settings needed before Security or Well-Architected execution."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    classification: Literal["public", "internal", "confidential", "restricted"]
+    limits: ExecutionLimits
+
+
 class RunInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 

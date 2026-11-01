@@ -12,6 +12,7 @@ from l5_services.configuration_population import populate_settings
 from l5_services.configuration_readiness import assess_readiness
 from l5_services.models.configuration import Configuration, ConfigurationReceipt, ConfigurationVersion
 from l5_services.wa_fence import active_generation
+from l5_services.well_architected_sources import canonical_sources
 
 
 def view(configuration: Configuration, version: ConfigurationVersion) -> dict:
@@ -163,6 +164,8 @@ class ConfigurationStore:
         source_change = False
         if "source_refs" in inherited and "source_refs" not in (choices or {}):
             old_sources = previous.settings["source_refs"]
+            if configuration.service_id == "well_architected":
+                old_sources = canonical_sources(old_sources)
             new_sources = settings["source_refs"]
             settings["source_refs"] = [source for source in old_sources if source in new_sources]
             source_change = new_sources != old_sources
@@ -209,7 +212,7 @@ class ConfigurationStore:
         except ValueError as error:
             raise HTTPException(422, detail={"code": "validation_error", "message": str(error)}) from None
         if configuration.service_id == "well_architected" and "source_refs" in previous.inherited_fields:
-            old_sources = previous.settings["source_refs"]
+            old_sources = canonical_sources(previous.settings["source_refs"])
             selected_sources = settings["source_refs"]
             if not any(override["field"] == "source_refs" for override in settings["overrides"]):
                 if any(source not in selected_sources for source in old_sources):

@@ -140,7 +140,24 @@ async def test_installed_schedule_admits_once_with_service_actor_and_current_own
 
 
 @pytest.mark.parametrize(
-    "change", ["legacy", "revoked", "expired", "source", "disabled", "scope", "worker", "repair_scope", "future", "missed", "budget", "native"]
+    "change",
+    [
+        "legacy",
+        "revoked",
+        "expired",
+        "source",
+        "disabled",
+        "scope",
+        "worker",
+        "repair_scope",
+        "future",
+        "missed",
+        "budget",
+        "native",
+        "partial_limits",
+        "classification",
+        "budget_scope",
+    ],
 )
 async def test_schedule_rejects_changed_authority_and_never_creates_run(periodic_wa, test_client, db_session, change):
     state = periodic_wa
@@ -154,6 +171,16 @@ async def test_schedule_rejects_changed_authority_and_never_creates_run(periodic
         state.source_binding.status = "revoked"
     elif change == "disabled":
         state.version.settings = {**state.version.settings, "enabled": False}
+    elif change == "partial_limits":
+        state.version.settings = {**state.version.settings, "limits": {"deadline_seconds": 300}}
+    elif change == "classification":
+        state.version.settings = {**state.version.settings, "classification": "invalid"}
+    elif change == "budget_scope":
+        limits = state.version.settings["limits"]
+        state.version.settings = {
+            **state.version.settings,
+            "limits": {**limits, "policy_ref": {**limits["policy_ref"], "project_id": "foreign-project"}},
+        }
     elif change == "scope":
         state.template.execution_scope = {**state.template.execution_scope, "configuration_hash": "0" * 64}
     elif change == "worker":
@@ -175,6 +202,10 @@ async def test_schedule_rejects_changed_authority_and_never_creates_run(periodic
     await db_session.commit()
     response = await test_client.post(PATH, json=state.body)
     assert response.status_code in {403, 404, 409}, response.text
+    if change in {"partial_limits", "classification", "budget_scope"}:
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "execution_policy_unavailable"
+        assert response.json()["detail"]["gaps"]
     assert await db_session.scalar(select(func.count()).select_from(Run)) == 0
     assert not state.queue
     if change not in {"budget", "native"}:

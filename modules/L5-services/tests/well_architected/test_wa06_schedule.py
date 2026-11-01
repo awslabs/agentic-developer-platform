@@ -138,6 +138,33 @@ async def test_enabled_review_tick_freezes_scoped_revision_and_replays_without_d
 
 
 @pytest.mark.asyncio
+async def test_review_tick_uses_configuration_projection_of_exact_product_repository(review_store):
+    from l5_services.configuration_population import populate_settings
+
+    repository = {**SOURCE, "record_type": "repository", "record_id": "repository-example", "record_revision": "a" * 40}
+    profile_ref = {**SOURCE, "record_type": "product", "record_id": SCOPE["product_id"], "record_revision": "1"}
+    profile = {**SCOPE, "revision": 1, "configuration": {"basic": {"repositories": [repository], "documents": [SOURCE]}}}
+    available = {"coverage": "complete", "next_cursor": None,
+                 "items": [{"resources": [repository, SOURCE]}]}
+    trigger = {**TRIGGER, "source_refs": [repository, SOURCE]}
+    settings, _ = populate_settings(profile, profile_ref, available, {
+        "service_id": "well_architected", "capabilities": ["architecture_review"], "enabled": True,
+        "well_architected": {"review_mode": "source_only", "pillars": ["SECURITY"]}, "triggers": [trigger],
+    }, "well_architected")
+    expected = [{**repository, "record_type": "repository_commit"}, SOURCE]
+    async with review_store() as session:
+        version = await session.get(ConfigurationVersion, (SCOPE["tenant_id"], "config-example", 1))
+        version.settings = settings
+        await session.commit()
+        receipt = await receive_schedule_tick(session, **SCOPE, service_id="well_architected",
+                                              trigger_id=TRIGGER["trigger_id"], scheduled_at=TICK, now=TICK)
+        assert receipt.state == "pending"
+        assert receipt.run_input["sources"] == settings["source_refs"] == settings["triggers"][0]["source_refs"] == expected
+        assert profile["configuration"]["basic"]["repositories"] == [repository]
+        assert trigger["source_refs"] == [repository, SOURCE]
+
+
+@pytest.mark.asyncio
 async def test_review_admission_rechecks_current_authority_and_forwards_budget(review_store, monkeypatch):
     async with review_store() as session:
         version = await session.get(ConfigurationVersion, (SCOPE["tenant_id"], "config-example", 1))

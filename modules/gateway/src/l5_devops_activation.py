@@ -9,13 +9,11 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 from l5_services.adapters.devops.spaces import SpaceSelection
-from l5_services.api.bindings import _intent_hash
 from l5_services.api.configuration import view
+from l5_services.devops.setup import original_setup
 from l5_services.devops_configuration import manual_investigation_selection
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration
-from l5_services.models.devops_space import DevopsSpaceIntent
-from l5_services.models.setup import BindingOperation, SetupIntent
 from sqlalchemy import select
 
 from src.auth.aws_connection_authority import owned_aws_connection, verified_connection_evidence
@@ -62,41 +60,21 @@ async def authorize_activation(backend, configuration_id, settings):
         != (config.product_id, config.project_id, configuration_id, "devops")
         or binding.scope != expected_scope
         or binding.connection_ref != connection
-        or binding.ownership != "adp_created"
-        or not isinstance(binding.creation_receipt, dict)
         or not isinstance(binding.native_resource_ref, dict)
         or any((binding.provider_identity or {}).get(field) != identity.get(field) for field in ("account_id", "role_arn", "region"))
     ):
         raise _denied("setup_activation_required", "Complete setup of the exact selected DevOps space before activating manual investigation.")
-    receipt = binding.creation_receipt
-    intent = await db.get(SetupIntent, (tenant, receipt.get("operation_id")), populate_existing=True)
-    operation = await db.get(BindingOperation, (tenant, receipt.get("operation_id")), populate_existing=True)
-    setup = await db.get(DevopsSpaceIntent, (tenant, receipt.get("operation_id")), populate_existing=True)
-    if (
-        intent is None
-        or operation is None
-        or setup is None
-        or intent.request.get("action") != "create"
-        or operation.state != "succeeded"
-        or operation.binding_id != binding.binding_id
-        or operation.gaps
-        or (intent.configuration_id, intent.product_id, intent.project_id, intent.service_id, intent.actor_id, intent.scope)
-        != (configuration_id, config.product_id, config.project_id, "devops", config.owner_id, expected_scope)
-        or intent.authorization.get("purpose") != "devops_setup"
-        or intent.authorization.get("control_action") != "devops_setup"
-        or intent.intent_hash != _intent_hash(intent)
-        or receipt.get("intent_hash") != intent.intent_hash
-        or receipt.get("native_resource_ref") != binding.native_resource_ref
-        or receipt.get("provider_identity") != binding.provider_identity
-        or setup.intent_hash != intent.intent_hash
-        or setup.state != "succeeded"
-        or setup.configuration_revision != intent.request.get("configuration_revision")
-        or setup.native_space_id != binding.native_resource_ref.get("record_id")
-        or setup.ownership != "adp_created"
+    if selected.get("browser_launch_policy") == "scoped_session" and any(
+        selected.get(field) != (previous.settings.get("devops") or {}).get(field)
+        for field in ("browser_launch_policy", "authentication_mode", "launcher_role_arn", "operator_role_arn")
     ):
+        raise _denied("setup_activation_required", "Keep the separately configured SSO policy unchanged during manual activation.")
+    try:
+        setup = await original_setup(db, binding, configuration=config, settings=settings)
+    except (ValueError, TypeError, KeyError):
         raise _denied(
-            "setup_provenance_unavailable", "The selected binding needs a successful retained setup operation and matching creation receipt."
-        )
+            "setup_provenance_unavailable", "The selected binding needs its successful original create or exact-space link operation."
+        ) from None
     selection = SpaceSelection(tenant, config.product_id, config.project_id, binding.binding_id, identity["account_id"], identity["region"])
     observed = setup.prevention_observation or {}
     schedule = observed.get("native_schedule") or {}

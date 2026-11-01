@@ -33,10 +33,22 @@ def resource_selection_valid(raw, binding, configuration, version, credential, *
             else {binding.generation + 1}
         )
         or binding.state not in {"checking", "ready", "blocked"}
-        or binding.ownership != "adp_created"
-        or not binding.creation_receipt
-        or binding.creation_receipt.get("native_resource_ref") != binding.native_resource_ref
-        or binding.creation_receipt.get("provider_identity") != binding.provider_identity
+        or binding.ownership not in {"adp_created", "customer_linked"}
+        or (
+            binding.ownership == "adp_created"
+            and (
+                not binding.creation_receipt
+                or binding.creation_receipt.get("native_resource_ref") != binding.native_resource_ref
+                or binding.creation_receipt.get("provider_identity") != binding.provider_identity
+            )
+        )
+        or (
+            binding.ownership == "customer_linked"
+            and (
+                binding.creation_receipt is not None
+                or (binding.native_resource_ref or {}).get("record_id") != version.settings["devops"].get("existing_space_id")
+            )
+        )
         or binding.provider_identity != {"account_id": selection.account_id, "role_arn": selection.setup_role_arn, "region": selection.region}
     ):
         raise ValueError("resource_selection_outside_binding")

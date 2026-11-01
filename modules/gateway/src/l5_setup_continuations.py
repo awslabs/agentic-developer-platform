@@ -96,8 +96,14 @@ async def continue_setup(backend, product_id, project_id, operation_id, body, ke
     if operation is None or etag != f'"{operation.revision}"':
         raise continuation_error("stale_revision", "Read the operation again before continuing its consent.", 412)
     version = await db.get(ConfigurationVersion, (intent.tenant_id, intent.configuration_id, configuration.current_revision), populate_existing=True)
+    from src.auth.l5_devops_setup_scope import setup_target
+
+    target = setup_target(version.settings) if version else None
+    expected = {"action": target["setup_action"], "configuration_revision": configuration.current_revision} if target else None
+    if target and target["setup_action"] == "link":
+        expected["native_resource_ref"] = target["native_resource_ref"]
     if (
-        intent.request != {"action": "create", "configuration_revision": configuration.current_revision}
+        intent.request != expected
         or version is None
         or intent.scope != configuration_view(configuration, version)["scope"]
         or intent.binding_generation != 1
@@ -105,10 +111,12 @@ async def continue_setup(backend, product_id, project_id, operation_id, body, ke
         or body.intent_hash != intent.intent_hash
         or intent.intent_hash != _intent_hash(intent)
     ):
-        raise continuation_error("setup_continuation_scope_changed", "Only the unchanged retained DevOps create request can be continued.", 412)
+        raise continuation_error(
+            "setup_continuation_scope_changed", "Only the unchanged retained DevOps create or exact-space link request can be continued.", 412
+        )
     if (
         operation.state != "accepted"
-        or operation.action != "create"
+        or operation.action != expected["action"]
         or operation.attempts != 0
         or operation.reconcile_checks != 0
         or any(

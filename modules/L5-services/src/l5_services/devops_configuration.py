@@ -196,12 +196,14 @@ def manual_investigation_selection(settings):
         or settings.get("capabilities") != ["investigation"]
         or not isinstance(settings.get("classification"), str) or not settings["classification"]
         or settings.get("triggers")
-        or selected.get("space_mode") != "create"
-        or selected.get("existing_space_id")
+        or selected.get("space_mode") not in {"create", "adopt"}
+        or bool(selected.get("existing_space_id")) != (selected.get("space_mode") == "adopt")
         or selected.get("integrations") or selected.get("incident_sources")
         or selected.get("prevention_enabled")
         or (selected.get("prevention_policy") or {}).get("enabled")
-        or selected.get("browser_launch_policy") not in {None, "disabled"}
+        or not (selected.get("browser_launch_policy") in {None, "disabled"}
+                or selected.get("browser_launch_policy") == "scoped_session"
+                and selected.get("authentication_mode") == "scoped_iam_federation")
         or selected.get("permitted_native_actions")
         or len(triggers) != 1 or not isinstance(triggers[0], dict)
         or len(accounts) != 1 or not isinstance(accounts[0], dict)

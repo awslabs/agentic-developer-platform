@@ -6,7 +6,7 @@ from hashlib import sha256
 from botocore.exceptions import BotoCoreError, ClientError
 
 from l5_services.adapters.devops.prevention import PreventionAdapter
-from l5_services.devops.setup import setup_selection
+from l5_services.devops.setup import original_setup, setup_selection
 
 
 class DevopsBindingAdapter:
@@ -123,8 +123,11 @@ class DevopsBindingAdapter:
         raw = self.intent.request.get("resource_selection")
         if (self.intent.authorization.get("purpose") != "devops_resource_verification"
                 or raw != verified.get("resource_selection") or self.resource_session is None
-                or self.sessions is None or not binding.creation_receipt):
+                or self.sessions is None):
             raise PermissionError("resource_verification_consent_required")
+        async with self.sessions() as session:
+            setup = await original_setup(session, binding, require_setup_consent=binding.ownership == "customer_linked")
+            setup_operation_id = setup.operation_id
         resource = ResourceSelection(**raw)
         native = await self.read(binding.native_resource_ref, verified)
         if native["gaps"]:
@@ -147,7 +150,7 @@ class DevopsBindingAdapter:
 
         lifecycle = SpaceLifecycle(self.sessions, self)
         observation = await lifecycle.verify_resource_access(
-            selected, binding.creation_receipt["operation_id"], resource, InstalledAccess(),
+            selected, setup_operation_id, resource, InstalledAccess(),
             delegation_id=self.intent.authorization["delegation_id"],
             delegation_revision=self.intent.authorization["delegation_revision"], attempt_id=self.intent.operation_id)
         native["readiness"].append({"kind": "resource_access", "observation": observation})

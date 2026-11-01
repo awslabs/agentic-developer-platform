@@ -23,7 +23,7 @@ from l5_services.api.bindings import BindingStore, view_binding
 from l5_services.api.configuration import ConfigurationStore, view
 from l5_services.api.router import create_router
 from l5_services.configuration_population import authorized_connection_refs, configuration_options
-from l5_services.configuration_readiness import assess_readiness, effective_monitoring, transform_capability_readiness
+from l5_services.configuration_readiness import assess_readiness, effective_monitoring, execution_input_gaps, transform_capability_readiness
 from l5_services.devops.access import authorize_browser_launch
 from l5_services.devops.incident_events import receive_incident_event
 from l5_services.devops.lifecycle import SpaceLifecycle
@@ -68,6 +68,7 @@ from src.l5_queue_registry import publisher as service_publisher
 from src.l5_readiness import project_readiness
 from src.l5_service_identity import worker_id
 from src.l5_setup_continuations import create_router as create_setup_continuation_router
+from src.l5_source_preflight import create_router as create_source_preflight_router
 from src.l5_wa_provider_selection import create_provider_selection_router
 from src.l5_wa_qualification import create_router as create_wa_qualification_router
 from src.l5_wa_reuse_authorization import create_router as create_wa_reuse_router
@@ -670,6 +671,14 @@ class GatewayConfigurationBackend:
                 verified["resource_selection"] = grant.execution_scope["resource_selection"]
             if setup_only:
                 verified["authorization"].update(purpose="devops_setup", control_action="devops_setup")
+                if grant.execution_scope.get("setup_action") == "link":
+                    verified["authorization"].update(
+                        setup_action="link",
+                        native_resource_ref=grant.execution_scope["native_resource_ref"],
+                        connection_ref=connection,
+                        provider_identity={"account_id": selected_account, "region": region, "role_arn": selected_role},
+                        configuration_hash=version.hash,
+                    )
         return store, verified
 
     async def _activate_devops(self, configuration_id, settings):
@@ -678,9 +687,8 @@ class GatewayConfigurationBackend:
         await authorize_activation(self, configuration_id, settings)
 
     async def _single_devops_setup(self, grant, key):
-        # Serialize creation intents for this configuration, including distinct
-        # grants. A lost response must reuse its retained operation, never create
-        # another native space under a new idempotency key.
+        # Serialize initial create/link intents, including distinct grants.
+        # A lost response must reuse the original operation and its authority.
         await self.db.scalar(
             select(Configuration)
             .where(
@@ -696,7 +704,7 @@ class GatewayConfigurationBackend:
                     SetupIntent.tenant_id == grant.tenant_id,
                     SetupIntent.configuration_id == grant.execution_scope["configuration_id"],
                     SetupIntent.service_id == "devops",
-                    SetupIntent.request["action"].as_string() == "create",
+                    SetupIntent.request["action"].as_string().in_(("create", "link")),
                 )
             )
         ).all()
@@ -709,7 +717,7 @@ class GatewayConfigurationBackend:
                     "operation_id": existing[0].operation_id,
                     "message": (
                         "Read the existing binding operation and reconcile it with its original consent; "
-                        "another space cannot be created for this configuration."
+                        "another create or link request cannot replace its retained setup identity."
                     ),
                 },
             )
@@ -781,6 +789,8 @@ class GatewayConfigurationBackend:
         elif is_devops_setup_scope(grant):
             if request.get("binding_id") is not None:
                 raise HTTPException(422, detail={"code": "setup_scope_invalid"})
+            if request.get("native_resource_ref") != grant.execution_scope.get("native_resource_ref"):
+                raise HTTPException(403, detail={"code": "setup_consent_required"})
             await require_devops_setup_scope(self.db, grant, action=request.get("action"), binding_generation=generation)
         else:
             await require_execution_scope(self.db, grant, check_binding=True, binding_id=request.get("binding_id"), binding_generation=generation)
@@ -1028,12 +1038,26 @@ class GatewayConfigurationBackend:
                 federation_client=client,
             )
 
+    @staticmethod
+    def _require_execution_inputs(settings, configuration):
+        gaps = execution_input_gaps(settings, scope={"tenant_id": configuration.tenant_id, "project_id": configuration.project_id})
+        if gaps:
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "execution_policy_unavailable",
+                    "message": "Complete the saved classification and assessment limits, including an immutable budget policy reference, then retry.",
+                    "gaps": gaps,
+                },
+            )
+
     async def _security_work_target(self, configuration, version, run_input, *, service_id="security"):
         product_id, project_id = configuration.product_id, configuration.project_id
         if self.actor.account_type != "human" or configuration.owner_id != self.actor.user_id or configuration.handoff_state != "linked":
             raise HTTPException(404, detail={"code": "not_found"})
         if version.settings.get("enabled") is not True:
             raise HTTPException(409, detail={"code": "configuration_disabled"})
+        self._require_execution_inputs(version.settings, configuration)
         if not callable(self.publish):
             raise HTTPException(503, detail={"code": "work_queue_unavailable"})
         sources = run_input.get("sources")
@@ -1243,6 +1267,8 @@ class GatewayConfigurationBackend:
 
     async def admission_authority(self, product_id, project_id, service_id, run_input=None):
         configuration, version = await self.current(product_id, project_id, service_id)
+        if service_id in {"security", "well_architected"} and version.settings.get("enabled") is True:
+            self._require_execution_inputs(version.settings, configuration)
         if service_id == "security":
             return await self._security_work_target(configuration, version, run_input or {})
         if service_id == "well_architected":
@@ -2618,7 +2644,9 @@ class GatewayConfigurationBackend:
         return options
 
     async def handoff(self, configuration, version, product_id, project_id, idempotency_key):
-        product_capabilities = [configuration.service_id] if configuration.service_id in {"devops", "finops"} else version.settings["capabilities"]
+        product_capabilities = (
+            [configuration.service_id] if configuration.service_id in {"devops", "finops", "well_architected"} else version.settings["capabilities"]
+        )
         relationship = await self.relationship(product_id, project_id)
         if relationship is None or configuration.relationship_revision != str(relationship.relationship_revision):
             raise HTTPException(404, detail={"code": "not_found"})
@@ -2955,6 +2983,7 @@ router.include_router(create_router(backend))
 router.include_router(create_provider_selection_router(backend))
 router.include_router(create_owner_delegation_router(backend))
 router.include_router(create_setup_continuation_router(backend))
+router.include_router(create_source_preflight_router(backend))
 
 router.include_router(create_wa_reuse_router(backend))
 router.include_router(create_wa_qualification_router(backend))

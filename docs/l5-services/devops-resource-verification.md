@@ -2,8 +2,8 @@
 
 After [disabled-space setup](devops-setup-activation.md), a Product owner can
 register one exact Lambda function and CloudWatch log group in that same AWS
-account and region. Verification is a separate purpose from space creation and
-normal investigation consent. It does not run a task, enable native goals, open
+account and region. Verification is a separate purpose from space creation or
+adoption and normal investigation consent. It does not run a task, enable native goals, open
 the native UI, or create or change an IAM role.
 
 The initial path requires a distinct, existing resource role. Its trust must
@@ -29,8 +29,8 @@ integration, or IAM-write authority.
 Use the Product/project DevOps service prefix:
 `/v1/products/{product_id}/projects/{project_id}/services/devops`.
 The configuration must be a disabled investigation draft with its original
-ADP-created binding, a healthy Product AWS environment, and native UI and
-prevention disabled.
+ADP-created or exactly linked customer binding, a healthy Product AWS environment,
+and native prevention disabled. A separately saved SSO policy remains unchanged.
 
 1. Revoke earlier consent if still active. `POST /delegation-scope` with the
    binding ID, `for_control: true`,
@@ -70,7 +70,9 @@ environment, connection, binding, policy observation, or reference revision
 invalidate admission and subsequent execution authority. To refresh after
 activation, disable the configuration, clear the old workload references and
 manual trigger, review fresh resource-verification consent, and check the same
-space again. The original space creation receipt is retained. Re-select the
+space again. The original creation receipt or successful exact-space link is
+retained. Adopted spaces remain customer-owned, and verification never changes
+goals or adds native deletion rights. Re-select the
 new references and explicitly activate/authorize the new revision.
 
 ## Recovery and fixture prerequisites

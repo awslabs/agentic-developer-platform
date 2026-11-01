@@ -28,7 +28,7 @@ async def test_sibling_service_handoffs_preserve_prior_profile_inputs(configurat
     scenario = configuration_scenario
     actor = scenario["actors"][0]
     product = await scenario["prepare"](actor, "shared-services", "internal",
-                                        ["code_review", "finops", "architecture_review", "devops", "refactor"])
+                                        ["code_review", "finops", "well_architected", "devops", "refactor"])
     client = scenario["client"]
     connection_id = f"{actor.org_id}-connection-one"
     scenario["typed_connections"].update({"enabled": True, "provider": "aws", "project_id": product["project_id"]})
@@ -116,7 +116,7 @@ async def test_sibling_service_handoffs_preserve_prior_profile_inputs(configurat
 @pytest.mark.parametrize(("service_id", "capability", "selection"), [
     ("security", "code_review", "code_review"),
     ("finops", "cost_inquiry", "finops"),
-    ("well_architected", "architecture_review", "architecture_review"),
+    ("well_architected", "architecture_review", "well_architected"),
 ])
 async def test_own_configuration_handoff_does_not_stale_profile(configuration_scenario, service_id, capability, selection):
     scenario = configuration_scenario
@@ -760,6 +760,7 @@ async def test_transform_gateway_configuration_roundtrip(configuration_scenario)
         created = await client.put(product["path"], json=choice, headers={
             "Idempotency-Key": "transform_roundtrip_create_0001", "If-None-Match": "*"})
         assert created.status_code == 201, created.text
+        assert created.json()["handoff_state"] == "linked"
         assert created.json()["settings"]["source_refs"] == [repository]
         assert created.json()["settings"]["transform"]["test_policy_ref"] == choice["transform"]["test_policy_ref"]
         assert (await client.get(product["path"])).json() == created.json()

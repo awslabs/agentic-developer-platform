@@ -95,6 +95,54 @@ describe('Well-Architected explicit provider setup', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('saved; enabled');
   });
 
+  it('keeps missing classification and limits empty when saving a disabled draft', async () => {
+    render(<WellArchitectedServiceTab {...props} />);
+    expect(await screen.findByLabelText('Data classification')).toHaveValue('');
+    expect(Array.from((screen.getByRole('combobox', { name: 'Data classification' }) as HTMLSelectElement).options, option => option.value))
+      .toEqual(['', 'public', 'internal', 'confidential', 'restricted']);
+    expect(screen.getByLabelText('Run deadline (seconds)')).toHaveValue(null);
+    expect(screen.getByLabelText('Budget policy ID')).toHaveValue('');
+    await userEvent.type(screen.getByLabelText('Reason for explicit choices'), 'Preserve disabled draft');
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(saveWellArchitectedConfiguration).toHaveBeenCalledTimes(1));
+    const choices = vi.mocked(saveWellArchitectedConfiguration).mock.calls[0][2];
+    expect(choices.enabled).toBe(false);
+    expect(choices).not.toHaveProperty('classification');
+    expect(choices).not.toHaveProperty('limits');
+    expect(validateWellArchitectedProviderSelection).not.toHaveBeenCalled();
+  });
+
+  it('loads saved bounds and sends only explicitly edited classification and limits', async () => {
+    const limits = { deadline_seconds: 600, max_provider_attempts: 2, max_polls: 20, concurrency: 1,
+      max_cost: '1.00', currency: 'USD' as const, policy_ref: { ...connection, record_type: 'policy', record_id: 'existing-policy' } };
+    vi.mocked(getWellArchitectedConfiguration).mockResolvedValue({ ...config, value: { ...config.value,
+      settings: { ...config.value.settings, classification: 'internal', limits } } });
+    render(<WellArchitectedServiceTab {...props} />);
+    expect(await screen.findByLabelText('Data classification')).toHaveValue('internal');
+    expect(screen.getByLabelText('Run deadline (seconds)')).toHaveValue(600);
+    expect(screen.getByLabelText('Budget policy ID')).toHaveValue('existing-policy');
+    await userEvent.selectOptions(screen.getByLabelText('Data classification'), 'restricted');
+    await userEvent.clear(screen.getByLabelText('Maximum cost per assessment (USD)'));
+    await userEvent.type(screen.getByLabelText('Maximum cost per assessment (USD)'), '0.50');
+    await userEvent.type(screen.getByLabelText('Reason for explicit choices'), 'Restrict review data and spend');
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(saveWellArchitectedConfiguration).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(saveWellArchitectedConfiguration).mock.calls[0][2]).toMatchObject({ enabled: false,
+      classification: 'restricted', limits: { ...limits, max_cost: '0.50' },
+      overrides: expect.arrayContaining([{ field: 'classification', value: 'restricted', reason: 'Restrict review data and spend' }]) });
+    expect(validateWellArchitectedProviderSelection).not.toHaveBeenCalled();
+  });
+
+  it('requires complete explicit limits instead of filling in an unknown budget policy', async () => {
+    render(<WellArchitectedServiceTab {...props} />);
+    await screen.findByLabelText('Run deadline (seconds)');
+    await userEvent.type(screen.getByLabelText('Run deadline (seconds)'), '600');
+    await userEvent.type(screen.getByLabelText('Reason for explicit choices'), 'Set a finite review deadline');
+    await userEvent.click(saveButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Complete the assessment limits and an immutable budget policy reference');
+    expect(saveWellArchitectedConfiguration).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['foreign tenant', { execution_role_ref: { ...selection.execution_role_ref, tenant_id: 'foreign' } }],
     ['foreign project', { source_store_ref: { ...selection.source_store_ref, project_id: 'foreign' } }],

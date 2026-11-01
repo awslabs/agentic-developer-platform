@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import parity from '@/__tests__/fixtures/transform-client-parity.json';
-import { listFinOpsRuns, listFinOpsResults, refreshSecurityProfile } from '@/services/l5Services';
+import { listFinOpsRuns, listFinOpsResults, refreshSecurityProfile, getSecuritySourcePreflight } from '@/services/l5Services';
 import { checkTransformConfiguration, getTransformConfiguration, getTransformConfigurationVersion, getTransformOptions, saveTransformConfiguration } from '@/services/l5Services';
 import { getTransformArtifact, getTransformResult, getTransformRun, listTransformResults, listTransformRuns, mutateTransformRun, readTransformPatch, submitTransformRun } from '@/services/l5Services';
 import { getFinOpsConfiguration, saveFinOpsConfiguration, startFinOpsBinding, submitFinOpsRun, getFinOpsRun, getFinOpsResult, getSecurityBinding, getSecurityConfiguration, getSecurityOptions, saveSecurityConfiguration, startSecurityBindingOperation, listSecurityRuns, getSecurityRun, submitSecurityRun, mutateSecurityRun, listSecurityResults, getSecurityResult, listSecurityFindings, listSecurityTriage, setSecurityTriage, compareSecurityResults, getSecurityPublication, retrySecurityPublication } from '@/services/l5Services';
@@ -11,6 +11,15 @@ describe('Security configuration transport', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     globalThis.fetch = fetchMock;
+  });
+
+  it('reads source size against the expected saved revision without a mutation request', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{"status":"unknown"}'));
+    await getSecuritySourcePreflight('product/a', 'project/b', 4);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain('/products/product%2Fa/projects/project%2Fb/services/security/configuration/source-preflight?configuration_revision=4');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'GET' });
+    expect(fetchMock.mock.calls[0][1].body).toBeUndefined();
   });
 
   it('refreshes only the reviewed Profile reference with a retained key and exact configuration ETag', async () => {

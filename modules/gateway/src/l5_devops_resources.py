@@ -5,9 +5,9 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 from l5_services.devops.access_policy import PolicyUnavailable, access_policy_document
 from l5_services.devops.resource_scope import policy_digest
+from l5_services.devops.setup import original_setup
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
-from l5_services.models.devops_space import DevopsSpaceIntent
 from sqlalchemy import select
 
 
@@ -58,11 +58,13 @@ async def resource_options(db, *, tenant_id, project_id, owner_id, settings, bin
             binding.connection_ref != selected.get("hosting_connection_ref")
             or (binding.provider_identity or {}).get("region") != selected.get("region")
             or config.handoff_state != "linked"
-            or not binding.creation_receipt
         ):
             continue
-        receipt = await db.get(DevopsSpaceIntent, (tenant_id, binding.creation_receipt.get("operation_id")), populate_existing=True)
-        if receipt is None:
+        try:
+            receipt = await original_setup(
+                db, binding, configuration=config, settings=settings, require_setup_consent=binding.ownership == "customer_linked"
+            )
+        except (ValueError, TypeError, KeyError):
             continue
         original = await db.get(ConfigurationVersion, (tenant_id, config.configuration_id, receipt.configuration_revision))
         if original is None:

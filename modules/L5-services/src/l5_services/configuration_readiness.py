@@ -1,10 +1,32 @@
 """Local Security configuration readiness and effective monitoring policy."""
 
 from l5_services.devops_configuration import readiness_gaps
+from l5_services.run_input import ExecutionSettings
+from l5_services.well_architected_sources import repository_pin_missing
+from pydantic import ValidationError
 
 
 SOURCE_TYPE = {"threat_model": {"document"}, "code_review": {"repository", "repository_commit"}}
 MONITORING_DEFAULTS = {"poll_interval_seconds": 600, "poll_grace_seconds": 300}
+
+
+def execution_input_gaps(settings: dict, *, scope: dict | None = None) -> list[str]:
+    """Name missing or malformed execution fields without filling in policy choices."""
+    try:
+        parsed = ExecutionSettings.model_validate({field: settings[field] for field in ("classification", "limits")
+                                                    if settings.get(field)})
+    except ValidationError as error:
+        return list(dict.fromkeys(".".join(str(part) for part in item["loc"])
+                                  for item in error.errors(include_input=False, include_url=False)))
+    policy = parsed.limits.policy_ref
+    gaps = ["limits.policy_ref.record_type"] if policy.record_type != "policy" else []
+    # Saved Profile scope is authoritative during configuration checks; callers
+    # admitting work additionally supply the current configuration scope.
+    expected = scope if scope is not None else settings.get("profile_ref") or {}
+    for field in ("tenant_id", "project_id"):
+        if field in expected and getattr(policy, field) != expected[field]:
+            gaps.append(f"limits.policy_ref.{field}")
+    return gaps
 
 
 def transform_capability_readiness(settings: dict, *, qualified_executor_ref: dict | None = None) -> list[dict]:
@@ -45,7 +67,8 @@ def effective_monitoring(settings: dict) -> dict:
         stall = policy["stall_after_seconds"]
         if type(stall) is not int or not max(600, 2 * policy["poll_interval_seconds"]) <= stall <= 86400:
             raise ValueError("stall_after_seconds must allow two polls and be from 600 to 86400")
-        deadline = (settings.get("limits") or {}).get("deadline_seconds")
+        limits = settings.get("limits")
+        deadline = limits.get("deadline_seconds") if isinstance(limits, dict) else None
         if deadline is not None and (type(deadline) is not int or stall > deadline):
             raise ValueError("stall_after_seconds must not exceed the run deadline")
     return policy
@@ -93,10 +116,13 @@ def assess_readiness(
             if trigger.get("kind") == "schedule":
                 next_tick(trigger.get("schedule"), datetime.now(UTC))
         gaps = ["catalog_mapping_unresolved", "provider_unqualified"]
+        if repository_pin_missing(settings.get("source_refs") or []):
+            gaps.append("repository_revision_unpinned")
         if settings.get("enabled"):
             for field in ("source_refs", "connection_ref", "region"):
                 if not settings.get(field):
                     gaps.append(field)
+            gaps.extend(execution_input_gaps(settings))
             review = settings.get("well_architected") or {}
             for field in ("execution_role_ref", "source_store_ref"):
                 if not review.get(field):
@@ -122,7 +148,11 @@ def assess_readiness(
     sources = settings.get("source_refs") or []
     if not isinstance(sources, list) or any(not isinstance(source, dict) or "record_type" not in source for source in sources):
         raise ValueError("source_refs must be typed references")
+    execution_gaps = execution_input_gaps(settings)
     for field in ("purpose", "classification", "connection_ref", "region", "limits"):
+        if field in {"classification", "limits"}:
+            gaps.extend(gap for gap in execution_gaps if gap == field or gap.startswith(f"{field}."))
+            continue
         if not settings.get(field):
             gaps.append(field)
     if not sources:

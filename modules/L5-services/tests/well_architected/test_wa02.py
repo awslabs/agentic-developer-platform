@@ -2,6 +2,8 @@
 
 import asyncio
 import hashlib
+import json
+from copy import deepcopy
 
 import pytest
 from fastapi import HTTPException
@@ -16,6 +18,71 @@ def reference(kind, identifier, revision="1"):
     return {"tenant_id": "tenant-example", "project_id": "project-example",
             "source_connection_id": "connection-example", "record_type": kind,
             "record_id": identifier, "record_revision": revision}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["edit", "refresh"])
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_existing_repository_pin_normalizes_without_scope_change(operation, explicit):
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    repository = reference("repository", "repository-example", "a" * 40)
+    commit = {**repository, "record_type": "repository_commit"}
+    profile_ref = reference("product", "product-example")
+    profile = {"tenant_id": "tenant-example", "project_id": "project-example", "product_id": "product-example", "revision": 1,
+               "configuration": {"basic": {"repositories": [repository]}}}
+    available = {"coverage": "complete", "next_cursor": None,
+                 "items": [{"connection_ref": {"id": "connection-example"}, "resources": [repository]}]}
+    choices = {"service_id": "well_architected", "capabilities": ["architecture_review"], "enabled": False,
+               "well_architected": {"review_mode": "source_only", "pillars": ["SECURITY"]},
+               "triggers": [{"kind": "manual", "enabled": False, "source_refs": [repository]}]}
+    if explicit:
+        choices.update(source_refs=[repository], overrides=[{"field": "source_refs", "value": [repository], "reason": "Keep exact commit"}])
+    try:
+        async with sessions() as session:
+            store = ConfigurationStore(session, "tenant-example", "user-example")
+            configuration, previous = await store.create("product-example", "project-example", "well_architected",
+                                                         1, profile, profile_ref, available, choices)
+            # Model a pre-fix persisted version. Its immutable history remains unchanged.
+            legacy = deepcopy(previous.settings)
+            legacy["source_refs"] = [repository]
+            legacy["triggers"][0]["source_refs"] = [repository]
+            if explicit:
+                legacy["overrides"][0]["value"] = [repository]
+            previous.settings = legacy
+            previous.hash = hashlib.sha256(json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            await session.commit()
+            if operation == "edit":
+                _, current = await store.edit(configuration, previous, profile, available, {}, f'"{previous.hash}"')
+            else:
+                _, current = await store.refresh(configuration, previous, {**profile, "revision": 2},
+                                                  {**profile_ref, "record_revision": "2"}, available, f'"{previous.hash}"')
+            assert current.revision == 2
+            assert current.settings["source_refs"] == [commit]
+            assert current.settings["triggers"][0]["source_refs"] == [commit]
+            assert "source_scope_changed" not in current.gaps
+            assert previous.settings == legacy
+            assert profile["configuration"]["basic"]["repositories"] == [repository]
+            if explicit:
+                assert current.settings["overrides"][0]["value"] == [commit]
+            new_repository = {**repository, "record_revision": "b" * 40}
+            newer = {**profile, "revision": 3, "configuration": {"basic": {"repositories": [new_repository]}}}
+            new_available = {**available, "items": [{"connection_ref": {"id": "connection-example"}, "resources": [new_repository]}]}
+            if explicit:
+                with pytest.raises(HTTPException) as conflict:
+                    await store.refresh(configuration, current, newer, {**profile_ref, "record_revision": "3"},
+                                        new_available, f'"{current.hash}"')
+                assert conflict.value.detail["code"] == "source_scope_conflict"
+            else:
+                _, changed = await store.refresh(configuration, current, newer, {**profile_ref, "record_revision": "3"},
+                                                  new_available, f'"{current.hash}"')
+                assert changed.settings["source_refs"] == []
+                assert "source_scope_changed" in changed.gaps
+                assert current.settings["source_refs"] == [commit]
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -54,7 +121,7 @@ async def test_configuration_choices_and_readiness(monkeypatch):
             assert old.settings["triggers"] == choices["triggers"]
             assert assess_readiness(old.settings | {"enabled": True}, configuration.configuration_id, [],
                                     delegation_active=True, service_id="well_architected")[1] == [
-                "catalog_mapping_unresolved", "provider_unqualified", "region",
+                "catalog_mapping_unresolved", "provider_unqualified", "region", "classification", "limits",
                 "well_architected.execution_role_ref", "well_architected.source_store_ref",
             ]
             newer = {**profile, "revision": 2, "configuration": {
@@ -1022,7 +1089,7 @@ async def test_ac_01(monkeypatch):
                 assert enabled.json()["settings"]["source_refs"] == [document]
                 assert (await client.post(f"{path}/check")).json() == {
                     "ready": False, "provider_contacted": False,
-                    "gaps": ["catalog_mapping_unresolved", "provider_unqualified", "region",
+                    "gaps": ["catalog_mapping_unresolved", "provider_unqualified", "region", "classification", "limits",
                              "well_architected.execution_role_ref", "well_architected.source_store_ref",
                              "execution_delegation"]}
                 assert await session.scalar(select(func.count()).select_from(ConfigurationVersion)) == 3
@@ -1561,6 +1628,10 @@ async def test_ac_04(tmp_path):
     reference = {**source, "record_type": "agent_profile", "record_id": profile_arn,
                  "record_revision": pinned_hash}
     settings = {"enabled": True, "source_refs": [source], "connection_ref": connection_ref,
+                "classification": "internal",
+                "limits": {"deadline_seconds": 3600, "max_provider_attempts": 1, "max_polls": 30, "concurrency": 1,
+                           "max_cost": "1.00", "currency": "USD", "policy_ref": {
+                               **source, "record_type": "policy", "record_id": "example-budget"}},
                 "triggers": [{"kind": "manual", "enabled": True, "capability": "architecture_review",
                               "binding_id": "binding-example"}],
                 "well_architected": {"review_mode": "source_only", "pillars": ["SECURITY"],
