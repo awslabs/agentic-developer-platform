@@ -210,6 +210,53 @@ waiting hours for provider results. The latter remain tracked by durable L5 runs
 Gateway/frontend may continue normal automatic code deployments. Plan file lists
 are explanatory, not a restriction on necessary implementation files.
 
+### Reconcile an existing Well-Architected schedule scope
+
+An older Well-Architected installation can lack the repair role's schedule-admission
+route and the matching agent-registry scope. Its worker lifecycle then refuses
+rollout during installed-scope verification. The reviewed Terraform definitions
+already contain these permissions; this case does not require a new installation.
+
+Use the existing **L5 Service Worker Lifecycle** workflow on reviewed `main`,
+selecting `reconcile-wa-schedule-scope`, service `well_architected`, the protected
+environment, and the existing immutable artifact's source SHA, gateway wheel
+digest and manifest version. `reconciliation_mode` defaults to `plan`. The
+protected `ADP_L5_DEPLOY_ROLE_ARN`, region and `ADP_L5_INFRA_CONFIG_JSON` must agree;
+ambient credentials and a different account or role cannot substitute for them.
+
+The operation plans only `infra/well-architected/` under the normal S3 state lock.
+Its fixed validator permits only an in-place addition of the exact schedule route
+to `module.runtime.aws_iam_role_policy.repair` and `l5:schedule-admission` to
+`module.registration.aws_dynamodb_table_item.repair`. Existing documents must
+match the reviewed legacy or current scope in full. A partially completed repair
+can add only the remaining permission; an already reconciled installation is a
+verified no-op. Unexpected grants, another resource change, state moves, imports,
+replacements, unknown values or changed root outputs require separate review.
+
+Selecting `apply` generates one fresh saved plan, validates it against those fixed
+constraints, checks the live runtime and permissions again, verifies the plan's
+digest, and applies that same file. It never regenerates a plan between validation
+and apply. First review the plan-only receipt, then supply its `reviewed_plan_digest`
+when dispatching `apply`. The new plan must reproduce that digest of all managed
+changes, private inputs, artifact pins, workflow revision and runtime readback.
+Differences require another plan-only review before mutation. Terraform timestamps
+and the new OIDC session's data-source identity are excluded from this comparison.
+The private saved plan is not copied between jobs; a stale saved plan still fails
+through Terraform's normal checks.
+
+Both consumers must already be paused. Reconciliation verifies unchanged function
+configuration, code and consumer readbacks, then exact installed permissions and
+the full worker scope. It does not publish artifacts, install foundation, roll out
+workers, invoke a worker/provider, enable consumers, or run browser automation.
+Code rollout and native qualification remain separate operations.
+
+The existing private lifecycle evidence upload retains the stage, requested
+resource changes, safe failure category and plan/document hashes. Raw Terraform
+plans, logs and private inputs stay in a temporary private directory and are
+removed when the command exits. After an uncertain apply, inspect its receipt and
+current permission readbacks before retrying; never force-unlock active state or
+widen the reconciliation allowlist to accommodate unrelated drift.
+
 ## Existing installations: transfer ownership before applying a new root
 
 Security retains deployed names (`adp-<environment>-l5-worker`, repair and work
