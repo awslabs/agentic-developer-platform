@@ -1,5 +1,12 @@
 # Implementation backlog and approved child contracts
 
+> **Current executor amendment (owner approved 2026-11-01):**
+> [Docker Autoscaler with disposable EC2 jobs](q1-enforcement-contract.md) is
+> authoritative for S2, S3 and their evaluations. Managers stay on EKS; jobs
+> use the same VPC, private subnets and dedicated security groups. Earlier
+> Kubernetes job, admission and Auto Mode pool details below are historical
+> design context where superseded by that amendment. S1 is unchanged.
+
 This is the actionable backlog for [#9283](https://github.com/aws-e/adp/issues/9283),
 not a new set of issues or permission to deploy. Read [architecture.md](architecture.md)
 first. Existing AC and SCN IDs are retained, qualified by story number. All files

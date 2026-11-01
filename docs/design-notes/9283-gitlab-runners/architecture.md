@@ -1,5 +1,12 @@
 # GitLab CI runners on EKS — architecture and implementation contract
 
+> **Current executor amendment (owner approved 2026-11-01):**
+> [Docker Autoscaler with disposable EC2 jobs](q1-enforcement-contract.md) is
+> authoritative for S2, S3 and their evaluations. Managers stay on EKS; jobs
+> use the same VPC, private subnets and dedicated security groups. Earlier
+> Kubernetes job, admission and Auto Mode pool details below are historical
+> design context where superseded by that amendment. S1 is unchanged.
+
 **Status: design ready for review; isolation-dependent implementation is conditional.**
 The existing GitLab instance can gain tenant-group CI without acquiring a dependency
 on the runner stack. The proposed deployment keeps a small polling manager per
