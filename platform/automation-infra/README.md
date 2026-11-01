@@ -555,6 +555,9 @@ roleRef:
 Before retrying, verify the release identity can read the namespace inventory,
 patch each exact enrolled writer and access only the existing authority
 ConfigMap. Verify unrelated Deployment patches and Secret reads remain denied.
+For exec, use `kubectl -n adp-gateway auth can-i create pods --subresource=exec`
+and the corresponding `get` check. `pods/exec` in this CLI is a Pod name, not
+the exec subresource; do not add Pod creation rights to satisfy that check.
 A denied check reports the missing verb, resource and namespace. Authentication
 or API connection failures are reported separately and must be resolved before
 changing RBAC. Save the prior Roles and bindings privately so an operator can

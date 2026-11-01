@@ -72,14 +72,19 @@ def command(args, *, timeout=60):
     try:
         return subprocess.check_output(args, text=True, stderr=subprocess.PIPE, timeout=timeout).strip()
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-        if args[:1] == ["kubectl"] and args[1:2] == ["-n"] and args[3:5] == ["auth", "can-i"] and len(args) == 7:
+        permission_check = (
+            args[:1] == ["kubectl"] and args[1:2] == ["-n"] and args[3:5] == ["auth", "can-i"]
+            and (len(args) == 7 or (len(args) == 8 and args[7] == "--subresource=exec"))
+        )
+        if permission_check:
             # kubectl reports an ordinary authorization denial with stdout=no
             # and exit 1. Do not mistake authentication/transport errors for a
             # denied verb, or leak their potentially sensitive stderr.
             if isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 1 and (exc.output or "").strip() == "no" and not (exc.stderr or "").strip():
                 return "no"
+            resource = args[6] + ("/exec" if len(args) == 8 else "")
             raise RuntimeError(
-                f"Unable to check release permission: {args[5]} {args[6]} in namespace {args[2]}; "
+                f"Unable to check release permission: {args[5]} {resource} in namespace {args[2]}; "
                 "verify Kubernetes authentication and API connectivity before changing RBAC"
             ) from None
         # Never echo API objects, complete specs or exec output on failure.
@@ -263,14 +268,19 @@ class Writers:
 
     def permissions(self):
         checks = [(verb, resource) for resource in ("deployments", "replicasets", "pods") for verb in ("get", "list")]
-        checks += [(verb, "pods/exec") for verb in ("get", "create")]
         for verb, resource in checks:
             self.require_permission(verb, resource)
+        # RESOURCE/NAME means a named Pod to kubectl, not a subresource. The
+        # explicit flag checks the existing exec grant without requiring Pod creation.
+        for verb in ("get", "create"):
+            self.require_permission(verb, "pods", subresource="exec")
 
-    def require_permission(self, verb, resource):
-        if self.kubectl("auth", "can-i", verb, resource) != "yes":
+    def require_permission(self, verb, resource, *, subresource=None):
+        flags = ["--subresource=" + subresource] if subresource else []
+        if self.kubectl("auth", "can-i", verb, resource, *flags) != "yes":
+            display_resource = resource + ("/" + subresource if subresource else "")
             raise ValueError(
-                f"Release identity lacks {verb} {resource} in namespace {self.namespace}; "
+                f"Release identity lacks {verb} {display_resource} in namespace {self.namespace}; "
                 "reconcile the release Role and explicitly enrolled writer grants before retrying "
                 "(platform/automation-infra/README.md)"
             )

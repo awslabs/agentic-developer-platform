@@ -120,7 +120,8 @@ class Cluster(script.Writers):
     def kubectl(self, *args, timeout=60):
         self.calls.append(args)
         if args[:2] == ("auth", "can-i"):
-            return "no" if args[2:4] == self.denied else "yes"
+            resource = args[3] + ("/exec" if args[4:] == ("--subresource=exec",) else "")
+            return "no" if (args[2], resource) == self.denied else "yes"
         if args[0] == "get":
             if args[1] == 'configmap/adp-worker-authority-config':
                 return json.dumps(self.trust_config) if self.trust_config is not None else ''
@@ -683,7 +684,7 @@ def test_missing_permissions_are_reported_without_mutation(permission):
     assert not cluster.patches
 
 
-@pytest.mark.parametrize("permission", [("get", "deployments"), ("patch", "deployment/" + AUX), ("get", "configmap/adp-worker-authority-config")])
+@pytest.mark.parametrize("permission", [("get", "deployments", None), ("patch", "deployment/" + AUX, None), ("get", "configmap/adp-worker-authority-config", None), ("create", "pods", "exec")])
 def test_real_kubectl_denial_reports_the_permission_and_recovery(tmp_path, monkeypatch, permission):
     kubectl = tmp_path / "kubectl"
     kubectl.write_text('#!/bin/sh\nprintf "no\\n"\nexit 1\n')
@@ -691,8 +692,9 @@ def test_real_kubectl_denial_reports_the_permission_and_recovery(tmp_path, monke
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     writer = script.Writers(namespace="adp-gateway", image=NEW, inventory={}, source_hashes={})
     with pytest.raises(ValueError) as error:
-        writer.require_permission(*permission)
-    assert f"Release identity lacks {permission[0]} {permission[1]} in namespace adp-gateway" in str(error.value)
+        writer.require_permission(*permission[:2], subresource=permission[2])
+    display_resource = permission[1] + ('/' + permission[2] if permission[2] else '')
+    assert f"Release identity lacks {permission[0]} {display_resource} in namespace adp-gateway" in str(error.value)
     assert "reconcile the release Role" in str(error.value)
     assert "platform/automation-infra/README.md" in str(error.value)
 
@@ -704,7 +706,8 @@ def test_real_kubectl_denial_reports_the_permission_and_recovery(tmp_path, monke
     ("", "", 1),
     ("no", "", 2),
 ])
-def test_kubectl_errors_do_not_claim_rbac_denial_or_leak_diagnostics(tmp_path, monkeypatch, stdout, stderr, code):
+@pytest.mark.parametrize("subresource", [None, "exec"])
+def test_kubectl_errors_do_not_claim_rbac_denial_or_leak_diagnostics(tmp_path, monkeypatch, stdout, stderr, code, subresource):
     kubectl = tmp_path / "kubectl"
     kubectl.write_text('#!/bin/sh\nprintf "%s" "$CHECK_STDOUT"\nprintf "%s" "$CHECK_STDERR" >&2\nexit "$CHECK_CODE"\n')
     kubectl.chmod(0o755)
@@ -714,12 +717,32 @@ def test_kubectl_errors_do_not_claim_rbac_denial_or_leak_diagnostics(tmp_path, m
     monkeypatch.setenv("CHECK_CODE", str(code))
     writer = script.Writers(namespace="adp-gateway", image=NEW, inventory={}, source_hashes={})
     with pytest.raises(RuntimeError) as error:
-        writer.require_permission("list", "replicasets")
-    assert "Unable to check release permission: list replicasets in namespace adp-gateway" in str(error.value)
+        writer.require_permission("get", "pods", subresource=subresource)
+    display_resource = "pods/exec" if subresource else "pods"
+    assert f"Unable to check release permission: get {display_resource} in namespace adp-gateway" in str(error.value)
     assert "authentication and API connectivity" in str(error.value)
     assert "private-diagnostic" not in str(error.value)
     assert "Release identity lacks" not in str(error.value)
     assert error.value.__suppress_context__
+
+
+def test_exec_preflight_uses_subresource_without_requiring_pod_creation(tmp_path, monkeypatch):
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text('''#!/bin/sh
+case "$*" in
+  "-n adp-gateway auth can-i get pods --subresource=exec"|"-n adp-gateway auth can-i create pods --subresource=exec") echo yes ;;
+  "-n adp-gateway auth can-i get deployments"|"-n adp-gateway auth can-i list deployments"|"-n adp-gateway auth can-i get replicasets"|"-n adp-gateway auth can-i list replicasets"|"-n adp-gateway auth can-i get pods"|"-n adp-gateway auth can-i list pods") echo yes ;;
+  *) echo no; exit 1 ;;
+esac
+''')
+    kubectl.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    writer = script.Writers(namespace="adp-gateway", image=NEW, inventory={}, source_hashes={})
+    writer.permissions()
+    with pytest.raises(ValueError, match="lacks create pods"):
+        writer.require_permission("create", "pods")
+    with pytest.raises(ValueError, match="lacks create pods/exec"):
+        writer.require_permission("create", "pods/exec")
 
 
 def test_permission_timeout_is_not_reported_as_rbac_denial(monkeypatch):
