@@ -113,5 +113,18 @@ The service-account option has separate acceptance: an actual organization-owned
 key must pass verification and CLI reads. Personal OAuth is not evidence that
 either shared machine identity works.
 
+## Release and verification handoff
+
+Follow the [shared Jira release guide](../../../docs/delivery-flow/plans/atlassian-adapters-8445/shared-jira-release.md)
+for the compatible release, protected handoff and rollback. Publishing this app
+does not enable the connection or move the four connector routes.
+
+| Step | Release owner verifies | Evidence still needed |
+| --- | --- | --- |
+| Forge publication | Registered app owner, pinned environment and protected remote settings; use **Deploy Atlassian Forge app** on `main`. | App-owner credentials and an installed site are external prerequisites; a green workflow does not prove installation. |
+| Organization-managed key | The admin enables scoped Rovo MCP API-key access and verifies the service account in ADP. | A real organization-owned key, discovery and search; personal OAuth is not a substitute. |
+| Compatible ADP release | Apply gateway configuration and migrations, then use the protected adapter foundation/handoff on the reviewed release. | Independently read back served artifacts, configuration, all four destinations and rollback readiness before reopening traffic. |
+| Installed-client acceptance | Each member selects a Product source and calls `atlassian___get_project_context` from the installed CLI. | Real reads for each configured identity, allowed board views and continuation when data permits; verify revoke and refresh separately. |
+
 See the [connection-method design](../../../docs/tools/atlassian-mcp/shared-connection-methods.md)
 for authorization boundaries and Atlassian's documented lifecycle limitations.
