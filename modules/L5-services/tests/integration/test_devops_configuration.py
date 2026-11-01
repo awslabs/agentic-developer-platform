@@ -69,10 +69,21 @@ async def test_configuration_readiness(devops_readiness_scenario):
         assert (await client.get(path)).json() == configuration
         checked = await client.post(path + "/check")
         assert checked.status_code == 200, checked.text
-        assert checked.json()["gaps"] == configuration["gaps"]
-        assert missing in checked.json()["gaps"]
-        assert all(gap.startswith(capability + ".") for gap in checked.json()["gaps"])
-        assert checked.json()["ready"] is False and checked.json()["provider_contacted"] is False
+        expected = {"ready": False, "gaps": configuration["gaps"],
+                    "provider_contacted": False, "integrations": []}
+        if capability == "investigation":
+            expected.update(
+                gaps=["configuration_disabled_or_unlinked", *configuration["gaps"]],
+                scope=configuration["scope"], configuration_id=configuration["configuration_id"],
+                configuration_revision=configuration["revision"], configuration_hash=configuration["hash"],
+                capability="investigation",
+            )
+        else:
+            # Sibling capabilities retain their own readiness contract.
+            assert "capability" not in checked.json() and "configuration_hash" not in checked.json()
+        assert checked.json() == expected
+        assert missing in configuration["gaps"]
+        assert all(gap.startswith(capability + ".") for gap in configuration["gaps"])
     assert scenario["provider_attempts"] == []
 
 
@@ -650,19 +661,33 @@ async def test_integration_limits_reach_gateway_configuration_check():
 
     selection, evidence, native = await readiness_fixture()
     selection["event_support"] = True
-    settings = {"devops": {"integrations": [selection]}}
+    # Exercise repository/pipeline integration limits through the release path,
+    # independently of Investigation's manual binding/owner-consent preflight.
+    settings = {"service_id": "devops", "capabilities": ["release_readiness"], "enabled": True,
+                "visibility": "only_me", "source_refs": [*selection["repository_refs"], *selection["workflow_refs"]],
+                "devops": {"integrations": [selection]}}
+    configuration = Configuration(
+        tenant_id="tenant-example", configuration_id="integration-limits", product_id="product",
+        project_id="alpha", service_id="devops", relationship_revision="1", owner_id="owner-example",
+        current_revision=3, handoff_state="linked",
+    )
+    version = ConfigurationVersion(
+        tenant_id=configuration.tenant_id, configuration_id=configuration.configuration_id, revision=3,
+        state="ready", gaps=[], settings=settings, inherited_fields=[], hash="c" * 64,
+    )
     backend = object.__new__(GatewayConfigurationBackend)
     backend.store = SimpleNamespace(tenant_id="tenant-example")
 
     async def current(product_id, project_id, service_id):
         assert (product_id, project_id, service_id) == ("product", "alpha", "devops")
-        return (SimpleNamespace(handoff_state="linked"),
-                SimpleNamespace(state="ready", gaps=[], revision=3, settings=settings))
+        return configuration, version
 
     backend.current = current
     backend.devops_integration_observer = None
     missing = await backend.check("product", "alpha", "devops")
     assert missing["ready"] is False and missing["provider_contacted"] is False
+    assert "capability" not in missing and "configuration_hash" not in missing
+    assert missing["gaps"] == ["integration_not_ready"]
     assert missing["integrations"][0]["reason"] == "integration_readback_missing"
 
     calls = []
@@ -677,9 +702,13 @@ async def test_integration_limits_reach_gateway_configuration_check():
     native["connection_mode"] = "pat"
     unsupported = await backend.check("product", "alpha", "devops")
     assert unsupported["ready"] is False and unsupported["provider_contacted"] is True
+    assert unsupported["gaps"] == ["integration_not_ready"]
     assert unsupported["integrations"][0]["events"]["reason"] == "pat_events_unavailable"
     native["connection_mode"] = "app"
-    assert (await backend.check("product", "alpha", "devops"))["ready"] is True
+    ready = await backend.check("product", "alpha", "devops")
+    assert ready["ready"] is True and ready["gaps"] == []
+    assert "capability" not in ready and "configuration_hash" not in ready
     native["indexing"] = {"status": "uploaded"}
-    assert (await backend.check("product", "alpha", "devops"))["ready"] is False
+    unindexed = await backend.check("product", "alpha", "devops")
+    assert unindexed["ready"] is False and unindexed["gaps"] == ["integration_not_ready"]
     assert calls == [("tenant-example", "product", "alpha", 3)] * 3

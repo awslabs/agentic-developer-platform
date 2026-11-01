@@ -467,6 +467,18 @@ criterion pass receipt or live pilot acceptance. Full scenario producers must
 still collect and validate each acceptance criterion before the pilot reader
 can accept a summary. No source targets or credentials are supplied here.
 
+Intermediate provider/Profile, native-readback and active infrastructure
+measurements are retained through the existing private S3 CI-evidence action
+under the runner's scoped identity, with seven-day retention. These diagnostic
+objects do not supply GitHub artifact IDs for criterion or native pass receipts.
+Only three runtime handoffs retain GitHub artifact transport: finalized
+infrastructure `observation.json`, read by `source_reader.approved_reader` for
+`delivery_cleanup`; pilot `summary.json`, read by the repository evaluator's
+accepted `pilot.workflow` contract; and `delivery.json`, read by
+`ReleaseProvider` under the accepted generic delivery contract. Their exact
+names, run/attempt bindings, seven-day retention and authenticated readers remain
+unchanged. Migrate these handoffs only together with their readers and contracts.
+
 `devlake-poc-infrastructure-source.yml` has two separate protected dispatches:
 `active` reads the selected IAM policy simulation, the live RDS schema receipt
 through a fresh IAM token and verified TLS, and the versioned, published S3

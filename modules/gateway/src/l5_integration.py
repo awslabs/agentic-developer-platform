@@ -1554,7 +1554,8 @@ class GatewayConfigurationBackend:
         )
         return verified, source_client
 
-    async def _devops_work_target(self, configuration, version, trigger, *, actor_id, actor_type, event_id=None):
+    async def _devops_work_context(self, configuration, version, trigger):
+        """Read-only admission checks shared with the explicit readiness snapshot."""
         product_id, project_id = configuration.product_id, configuration.project_id
         require_new_work(version.settings, trigger)
         devops = version.settings.get("devops") or {}
@@ -1644,13 +1645,21 @@ class GatewayConfigurationBackend:
         except (KeyError, InvalidOperation, TypeError):
             raise HTTPException(409, detail={"code": "execution_policy_unavailable"}) from None
         if (
-            cost <= 0
+            not cost.is_finite()
+            or cost <= 0
             or limits.get("currency") != "USD"
             or not limits.get("policy_ref")
             or not isinstance(limits.get("deadline_seconds"), int)
             or not 60 <= limits["deadline_seconds"] <= 86400
         ):
             raise HTTPException(409, detail={"code": "execution_policy_unavailable"})
+        return binding, credential, grant
+
+    async def _devops_work_target(self, configuration, version, trigger, *, actor_id, actor_type, event_id=None):
+        binding, credential, grant = await self._devops_work_context(configuration, version, trigger)
+        scope = view(configuration, version)["scope"]
+        connection = version.settings["devops"]["hosting_connection_ref"]
+        limits = version.settings["limits"]
         if self.admission_key is not None and trigger["capability"] in {"investigation", "release_verification"}:
             grant = await issue_l5_work_delegation(
                 self.db,
@@ -2530,8 +2539,13 @@ class GatewayConfigurationBackend:
             result = await project_readiness(self.db, configuration, version, service_id, await self.profile(product_id, project_id))
             if service_id == "security" and not callable(self.publish):
                 result["gaps"].append("work_queue_unavailable")
-            if service_id == "finops" and (not callable(self.publish) or not callable(self.finops_authority) or not finops_admissions_enabled()):
-                result["gaps"].append("native_unqualified")
+            if service_id == "finops":
+                if not finops_admissions_enabled():
+                    result["gaps"].append("finops_admissions_disabled")
+                if not callable(self.publish):
+                    result["gaps"].append("work_queue_unavailable")
+                if not callable(self.finops_authority):
+                    result["gaps"].append("finops_authority_unavailable")
             if service_id == "well_architected" and (
                 not callable(self.publish) or not callable(self.wa_authority) or self.wa_profile_client is None or not callable(self.wa_qualify)
             ):
@@ -2542,6 +2556,10 @@ class GatewayConfigurationBackend:
         if service_id == "transform":
             return await self.transform_configuration_readiness(configuration, version, product_id, project_id)
         if service_id == "devops":
+            if "investigation" in version.settings.get("capabilities", []):
+                from src.l5_devops_readiness import investigation_readiness
+
+                result = await investigation_readiness(self, configuration, version)
             observations = []
             if self.devops_integration_observer is not None and (version.settings.get("devops") or {}).get("integrations"):
                 observations = await self.devops_integration_observer(
@@ -2549,15 +2567,22 @@ class GatewayConfigurationBackend:
                 )
                 result["provider_contacted"] = True
             result["integrations"] = integration_readiness(version.settings, observations, configuration_revision=version.revision)
-            result["ready"] = result["ready"] and all(
+            integrations_ready = all(
                 item["status"] == "ready" and not item.get("events", {}).get("requested_mode_unavailable") for item in result["integrations"]
             )
+            if not integrations_ready:
+                result["gaps"] = list(dict.fromkeys([*result["gaps"], "integration_not_ready"]))
+            result["ready"] = result["ready"] and integrations_ready
         return result
 
     async def options(self, product_id, project_id, service_id):
         profile = await self.profile(product_id, project_id)
         _, _, available = await self.profile_inputs(profile, product_id, project_id, service_id)
         options = configuration_options(profile, available, service_id)
+        if service_id == "finops":
+            # The existing switch admits inquiries, not adoption setup. A true
+            # value is permission to check readiness, never runtime qualification.
+            options["admissions_enabled"] = finops_admissions_enabled()
         if service_id == "transform":
             try:
                 _, version = await self.current(product_id, project_id, service_id)

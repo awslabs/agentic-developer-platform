@@ -10,6 +10,9 @@ export interface SecurityOptions {
 }
 
 export interface SecuritySettings {
+  limits?: SecurityLimits;
+  purpose?: string;
+  classification?: string;
   profile_ref: RecordReference;
   source_refs: RecordReference[];
   connection_ref?: RecordReference;
@@ -21,6 +24,16 @@ export interface SecuritySettings {
   overrides: { field: string; reason: string; value: unknown }[];
   triggers: { trigger_id: string; kind: string; enabled: boolean; capability?: string; binding_id?: string; source_refs: RecordReference[]; debounce_seconds: number; schedule?: string }[];
   monitoring?: { poll_interval_seconds?: number; poll_grace_seconds?: number; stall_after_seconds?: number };
+}
+
+export interface SecurityLimits {
+  deadline_seconds: number;
+  max_provider_attempts: number;
+  max_polls: number;
+  concurrency: number;
+  max_cost: string;
+  currency: 'USD';
+  policy_ref: RecordReference;
 }
 
 export interface SecurityScope { tenant_id: string; product_id: string; project_id: string; relationship_revision: string }
@@ -54,7 +67,7 @@ export interface WellArchitectedOptions extends Omit<SecurityOptions, 'capabilit
   capabilities: 'architecture_review'[];
 }
 export type WellArchitectedConfiguration = Omit<SecurityConfiguration, 'settings'> & {
-  settings: SecuritySettings & { service_id: 'well_architected'; capabilities: 'architecture_review'[];
+  settings: Omit<SecuritySettings, 'capabilities'> & { service_id: 'well_architected'; capabilities: 'architecture_review'[];
     well_architected: WellArchitectedSettings; purpose?: string; classification?: string };
 };
 export const wellArchitectedPath = (productId: string, projectId: string) =>
@@ -63,12 +76,26 @@ export const getWellArchitectedOptions = (productId: string, projectId: string) 
   apiClient.get<WellArchitectedOptions>(`${wellArchitectedPath(productId, projectId)}/configuration/options`);
 export const getWellArchitectedConfiguration = (productId: string, projectId: string) =>
   apiClient.requestWithEtag<WellArchitectedConfiguration>(`${wellArchitectedPath(productId, projectId)}/configuration`);
+export interface WellArchitectedProviderInput {
+  connection_ref: RecordReference;
+  region: string;
+  execution_role_arn: string;
+  source_bucket: string;
+}
+export interface WellArchitectedProviderSelection {
+  provider_contacted: true;
+  native_qualified: false;
+  execution_role_ref: RecordReference;
+  source_store_ref: RecordReference;
+}
+export const validateWellArchitectedProviderSelection = (productId: string, projectId: string, selection: WellArchitectedProviderInput) =>
+  apiClient.post<WellArchitectedProviderSelection>(`${wellArchitectedPath(productId, projectId)}/configuration/provider-selection`, selection);
 export const checkWellArchitectedConfiguration = (productId: string, projectId: string) =>
   apiClient.post<{ ready: boolean; gaps: string[] }>(`${wellArchitectedPath(productId, projectId)}/configuration/check`);
 export const saveWellArchitectedConfiguration = (
   productId: string, projectId: string, choices: { service_id: 'well_architected'; capabilities: ['architecture_review']; enabled: boolean;
     source_refs?: RecordReference[]; connection_ref?: RecordReference; region?: string;
-    well_architected: WellArchitectedSettings; overrides?: SecuritySettings['overrides'] },
+    well_architected: WellArchitectedSettings; overrides?: SecuritySettings['overrides']; triggers?: SecuritySettings['triggers'] },
   etag?: string, receipt = productReceipt(),
 ) => apiClient.requestWithEtag<WellArchitectedConfiguration>(`${wellArchitectedPath(productId, projectId)}/configuration`, {
   method: 'PUT', headers: { 'Idempotency-Key': receipt, ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) }, body: choices,
@@ -169,7 +196,7 @@ export interface DevOpsSettings {
   source_refs: RecordReference[];
   region?: string;
   capabilities: DevOpsCapability[];
-  enabled: false;
+  enabled: boolean;
   visibility: 'only_me' | 'product_team';
   exclusions: string[];
   overrides: { field: string; reason: string; value: string | RecordReference | RecordReference[] }[];
@@ -208,7 +235,7 @@ export const saveDevOpsConfiguration = (
 
 export type DevOpsBinding = Omit<SecurityBinding, 'readiness'> & {
   assets?: { kind: string; status: string; reason?: string }[];
-  readiness: { capability: string; state: string; reason_codes: string[]; configuration_revision?: number; binding_generation?: number; valid_until?: string }[];
+  readiness: (SecurityReadinessEntry & { configuration_revision?: number; binding_generation?: number; valid_until?: string })[];
 };
 export type DevOpsRun = Omit<SecurityRun, 'input'> & { origin?: 'adp_submitted' | 'native' };
 export type DevOpsResult = Omit<SecurityResult, 'provider_outcome'> & { origin?: 'adp_submitted' | 'native'; service_id?: string; native_event_ref?: RecordReference; provider_outcome?: 'completed' | 'failed' | 'stopped' | 'outcome_unknown' };
@@ -276,6 +303,11 @@ export const getSecurityOptions = (productId: string, projectId: string) =>
 
 export const getSecurityConfiguration = (productId: string, projectId: string) =>
   apiClient.requestWithEtag<SecurityConfiguration>(`${securityPath(productId, projectId)}/configuration`);
+
+export const refreshSecurityProfile = (productId: string, projectId: string, profileRef: RecordReference, etag: string, receipt: string) =>
+  apiClient.requestWithEtag<SecurityConfiguration>(`${securityPath(productId, projectId)}/configuration/refresh`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Match': etag }, body: { profile_ref: profileRef },
+  });
 
 export const saveSecurityConfiguration = (
   productId: string, projectId: string, settings: Partial<Omit<SecuritySettings, 'profile_ref'>>,
@@ -353,7 +385,7 @@ export interface SecurityBindingOperation {
 }
 
 export type BindingAction = 'create' | 'link' | 'check' | 'update' | 'suspend' | 'resume' | 'unlink' | 'cleanup';
-export type BindingRequest = { action: BindingAction; configuration_revision: number; binding_id?: string; native_resource_ref?: RecordReference; owned_cleanup_confirmed?: true };
+export type BindingRequest = { action: BindingAction; configuration_revision: number; binding_id?: string; native_resource_ref?: RecordReference; native_model_ref?: RecordReference; owned_cleanup_confirmed?: true };
 
 export const listSecurityBindings = (productId: string, projectId: string) =>
   apiClient.get<{ items: SecurityBinding[] }>(`${securityPath(productId, projectId)}/bindings`);
@@ -555,10 +587,12 @@ export interface FinOpsResult {
     delta: string | null; display_quantum: string | null; reason: string | null };
   billing_scope: { account_ids: string[]; view_ref: string; snapshot_artifact: FinOpsArtifact };
 }
-const finOpsPath = (productId: string, projectId: string) =>
+export const finOpsPath = (productId: string, projectId: string) =>
   `/v1/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/services/finops`;
 export const getFinOpsOptions = (productId: string, projectId: string) =>
-  apiClient.get<{ unavailable_reasons: string[]; connections?: RecordReference[]; regions?: string[] }>(`${finOpsPath(productId, projectId)}/configuration/options`);
+  apiClient.get<{ unavailable_reasons: string[]; connections?: RecordReference[]; regions?: string[]; capabilities?: string[];
+    admissions_enabled?: boolean;
+    readiness?: { capability: string; status: string; gaps: string[] } }>(`${finOpsPath(productId, projectId)}/configuration/options`);
 export const getFinOpsConfiguration = (productId: string, projectId: string) =>
   apiClient.requestWithEtag<FinOpsConfiguration>(`${finOpsPath(productId, projectId)}/configuration`);
 export const saveFinOpsConfiguration = (productId: string, projectId: string, choices: Record<string, unknown>, etag?: string, receipt = productReceipt()) =>

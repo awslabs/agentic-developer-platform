@@ -28,7 +28,7 @@ jobs:
           python3 modules/insights/poc/devlake/provider_profile_source.py \
             --config "$ADP_DEVLAKE_PROBE_CONFIG" --manifest "$LAUNCH_MANIFEST" \
             --revision "$GITHUB_SHA" --output "$RUNNER_TEMP/observation.json"
-      - uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: devlake-provider-profile-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json

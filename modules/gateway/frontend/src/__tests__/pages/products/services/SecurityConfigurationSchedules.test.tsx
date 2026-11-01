@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import SecurityConfiguration from '@/pages/products/services/SecurityConfiguration';
 import { getSecurityConfiguration, getSecurityOptions, listSecurityBindings, saveSecurityConfiguration } from '@/services/l5Services';
@@ -88,6 +88,30 @@ describe('Security scheduled assessments in the configuration page', () => {
     expect(threatRow).toHaveTextContent('Binding readiness: select a ready binding');
     await userEvent.selectOptions(screen.getByLabelText('Schedule binding for threat_model'), 'binding-other');
     expect(threatRow).toHaveTextContent(expected);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+
+  it('retains source, connection and trigger selections when reference fields arrive in a different order', async () => {
+    const reordered = <T extends object,>(ref: T): T => Object.fromEntries(Object.entries(ref).reverse()) as T;
+    const manual = { trigger_id: 'manual-code', kind: 'manual', enabled: true, capability: 'code_review', binding_id: 'binding-code', source_refs: [reordered(commitSource)], debounce_seconds: 0 };
+    vi.mocked(getSecurityConfiguration).mockResolvedValue({ value: { ...configurationValue, settings: {
+      ...configurationValue.settings, source_refs: configurationValue.settings.source_refs.map(reordered),
+      connection_ref: reordered(connection), triggers: [...configurationValue.settings.triggers.map(trigger => ({ ...trigger, source_refs: trigger.source_refs.map(reordered) })), manual],
+    } }, etag: '"configuration-four"' } as never);
+    mount();
+    await screen.findByLabelText('Scheduled threat_model');
+    expect(screen.getByLabelText('AWS connection')).toHaveValue('0');
+    expect(within(screen.getByRole('group', { name: 'Source revisions for Security' })).getAllByRole('checkbox').every(input => (input as HTMLInputElement).checked)).toBe(true);
+    expect(within(screen.getByRole('group', { name: 'Trigger source revisions' })).getByRole('checkbox')).toBeChecked();
+    expect(within(screen.getByLabelText('Scheduled threat_model')).getByRole('checkbox', { name: /design-doc/ })).toBeChecked();
+    expect(within(screen.getByLabelText('Scheduled code_review')).getByRole('checkbox', { name: /repo-one/ })).toBeChecked();
+    await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
+    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledTimes(1));
+    const saved = vi.mocked(saveSecurityConfiguration).mock.calls[0][2];
+    expect(saved.connection_ref).toEqual(connection);
+    expect(saved.overrides).toEqual([]);
+    expect(saved.triggers).toEqual(expect.arrayContaining([manual, ...configurationValue.settings.triggers]));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 

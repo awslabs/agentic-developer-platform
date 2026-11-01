@@ -76,8 +76,8 @@ export default function SecurityEvidencePanel({ productId, projectId, tenantId, 
   }
 
   return <details className="border rounded p-3">
-    <summary>Release acceptance check</summary>
-    <p>The Product owner approves the exact information shared with this release. Use your own ADP login to perform and confirm the requested check.</p>
+    <summary>Advanced release verification</summary>
+    <p>Verify evidence for a release using your own ADP login. Owner approval here only permits sharing the selected evidence; it does not authorize Security assessments.</p>
     <label>Request ID <input value={requestId} onChange={event => { generation.current += 1; setBusy(false); setRequestId(event.target.value); setView(null); setPrepared(false); onChallenge(null); }} /></label>
     <label>Observer user ID (leave blank to perform the check yourself) <input value={observerId} onChange={event => { generation.current += 1; setBusy(false); setObserverId(event.target.value); setView(null); setPrepared(false); onChallenge(null); }} /></label>
     <div className="flex flex-wrap gap-2">

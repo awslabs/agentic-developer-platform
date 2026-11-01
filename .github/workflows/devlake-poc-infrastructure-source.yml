@@ -43,9 +43,18 @@ jobs:
             --config "$ADP_DEVLAKE_SOURCE_CONFIG" --manifest "$LAUNCH_MANIFEST" \
             --revision "$GITHUB_SHA" --phase "$SOURCE_PHASE" \
             --output "$RUNNER_TEMP/observation.json"
-      - uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/upload-ci-evidence-s3
+        if: inputs.phase == 'active'
         with:
-          name: devlake-infrastructure-${{ inputs.phase }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: devlake-infrastructure-active-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observation.json
+          if-no-files-found: error
+          retention-days: 7
+      # source_reader.approved_reader consumes this exact finalized cleanup handoff.
+      - uses: actions/upload-artifact@v4
+        if: inputs.phase == 'finalized'
+        with:
+          name: devlake-infrastructure-finalized-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/observation.json
           if-no-files-found: error
           retention-days: 7

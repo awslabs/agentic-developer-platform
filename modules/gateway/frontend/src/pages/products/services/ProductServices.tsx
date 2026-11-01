@@ -4,6 +4,7 @@ import SecurityConfiguration from './SecurityConfiguration';
 import SecurityBindings from './SecurityBindings';
 import SecurityRuns from './SecurityRuns';
 import SecurityResults from './SecurityResults';
+import { ServiceJourney } from './L5ServiceJourney';
 import DevOpsServiceTab from './DevOpsServiceTab';
 import FinOpsServiceTab from './FinOpsServiceTab';
 import TransformServiceTab from './TransformServiceTab';
@@ -37,12 +38,12 @@ export default function ProductServices({ productId, projectId, tenantId, active
     {revoked ? <div role="alert">Security access is unavailable. Previously shown details have been removed.
       <button type="button" onClick={() => { setConfiguration(null); setAccessEpoch(current => current + 1); accessDenied.current = false; setRevoked(false); }}>Refresh Security access</button>
     </div> : <div key={accessEpoch} className="space-y-5">
-      <SecurityConfiguration productId={productId} projectId={projectId} tenantId={tenantId} onRead={onRead} onAccessDenied={onAccessDenied} />
-      {configuration && <>
-        <SecurityBindings productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />
-        <SecurityRuns productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />
-        <SecurityResults productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />
-      </>}
+      <ServiceJourney service="security">
+        <SecurityConfiguration productId={productId} projectId={projectId} tenantId={tenantId} onRead={onRead} onAccessDenied={onAccessDenied}
+          bindingsPanel={<SecurityBindings productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />}
+          assessmentsPanel={<SecurityRuns productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />}
+          resultsPanel={<SecurityResults productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />} />
+      </ServiceJourney>
     </div>}
     </>}
   </div>;

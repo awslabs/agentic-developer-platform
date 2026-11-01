@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import WellArchitectedServiceTab from '@/pages/products/services/WellArchitectedServiceTab';
 import { compareWellArchitectedResults, checkWellArchitectedConfiguration, getWellArchitectedConfiguration, getWellArchitectedOptions, saveWellArchitectedConfiguration,
@@ -29,6 +29,53 @@ describe('Well-Architected Product tab', () => {
     vi.mocked(listWellArchitectedBindings).mockResolvedValue({ items: [] });
     vi.mocked(listWellArchitectedRuns).mockResolvedValue({ items: [] });
     vi.mocked(listWellArchitectedResults).mockResolvedValue({ items: [] }); });
+
+  it('keeps the journey available before a review draft is saved', async () => {
+    vi.mocked(getWellArchitectedConfiguration).mockRejectedValue({ status: 404 });
+    render(<WellArchitectedServiceTab {...props} />);
+    await screen.findByLabelText('Authorized connection');
+    const navigation = screen.getByRole('navigation', { name: 'Well-Architected service sections' });
+    for (const [name, step] of [['Setup', 'setup'], ['Capabilities', 'capabilities'], ['Runs & schedules', 'runs'], ['Results', 'results']]) {
+      expect(screen.getByRole('region', { name })).toHaveAttribute('id', `l5-well_architected-${step}`);
+      expect(within(navigation).getByRole('link', { name })).toHaveAttribute('href', `#l5-well_architected-${step}`);
+    }
+    expect(screen.queryByRole('button', { name: 'Set up review binding' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start source-only review' })).not.toBeInTheDocument();
+    expect(startWellArchitectedBinding).not.toHaveBeenCalled();
+  });
+
+  it('separates setup, source-only capabilities, runs, and results without resetting drafts or read receipts', async () => {
+    const run = { run_id: 'run-one', scope: configuration.value.scope, revision: 2, state: 'completed', provider_state: 'completed' };
+    vi.mocked(listWellArchitectedRuns).mockResolvedValue({ items: [run] } as never);
+    vi.mocked(getWellArchitectedRun).mockResolvedValue({ value: run, etag: '"run-two"' } as never);
+    render(<WellArchitectedServiceTab {...props} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'run-one: completed (completed)' }));
+    const setup = screen.getByRole('region', { name: 'Setup' });
+    const capabilities = screen.getByRole('region', { name: 'Capabilities' });
+    const runs = screen.getByRole('region', { name: 'Runs & schedules' });
+    const results = screen.getByRole('region', { name: 'Results' });
+    expect(within(setup).getByRole('group', { name: 'Pinned review sources' })).toBeInTheDocument();
+    expect(within(setup).getByRole('button', { name: 'Set up review binding' })).toBeInTheDocument();
+    expect(within(capabilities).getByRole('group', { name: 'Review pillars' })).toBeInTheDocument();
+    expect(within(capabilities).getByText(/Review mode: source only/)).toBeInTheDocument();
+    expect(within(capabilities).getByRole('article', { name: 'AWS resource inspection' })).toHaveTextContent('Not available yet');
+    expect(within(runs).getByRole('button', { name: 'Check review readiness' })).toBeInTheDocument();
+    expect(within(runs).getByRole('button', { name: 'Start source-only review' })).toBeDisabled();
+    expect(within(runs).getByRole('complementary', { name: 'Well-Architected schedules' })).toHaveTextContent('Daily review schedules (UTC)');
+    expect(within(results).getByText('No retained review results are visible.')).toBeInTheDocument();
+    expect(within(setup).queryByRole('button', { name: 'Start source-only review' })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Provider region'), 'draft-region');
+    await userEvent.click(screen.getByLabelText('RESILIENCE'));
+    const navigation = screen.getByRole('navigation', { name: 'Well-Architected service sections' });
+    await userEvent.click(within(navigation).getByRole('link', { name: 'Results' }));
+    await userEvent.click(within(navigation).getByRole('link', { name: 'Capabilities' }));
+    expect(screen.getByLabelText('Provider region')).toHaveValue('draft-region');
+    expect(screen.getByLabelText('RESILIENCE')).toBeChecked();
+    expect(within(runs).getByText(/Run revision 2: completed/)).toBeInTheDocument();
+    expect(listWellArchitectedRuns).toHaveBeenCalledTimes(1);
+    expect(saveWellArchitectedConfiguration).not.toHaveBeenCalled();
+    expect(submitWellArchitectedRun).not.toHaveBeenCalled();
+  });
 
   it('shows provenance and checks readiness without starting a run', async () => {
     render(<WellArchitectedServiceTab {...props} />);
@@ -147,12 +194,71 @@ describe('Well-Architected review actions', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Previously shown details were removed');
     expect(screen.queryByRole('button', { name: 'Set up review binding' })).not.toBeInTheDocument();
   });
+  it.each([
+    ['options', true], ['configuration', true], ['configuration', false],
+  ] as const)('keeps writes and execution blocked after a failed %s refresh (ready binding: %s) until fresh readback succeeds', async (failedRead, hasBinding) => {
+    const current = { ...configuration, value: { ...configuration.value, state: 'ready', gaps: [],
+      settings: { ...configuration.value.settings, enabled: true, connection_ref: connection, region: 'eu-west-1' } } };
+    const scope = current.value.scope;
+    const reviewRun = { scope, run_id: 'run-one', revision: 2, state: 'completed', provider_state: 'completed' };
+    const reviewResult = { scope, result_id: 'result-one', run_id: 'run-one', revision: 3, service_id: 'well_architected', coverage: 'partial', coverage_mode: 'selected_snapshot' };
+    vi.mocked(getWellArchitectedConfiguration).mockResolvedValue(current as never);
+    vi.mocked(checkWellArchitectedConfiguration).mockResolvedValue({ ready: true, gaps: [] });
+    vi.mocked(listWellArchitectedBindings).mockResolvedValue({ items: hasBinding
+      ? [{ binding_id: 'binding-one', scope, state: 'ready', configuration_id: 'config-one' }] : [] } as never);
+    vi.mocked(listWellArchitectedRuns).mockResolvedValue({ items: [reviewRun] } as never);
+    vi.mocked(listWellArchitectedResults).mockResolvedValue({ items: [reviewResult] } as never);
+    vi.mocked(getWellArchitectedResult).mockResolvedValue({ value: reviewResult, etag: '"3"' } as never);
+    render(<WellArchitectedServiceTab {...props} />);
+    await userEvent.click(await screen.findByRole('button', { name: /result-one: coverage partial/ }));
+    await screen.findByText(/Source-only evidence is not deployment verification/);
+    await userEvent.type(screen.getByLabelText('Reason for explicit choices'), 'Preserve this draft');
+    const save = screen.getByRole('button', { name: 'Save review draft' });
+    const setup = screen.getByRole('button', { name: 'Set up review binding' });
+    const start = screen.getByRole('button', { name: 'Start source-only review' });
+    const check = screen.getByRole('button', { name: 'Check review readiness' });
+    const refresh = screen.getByRole('button', { name: 'Refresh Well-Architected access' });
+    if (hasBinding) {
+      await userEvent.selectOptions(screen.getByLabelText('Ready binding'), 'binding-one');
+      await userEvent.click(check);
+      await waitFor(() => expect(start).toBeEnabled());
+    } else expect(setup).toBeEnabled();
+    expect(save).toBeEnabled();
+    vi.mocked(failedRead === 'options' ? getWellArchitectedOptions : getWellArchitectedConfiguration).mockRejectedValueOnce({ status: 503 });
+    await userEvent.click(refresh);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refresh successfully before saving or starting work');
+    expect(save).toBeDisabled(); expect(setup).toBeDisabled(); expect(start).toBeDisabled();
+    expect(screen.getByLabelText('Reason for explicit choices')).toHaveValue('Preserve this draft');
+    expect(screen.getByLabelText('Reason for explicit choices')).toBeDisabled();
+    expect(screen.getByText(/Source-only evidence is not deployment verification/)).toBeInTheDocument();
+    // A fresh readiness result must not unlock actions against failed configuration readback.
+    await userEvent.click(check);
+    await screen.findByText('Readiness: ready; gaps: none');
+    expect(save).toBeDisabled(); expect(setup).toBeDisabled(); expect(start).toBeDisabled();
+    await userEvent.click(save); await userEvent.click(setup); await userEvent.click(start);
+    expect(saveWellArchitectedConfiguration).not.toHaveBeenCalled();
+    expect(startWellArchitectedBinding).not.toHaveBeenCalled();
+    expect(submitWellArchitectedRun).not.toHaveBeenCalled();
+    vi.mocked(getWellArchitectedConfiguration).mockResolvedValue({ ...current, value: { ...current.value, revision: 2 } } as never);
+    await userEvent.click(refresh);
+    await screen.findByText(/Latest saved configuration loaded/);
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(screen.getByLabelText('Reason for explicit choices')).toHaveValue('Preserve this draft');
+    expect(screen.getByLabelText('Reason for explicit choices')).toBeEnabled();
+    if (hasBinding) {
+      await waitFor(() => expect(check).toBeEnabled());
+      await userEvent.click(check);
+      await waitFor(() => expect(start).toBeEnabled());
+    } else await waitFor(() => expect(setup).toBeEnabled());
+  });
   it('starts with a ready binding and reads scoped run and source-only result revisions', async () => {
     const scope = configuration.value.scope;
     const binding = { binding_id: 'binding-one', scope, state: 'ready', configuration_id: 'config-one' };
     const reviewRun = { scope, run_id: 'run-one', revision: 2, state: 'queued', provider_state: 'unknown' };
     const reviewResult = { scope, result_id: 'result-one', run_id: 'run-one', revision: 3, service_id: 'well_architected', coverage: 'partial', coverage_mode: 'selected_snapshot' };
-    vi.mocked(getWellArchitectedConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value, state: 'ready' } } as never);
+    vi.mocked(getWellArchitectedConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value,
+      settings: { ...configuration.value.settings, enabled: true } } } as never);
+    vi.mocked(checkWellArchitectedConfiguration).mockResolvedValue({ ready: true, gaps: [] });
     vi.mocked(listWellArchitectedBindings).mockResolvedValue({ items: [binding] } as never);
     vi.mocked(listWellArchitectedRuns).mockResolvedValue({ items: [reviewRun] } as never);
     vi.mocked(listWellArchitectedResults).mockResolvedValue({ items: [reviewResult] } as never);
@@ -161,6 +267,9 @@ describe('Well-Architected review actions', () => {
     render(<WellArchitectedServiceTab {...props} />);
     await screen.findByRole('button', { name: /run-one: queued/ });
     await userEvent.selectOptions(screen.getByLabelText('Ready binding'), 'binding-one');
+    expect(screen.getByRole('button', { name: 'Start source-only review' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Check review readiness' }));
+    await screen.findByText('Readiness: ready; gaps: none');
     await userEvent.click(screen.getByRole('button', { name: 'Start source-only review' }));
     await waitFor(() => expect(submitWellArchitectedRun).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 1, [source]));
     await userEvent.click(screen.getByRole('button', { name: /result-one: coverage partial/ }));

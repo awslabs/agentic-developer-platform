@@ -1620,6 +1620,7 @@ class PilotWorkflowContractTests(FreshnessWindowTests):
         self.assertIn("  qualify:\n", workflow)
         self.assertIn("needs: [window-11]", workflow)
         self.assertIn("name: devlake-pilot-${{ github.run_id }}-${{ github.run_attempt }}", workflow)
+        self.assertIn("uses: actions/upload-artifact@v4\n        with:\n          name: devlake-pilot-${{ github.run_id }}-${{ github.run_attempt }}", workflow)
         self.assertIn("path: ${{ runner.temp }}/summary.json", workflow)
         self.assertIn("if-no-files-found: error", workflow)
         self.assertIn("--output \"$RUNNER_TEMP/summary.json\"", workflow)
@@ -1941,6 +1942,8 @@ class ProviderProfileSourceTests(unittest.TestCase):
         self.assertIn("secrets.ADP_DEVLAKE_PROBE_CONFIG", contents)
         self.assertIn("--revision \"$GITHUB_SHA\"", contents)
         self.assertIn("devlake-provider-profile-${{ github.run_id }}-${{ github.run_attempt }}", contents)
+        self.assertIn("uses: ./.github/actions/upload-ci-evidence-s3", contents)
+        self.assertNotIn("actions/upload-artifact@", contents)
         self.assertIn("if-no-files-found: error", contents)
 
     def test_command_writes_bounded_private_measurement_not_criterion_receipt(self):
@@ -2094,7 +2097,10 @@ class InfrastructureSourceTests(unittest.TestCase):
         self.assertIn("adp-devlake-finalizer", text)
         self.assertIn("adp-devlake-campaign", text)
         self.assertIn("secrets.ADP_DEVLAKE_SOURCE_CONFIG", text)
-        self.assertIn("devlake-infrastructure-${{ inputs.phase }}-${{ github.run_id }}-${{ github.run_attempt }}", text)
+        self.assertIn("uses: ./.github/actions/upload-ci-evidence-s3\n        if: inputs.phase == 'active'", text)
+        self.assertIn("devlake-infrastructure-active-${{ github.run_id }}-${{ github.run_attempt }}", text)
+        self.assertIn("uses: actions/upload-artifact@v4\n        if: inputs.phase == 'finalized'", text)
+        self.assertIn("devlake-infrastructure-finalized-${{ github.run_id }}-${{ github.run_attempt }}", text)
         self.assertIn("if-no-files-found: error", text)
 
     def test_versioned_s3_reader_refuses_missing_or_mismatched_objects(self):
@@ -2270,6 +2276,8 @@ class NativeSourceTests(unittest.TestCase):
         self.assertIn("secrets.ADP_DEVLAKE_NATIVE_SOURCE_CONFIG", text)
         self.assertIn("environment: adp-devlake-campaign", text)
         self.assertIn("devlake-native-readback-${{ github.run_id }}-${{ github.run_attempt }}", text)
+        self.assertIn("uses: ./.github/actions/upload-ci-evidence-s3", text)
+        self.assertNotIn("actions/upload-artifact@", text)
         self.assertIn("if-no-files-found: error", text)
 
 
@@ -2347,6 +2355,7 @@ class GenericDeliveryTests(unittest.TestCase):
         for name in ("adp_correlation", "adp_source_revision", "adp_definition_revision", "adp_contract_digest"):
             self.assertIn(name + ": ${{ inputs." + name + " }}", workflow)
         self.assertIn("name: devlake-pilot-delivery-${{ github.run_attempt }}", workflow)
+        self.assertIn("uses: actions/upload-artifact@v4\n        with:\n          name: devlake-pilot-delivery-${{ github.run_attempt }}", workflow)
         self.assertIn("path: ${{ runner.temp }}/delivery.json", workflow)
         self.assertIn("--summary \"$RUNNER_TEMP/summary.json\"", workflow)
         reader = self.reader_module.approved_reader(self.manifest, self.plan, self.bindings, self.github)

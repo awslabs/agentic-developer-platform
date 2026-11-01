@@ -31,6 +31,12 @@ from tests.orchestration.test_policy_admission import APPROVER, ORG_A
 @pytest.fixture
 async def effect_case(scope_case, db_session_factory, monkeypatch):  # noqa: F811
     c = scope_case
+    # The scope fixture inserts minimal ORM rows directly. Select Investigation
+    # and its persisted visibility before hashing/preparing the challenge so the
+    # canonical check exercises Investigation's real worker-readiness gate.
+    c.version.settings = {**c.version.settings, "visibility": "only_me", "capabilities": ["investigation"]}
+    c.version.hash = effects.digest(c.version.settings)
+    await c.db.commit()
     c.human = HumanControlSession(user_id=APPROVER, tenant_id=ORG_A, expires_at=c.now + timedelta(hours=1))
     c.challenge = await observations.prepare(c.db, flow_id=c.flow.id, human=c.human, request=c.request)
     await c.db.commit()
@@ -85,10 +91,16 @@ async def test_real_canonical_check_records_before_after_and_historical_reader(e
     app.include_router(create_router(lambda: c.wrapper))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(f"/v1/products/{c.product.id}/projects/{c.project.id}/services/devops/configuration/check")
-    assert response.status_code == 200 and response.json()["ready"] is True
+    # A successful canonical check records its result even when runtime is not
+    # ready: this effect fixture does not install a worker publisher.
+    assert response.status_code == 200 and response.json()["ready"] is False
+    assert response.json()["gaps"] == ["work_queue_unavailable"]
+    assert response.json()["capability"] == "investigation"
+    assert response.json()["configuration_hash"] == c.version.hash == c.challenge["snapshot"]["selection"]["configuration_sha256"]
     facts = await read_effect(c.db, flow_id=c.flow.id, challenge_id=c.challenge["challenge_id"], human=c.human)
     assert [row["phase"] for row in facts["events"]] == ["before", "after"]
     assert facts["events"][1]["response_sha256"] == effects.digest(response.json())
+    assert facts["events"][1]["readiness"] == {"ready": False, "provider_contacted": False}
     assert facts["outcome"] == "returned" and facts["provenance"] == "authenticated-canonical-request-effect"
     assert facts["release_check_completed"] is facts["native_qualified"] is False
     # The same challenge cannot be reused, even after a successful response.

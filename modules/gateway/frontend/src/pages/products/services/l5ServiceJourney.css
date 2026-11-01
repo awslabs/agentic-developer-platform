@@ -1,0 +1,26 @@
+.l5-service-journey { min-width: 0; display: grid; gap: 20px; }
+.l5-journey-nav { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; }
+.l5-journey-nav a { display: flex; align-items: center; gap: 9px; padding: 12px; border: 1px solid var(--product-line, #d7dfe9); border-radius: 8px; color: var(--product-ink, #18263c); background: var(--color-white, white); font-size: 13px; font-weight: 600; }
+.l5-journey-nav a:hover { border-color: #91ace1; background: #f2f6ff; }
+.l5-journey-nav a:focus-visible { outline: 3px solid #6d9bea; outline-offset: 3px; }
+.l5-journey-nav span { display: grid; place-items: center; width: 24px; height: 24px; flex-shrink: 0; background: #edf3ff; color: #245ac4; border-radius: 50%; }
+.l5-service-section { scroll-margin-top: 24px; overflow-wrap: anywhere; }
+.l5-service-section > * + *, .l5-service-section form > * + * { margin-top: 16px; }
+.l5-service-section header { padding-bottom: 12px; border-bottom: 1px solid var(--product-line, #d7dfe9); }
+.l5-service-section h3 { font-size: 14px; font-weight: 650; }
+.l5-profile-summary > * + * { margin-top: 10px; }
+.l5-profile-summary > a { display: inline-block; color: #245ac4; font-size: 13px; text-decoration: underline; }
+.l5-table-scroll { overflow-x: auto; }
+.l5-profile-summary table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.l5-profile-summary th, .l5-profile-summary td { text-align: left; vertical-align: top; padding: 10px; border-bottom: 1px solid var(--product-line, #d7dfe9); }
+.l5-profile-summary th { font-weight: 600; }
+.l5-profile-summary td { max-width: 400px; overflow-wrap: anywhere; }
+.l5-capability-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(250px,100%),1fr)); gap: 12px; }
+.l5-capability { padding: 16px; border: 1px solid var(--product-line, #d7dfe9); border-radius: 8px; }
+.l5-capability p { margin-top: 8px; font-size: 13px; }
+.l5-capability-state { font-weight: 600; color: var(--product-ink, #18263c); }
+.l5-schedule-availability { padding: 14px; background: var(--color-gray-50, #f8fafc); border-radius: 8px; font-size: 13px; }
+.l5-service-section details { border-top: 1px solid var(--product-line, #d7dfe9); padding-top: 12px; }
+.l5-service-section details > * + * { margin-top: 12px; }
+.l5-service-section pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow: auto; font-size: 12px; }
+@media (max-width: 650px) { .l5-journey-nav { grid-template-columns: repeat(2,minmax(0,1fr)); } }
