@@ -45,6 +45,18 @@ keys=('AGENT_WORKER_IMAGE_DIGESTS','ADP_TASK_WORKER_IMAGE_DIGESTS')
 print(json.dumps({'worker_trust_sha256':hashlib.sha256(json.dumps(
  {k:os.environ.get(k,'') for k in keys},sort_keys=True,separators=(',',':')).encode()).hexdigest()}))
 """
+INACTIVE_BOOTSTRAP_READ = """import json,os
+flags=('AGENT_AUTHORITY_ENABLED','ADP_WORK_CLAIMS_ENABLED','ADP_RUN_TASKS_ENABLED',
+ 'ADP_TASK_API_ADMISSION_ENABLED','ADP_TASK_API_WORKER_ENABLED','ADP_TASK_API_RECOVERY_ENABLED',
+ 'ADP_TASK_API_HUMAN_ENABLED')
+trust=('AGENT_WORKER_IMAGE_DIGESTS','ADP_TASK_WORKER_IMAGE_DIGESTS')
+references=('AGENT_WORKER_ROLE_ARN','AGENT_TASK_SOURCE_ROLE_ARN',
+ 'AGENT_DISPATCH_QUEUE_URL','ADP_RUN_TASK_QUEUE_URL','ADP_TASK_API_QUEUE_URL')
+print(json.dumps({
+ 'authority_disabled':all(os.environ.get(k,'').lower() in ('','false') for k in flags),
+ 'worker_trust_unconfigured':all(os.environ.get(k,'') in ('','disabled') for k in trust),
+ 'worker_references_absent':all(not os.environ.get(k,'') for k in references)}))
+"""
 RUNTIME_READ = """import hashlib,json,os
 from pathlib import Path
 print(json.dumps({
@@ -547,20 +559,27 @@ class WorkerTrust(Writers):
     The source ConfigMap is reread throughout the rollout. Existing deployment
     images and every setting except these two env entries remain unchanged.
     Old terminating pods must also leave before worker promotion is safe.
+    Gateway bootstrap alone can prove absent, entirely inactive authority;
+    shared worker rollout never opts into that read-only exception.
     """
 
     patch_primary = True
 
-    def __init__(self, *, namespace, image, inventory, timeout=1200):
+    def __init__(self, *, namespace, image, inventory, timeout=1200, allow_inactive_bootstrap=False):
         super().__init__(namespace=namespace, image=image, inventory=inventory, source_hashes=None, timeout=timeout)
         self.trust = self.authority_uid = None
         self.preview = False
         self.verify_only = False
+        self.allow_inactive_bootstrap = allow_inactive_bootstrap
+        self.inactive_bootstrap = False
 
     def run(self, *, preview=False, verify_only=False):
         self.preview = preview
         self.verify_only = verify_only
-        return super().run(preview=preview, verify_only=verify_only)
+        result = super().run(preview=preview, verify_only=verify_only)
+        if self.inactive_bootstrap:
+            result.update(status="inactive_bootstrap", worker_authority_config_present=False, trust_mutations=0)
+        return result
 
     def permissions(self):
         super().permissions()
@@ -568,7 +587,18 @@ class WorkerTrust(Writers):
             raise ValueError("Release identity lacks access to worker authority ConfigMap")
 
     def snapshot(self):
-        cm = json.loads(self.kubectl("get", "configmap/adp-worker-authority-config", "-o", "json"))
+        raw = self.kubectl("get", "configmap/adp-worker-authority-config", "--ignore-not-found", "-o", "json")
+        if not raw:
+            if not self.allow_inactive_bootstrap or self.trust is not None or self.authority_uid is not None:
+                raise ValueError("Worker authority ConfigMap is missing or disappeared during rollout")
+            # Gateway can precede worker installation. Absence only permits a
+            # read-only proof that every running/terminating writer is inactive;
+            # permission/transport errors are never converted into absence.
+            self.inactive_bootstrap = True
+            return super().snapshot()
+        if self.inactive_bootstrap:
+            raise ValueError("Worker authority ConfigMap appeared during inactive bootstrap verification")
+        cm = json.loads(raw)
         trust = approved_worker_trust(cm.get("data", {}))
         uid = cm.get("metadata", {}).get("uid")
         if not uid or cm.get("metadata", {}).get("namespace") != self.namespace:
@@ -583,9 +613,12 @@ class WorkerTrust(Writers):
         managed, pods = super().inspect(snapshot, allow_starting_init=allow_starting_init)
         for name, deployment in managed.items():
             target = next(c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == self.inventory[name]["container"])
+            if any(sum(e.get("name") == key for e in target.get("env", [])) > 1 for key in TRUST_KEYS):
+                raise ValueError("Duplicate explicit worker image-trust environment key")
             if not self.preview and target["image"] != self.image:
                 raise ValueError("Complete the Gateway image rollout before synchronizing worker trust")
-            self.expected_env(target)
+            if not self.inactive_bootstrap:
+                self.expected_env(target)
         return managed, pods
 
     def expected_env(self, container):
@@ -602,6 +635,8 @@ class WorkerTrust(Writers):
         return env
 
     def patch(self, deployment):
+        if self.inactive_bootstrap:
+            return copy.deepcopy(deployment["spec"])
         meta, name = deployment["metadata"], deployment["metadata"]["name"]
         original = deployment["spec"]["template"]["spec"]["containers"]
         index = next(i for i, c in enumerate(original) if c["name"] == self.inventory[name]["container"])
@@ -627,11 +662,17 @@ class WorkerTrust(Writers):
 
     def converged(self, managed, pods, expected_specs):
         return super().converged(managed, pods, expected_specs) and all(
-            self.verify_only or container.get("env", []) == self.expected_env(container) for _, _, container in pods
+            self.inactive_bootstrap or self.verify_only or container.get("env", []) == self.expected_env(container) for _, _, container in pods
         )
 
     def observe(self, name, pod, container):
-        observation = json.loads(self.kubectl("exec", "pod/" + pod["metadata"]["name"], "-c", container["name"], "--", "python", "-S", "-c", TRUST_READ))
+        probe = INACTIVE_BOOTSTRAP_READ if self.inactive_bootstrap else TRUST_READ
+        observation = json.loads(self.kubectl("exec", "pod/" + pod["metadata"]["name"], "-c", container["name"], "--", "python", "-S", "-c", probe))
+        if self.inactive_bootstrap:
+            if set(observation) != {"authority_disabled", "worker_trust_unconfigured", "worker_references_absent"} or any(value is not True for value in observation.values()):
+                raise ValueError("Missing worker authority ConfigMap on an enabled or configured Gateway")
+            return {"deployment": name, "pod": pod["metadata"]["name"], "pod_uid": pod["metadata"]["uid"],
+                    "container": container["name"], "inactive_authority_proven": True}
         if set(observation) != {"worker_trust_sha256"} or not isinstance(observation["worker_trust_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", observation["worker_trust_sha256"]):
             raise ValueError("Invalid worker-trust runtime observation")
         matches = observation == {"worker_trust_sha256": digest(self.trust)}
@@ -687,7 +728,8 @@ def main():
     result = Writers(namespace=args.namespace, image=args.image, inventory=inventory, source_hashes=source_hashes, timeout=args.timeout).run(
         preview=args.preview, verify_only=args.verify_only
     )
-    result["worker_trust"] = WorkerTrust(namespace=args.namespace, image=args.image, inventory=inventory, timeout=args.timeout).run(
+    result["worker_trust"] = WorkerTrust(namespace=args.namespace, image=args.image, inventory=inventory, timeout=args.timeout,
+                                        allow_inactive_bootstrap=True).run(
         preview=args.preview, verify_only=args.verify_only
     )
     result["source_revision"] = args.source_revision

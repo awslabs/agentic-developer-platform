@@ -123,7 +123,7 @@ class Cluster(script.Writers):
             return "no" if args[2:4] == self.denied else "yes"
         if args[0] == "get":
             if args[1] == 'configmap/adp-worker-authority-config':
-                return json.dumps(self.trust_config)
+                return json.dumps(self.trust_config) if self.trust_config is not None else ''
             if args[1].startswith("deployment/"):
                 return json.dumps(self.get(args[1].split("/", 1)[1]))
             return json.dumps({"items": copy.deepcopy(self.data[args[1]])})
@@ -132,11 +132,14 @@ class Cluster(script.Writers):
             if self.after_exec:
                 action, self.after_exec = self.after_exec, None
                 action(self)
-            if args[-1] == script.TRUST_READ:
+            if args[-1] in (script.TRUST_READ, script.INACTIVE_BOOTSTRAP_READ):
                 pod = next(p for p in self.data['pods'] if p['metadata']['name'] == args[1].removeprefix('pod/'))
                 container = next(c for c in pod['spec']['containers'] if c['name'] == args[args.index('-c') + 1])
                 env = {e['name']: e.get('value', '') for e in container.get('env', [])}
-                trust = {key: env.get(key, self.trust_config['data'][key]) for key in script.TRUST_KEYS}
+                if args[-1] == script.INACTIVE_BOOTSTRAP_READ:
+                    return subprocess.check_output([sys.executable, '-S', '-c', args[-1]], env=env, text=True)
+                defaults = self.trust_config['data'] if self.trust_config is not None else {}
+                trust = {key: env.get(key, defaults.get(key, '')) for key in script.TRUST_KEYS}
                 return json.dumps({'worker_trust_sha256': self.runtime_trust_override or script.digest(trust)})
             return json.dumps({"authority_enabled": True, "claims_enabled": True, "source_hashes": self.hashes})
         if args[0] == "patch":
@@ -315,6 +318,91 @@ def test_trust_probe_reports_only_hash_without_environment_values():
     output = subprocess.check_output([sys.executable, '-S', '-c', script.TRUST_READ], env={**os.environ, **values}, text=True)
     assert json.loads(output) == {'worker_trust_sha256': script.digest(values)}
     assert all(value not in output for value in values.values())
+
+
+def bootstrap_cluster():
+    cluster = TrustCluster()
+    cluster.allow_inactive_bootstrap = True
+    cluster.trust_config = None
+    for spec in [d['spec']['template']['spec'] for d in cluster.data['deployments']] + [p['spec'] for p in cluster.data['pods']]:
+        for container in spec['containers']:
+            container['env'] = [{'name': 'AGENT_AUTHORITY_ENABLED', 'value': 'false'},
+                {'name': 'ADP_WORK_CLAIMS_ENABLED', 'value': 'false'},
+                *[{'name': key, 'value': 'disabled'} for key in script.TRUST_KEYS]]
+    return cluster
+
+
+def test_missing_worker_configmap_allows_proven_inactive_gateway_bootstrap_without_mutation():
+    cluster = bootstrap_cluster()
+    before = copy.deepcopy(cluster.data)
+    result = cluster.run()
+    assert result['status'] == 'inactive_bootstrap'
+    assert result['trust_mutations'] == 0 and not result['worker_authority_config_present']
+    assert len(result['pods']) == 3 and all(p['inactive_authority_proven'] for p in result['pods'])
+    assert not cluster.patches and cluster.data == before
+
+
+@pytest.mark.parametrize('key,value', [('AGENT_AUTHORITY_ENABLED', 'true'), ('ADP_WORK_CLAIMS_ENABLED', 'true'),
+    ('ADP_TASK_API_WORKER_ENABLED', 'true'), ('AGENT_AUTHORITY_ENABLED', 'invalid'),
+    ('AGENT_WORKER_IMAGE_DIGESTS', 'sha256:' + 'a' * 64), ('AGENT_TASK_SOURCE_ROLE_ARN', 'arn:example:worker'),
+    ('AGENT_DISPATCH_QUEUE_URL', 'https://example.invalid/worker')])
+def test_missing_configmap_is_not_bootstrap_for_enabled_or_configured_writer(key, value):
+    cluster = bootstrap_cluster()
+    target = next(p for p in cluster.data['pods'] if p['metadata']['name'] == AUX + '-pod')['spec']['containers'][0]
+    target['env'] = [e for e in target['env'] if e['name'] != key] + [{'name': key, 'value': value}]
+    with pytest.raises(ValueError, match='enabled or configured Gateway'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_worker_rollout_never_uses_inactive_gateway_bootstrap_exception():
+    cluster = bootstrap_cluster()
+    cluster.allow_inactive_bootstrap = False
+    with pytest.raises(ValueError, match='ConfigMap is missing'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_bootstrap_still_refuses_duplicate_explicit_trust_keys():
+    cluster = bootstrap_cluster()
+    cluster.get(PRIMARY)['spec']['template']['spec']['containers'][0]['env'].append({'name': script.TRUST_KEYS[0], 'value': 'disabled'})
+    with pytest.raises(ValueError, match='Duplicate explicit'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_configmap_disappearance_never_becomes_inactive_bootstrap():
+    cluster = TrustCluster()
+    cluster.allow_inactive_bootstrap = True
+    cluster.after_exec = lambda c: setattr(c, 'trust_config', None)
+    with pytest.raises(ValueError, match='disappeared during rollout'):
+        cluster.run()
+
+
+def test_bootstrap_includes_old_terminating_writers_in_inactive_proof():
+    cluster = bootstrap_cluster()
+    old = copy.deepcopy(next(p for p in cluster.data['pods'] if p['metadata']['name'] == AUX + '-pod'))
+    old['metadata'].update(name=AUX + '-old', uid=AUX + '-old-uid', deletionTimestamp='2026-01-01T00:00:00Z')
+    old['spec']['containers'][0]['env'].append({'name': 'AGENT_WORKER_ROLE_ARN', 'value': 'arn:example:worker'})
+    cluster.data['pods'].append(old)
+    with pytest.raises(ValueError, match='enabled or configured Gateway'):
+        cluster.run()
+    assert not cluster.patches
+
+
+def test_configmap_access_error_is_not_absence():
+    cluster = bootstrap_cluster()
+    original = cluster.kubectl
+
+    def denied(*args, **kwargs):
+        if args[:2] == ('get', 'configmap/adp-worker-authority-config'):
+            raise RuntimeError('read forbidden')
+        return original(*args, **kwargs)
+
+    cluster.kubectl = denied
+    with pytest.raises(RuntimeError, match='read forbidden'):
+        cluster.run()
+    assert not cluster.patches
 
 
 def test_updates_chat_and_explicit_auxiliary_images_preserving_every_other_spec_field():
