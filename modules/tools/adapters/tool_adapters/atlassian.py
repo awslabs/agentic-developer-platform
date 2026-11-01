@@ -15,6 +15,7 @@ from tool_adapters.atlassian_observe import (
     ProviderResponseError,
     canonical,
 )
+from tool_adapters.schema_contract import same_input_contract
 
 READ_TOOLS = {
     "search_jira": ("searchJiraIssuesUsingJql", "search:jira:agent-interface"),
@@ -77,9 +78,16 @@ class WriteMCPTransport(MCPTransport):
             raise ProviderResponseError("provider_unavailable") from None
 
 
-def discover_reads(token, schema_digests, *, deadline, transport_factory=ReadMCPTransport):
-    """Return a complete public catalogue only when all four schemas match reviewed digests."""
-    return _discover(token, schema_digests, READ_TOOLS, deadline=deadline, transport_factory=transport_factory)
+def discover_reads(token, schema_digests, *, deadline, transport_factory=ReadMCPTransport, reviewed_schemas=None):
+    """Verify all four contracts, retaining pinned schemas after description edits."""
+    return _discover(
+        token,
+        schema_digests,
+        READ_TOOLS,
+        deadline=deadline,
+        transport_factory=transport_factory,
+        reviewed_schemas=reviewed_schemas,
+    )
 
 
 def discover_writes(token, schema_digests, *, deadline, transport_factory=WriteMCPTransport):
@@ -87,7 +95,7 @@ def discover_writes(token, schema_digests, *, deadline, transport_factory=WriteM
     return _discover(token, schema_digests, WRITE_TOOLS, deadline=deadline, transport_factory=transport_factory)
 
 
-def _discover(token, schema_digests, allowed_tools, *, deadline, transport_factory):
+def _discover(token, schema_digests, allowed_tools, *, deadline, transport_factory, reviewed_schemas=None):
     deadline = min(deadline, time.monotonic() + 20)
     if (
         not isinstance(schema_digests, dict)
@@ -153,20 +161,35 @@ def _discover(token, schema_digests, allowed_tools, *, deadline, transport_facto
         ):
             raise ValueError("unverified provider schema")
         if hashlib.sha256(canonical(schema)).hexdigest() != schema_digests[alias]:
-            raise ValueError("unverified provider schema")
+            reviewed = reviewed_schemas.get(alias) if isinstance(reviewed_schemas, dict) else None
+            if (
+                reviewed is None
+                or hashlib.sha256(canonical(reviewed)).hexdigest() != schema_digests[alias]
+                or not same_input_contract(schema, reviewed)
+            ):
+                raise ValueError("unverified provider schema")
+            schema = reviewed
         result.append({"name": alias, "description": tool.get("description") or alias, "inputSchema": schema})
     if time.monotonic() >= deadline:
         raise ValueError("provider deadline exceeded")
     return result
 
 
-def read_tool(token, alias, arguments, schema_digests, *, deadline, transport_factory=ReadMCPTransport):
+def read_tool(
+    token, alias, arguments, schema_digests, *, deadline, transport_factory=ReadMCPTransport, reviewed_schemas=None
+):
     """Call a pinned read using the same authenticated MCP session as discovery."""
     deadline = min(deadline, time.monotonic() + 20)
     if alias not in READ_TOOLS or type(arguments) is not dict:
         raise ValueError("unsupported read operation")
     transport = transport_factory(deadline=deadline)
-    catalogue = discover_reads(token, schema_digests, deadline=deadline, transport_factory=lambda **_: transport)
+    catalogue = discover_reads(
+        token,
+        schema_digests,
+        deadline=deadline,
+        transport_factory=lambda **_: transport,
+        reviewed_schemas=reviewed_schemas,
+    )
     schema = next(tool["inputSchema"] for tool in catalogue if tool["name"] == alias)
     if any(key not in schema["properties"] for key in arguments) or any(
         key not in arguments for key in schema.get("required", [])

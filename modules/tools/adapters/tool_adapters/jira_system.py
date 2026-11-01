@@ -23,6 +23,7 @@ from tool_adapters.atlassian_observe import (
 )
 from tool_adapters.caller_identity import matches_role
 from tool_adapters.observation import decode
+from tool_adapters.schema_contract import same_input_contract
 
 TOOLS = {
     "verify": "getJiraCurrentUser",
@@ -223,7 +224,7 @@ def execute(body, *, key_loader=resource_key, transport_factory=ReadMCPTransport
     if body.operation == "issues" and "boardId" in body.arguments:
         name = TOOLS["backlog"]
     schema = schemas.get(name)
-    if schema is None or (body.operation != "verify" and schema != body.schemas.get(name)):
+    if schema is None or (body.operation != "verify" and not same_input_contract(schema, body.schemas.get(name))):
         raise ValueError("provider_schema_changed")
     if body.operation == "verify" and not REQUIRED_TOOLS <= schemas.keys():
         raise ValueError("required_tools_unavailable")

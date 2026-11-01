@@ -557,8 +557,9 @@ def test_authenticated_private_route_uses_pinned_catalogue_and_core_receipt(
     monkeypatch.setattr(atlassian_route, "consume_dispatch", dispatch)
     monkeypatch.setattr(atlassian_route, "retrieve_access_token", identity)
 
-    def read(token, alias, received, pins, *, deadline):
+    def read(token, alias, received, pins, *, deadline, reviewed_schemas):
         assert token == "fixture-transient-token" and pins == digests and deadline > time.monotonic()
+        assert reviewed_schemas == config.observation.read_schemas
         reads.append((alias, received))
         return {"structuredContent": {"id": "JIRA-ISSUE-42"}}
 
@@ -1127,9 +1128,10 @@ def test_jira_uncertain_readback_is_core_authorized_on_original_backend_only(rel
     monkeypatch.setattr(atlassian_route, "consume_dispatch", dispatch)
     monkeypatch.setattr(atlassian_route, "retrieve_access_token", AsyncMock(return_value="fixture-token"))
 
-    def read(token, alias, received, pins, *, deadline):
+    def read(token, alias, received, pins, *, deadline, reviewed_schemas):
         assert token == "fixture-token" and alias == "get_jira_issue"
         assert received == arguments and pins == config.observation.read_schemas_sha256
+        assert reviewed_schemas == config.observation.read_schemas
         reads.append(received)
         return {"structuredContent": {"id": "ISSUE-42"}}
 

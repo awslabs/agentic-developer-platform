@@ -177,6 +177,7 @@ async def reconcile_readback(request: Request, body: ReadbackRequest, configurat
                 body.read_arguments,
                 settings.read_schemas_sha256,
                 deadline=time.monotonic() + remaining,
+                reviewed_schemas=settings.read_schemas,
             ),
             timeout=remaining,
         )
@@ -396,6 +397,7 @@ async def atlassian_mcp(request: Request, configuration):
                         else configuration.observation.read_schemas_sha256
                     ),
                     deadline=time.monotonic() + remaining,
+                    **({"reviewed_schemas": configuration.observation.read_schemas} if not write else {}),
                 ),
                 timeout=remaining,
             )

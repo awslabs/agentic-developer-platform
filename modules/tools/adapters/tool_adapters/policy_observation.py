@@ -81,7 +81,11 @@ def probe_permissions(
         raise ValueError("Policy probe owner, site or scopes differ")
     transport = transport_factory(deadline=deadline)
     catalogue = discover_reads(
-        token, settings.read_schemas_sha256, deadline=deadline, transport_factory=lambda **kwargs: transport
+        token,
+        settings.read_schemas_sha256,
+        deadline=deadline,
+        transport_factory=lambda **kwargs: transport,
+        reviewed_schemas=settings.read_schemas,
     )
     schemas = {tool["name"]: tool["inputSchema"] for tool in catalogue}
     for alias, arguments in probes.items():
