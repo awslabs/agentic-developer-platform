@@ -1,8 +1,8 @@
 # Live Jira context for Products and Projects
 
-This document describes the service-account API-key implementation in the current
-draft. The target experience supports both an installed Forge app and a service
-account under the same Atlassian connection. See
+ADP supports an installed Forge app and a service-account key under the same
+Atlassian connection. This guide describes the common Product context experience
+and the service-account setup path. See
 [Shared Jira connection methods](shared-connection-methods.md) for the two-method
 design, implementation status and additional Forge acceptance requirements.
 
@@ -53,7 +53,8 @@ a new unrestricted service principal. General service-root MCP admission and
 scheduled background execution are outside this version.
 
 The browser preview uses the Product context API and the same private adapter
-read. There is no direct Jira REST integration. Vendor transport and Identity
+read. Forge connections call Jira REST within that adapter; service-account
+connections call Atlassian's hosted MCP. Vendor transport and Identity
 key retrieval stay in the adapter image; the gateway stages only the lightweight
 query schema, not the adapter package.
 
@@ -90,8 +91,10 @@ returning the tool data, omitting provider UI runtime context.
 
 ## Deployment and verification
 
-Use the existing deployment workflows; this does not need a new pipeline.
-The feature defaults off until its compatible components are deployed.
+Use the existing deployment workflows for ADP components. The Forge app has a
+separate publication workflow described in the [app release guide](../../../modules/tools/atlassian-forge/README.md).
+The feature defaults off until its compatible components are deployed. Live
+acceptance with both genuine machine identities remains required.
 
 | Stage | Deployment | Verification |
 | --- | --- | --- |

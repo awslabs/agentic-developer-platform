@@ -1,11 +1,11 @@
 # Shared Jira access: installed app or service account
 
-ADP will offer two administrator setup methods inside the existing Atlassian
+ADP offers two administrator setup methods inside the existing Atlassian
 connection: **Install ADP app** and **Connect service account**. Product members
 select a shared connection and its Jira sources. Agents use the same MCP tool
 regardless of the administrator's choice.
 
-The draft implements both service-account API-key access through Atlassian Rovo
+The implementation includes service-account API-key access through Atlassian Rovo
 MCP and Forge pairing, app token storage/refresh, Jira API transport and admin UI.
 The Forge source and deployment workflow are included; a registered app-owner
 account and installed app are still required for live acceptance. Service-account
@@ -122,10 +122,10 @@ This OAuth alternative is not part of the existing API-key implementation.
 
 ## Delivery and acceptance
 
-The existing service-account draft remains described in
+The shared context and service-account setup path are described in
 [Live Jira context for Products and Projects](product-project-context.md).
-Add Forge support without changing the delivery engine or requiring another EKS
-container: the existing adapter hosts its transport and token intake. Forge itself
+Forge support uses the existing adapter for its transport and token intake,
+without changing the delivery engine or requiring another EKS container. Forge itself
 needs a versioned app deployment step alongside the ADP releases. The separate
 **Deploy Atlassian Forge app** GitHub Actions workflow publishes that artifact;
 deploying the adapter image alone is insufficient. Gateway Terraform manages its
