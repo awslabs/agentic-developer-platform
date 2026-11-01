@@ -72,6 +72,16 @@ def command(args, *, timeout=60):
     try:
         return subprocess.check_output(args, text=True, stderr=subprocess.PIPE, timeout=timeout).strip()
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        if args[:1] == ["kubectl"] and args[1:2] == ["-n"] and args[3:5] == ["auth", "can-i"] and len(args) == 7:
+            # kubectl reports an ordinary authorization denial with stdout=no
+            # and exit 1. Do not mistake authentication/transport errors for a
+            # denied verb, or leak their potentially sensitive stderr.
+            if isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 1 and (exc.output or "").strip() == "no" and not (exc.stderr or "").strip():
+                return "no"
+            raise RuntimeError(
+                f"Unable to check release permission: {args[5]} {args[6]} in namespace {args[2]}; "
+                "verify Kubernetes authentication and API connectivity before changing RBAC"
+            ) from None
         # Never echo API objects, complete specs or exec output on failure.
         raise RuntimeError(f"Release inspection command failed: {args[0]} {args[1]}") from exc
 
@@ -255,13 +265,20 @@ class Writers:
         checks = [(verb, resource) for resource in ("deployments", "replicasets", "pods") for verb in ("get", "list")]
         checks += [(verb, "pods/exec") for verb in ("get", "create")]
         for verb, resource in checks:
-            if self.kubectl("auth", "can-i", verb, resource) != "yes":
-                raise ValueError(f"Release identity lacks {verb} {resource} in the selected namespace")
+            self.require_permission(verb, resource)
+
+    def require_permission(self, verb, resource):
+        if self.kubectl("auth", "can-i", verb, resource) != "yes":
+            raise ValueError(
+                f"Release identity lacks {verb} {resource} in namespace {self.namespace}; "
+                "reconcile the release Role and explicitly enrolled writer grants before retrying "
+                "(platform/automation-infra/README.md)"
+            )
 
     def patch_permissions(self, managed):
         for name in managed:
-            if (name != PRIMARY or self.patch_primary) and self.kubectl("auth", "can-i", "patch", "deployment/" + name) != "yes":
-                raise ValueError(f"Release identity lacks patch deployment/{name} in the selected namespace")
+            if name != PRIMARY or self.patch_primary:
+                self.require_permission("patch", "deployment/" + name)
 
     def snapshot(self):
         result = {}
@@ -583,8 +600,7 @@ class WorkerTrust(Writers):
 
     def permissions(self):
         super().permissions()
-        if self.kubectl("auth", "can-i", "get", "configmap/adp-worker-authority-config") != "yes":
-            raise ValueError("Release identity lacks access to worker authority ConfigMap")
+        self.require_permission("get", "configmap/adp-worker-authority-config")
 
     def snapshot(self):
         raw = self.kubectl("get", "configmap/adp-worker-authority-config", "--ignore-not-found", "-o", "json")

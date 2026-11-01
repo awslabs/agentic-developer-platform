@@ -683,6 +683,56 @@ def test_missing_permissions_are_reported_without_mutation(permission):
     assert not cluster.patches
 
 
+@pytest.mark.parametrize("permission", [("get", "deployments"), ("patch", "deployment/" + AUX), ("get", "configmap/adp-worker-authority-config")])
+def test_real_kubectl_denial_reports_the_permission_and_recovery(tmp_path, monkeypatch, permission):
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text('#!/bin/sh\nprintf "no\\n"\nexit 1\n')
+    kubectl.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    writer = script.Writers(namespace="adp-gateway", image=NEW, inventory={}, source_hashes={})
+    with pytest.raises(ValueError) as error:
+        writer.require_permission(*permission)
+    assert f"Release identity lacks {permission[0]} {permission[1]} in namespace adp-gateway" in str(error.value)
+    assert "reconcile the release Role" in str(error.value)
+    assert "platform/automation-infra/README.md" in str(error.value)
+
+
+@pytest.mark.parametrize("stdout,stderr,code", [
+    ("", "error: authentication required; private-diagnostic", 1),
+    ("", "Unable to connect: private-diagnostic", 1),
+    ("no", "error: private-diagnostic", 1),
+    ("", "", 1),
+    ("no", "", 2),
+])
+def test_kubectl_errors_do_not_claim_rbac_denial_or_leak_diagnostics(tmp_path, monkeypatch, stdout, stderr, code):
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text('#!/bin/sh\nprintf "%s" "$CHECK_STDOUT"\nprintf "%s" "$CHECK_STDERR" >&2\nexit "$CHECK_CODE"\n')
+    kubectl.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("CHECK_STDOUT", stdout)
+    monkeypatch.setenv("CHECK_STDERR", stderr)
+    monkeypatch.setenv("CHECK_CODE", str(code))
+    writer = script.Writers(namespace="adp-gateway", image=NEW, inventory={}, source_hashes={})
+    with pytest.raises(RuntimeError) as error:
+        writer.require_permission("list", "replicasets")
+    assert "Unable to check release permission: list replicasets in namespace adp-gateway" in str(error.value)
+    assert "authentication and API connectivity" in str(error.value)
+    assert "private-diagnostic" not in str(error.value)
+    assert "Release identity lacks" not in str(error.value)
+    assert error.value.__suppress_context__
+
+
+def test_permission_timeout_is_not_reported_as_rbac_denial(monkeypatch):
+    def timeout(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, 60, output="private-diagnostic")
+
+    monkeypatch.setattr(script.subprocess, "check_output", timeout)
+    writer = script.Writers(namespace="adp-gateway", image=NEW, inventory={}, source_hashes={})
+    with pytest.raises(RuntimeError, match="Unable to check release permission") as error:
+        writer.require_permission("get", "pods")
+    assert "private-diagnostic" not in str(error.value)
+
+
 def test_pod_restart_during_hash_readback_is_not_accepted():
     cluster = Cluster()
     cluster.after_exec = lambda c: c.data["pods"][0]["status"]["containerStatuses"][0].update(containerID="containerd://replacement")
