@@ -7,6 +7,7 @@ import http.client
 import os
 import ssl
 import re
+import secrets as token_generator
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -63,12 +64,13 @@ def validate_token(response, group_id, tenant_id, runner_url, tags, access_level
             ))
         ):
             raise BootstrapError("runner_secret_not_verified")
-        return secret["token"]
+        return secret
     except (KeyError, TypeError, ValueError, OverflowError):
         raise BootstrapError("runner_secret_not_verified") from None
 
 
-def load(secrets, group_id, tenant_id, runner_url, tags, access_level, token_arn, ca_arn, output_dir, *, connection_factory=http.client.HTTPSConnection):
+def load(secrets, group_id, tenant_id, runner_url, tags, access_level, token_arn, ca_arn,
+         output_dir, certs_dir, system_id_dir, *, connection_factory=http.client.HTTPSConnection):
     try:
         parsed = urlsplit(runner_url)
         port = parsed.port
@@ -84,28 +86,48 @@ def load(secrets, group_id, tenant_id, runner_url, tags, access_level, token_arn
     try:
         token_response = secrets.get_secret_value(SecretId=token_arn, VersionStage="AWSCURRENT")
         ca_response = secrets.get_secret_value(SecretId=ca_arn, VersionStage="AWSCURRENT")
-        token = validate_token(token_response, group_id, tenant_id, runner_url, tags, access_level)
+        secret = validate_token(token_response, group_id, tenant_id, runner_url, tags, access_level)
+        token = secret["token"]
         ca = validate_ca(ca_response["SecretString"])
         destination = Path(output_dir)
-        if not destination.is_dir() or any(destination.iterdir()):
+        certs = Path(certs_dir)
+        identity = Path(system_id_dir)
+        if (not destination.is_dir() or any(destination.iterdir())
+                or not certs.is_dir() or any(certs.iterdir())
+                or not identity.is_dir() or any(identity.iterdir())):
             raise BootstrapError("secret_mount_not_empty")
         ca_path = destination / "ca.pem"
+        receipt_path = identity / ".adp-verified-runner.json"
         write_once(ca_path, ca)
+        system_id_path = identity / ".runner_system_id"
+        system_id = "r_" + token_generator.token_hex(6)
         try:
+            write_once(system_id_path, system_id + "\n")
             context = ssl.create_default_context(cafile=str(ca_path))
             connection = connection_factory(parsed.hostname, context=context, timeout=10)
             try:
                 connection.request("POST", f"{parsed.path}/api/v4/runners/verify",
-                                   body=urlencode({"token": token}),
+                                   body=urlencode({"token": token, "system_id": system_id}),
                                    headers={"Content-Type": "application/x-www-form-urlencoded"})
-                if connection.getresponse().status != 200:
+                response = connection.getresponse()
+                if response.status != 200:
+                    raise BootstrapError("private_runner_not_verified")
+                verified = json.loads(response.read(4097))
+                if (type(verified) is not dict or type(verified.get("id")) is not int
+                        or verified["id"] != secret["runner_id"] or verified.get("token") != token):
                     raise BootstrapError("private_runner_not_verified")
             finally:
                 connection.close()
-        except (BootstrapError, OSError, ssl.SSLError, http.client.HTTPException):
+            write_once(certs / f"{parsed.hostname}.crt", ca)
+            write_once(destination / "runner-token", token)
+            write_once(receipt_path, json.dumps({"runner_id": secret["runner_id"], "system_id": system_id}))
+        except (BootstrapError, OSError, ValueError, ssl.SSLError, http.client.HTTPException):
             ca_path.unlink(missing_ok=True)
+            system_id_path.unlink(missing_ok=True)
+            (certs / f"{parsed.hostname}.crt").unlink(missing_ok=True)
+            receipt_path.unlink(missing_ok=True)
+            (destination / "runner-token").unlink(missing_ok=True)
             raise
-        write_once(destination / "runner-token", token)
     except BootstrapError:
         raise
     except (OSError, ValueError, KeyError, ssl.SSLError, http.client.HTTPException, BotoCoreError, ClientError):
@@ -132,11 +154,13 @@ def main():
     parser.add_argument("--token-arn", required=True)
     parser.add_argument("--ca-arn", required=True)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--certs-dir", required=True)
+    parser.add_argument("--system-id-dir", required=True)
     args = parser.parse_args()
     try:
         load(boto3.client("secretsmanager"), args.group_id, args.tenant_id,
              args.runner_url, args.tags.split(","), args.access_level,
-             args.token_arn, args.ca_arn, args.output_dir)
+             args.token_arn, args.ca_arn, args.output_dir, args.certs_dir, args.system_id_dir)
     except BootstrapError as error:
         print(str(error), file=sys.stderr)
         return 1

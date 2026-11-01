@@ -2,6 +2,7 @@ locals {
   group_bindings = {
     for group_id, group in var.groups : group_id => {
       manager_namespace = "gitlab-runner-${group_id}"
+      tenant_id         = group.tenant_id
       job_namespace     = "gitlab-jobs-${group_id}"
       token_secret_arn  = group.token_secret_arn
       tags              = group.tags

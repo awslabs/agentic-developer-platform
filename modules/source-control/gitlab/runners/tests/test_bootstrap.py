@@ -1,13 +1,18 @@
 """Offline fixtures for runtime-only runner secrets and strict CA loading."""
 
 import importlib.util
+import io
 import json
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -47,7 +52,10 @@ class FakeSecrets:
 
 
 class VerifiedConnection:
-    def __init__(self, ca, *, code=200):
+    def __init__(self, ca, system_id_file, *, code=200, runner_id=101, token="glrt-synthetic-canary"):
+        self.runner_id = runner_id
+        self.token = token
+        self.system_id_file = system_id_file
         self.ca = ca
         self.code = code
         self.options = None
@@ -57,7 +65,10 @@ class VerifiedConnection:
         return self
 
     def request(self, method, path, *, body, headers):
-        if (method, path, body) != ("POST", "/gitlab/api/v4/runners/verify", "token=glrt-synthetic-canary"):
+        fields = parse_qs(body)
+        if ((method, path) != ("POST", "/gitlab/api/v4/runners/verify")
+                or fields.get("token") != ["glrt-synthetic-canary"]
+                or fields.get("system_id") != [self.system_id_file.read_text().strip()]):
             raise AssertionError("invalid verification request")
         if headers != {"Content-Type": "application/x-www-form-urlencoded"}:
             raise AssertionError("invalid verification headers")
@@ -74,7 +85,8 @@ class VerifiedConnection:
                                     capture_output=True, check=False)
             if result.returncode:
                 raise OSError("synthetic TLS verification failed")
-        return type("Reply", (), {"status": self.code})()
+        return type("Reply", (), {"status": self.code, "read": lambda _, length: json.dumps(
+            {"id": self.runner_id, "token": self.token}).encode()[:length]})()
 
     def close(self):
         pass
@@ -84,7 +96,11 @@ class BootstrapTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.output = Path(self.temporary.name)
+        self.output = Path(self.temporary.name) / "secrets"
+        self.certs = Path(self.temporary.name) / "certs"
+        self.identity = Path(self.temporary.name) / "identity"
+        for directory in (self.output, self.certs, self.identity):
+            directory.mkdir()
         self.ca = certificate("gitlab.example.test")
         self.token = {
             "schema_version": 1, "group_id": 42, "tenant_id": "tenant-example", "runner_id": 101,
@@ -94,21 +110,70 @@ class BootstrapTests(unittest.TestCase):
             "token_expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
         }
         self.secrets = FakeSecrets(self.token, self.ca)
-        self.client = VerifiedConnection(self.ca)
+        self.client = VerifiedConnection(self.ca, self.identity / ".runner_system_id")
 
     def run_loader(self, **changes):
         options = dict(secrets=self.secrets, group_id=42, tenant_id="tenant-example",
                        runner_url="https://gitlab.example.test/gitlab", tags=["adp-group-42"],
                        access_level="ref_protected", token_arn="token-arn", ca_arn="ca-arn",
-                       output_dir=self.output, connection_factory=self.client)
+                       output_dir=self.output, certs_dir=self.certs, system_id_dir=self.identity,
+                       connection_factory=self.client)
         options.update(changes)
         loader.load(**options)
+
+    def invoke_cli(self):
+        arguments = ["load_credentials.py", "--group-id", "42", "--tenant-id", "tenant-example",
+                     "--runner-url", "https://gitlab.example.test/gitlab", "--tags", "adp-group-42",
+                     "--access-level", "ref_protected", "--token-arn", "token-arn", "--ca-arn", "ca-arn",
+                     "--output-dir", str(self.output), "--certs-dir", str(self.certs),
+                     "--system-id-dir", str(self.identity)]
+        actual_load = loader.load
+
+        def load_with_test_connection(*args):
+            return actual_load(*args, connection_factory=self.client)
+
+        output, errors = io.StringIO(), io.StringIO()
+        with (patch.object(sys, "argv", arguments), patch.object(loader.boto3, "client", return_value=self.secrets),
+              patch.object(loader, "load", side_effect=load_with_test_connection),
+              redirect_stdout(output), redirect_stderr(errors)):
+            result = loader.main()
+        return result, output.getvalue(), errors.getvalue()
+
+    def test_runtime_canary_is_only_in_memory_mounts_not_logs_or_receipt(self):
+        result, output, errors = self.invoke_cli()
+        self.assertEqual(result, 0)
+        self.assertEqual((output, errors), ("", ""))
+        self.assertEqual((self.output / "runner-token").read_text(), self.token["token"])
+        self.assertEqual((self.output / "ca.pem").read_text(), self.ca)
+        receipt = (self.identity / ".adp-verified-runner.json").read_text()
+        self.assertNotIn(self.token["token"], receipt)
+        self.assertNotIn(self.ca, receipt)
+
+    def test_failed_verification_redacts_canary_and_response(self):
+        self.client.token = "glrt-untrusted-response-canary"
+        result, output, errors = self.invoke_cli()
+        self.assertEqual(result, 1)
+        self.assertEqual(output, "")
+        self.assertEqual(errors, "private_runner_not_verified\n")
+        for leaked in (self.token["token"], self.client.token, self.ca):
+            self.assertNotIn(leaked, output + errors)
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertEqual(list(self.certs.iterdir()), [])
+        self.assertEqual(list(self.identity.iterdir()), [])
 
     def test_verified_secret_is_written_only_after_tls_check(self):
         self.run_loader()
         self.assertEqual((self.output / "runner-token").read_text(), "glrt-synthetic-canary")
         self.assertEqual((self.output / "ca.pem").read_text(), self.ca)
         self.assertEqual(stat.S_IMODE((self.output / "runner-token").stat().st_mode), 0o400)
+        self.assertEqual((self.certs / "gitlab.example.test.crt").read_text(), self.ca)
+        self.assertEqual(stat.S_IMODE((self.certs / "gitlab.example.test.crt").stat().st_mode), 0o400)
+        system_id = (self.identity / ".runner_system_id").read_text().strip()
+        self.assertRegex(system_id, r"^r_[0-9a-f]{12}$")
+        self.assertEqual(stat.S_IMODE((self.identity / ".runner_system_id").stat().st_mode), 0o400)
+        self.assertEqual(json.loads((self.identity / ".adp-verified-runner.json").read_text()),
+                         {"runner_id": 101, "system_id": system_id})
+        self.assertNotIn("glrt-", (self.identity / ".adp-verified-runner.json").read_text())
         self.assertEqual(self.secrets.calls, [
             {"SecretId": "token-arn", "VersionStage": "AWSCURRENT"},
             {"SecretId": "ca-arn", "VersionStage": "AWSCURRENT"},
@@ -130,12 +195,27 @@ class BootstrapTests(unittest.TestCase):
             with self.subTest(ca=ca[:15]), self.assertRaises(loader.BootstrapError):
                 self.run_loader()
             self.assertEqual(list(self.output.iterdir()), [])
+            self.assertEqual(list(self.certs.iterdir()), [])
+            self.assertEqual(list(self.identity.iterdir()), [])
 
     def test_redirect_refused_before_token_write(self):
         self.client.code = 302
         with self.assertRaisesRegex(loader.BootstrapError, "private_runner_not_verified"):
             self.run_loader()
         self.assertEqual(list(self.output.iterdir()), [])
+        self.assertEqual(list(self.certs.iterdir()), [])
+        self.assertEqual(list(self.identity.iterdir()), [])
+
+    def test_wrong_verified_runner_or_token_never_issues_receipt(self):
+        for runner_id, token in ((102, "glrt-synthetic-canary"), (101, "glrt-other")):
+            self.client.runner_id = runner_id
+            self.client.token = token
+            with self.subTest(runner_id=runner_id), self.assertRaisesRegex(
+                    loader.BootstrapError, "private_runner_not_verified"):
+                self.run_loader()
+            self.assertEqual(list(self.output.iterdir()), [])
+            self.assertEqual(list(self.certs.iterdir()), [])
+            self.assertEqual(list(self.identity.iterdir()), [])
 
     def test_http_and_unexpected_path_refused_without_fetch(self):
         for url in ("http://gitlab.example.test/gitlab", "https://gitlab.example.test/other",

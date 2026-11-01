@@ -19,7 +19,7 @@ variable "groups" {
   }))
 
   validation {
-    condition = length(var.groups) > 0 && alltrue([
+    condition = length(var.groups) > 0 && length(var.groups) <= 4 && alltrue([
       for group_id, group in var.groups :
       can(regex("^[1-9][0-9]*$", group_id)) &&
       length(group.tenant_id) > 0 && length(group.tenant_id) <= 256 &&
@@ -33,7 +33,7 @@ variable "groups" {
       contains(["not_protected", "ref_protected"], group.access_level) &&
       can(regex("^arn:aws(-us-gov|-cn)?:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:adp/${var.environment}/gitlab-runner/${group_id}-[A-Za-z0-9]{6}$", group.token_secret_arn))
     ])
-    error_message = "Each group needs a numeric ID, the canonical tenant path and tag, a registrar-supported access level and its exact environment/group secret ARN."
+    error_message = "At most four groups (two t3.large hosts each: aggregate 16 vCPU/64 GiB) are allowed; each needs its canonical ID, tenant binding, tags, access level and exact token ARN."
   }
 }
 
@@ -68,5 +68,54 @@ variable "gitlab_private_zone" {
   validation {
     condition     = can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$", var.gitlab_private_zone))
     error_message = "Use a lowercase DNS zone without a trailing dot."
+  }
+}
+
+variable "runner_chart_archive" {
+  description = "Optional reviewed GitLab Runner 0.94.2 chart archive on the apply host; default is the bundled verified upstream archive."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.runner_chart_archive == "" || endswith(var.runner_chart_archive, ".tgz")
+    error_message = "Use a local chart archive path."
+  }
+}
+
+variable "host_ami_id" {
+  description = "Reviewed private Docker host AMI ID for the selected region, checked against the release lock before deployment."
+  type        = string
+  default     = ""
+}
+
+variable "host_instance_type" {
+  description = "Reviewed disposable instance type; aggregate quota validation follows with the release lock."
+  type        = string
+  default     = "t3.large"
+  validation {
+    condition     = contains(["t3.large"], var.host_instance_type)
+    error_message = "Only reviewed host instance types are allowed."
+  }
+}
+
+variable "job_image_digest" {
+  description = "Approved immutable non-root build image; release lock validation is required before activation."
+  type        = string
+  default     = ""
+}
+
+variable "job_endpoints" {
+  description = "Existing shared internal GitLab ALB interface; the private S3 cache endpoint is created in runner state."
+  type = map(object({
+    gitlab_eni_id = string
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for group_id, endpoints in var.job_endpoints :
+      contains(keys(var.groups), group_id) &&
+      can(regex("^eni-[0-9a-f]{8,17}$", endpoints.gitlab_eni_id))
+    ])
+    error_message = "Only a qualified private GitLab ALB interface may be provided."
   }
 }

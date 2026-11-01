@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+trap 'rm -f /run/adp-job-ready; systemctl stop sshd.service' ERR
+test "$(sha256sum /usr/local/libexec/adp-job-host | cut -d' ' -f1)" = "${host_sha256}"
+/usr/local/libexec/adp-job-host --boot
+/usr/local/libexec/adp-job-host --allow "${gitlab_ip}" "${cache_ip}"
+printf '%s %s\n' "${gitlab_ip}" "${gitlab_host}" >> /etc/hosts
+printf '%s %s\n' "${cache_ip}" "${cache_host}" >> /etc/hosts
+systemctl restart docker.service
+test "$(sha256sum /usr/local/libexec/adp-job-images | cut -d' ' -f1)" = "${image_verifier_sha256}"
+python3 /usr/local/libexec/adp-job-images '${job_image}' '${helper_image}'
+/usr/local/libexec/adp-job-host --ready
+systemctl restart sshd.service
+/usr/local/libexec/adp-job-host --verify
