@@ -308,9 +308,7 @@ async def recovered_delivery(binding, envelope, store):
         # Never scan or include the current/successor recovery generation.
         matches = []
         for retry in range(5):
-            digest = hashlib.sha256(
-                canonical({**expected, "generation": receipt["source_fence"], "bootstrap_retry": retry}).encode()
-            ).hexdigest()
+            digest = hashlib.sha256(canonical({**expected, "generation": receipt["source_fence"], "bootstrap_retry": retry}).encode()).hexdigest()
             raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + digest)
             if raw is not None:
                 mapping = json.loads(raw["mapping"]["S"])

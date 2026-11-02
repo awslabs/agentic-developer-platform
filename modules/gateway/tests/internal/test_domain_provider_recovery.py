@@ -297,9 +297,9 @@ async def obsolete_recovery_delivery(paid, *, bound):
     invocation = response.json()["invocation_id"]
     items = paid.store.client.scan(TableName=paid.store.table)["Items"]
     item = next(
-        row for row in items
-        if row["sk"]["S"].startswith("DOMAIN_OPERATION#")
-        and json.loads(row["mapping"]["S"])["envelope"]["message_id"] == invocation
+        row
+        for row in items
+        if row["sk"]["S"].startswith("DOMAIN_OPERATION#") and json.loads(row["mapping"]["S"])["envelope"]["message_id"] == invocation
     )
     mapping = json.loads(item["mapping"]["S"])
     envelope = mapping["envelope"]
