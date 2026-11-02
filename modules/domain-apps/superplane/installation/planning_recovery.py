@@ -104,13 +104,33 @@ def source_pod(
         )
         # Retention eligibility is not an absence proof. Read the complete
         # original window through actual now and retain all audit checks below.
+    pattern = json.dumps(name)
+    if bootstrap_diagnostics:
+        from .bootstrap_diagnostics import component_source
+
+        if component_source(cluster, namespace, name):
+            # Keep every mutation and interactive stream for this finite source.
+            # Ordinary reads cannot alter provenance and exceed the event bound.
+            # Generated-name creates omit objectRef.name: retain their response.
+            pattern = (
+                '{ $.objectRef.resource = "pods" && $.objectRef.namespace = '
+                + json.dumps(namespace)
+                + " && ($.objectRef.name = "
+                + json.dumps(name)
+                + " || $.responseObject.metadata.name = "
+                + json.dumps(name)
+                + ') && (($.verb != "get" && $.verb != "list" && $.verb != "watch")'
+                + ' || $.objectRef.subresource = "exec"'
+                + ' || $.objectRef.subresource = "attach"'
+                + ' || $.objectRef.subresource = "ephemeralcontainers") }'
+            )
     events = []
     for page in client.get_paginator("filter_log_events").paginate(
         logGroupName=group,
         logStreamNamePrefix="kube-apiserver-audit-",
         startTime=int(start.timestamp() * 1000),
         endTime=int(now.timestamp() * 1000),
-        filterPattern=json.dumps(name),
+        filterPattern=pattern,
     ):
         for event in page.get("events", []):
             if event["logStreamName"].startswith("kube-apiserver-audit-"):
