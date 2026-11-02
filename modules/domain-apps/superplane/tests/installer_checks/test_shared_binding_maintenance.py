@@ -94,6 +94,23 @@ def test_only_enrolls_new_worker_without_changing_shared_authority(plan, before)
     assert json.loads(desired[maintenance.KEY])[0]["worker_image_digests"] == [NEW]
 
 
+def test_binding_override_retains_observed_settings_and_resource_guards(before):
+    before["data"]["ADP_DOMAIN_PROVIDER_AUTHORITY_TABLE"] = "retained-authorities"
+    original = copy.deepcopy(before)
+    override = maintenance.maintenance_override(before, NEW)
+    target = override["resource"].pop("kubernetes_config_map")
+    assert override == maintenance.PRESERVATION
+    # No replacement of metadata, count, dependencies or lifecycle/preconditions.
+    assert set(target) == {"worker_gateway"}
+    assert set(target["worker_gateway"]) == {"data"}
+    data = target["worker_gateway"]["data"]
+    assert data["ADP_DOMAIN_PROVIDER_AUTHORITY_TABLE"] == "retained-authorities"
+    assert data["AGENT_AUTHORITY_ENABLED"] == "true"
+    assert data["AGENT_WORKER_IMAGE_DIGESTS"] == "unrelated-shared-worker"
+    assert json.loads(data[maintenance.KEY])[0]["worker_image_digests"] == [NEW]
+    assert before == original
+
+
 def test_accepts_computed_server_resource_version(plan, before):
     change = plan["resource_changes"][0]["change"]
     change["after"]["metadata"][0]["resource_version"] = None
@@ -370,7 +387,7 @@ class NativeOperation(maintenance.Maintenance):
                 "inputs_sha256": digest(self.inputs),
                 "desired_inputs_sha256": digest({"desired": NEW}),
                 "source": self.source(),
-                "override": maintenance.PRESERVATION,
+                "override": maintenance.maintenance_override(before, NEW),
                 "before": self.baseline,
             },
         )
@@ -423,6 +440,19 @@ def test_native_apply_keeps_owner_state_and_receipt_together(tmp_path, before, p
     assert receipt["status"] == "binding-and-native-state-observed"
     with pytest.raises(Refusal, match="observed, never"):
         operation.apply("c" * 64)
+
+
+def test_modified_binding_override_refuses_before_native_apply(tmp_path, before, plan):
+    operation = NativeOperation(tmp_path, before, plan)
+    path = tmp_path / "receipt.json"
+    receipt = json.loads(path.read_text())
+    receipt["override"]["resource"]["kubernetes_config_map"]["worker_gateway"]["data"][
+        "AGENT_AUTHORITY_ENABLED"
+    ] = "false"
+    atomic(path, receipt)
+    with pytest.raises(Refusal, match="inputs or source changed"):
+        operation.apply("c" * 64)
+    assert operation.native_calls == 0
 
 
 def test_lost_native_reply_is_not_repeated_or_claimed_complete(tmp_path, before, plan):
