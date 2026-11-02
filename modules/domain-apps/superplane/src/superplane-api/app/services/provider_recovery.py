@@ -246,6 +246,10 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
         max_runtime_seconds=None,
     ):
         from harness_jobs.settled_bootstrap import read, review_terms
+        from harness_jobs.bootstrap_runtime_authorization import (
+            MAX_BOOTSTRAP_RUNTIME_SECONDS,
+            SETTLED_REAUTHORIZATION_KIND,
+        )
         from app.models.operation_approval import OperationApproval
 
         _, operation = await self.original(workspace_id)
@@ -269,7 +273,11 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
                 raise ApprovalDenied("original bootstrap approval unavailable")
             amendment = {
                 "version": 1,
-                "kind": "bootstrap-runtime-extension-v1",
+                "kind": (
+                    SETTLED_REAUTHORIZATION_KIND
+                    if original.max_runtime_seconds == MAX_BOOTSTRAP_RUNTIME_SECONDS
+                    else "bootstrap-runtime-extension-v1"
+                ),
                 "original_max_runtime_seconds": original.max_runtime_seconds,
                 "max_runtime_seconds": max_runtime_seconds,
             }
@@ -286,10 +294,19 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
     @classmethod
     def authority_lifetime_seconds(cls, original, review_terms):
         from harness_jobs.settled_bootstrap import review_runtime
-
-        return UnstartedBootstrapRecoveryService.authority_lifetime_seconds(
-            original, review_runtime(review_terms)
+        from harness_jobs.bootstrap_runtime_authorization import (
+            settled_runtime_amendment,
         )
+        from harness_jobs.identity import OperationRefused
+
+        try:
+            return settled_runtime_amendment(
+                review_runtime(review_terms), original.max_runtime_seconds
+            )
+        except OperationRefused:
+            raise ApprovalDenied(
+                "settled bootstrap runtime amendment refused"
+            ) from None
 
     @classmethod
     def ticket(cls, row, original, subject):
