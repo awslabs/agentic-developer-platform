@@ -72,8 +72,9 @@ BindsTo=adp-job-observer.service
 OBSERVER
 systemctl enable adp-job-observer.service
 rm -f /tmp/adp-host-observation.py /tmp/adp-host-journal.py /tmp/adp-job-observer.service
+# Keep the active unit loaded until shutdown: masking it here can discard the
+# ordering that makes the SSM writer stop before the cleanup service.
 systemctl disable amazon-ssm-agent.service
-systemctl mask amazon-ssm-agent.service
 install -m 0500 /tmp/adp-image-builder-cleanup /usr/local/libexec/adp-image-builder-cleanup
 install -m 0644 /tmp/adp-image-builder-cleanup.service /etc/systemd/system/adp-image-builder-cleanup.service
 touch /run/adp-gitlab-image-builder
