@@ -15,7 +15,10 @@ rm -rf /var/lib/amazon/ssm /var/log/amazon/ssm
 rm -f /root/.ssh/authorized_keys /home/ec2-user/.ssh/authorized_keys /etc/ssh/ssh_host_*
 # AL2023's cloud-init 22.2 lacks the newer --machine-id option.
 cloud-init clean --logs --seed
-rm -f /etc/machine-id /var/lib/dbus/machine-id
+# AL2023 initially mounts the root read-only. systemd needs the empty file
+# already present so it can bind-mount a fresh identity during early boot.
+install -m 0644 /dev/null /etc/machine-id
+rm -f /var/lib/dbus/machine-id
 rm -f /tmp/adp-job-host-runtime.json
 install -d -m 0700 /var/lib/adp-image-build
 printf '%s\n' 'ssm-stopped-and-builder-state-removed' > /var/lib/adp-image-build/sanitized
