@@ -9,7 +9,7 @@ credentials, build artifacts or shared platform resources.
 | --- | --- |
 | [`infra/`](infra/) | GitLab EC2 instance, private ALB and security groups, storage and backups, SSO integration, secrets and discovery references; scoped registrar/exporter policies |
 | [`runners/ca-exporter/infra/`](runners/ca-exporter/infra/) | Separate CA-exporter role and exact operator trust |
-| [`runners/image/infra/`](runners/image/infra/) | Temporary AMI builder's IAM role, limited image-pull/SSM policy and instance profile |
+| [`runners/image/infra/`](runners/image/infra/) | Temporary AMI builder's IAM role, limited image-pull/SSM policy, instance profile and optional private builder network group |
 | [`runners/builder/infra/`](runners/builder/infra/) | Dedicated CodeBuild project and role, and immutable runtime-image repositories |
 | [`runners/`](runners/) | EKS runner managers, per-group IAM and namespaces, private EC2 job autoscaling groups, job network controls, cache and reconciliation |
 
