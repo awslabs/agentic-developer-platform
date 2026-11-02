@@ -216,7 +216,7 @@ def journal_identity(row, *, complete):
     require(ns["body"].get("metadata", {}).get("labels", {}).get("superplane.aws-e/bootstrap-owner") == row["workspace_id"])
     stem = "sp-bootstrap-" + row["generation"][:24]
     if reader:
-        reader_group = "superplane:workspace-reader:" + row["workspace_id"]
+        reader_group = "superplane:reader:" + row["workspace_id"]
         for spec in grants[3:7]:
             key = spec["key"]
             cluster = key.startswith("reader-issuer-cluster-")
