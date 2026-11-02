@@ -203,3 +203,56 @@ async def test_routes_serialize_money_and_reject_nodes_outside_the_flow(display,
         assert node_response.json()["runs"][0]["run_id"] == "run-one"
         assert node_response.json()["runs"][0]["balance"]["remaining_usd"] is None
         assert (await client.get(f"/orchestration/flows/{d.flow.id}/nodes/{other_node.id}/budget")).status_code == 404
+
+
+async def test_unaccepted_draft_shows_proposed_limits_without_treating_them_as_in_force(display, monkeypatch):
+    """An owner deciding whether to accept sees the bounds acceptance would grant.
+
+    The proposed policy is display only: `balance.limit_usd` stays unknown and no
+    run limit is derived, because nothing is in force until a human accepts.
+    """
+    from src.orchestration.models import OrchestrationAcceptedPlan
+
+    d = display
+    monkeypatch.setattr(budget_read, "load_in_force_policy", AsyncMock(return_value=SimpleNamespace(policy=None, refusal="not accepted")))
+    d.db.add(
+        OrchestrationAcceptedPlan(
+            org_id=d.flow.org_id,
+            flow_id=d.flow.id,
+            version=1,
+            plan_hash="c" * 64,
+            plan_document={
+                "flow_slug": d.flow.slug,
+                "proposed_execution_policy": {
+                    "schema_version": 1,
+                    "expires_at": "2026-11-16T20:31:17Z",
+                    "limits": {"max_spend_usd": "1000", "max_wall_clock_seconds": 1209600, "max_attempts_per_node": 3, "max_concurrent_actions": 2},
+                },
+            },
+        )
+    )
+    await d.db.flush()
+    result = await budget_read.read_flow_budget(d.db, d.flow)
+    assert result.policy_status == "proposed"
+    assert result.balance.limit_usd is None and result.balance.remaining_usd is None
+    assert result.run_limit_usd is None and result.concurrency is None
+    assert result.proposed.model_dump(mode="json") == {
+        "limit_usd": "1000",
+        "concurrency": 2,
+        "attempts_per_node": 3,
+        "wall_clock_seconds": 1209600,
+        "expires_at": "2026-11-16T20:31:17Z",
+        "plan_version": 1,
+        "plan_hash": "c" * 64,
+    }
+
+
+async def test_accepted_policy_reports_accepted_status_and_no_proposal(display):
+    result = await budget_read.read_flow_budget(display.db, display.flow)
+    assert result.policy_status == "accepted" and result.proposed is None
+
+
+async def test_flow_without_any_plan_reports_none(display, monkeypatch):
+    monkeypatch.setattr(budget_read, "load_in_force_policy", AsyncMock(return_value=SimpleNamespace(policy=None, refusal="not accepted")))
+    result = await budget_read.read_flow_budget(display.db, display.flow)
+    assert result.policy_status == "none" and result.proposed is None and result.balance.limit_usd is None

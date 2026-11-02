@@ -297,7 +297,11 @@ adp flow gate approve|reject GATE_ID --expect-plan-hash HASH
 
 Open a flow's **Overview** to see its effective flow budget, recorded model spend,
 outstanding reservations, remaining balance, per-run limit, concurrency and
-enforcement status. Approved budget amendments and tighter tenant run limits are
+enforcement status. While a plan is registered but not yet accepted, the same
+panel shows the **proposed** limits (flow budget, concurrency, attempts per node,
+wall clock, expiry) with the plan version and hash, labelled "awaiting
+acceptance": nothing is in force or enforceable until a human accepts, and the
+balance stays unknown rather than borrowing the proposed figure. Approved budget amendments and tighter tenant run limits are
 included. Each story's expandable **Run budgets** table links to its recent agent
 runs and shows their individual spend, reservations and remaining balances.
 

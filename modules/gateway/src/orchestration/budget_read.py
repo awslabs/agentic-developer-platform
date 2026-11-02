@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -17,6 +18,7 @@ from .cost import escape_like
 from .dispatch import graph_address
 from .flow_budget import get_flow_reservations
 from .flow_meter import meter_target
+from .models import OrchestrationAcceptedPlan
 from .plan_lineage import PolicyDisplayLineage
 from .policy_admission import load_in_force_policy
 
@@ -28,6 +30,25 @@ class BudgetBalance(BaseModel):
     remaining_usd: Decimal | None = None
 
 
+class ProposedBudget(BaseModel):
+    """Bounds an unaccepted plan asks for. Display only: nothing is enforced from this.
+
+    A draft's `proposed_execution_policy` is demoted at registration and stamped
+    into `execution_policy` only by a human's acceptance. Until then the budget
+    panel used to show nothing, so an owner deciding whether to accept could not
+    see the limits they were about to grant. This carries those limits, labelled
+    as proposed, beside the plan version and hash the owner must quote to accept.
+    """
+
+    limit_usd: Decimal | None = None
+    concurrency: int | None = None
+    attempts_per_node: int | None = None
+    wall_clock_seconds: int | None = None
+    expires_at: datetime | None = None
+    plan_version: int
+    plan_hash: str
+
+
 class FlowBudgetSummary(BaseModel):
     flow_id: str
     observed_at: datetime
@@ -36,6 +57,10 @@ class FlowBudgetSummary(BaseModel):
     concurrency: int | None = None
     enforcement_enabled: bool
     accounting_incomplete: bool
+    # `accepted`: `balance.limit_usd` is the in-force limit. `proposed`: no policy is
+    # in force; `proposed` carries what acceptance would grant. `none`: neither.
+    policy_status: Literal["accepted", "proposed", "none"] = "none"
+    proposed: ProposedBudget | None = None
 
 
 class RunBudgetSummary(BaseModel):
@@ -100,8 +125,55 @@ async def balance(db, *, org_id, limit, spent, target, store, incomplete=False):
     return result
 
 
+def _as_int(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _as_decimal(value):
+    try:
+        return Decimal(str(value)) if value is not None else None
+    except (ArithmeticError, ValueError, TypeError):
+        return None
+
+
+def _as_datetime(value):
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+async def read_proposed_budget(db, flow):
+    """Project the current draft's proposed limits; never a substitute for acceptance."""
+    plan = await db.scalar(
+        select(OrchestrationAcceptedPlan)
+        .where(
+            OrchestrationAcceptedPlan.org_id == flow.org_id,
+            OrchestrationAcceptedPlan.flow_id == flow.id,
+            OrchestrationAcceptedPlan.superseded_at.is_(None),
+        )
+        .order_by(OrchestrationAcceptedPlan.version.desc())
+        .limit(1)
+    )
+    document = plan.plan_document if plan is not None and isinstance(plan.plan_document, dict) else None
+    proposed = document.get("proposed_execution_policy") if document else None
+    if not isinstance(proposed, dict):
+        return None
+    limits = proposed.get("limits") if isinstance(proposed.get("limits"), dict) else {}
+    return ProposedBudget(
+        limit_usd=_as_decimal(limits.get("max_spend_usd")),
+        concurrency=_as_int(limits.get("max_concurrent_actions")),
+        attempts_per_node=_as_int(limits.get("max_attempts_per_node")),
+        wall_clock_seconds=_as_int(limits.get("max_wall_clock_seconds")),
+        expires_at=_as_datetime(proposed.get("expires_at")),
+        plan_version=plan.version,
+        plan_hash=plan.plan_hash,
+    )
+
+
 async def read_flow_budget(db, flow):
     policy, posture, run_limit = await context(db, flow)
+    proposed = await read_proposed_budget(db, flow) if policy is None else None
     spent = await db.scalar(
         select(func.sum(UsageLog.cost_usd)).where(
             UsageLog.org_id == flow.org_id,
@@ -124,6 +196,8 @@ async def read_flow_budget(db, flow):
         concurrency=policy.limits.max_concurrent_actions if policy else None,
         enforcement_enabled=posture.enabled,
         accounting_incomplete=posture.accounting_incomplete,
+        policy_status="accepted" if policy is not None else "proposed" if proposed is not None else "none",
+        proposed=proposed,
     )
 
 
