@@ -21,19 +21,19 @@ variables {
 override_data {
   target = data.aws_vpc_endpoint.builder["vpce-00000001"]
   values = {
-    vpc_id = "vpc-00000000"
-    vpc_endpoint_type = "Interface"
-    state = "available"
-    private_dns_enabled = true
-    service_name = "com.amazonaws.us-east-1.ssm"
+    vpc_id                = "vpc-00000000"
+    vpc_endpoint_type     = "Interface"
+    state                 = "available"
+    private_dns_enabled   = true
+    service_name          = "com.amazonaws.us-east-1.ssm"
     network_interface_ids = ["eni-00000001"]
   }
 }
 override_data {
   target = data.aws_network_interface.builder_endpoint["eni-00000001"]
   values = {
-    vpc_id = "vpc-00000000"
-    owner_id = "123456789012"
+    vpc_id     = "vpc-00000000"
+    owner_id   = "123456789012"
     private_ip = "10.0.1.1"
   }
 }
@@ -41,19 +41,19 @@ override_data {
 override_data {
   target = data.aws_vpc_endpoint.builder["vpce-00000002"]
   values = {
-    vpc_id = "vpc-00000000"
-    vpc_endpoint_type = "Interface"
-    state = "available"
-    private_dns_enabled = true
-    service_name = "com.amazonaws.us-east-1.ssmmessages"
+    vpc_id                = "vpc-00000000"
+    vpc_endpoint_type     = "Interface"
+    state                 = "available"
+    private_dns_enabled   = true
+    service_name          = "com.amazonaws.us-east-1.ssmmessages"
     network_interface_ids = ["eni-00000002"]
   }
 }
 override_data {
   target = data.aws_network_interface.builder_endpoint["eni-00000002"]
   values = {
-    vpc_id = "vpc-00000000"
-    owner_id = "123456789012"
+    vpc_id     = "vpc-00000000"
+    owner_id   = "123456789012"
     private_ip = "10.0.1.2"
   }
 }
@@ -61,19 +61,19 @@ override_data {
 override_data {
   target = data.aws_vpc_endpoint.builder["vpce-00000003"]
   values = {
-    vpc_id = "vpc-00000000"
-    vpc_endpoint_type = "Interface"
-    state = "available"
-    private_dns_enabled = true
-    service_name = "com.amazonaws.us-east-1.ecr.api"
+    vpc_id                = "vpc-00000000"
+    vpc_endpoint_type     = "Interface"
+    state                 = "available"
+    private_dns_enabled   = true
+    service_name          = "com.amazonaws.us-east-1.ecr.api"
     network_interface_ids = ["eni-00000003"]
   }
 }
 override_data {
   target = data.aws_network_interface.builder_endpoint["eni-00000003"]
   values = {
-    vpc_id = "vpc-00000000"
-    owner_id = "123456789012"
+    vpc_id     = "vpc-00000000"
+    owner_id   = "123456789012"
     private_ip = "10.0.1.3"
   }
 }
@@ -81,19 +81,19 @@ override_data {
 override_data {
   target = data.aws_vpc_endpoint.builder["vpce-00000004"]
   values = {
-    vpc_id = "vpc-00000000"
-    vpc_endpoint_type = "Interface"
-    state = "available"
-    private_dns_enabled = true
-    service_name = "com.amazonaws.us-east-1.ecr.dkr"
+    vpc_id                = "vpc-00000000"
+    vpc_endpoint_type     = "Interface"
+    state                 = "available"
+    private_dns_enabled   = true
+    service_name          = "com.amazonaws.us-east-1.ecr.dkr"
     network_interface_ids = ["eni-00000004"]
   }
 }
 override_data {
   target = data.aws_network_interface.builder_endpoint["eni-00000004"]
   values = {
-    vpc_id = "vpc-00000000"
-    owner_id = "123456789012"
+    vpc_id     = "vpc-00000000"
+    owner_id   = "123456789012"
     private_ip = "10.0.1.4"
   }
 }
@@ -123,11 +123,11 @@ run "reject_missing_registry_endpoint" {
   override_data {
     target = data.aws_vpc_endpoint.builder["vpce-00000004"]
     values = {
-      vpc_id = "vpc-00000000"
-      vpc_endpoint_type = "Interface"
-      state = "available"
-      private_dns_enabled = true
-      service_name = "com.amazonaws.us-east-1.ssm"
+      vpc_id                = "vpc-00000000"
+      vpc_endpoint_type     = "Interface"
+      state                 = "available"
+      private_dns_enabled   = true
+      service_name          = "com.amazonaws.us-east-1.ssm"
       network_interface_ids = ["eni-00000004"]
     }
   }
@@ -139,11 +139,11 @@ run "reject_unrelated_service" {
   override_data {
     target = data.aws_vpc_endpoint.builder["vpce-00000004"]
     values = {
-      vpc_id = "vpc-00000000"
-      vpc_endpoint_type = "Interface"
-      state = "available"
-      private_dns_enabled = true
-      service_name = "com.amazonaws.us-east-1.secretsmanager"
+      vpc_id                = "vpc-00000000"
+      vpc_endpoint_type     = "Interface"
+      state                 = "available"
+      private_dns_enabled   = true
+      service_name          = "com.amazonaws.us-east-1.secretsmanager"
       network_interface_ids = ["eni-00000004"]
     }
   }
@@ -155,11 +155,11 @@ run "reject_wrong_endpoint_vpc" {
   override_data {
     target = data.aws_vpc_endpoint.builder["vpce-00000004"]
     values = {
-      vpc_id = "vpc-00000099"
-      vpc_endpoint_type = "Interface"
-      state = "available"
-      private_dns_enabled = true
-      service_name = "com.amazonaws.us-east-1.ecr.dkr"
+      vpc_id                = "vpc-00000099"
+      vpc_endpoint_type     = "Interface"
+      state                 = "available"
+      private_dns_enabled   = true
+      service_name          = "com.amazonaws.us-east-1.ecr.dkr"
       network_interface_ids = ["eni-00000004"]
     }
   }
@@ -171,11 +171,11 @@ run "reject_public_endpoint_dns" {
   override_data {
     target = data.aws_vpc_endpoint.builder["vpce-00000004"]
     values = {
-      vpc_id = "vpc-00000000"
-      vpc_endpoint_type = "Interface"
-      state = "available"
-      private_dns_enabled = false
-      service_name = "com.amazonaws.us-east-1.ecr.dkr"
+      vpc_id                = "vpc-00000000"
+      vpc_endpoint_type     = "Interface"
+      state                 = "available"
+      private_dns_enabled   = false
+      service_name          = "com.amazonaws.us-east-1.ecr.dkr"
       network_interface_ids = ["eni-00000004"]
     }
   }
@@ -187,11 +187,11 @@ run "reject_unavailable_endpoint" {
   override_data {
     target = data.aws_vpc_endpoint.builder["vpce-00000004"]
     values = {
-      vpc_id = "vpc-00000000"
-      vpc_endpoint_type = "Interface"
-      state = "pending"
-      private_dns_enabled = true
-      service_name = "com.amazonaws.us-east-1.ecr.dkr"
+      vpc_id                = "vpc-00000000"
+      vpc_endpoint_type     = "Interface"
+      state                 = "pending"
+      private_dns_enabled   = true
+      service_name          = "com.amazonaws.us-east-1.ecr.dkr"
       network_interface_ids = ["eni-00000004"]
     }
   }
@@ -203,8 +203,8 @@ run "reject_foreign_endpoint_interface" {
   override_data {
     target = data.aws_network_interface.builder_endpoint["eni-00000004"]
     values = {
-      vpc_id = "vpc-00000000"
-      owner_id = "000000000000"
+      vpc_id     = "vpc-00000000"
+      owner_id   = "000000000000"
       private_ip = "10.0.1.4"
     }
   }
