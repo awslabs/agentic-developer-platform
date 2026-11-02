@@ -5,6 +5,10 @@ import JiraContextSources from '@/pages/products/JiraContextSources';
 import JiraSystemConnection from '@/pages/settings/JiraSystemConnection';
 import * as jira from '@/services/jiraContext';
 import { listProducts } from '@/services/products';
+import { AdminRole } from '@/types';
+
+const { hasRole } = vi.hoisted(() => ({ hasRole: vi.fn() }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ hasRole }) }));
 
 vi.mock('@/services/jiraContext', () => ({
   jiraConnections: vi.fn(), jiraResources: vi.fn(), jiraSources: vi.fn(), readJiraSource: vi.fn(),
@@ -16,6 +20,7 @@ vi.mock('@/services/products', () => ({ listProducts: vi.fn() }));
 const source: jira.JiraSource = { id: 'source', revision: 1, connection_id: 'shared', site_id: 'site', label: 'App', jira_project_id: '100', jira_project_key: 'APP', board_id: 5 };
 beforeEach(() => {
   vi.resetAllMocks();
+  hasRole.mockReturnValue(false);
   vi.mocked(jira.jiraConnections).mockResolvedValue({ connections: [{ id: 'shared', label: 'Team Jira', site_id: 'site' }] });
   vi.mocked(jira.jiraSources).mockResolvedValue({ sources: [] });
   vi.mocked(jira.jiraResources).mockImplementation(async (_p, _j, _c, kind) => ({ data: { values: kind === 'projects' ? [{ id: '100', key: 'APP', name: 'App' }] : [{ id: 5, name: 'App board' }], isLast: true } }));
@@ -24,6 +29,69 @@ beforeEach(() => {
 });
 
 describe('Shared Jira', () => {
+  it('sets up shared access for the current Product and immediately offers its Jira projects', async () => {
+    hasRole.mockImplementation(role => role === AdminRole.PLATFORM_ADMIN);
+    vi.mocked(jira.jiraConnections).mockResolvedValueOnce({ connections: [] });
+    render(<JiraContextSources productId="product" projectId="project" onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByText('Set up shared Jira'));
+    expect(listProducts).not.toHaveBeenCalled();
+    expect(screen.queryByText('Products allowed to use this connection')).not.toBeInTheDocument();
+    expect(screen.getByText(/available to this Product only/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Jira site ID'), { target: { value: '12345678-1234-1234-1234-123456789abc' } });
+    fireEvent.change(screen.getByLabelText('Service account token'), { target: { value: 'test-service-key' } });
+    fireEvent.change(screen.getByLabelText('Token expiry date (UTC)'), { target: { value: '2099-01-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify and save' }));
+    expect(await screen.findByText('Shared Jira connection verified. Choose a Jira project below.')).toBeInTheDocument();
+    expect(jira.saveJiraSystemConnection).toHaveBeenCalledWith({ label: 'Shared Jira', site_id: '12345678-1234-1234-1234-123456789abc', api_key: 'test-service-key', expires_at: '2099-01-01T00:00:00.000Z', product_ids: ['product'] }, undefined);
+    expect(screen.queryByLabelText('Service account token')).not.toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText('Shared connection'), { target: { value: 'shared' } });
+    expect(await screen.findByRole('option', { name: 'App (APP)' })).toBeInTheDocument();
+    expect(jira.jiraResources).toHaveBeenCalledWith('product', 'project', 'shared', 'projects', '', 0);
+  });
+
+  it.each([false, true])('keeps credential administration out of the member view (connected: %s)', async connected => {
+    if (!connected) vi.mocked(jira.jiraConnections).mockResolvedValue({ connections: [] });
+    render(<JiraContextSources productId="product" projectId="project" onSaved={vi.fn()} />);
+    if (connected) expect(await screen.findByLabelText('Shared connection')).toBeInTheDocument();
+    else expect(await screen.findByText(/Ask a platform admin to set up shared Jira here/)).toBeInTheDocument();
+    expect(jira.listJiraSystemConnections).not.toHaveBeenCalled();
+    expect(screen.queryByText('Set up shared Jira')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Service account token')).not.toBeInTheDocument();
+  });
+
+  it('shows only this Product’s connections and preserves all grants when replacing a shared token', async () => {
+    const connection: jira.JiraSystemConnection = { id: 'shared', revision: 'r7', label: 'Team Jira', site_id: 'site', account_id: null,
+      product_ids: ['product', 'another-product'], status: 'ready', expires_at: '2099-01-01T00:00:00Z', verified_at: null, capabilities: [] };
+    vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [connection, { ...connection, id: 'unrelated', label: 'Unrelated Jira', product_ids: ['other'] }] });
+    render(<JiraSystemConnection productId="product" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace token' }));
+    expect(screen.queryByText(/Unrelated Jira/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Revoke shared access' })).not.toBeInTheDocument();
+    expect(screen.getByText(/also affects the other Products/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Service account token'), { target: { value: 'replacement-test-key' } });
+    fireEvent.change(screen.getByLabelText('Token expiry date (UTC)'), { target: { value: '2099-02-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify and save' }));
+    await waitFor(() => expect(jira.saveJiraSystemConnection).toHaveBeenCalledWith(expect.objectContaining({ product_ids: ['product', 'another-product'], expected_revision: 'r7' }), 'shared'));
+  });
+
+  it('refreshes Product source choices when an app pairing becomes ready', async () => {
+    const connection: jira.JiraSystemConnection = { id: 'app', revision: 'r1', label: 'Shared Jira', site_id: '', account_id: null,
+      product_ids: ['product'], status: 'unverified', expires_at: '2099-01-01T00:00:00Z', verified_at: null, capabilities: [], connection_method: 'forge_app' };
+    vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [], forge_available: true });
+    vi.mocked(jira.startJiraForgePairing).mockResolvedValue({ connection, pairing_code: 'test-pairing-code', expires_at: connection.expires_at, install_url: 'https://example.org/install' });
+    const onChanged = vi.fn();
+    render(<JiraSystemConnection productId="product" onChanged={onChanged} />);
+    fireEvent.click(await screen.findByText('Set up shared Jira'));
+    fireEvent.click(screen.getByRole('button', { name: 'Create connection code' }));
+    await screen.findByLabelText('Connection code');
+    expect(jira.startJiraForgePairing).toHaveBeenCalledWith({ label: 'Shared Jira', product_ids: ['product'] });
+    onChanged.mockClear();
+    vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [{ ...connection, status: 'ready' }], forge_available: true });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce(), { timeout: 6000 });
+    expect(screen.getByText('ADP app connected. Choose a Jira project below.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Connection code')).not.toBeInTheDocument();
+  }, 8000);
+
   it('offers both admin methods only when Forge is configured and creates a pairing without a user token', async () => {
     vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [], forge_available: true });
     const connection: jira.JiraSystemConnection = { id: 'app', revision: 'r1', label: 'Shared Jira', site_id: '', account_id: null,

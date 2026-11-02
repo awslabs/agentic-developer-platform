@@ -46,9 +46,19 @@ describe('Product sources', () => {
     const dialog = screen.getByRole('dialog', { name: 'Add connection' });
     expect(within(dialog).getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute('href', '/settings/connections');
     expect(within(dialog).getByRole('link', { name: 'AWS account' })).toHaveAttribute('href', '/settings/credentials/aws/connect');
-    expect(within(dialog).getByRole('link', { name: 'Jira and other tools' })).toHaveAttribute('href', '/settings/connections');
+    expect(within(dialog).getByRole('button', { name: 'Jira', exact: true })).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'Other tools' })).toHaveAttribute('href', '/settings/connections');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close modal' }));
     expect(screen.getByRole('heading', { name: 'Existing connections' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Checking authorized connections…')).not.toBeInTheDocument());
+  });
+
+  it.each(['basic', 'advanced'] as const)('opens Jira setup inside the Product from the %s section', async section => {
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} section={section} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Add connection', exact: true }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add connection' })).getByRole('button', { name: 'Jira', exact: true }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Jira connection setup')).toHaveFocus();
     await waitFor(() => expect(screen.queryByText('Checking authorized connections…')).not.toBeInTheDocument());
   });
 

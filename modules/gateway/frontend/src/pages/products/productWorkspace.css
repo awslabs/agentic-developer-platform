@@ -57,8 +57,8 @@
 .product-sources .product-primary:hover { background: var(--color-primary-700); }
 .product-source-feedback { margin-top: 10px; padding: 10px 12px; border-radius: 6px; background: #edf4ff; color: #193d84; font-size: 13px; }
 .product-add-connection-options { display: grid; gap: 10px; margin-top: 16px; }
-.product-add-connection-options a { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid #d7e0eb; border-radius: 6px; color: #193d84; }
-.product-add-connection-options a:hover { background: #edf4ff; }
+.product-add-connection-options :is(a, button) { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid #d7e0eb; border-radius: 6px; color: #193d84; }
+.product-add-connection-options :is(a, button):hover { background: #edf4ff; }
 .product-add-connection-options svg { width: 24px; height: 24px; }
 .product-connection > button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 14px; }
 .product-connection > button[aria-expanded=true] { background: #e7efff; border-color: #91ace1; }

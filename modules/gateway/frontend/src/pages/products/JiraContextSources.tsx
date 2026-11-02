@@ -1,11 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
+import { AdminRole } from '@/types';
+import JiraSystemConnection from '@/pages/settings/JiraSystemConnection';
 import { jiraConnections, jiraResources, jiraSources, readJiraSource, selectJiraSource, unlinkJiraSource,
   type JiraConnection, type JiraContextResult, type JiraResource, type JiraSource, type JiraView } from '@/services/jiraContext';
 
 type Props = { productId: string; projectId: string; onSaved: () => void };
 
 export default function JiraContextSources({ productId, projectId, onSaved }: Props) {
+  const { hasRole } = useAuth();
+  const isPlatformAdmin = hasRole(AdminRole.PLATFORM_ADMIN);
+  const [connectionRevision, setConnectionRevision] = useState(0);
+  const refreshConnections = useCallback(() => setConnectionRevision(current => current + 1), []);
+
+  return <div aria-label="Jira context" className="space-y-3 rounded border p-4">
+    <h3 className="font-semibold">Jira context</h3>
+    <p>Connect Jira projects and boards for live issue, backlog and sprint reads. Context is fetched when you or an agent asks for it.</p>
+    {isPlatformAdmin && <JiraSystemConnection key={productId} productId={productId} onChanged={refreshConnections} />}
+    <JiraSourceSelection key={`${productId}:${projectId}:${connectionRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} isPlatformAdmin={isPlatformAdmin} />
+  </div>;
+}
+
+function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin }: Props & { isPlatformAdmin: boolean }) {
   const active = useRef(true);
   const [connections, setConnections] = useState<JiraConnection[]>([]);
   const [sources, setSources] = useState<JiraSource[]>([]);
@@ -78,11 +94,9 @@ export default function JiraContextSources({ productId, projectId, onSaved }: Pr
     await unlinkJiraSource(productId, projectId, source);
     if (active.current) { setSources(current => current.filter(item => item.id !== source.id)); setPreview(null); onSaved(); }
   }
-  return <div aria-label="Jira context" className="space-y-3 rounded border p-4">
-    <h3 className="font-semibold">Jira context</h3>
-    <p>Connect Jira projects and boards for live issue, backlog and sprint reads. Context is fetched when you or an agent asks for it.</p>
+  return <>
     {message && <p role="status">{message}</p>}
-    {available && !connections.length && <p>A platform admin can enable a shared Jira connection for this Product in <Link className="underline" to="/settings/connections">Connections</Link>.</p>}
+    {available && !connections.length && <p>{isPlatformAdmin ? 'Set up shared Jira above, then choose a project and optional board here.' : 'Ask a platform admin to set up shared Jira here for this Product. You can then choose a Jira project and board without providing a token.'}</p>}
     {connections.length > 0 && <fieldset disabled={busy} className="space-y-2">
       <label className="block">Shared connection <select value={connection} onChange={e => chooseConnection(e.target.value)}><option value="">Choose a connection</option>{connections.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
       {connection && <>
@@ -121,5 +135,5 @@ export default function JiraContextSources({ productId, projectId, onSaved }: Pr
       {preview.next_cursor && <button type="button" disabled={busy} onClick={() => void action(() => previewSource(preview.source, preview.view, preview.next_cursor!))}>Next page</button>}
       <p className="text-sm">{preview.next_cursor ? 'More results are available.' : 'Showing the provider response for this request.'}</p>
     </div>}
-  </div>;
+  </>;
 }

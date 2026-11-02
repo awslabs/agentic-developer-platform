@@ -50,6 +50,8 @@ export default function ProductSources({ productId, projectId, onSaved, section 
   const [feedbackFor, setFeedbackFor] = useState<string | null>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
   const [addingConnection, setAddingConnection] = useState(false);
+  const [jiraRequested, setJiraRequested] = useState(false);
+  const jiraSection = useRef<HTMLDivElement>(null);
   const [inspecting, setInspecting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [environmentName, setEnvironmentName] = useState('');
@@ -63,6 +65,13 @@ export default function ProductSources({ productId, projectId, onSaved, section 
   useEffect(() => {
     if (message) feedbackRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [message, feedbackFor]);
+
+  useEffect(() => {
+    if (jiraRequested && !addingConnection) {
+      jiraSection.current?.focus();
+      jiraSection.current?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [jiraRequested, addingConnection]);
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
@@ -366,7 +375,8 @@ export default function ProductSources({ productId, projectId, onSaved, section 
       <div className="product-add-connection-options">
         <Link to="/settings/connections"><ProviderIcon provider="github" />GitHub</Link>
         <Link to="/settings/credentials/aws/connect"><ProviderIcon provider="aws" />AWS account</Link>
-        <Link to="/settings/connections">Jira and other tools</Link>
+        <button type="button" onClick={() => { setAddingConnection(false); setJiraRequested(true); }}><ProviderIcon provider="jira" />Jira</button>
+        <Link to="/settings/connections">Other tools</Link>
       </div>
     </Modal>
     <h3 className="font-semibold">Existing connections</h3>
@@ -447,6 +457,6 @@ export default function ProductSources({ productId, projectId, onSaved, section 
     {bindings.map((binding) => <p key={binding.id}>{binding.selection ? `${binding.selection.kind}: ${binding.selection.native_id}` : 'Restricted source'} · {binding.status}</p>)}
 
     <button type="button" onClick={() => void load()}>Refresh sources</button>
-    {section !== 'advanced' && <JiraContextSources key={scope} productId={productId} projectId={projectId} onSaved={onSaved} />}
+    {(section !== 'advanced' || jiraRequested) && <div ref={jiraSection} tabIndex={-1} aria-label="Jira connection setup"><JiraContextSources key={scope} productId={productId} projectId={projectId} onSaved={onSaved} /></div>}
   </section>;
 }

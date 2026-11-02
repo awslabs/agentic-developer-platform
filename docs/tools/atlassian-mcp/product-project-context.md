@@ -17,10 +17,10 @@ importer, Jira index, or separate synchronization service in this version.
 | Who | Action | What ADP does |
 | --- | --- | --- |
 | Atlassian organization admin | Enable API token authentication for Rovo MCP and create a scoped service account API key. Grant that account access to the intended Jira projects. | Atlassian owns this prerequisite. ADP cannot create an organization administrator or bypass an organization policy. |
-| ADP platform admin | Open Settings → Connections → Atlassian → Shared Jira access for Products. Enter the site ID, key and expiry, then select Products. | Create the workload and key provider in AgentCore Identity; verify the account, project discovery and Jira search through MCP; save only provider references and connection metadata. |
+| ADP platform admin | Open the Product → Profile setup → Connections & people → Add connection → Jira. Under Shared Jira access for this Product, choose Set up shared Jira and enter the site ID, service account token and expiry. | Grant the new connection to this Product only; create the workload and key provider in AgentCore Identity; verify account, project discovery and Jira search through MCP. Refresh source choices on the same page after verification. |
 | Product member | Open Product connections, choose a shared connection, discover a Jira project and optionally a board, and confirm sharing. | Save the mapping under that Product and Project. All current Product members and their authorized agents can use it. |
 | User or agent | Request issues, backlog, board configuration or sprints. | Recheck Product membership, source and connection; fetch a bounded live MCP response with source identity and retrieval time. |
-| Admin | Replace an expiring key or change Product access. | Verify the replacement before switching; invalidate old pagination through the connection revision; retire the old provider. |
+| Admin | Replace an expiring key in the Product’s Jira section. Use Settings → Connections → Shared Jira access for Products to share an existing connection with additional Products or revoke it. | Preserve all existing Product grants when replacing a key from a Product. Verify the replacement before switching; invalidate old pagination through the connection revision; retire the old provider. |
 | Product member / admin | Remove a source / revoke shared access. | Stop new reads through that mapping / connection. Provider cleanup can be retried separately after access is revoked. |
 
 The admin grants each selected Product access to **everything the service account
@@ -28,6 +28,11 @@ can read**. Product members can then select any accessible Jira project or board
 Use a dedicated account with appropriately limited Jira permissions; separate
 connections can provide different sharing boundaries. The UI states this before
 saving. Jira continues to enforce the service account's own permissions.
+
+Credential setup is visible only to ADP platform administrators. Product members
+can choose sources from connections already granted to their Product without
+supplying credentials. When Forge is configured, the same Product setup also
+offers app pairing and refreshes the source choices after Jira verifies the app.
 
 Existing personal Atlassian OAuth remains available for personal tools. GitHub
 App creation, registration and existing connections are unchanged. Users continue
