@@ -59,6 +59,17 @@ The producer policy adds only the new recovery route. The provider policy adds
 detect backend changes before releasing the lock. Downgrade refuses after new
 decisions or retry receipts exist.
 
+Before changing the shared worker binding, advance the enrolled provider policy
+fingerprint through `installation.provider_authority` with
+`--repair-state-history-read-from`, the original private policy snapshot through
+`--previous-policy-document`, and the applied shard's exact
+`--repaired-policy-version`. This accepts only the added version-list read on the
+same workspace state prefix. All other grants, trust, owner fields and expiry
+remain unchanged. After the new worker binding is installed, use the separate
+`--rotate-binding-from` transition on that successor document. Each transition
+checks the actual live policy and binding and conditionally advances one generation;
+neither writes IAM nor approves a workspace operation.
+
 Provider-preflight diagnostics record exception type and code locations without
 exception text, locals, credentials or request contents. They preserve refusal
 behavior and provide evidence for diagnosing a subsequent interruption.

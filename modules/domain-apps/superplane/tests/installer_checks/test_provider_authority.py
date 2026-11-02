@@ -1269,6 +1269,135 @@ def test_inventory_read_repair_rejects_unreviewed_changes(setup, problem):
     assert setup.state.writes == 1
 
 
+def state_history_rotation(setup):
+    _, snapshot, arn = network_read_rotation(setup)
+    schema = owner.contract()
+    authority = setup.doc["authority"]
+    prefix = (
+        f"dev/modules/superplane-workspaces/v2/"
+        f"{authority['org_id']}/{authority['workspace_id']}"
+    )
+    snapshot["managed"][arn]["document"]["Statement"].append(
+        {
+            "Effect": "Allow",
+            "Action": ["s3:ListBucket"],
+            "Resource": f"arn:aws:s3:::adp-terraform-state-{authority['account_id']}",
+            "Condition": {
+                "StringLike": {
+                    "s3:prefix": [
+                        prefix + "/terraform.tfstate",
+                        prefix + "/workspaces/*",
+                    ]
+                }
+            },
+        }
+    )
+    setup.state.network_policy = copy.deepcopy(snapshot)
+    authority.update(generation=1, policy_sha256=schema.digest(snapshot))
+    setup.state.items.pop(authority["credential_id"])
+    setup.state.writes = 0
+    setup.run(check_only=False)
+    previous = copy.deepcopy(setup.doc)
+    live = copy.deepcopy(snapshot)
+    live["managed"][arn]["version"] = "v2"
+    live["managed"][arn]["document"]["Statement"][-1]["Action"].append(
+        "s3:ListBucketVersions"
+    )
+    setup.state.network_policy = live
+    authority.update(generation=2, policy_sha256=schema.digest(live))
+    return previous, snapshot, arn
+
+
+def test_state_history_read_rotation_is_conditional_and_lost_reply_safe(setup):
+    previous, snapshot, arn = state_history_rotation(setup)
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_state_history_read_version="v2",
+    )
+    assert setup.run(**args)["state"] == "rotation-reviewed"
+    assert setup.state.writes == 1
+    setup.state.lose_reply = True
+    with pytest.raises(RuntimeError):
+        setup.run(**args, check_only=False)
+    assert setup.run(**args, check_only=False)["state"] == "configured"
+    assert setup.state.writes == 2
+    assert snapshot["managed"][arn]["version"] == "v1"
+    setup.run(check_only=False, revoke=True)
+    with pytest.raises(ValueError):
+        setup.run(**args, check_only=False)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "write",
+        "bucket",
+        "prefix",
+        "condition",
+        "trust",
+        "other-shard",
+        "snapshot",
+        "old-version",
+        "binding",
+        "expiry",
+        "generation",
+        "concurrent",
+        "renew",
+        "other-repair",
+        "no-previous",
+        "no-snapshot",
+    ],
+)
+def test_state_history_read_rotation_refuses_unreviewed_changes(setup, fault):
+    previous, snapshot, arn = state_history_rotation(setup)
+    authority = setup.doc["authority"]
+    live = setup.state.network_policy
+    statement = live["managed"][arn]["document"]["Statement"][-1]
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_state_history_read_version="v2",
+        check_only=False,
+    )
+    if fault == "write":
+        statement["Action"].append("s3:DeleteObject")
+    elif fault == "bucket":
+        statement["Resource"] = "*"
+    elif fault == "prefix":
+        statement["Condition"]["StringLike"]["s3:prefix"] = ["*"]
+    elif fault == "condition":
+        del statement["Condition"]
+    elif fault == "trust":
+        live["trust"]["Statement"].append({"Effect": "Allow", "Principal": "*"})
+    elif fault == "other-shard":
+        live["managed"][next(p for p in live["managed"] if p != arn)]["version"] = "v2"
+    elif fault == "snapshot":
+        snapshot["managed"][arn]["version"] = "v9"
+    elif fault == "old-version":
+        args["repair_state_history_read_version"] = "v1"
+    elif fault == "binding":
+        authority["binding_sha256"] = "f" * 64
+    elif fault == "expiry":
+        authority["expires_at"] = "2099-01-01T00:00:00+00:00"
+    elif fault == "generation":
+        authority["generation"] += 1
+    elif fault == "concurrent":
+        setup.state.items[authority["credential_id"]]["revision"]["S"] = "f" * 64
+    elif fault == "renew":
+        args["renew"] = True
+    elif fault == "other-repair":
+        args["repair_inventory_read_version"] = "v2"
+    elif fault == "no-previous":
+        args["previous_document"] = None
+    elif fault == "no-snapshot":
+        args["previous_tag_policy"] = None
+    authority["policy_sha256"] = owner.contract().digest(live)
+    with pytest.raises((ValueError, RuntimeError)):
+        setup.run(**args)
+    assert setup.state.writes == 1
+
+
 def access_inventory_rotation(setup):
     _, snapshot, _ = network_read_rotation(setup)
     schema = owner.contract()
