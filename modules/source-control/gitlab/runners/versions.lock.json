@@ -11,6 +11,7 @@
   "manager_image": "gitlab/gitlab-runner:alpine-v19.5.2@sha256:800157105b792ed3f0c9bc0aa6bc6427d66889cafd2c8aae4c4c177194699144",
   "upstream_helper_image": "gitlab/gitlab-runner-helper:x86_64-v19.5.2@sha256:072376a64c654169ef9de96b4b40740c10f1ef1a69f913644f56b25d1d894401",
   "bootstrap_python_image": "python:3.12.12-slim@sha256:f3fa41d74a768c2fce8016b98c191ae8c1bacd8f1152870a3f9f87d350920b7c",
+  "bootstrap_requirements_sha256": "1c0c26a0d024472821f63c92bfbc48e6780a4610eac01c0684828df198821d38",
   "fleeting_plugin": {
     "version": "v1.3.1",
     "source_commit": "bf5cbcc9183e164637cb4dae42e64e49365e8ade",
