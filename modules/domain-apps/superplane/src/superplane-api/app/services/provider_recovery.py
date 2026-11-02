@@ -35,6 +35,7 @@ class ProviderRecoveryService(DispatchRecoveryService):
             )
             if self.recovery_scope in {
                 "unstarted-planning",
+                "interrupted-planning",
                 "planning-budget",
                 "saved-plan-completion",
                 "unstarted-bootstrap",
@@ -108,6 +109,19 @@ class UnstartedPlanningRecoveryService(ProviderRecoveryService):
         from app.services.planning_budget_confirmation import confirm_decision
 
         await confirm_decision(self, session, row, result)
+
+
+class InterruptedPlanningRecoveryService(UnstartedPlanningRecoveryService):
+    recovery_scope = "interrupted-planning"
+    recovery_endpoint = "/recover-interrupted-planning"
+    recovery_description = (
+        "Retry the original initial infrastructure plan after it was interrupted. "
+        "The owner must verify the read-only recipe, stopped source, retained files "
+        "and empty versioned backend. All original grants and sessions must expire. "
+        "This decision permits releasing only the recorded abandoned plan lock "
+        "and preserves the original files, workspace, budget and attempt counts. "
+        "Applying the resulting plan requires a separate exact-plan approval."
+    )
 
 
 class SavedPlanCompletionService(UnstartedPlanningRecoveryService):

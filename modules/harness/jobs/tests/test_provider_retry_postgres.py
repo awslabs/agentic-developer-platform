@@ -29,7 +29,7 @@ from .test_admission_postgres import FakeLedger, admit, approval, principal, req
 pytestmark = requires_postgres
 
 
-async def source(pool, *, partial=False, bootstrap=False):
+async def source(pool, *, partial=False, bootstrap=False, initial=False):
     async with pool.acquire() as connection:
         req = request(
             execution_steps=json.dumps(
@@ -39,14 +39,18 @@ async def source(pool, *, partial=False, bootstrap=False):
                         if bootstrap
                         else "apply-infrastructure"
                         if partial
+                        else "prepare-infrastructure"
+                        if initial
                         else "prepare",
                         "provider": "superplane-lifecycle"
-                        if partial or bootstrap
+                        if partial or bootstrap or initial
                         else "test",
                         "operation_kind": "bootstrap-workspace"
                         if bootstrap
                         else "apply-infrastructure"
                         if partial
+                        else "prepare-infrastructure"
+                        if initial
                         else "prepare",
                         "target": "a" * 64 if partial or bootstrap else "target",
                     }
@@ -861,3 +865,95 @@ async def test_interrupted_completion_keeps_plan_identity_and_attempt_capacity(
         )
         assert next_lease.attempts == lease.attempts + 1
         assert next_lease.max_attempts == lease.max_attempts
+
+
+@pytest.mark.parametrize(
+    "changed", [None, "apply", "unexpired", "extension", "wrong-phase"]
+)
+async def test_interrupted_initial_plan_keeps_admission_and_records_distinct_retry(
+    pool, changed
+):
+    record, old_lease, step = await source(pool, initial=changed != "wrong-phase")
+
+    async def interrupted(operation, lease, call):
+        boundary = {
+            "kind": "interrupted-read-only-plan-v1",
+            "read_only_recipe": True,
+            "backend_observation": {
+                "versions_absent": True,
+                "delete_markers_absent": True,
+                "checksum_absent": True,
+            },
+        }
+        owner = {
+            "record_id": "owner",
+            "evidence_kind": boundary["kind"],
+            "planning_started": True,
+            "apply_started": False,
+            "preparation_boundary": boundary,
+        }
+        value = {
+            "evidence_kind": boundary["kind"],
+            "planning_started": True,
+            "apply_started": False,
+            "original_authority_expired": True,
+            "issued_sessions_expired": True,
+            "owner_evidence_id": "owner",
+            "owner_evidence": owner,
+            "preparation_boundary": boundary,
+        }
+        if changed == "apply":
+            value["apply_started"] = True
+        if changed == "unexpired":
+            value["original_authority_expired"] = False
+        if changed == "extension":
+            value["attempt_extension"] = {"additional_attempts": 1}
+        return value
+
+    async with pool.acquire() as connection:
+        paid = dict(
+            await connection.fetchrow("SELECT * FROM harness_approval_consumption")
+        )
+        original = dict(
+            await connection.fetchrow("SELECT * FROM harness_provider_call_intent")
+        )
+        args = dict(
+            recovery_scope="interrupted-planning", prove_not_started=interrupted
+        )
+        if changed:
+            with pytest.raises(OperationRefused):
+                await recover(connection, record, **args)
+            assert (
+                await connection.fetchval(
+                    "SELECT count(*) FROM harness_provider_retries"
+                )
+                == 0
+            )
+            assert (
+                dict(
+                    await connection.fetchrow(
+                        "SELECT * FROM harness_provider_call_intent"
+                    )
+                )
+                == original
+            )
+        else:
+            receipt = await recover(connection, record, **args)
+            assert receipt["recovery_scope"] == "interrupted-planning"
+            assert receipt["original_key"] == original["idempotency_key"]
+            assert receipt["replacement_key"] != receipt["original_key"]
+            assert json.loads(receipt["source_intent"]) == json.loads(
+                json.dumps(original, default=str)
+            )
+            lease = await connection.fetchrow("SELECT * FROM harness_operation_leases")
+            assert lease["fence_token"] == old_lease.fence_token + 1
+            assert lease["attempts"] == old_lease.attempts
+            assert lease["max_attempts"] == old_lease.max_attempts
+            with pytest.raises(Exception, match="cannot discard interrupted"):
+                await downgrade(connection, target=17)
+        assert (
+            dict(
+                await connection.fetchrow("SELECT * FROM harness_approval_consumption")
+            )
+            == paid
+        )

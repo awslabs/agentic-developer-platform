@@ -26,5 +26,5 @@ async def migration(engine, number, direction="upgrade"):
 async def create_reauthorization_schema(engine):
     # 055 and 056 change other tables; this owns the complete DDL history of the
     # reauthorization table, including its immutable-history trigger.
-    for number in (*range(46, 55), 57):
+    for number in (*range(46, 55), 57, 58):
         await migration(engine, number)

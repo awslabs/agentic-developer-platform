@@ -429,11 +429,23 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
         Scope.WORKSPACE,
         Permission.PROVISION,
     ),
+    ("POST", "/workspaces/{workspace_id}/interrupted-planning-recovery/review"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
     ("POST", "/workspaces/{workspace_id}/saved-plan-completion/decision"): (
         Scope.WORKSPACE,
         Permission.PROVISION,
     ),
+    ("POST", "/workspaces/{workspace_id}/interrupted-planning-recovery/decision"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
     ("POST", "/workspaces/{workspace_id}/saved-plan-completion/resume"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
+    ("POST", "/workspaces/{workspace_id}/interrupted-planning-recovery/resume"): (
         Scope.WORKSPACE,
         Permission.PROVISION,
     ),

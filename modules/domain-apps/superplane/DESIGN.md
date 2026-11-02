@@ -1,5 +1,15 @@
 # Superplane authoritative design
 
+An interrupted original initial Terraform plan with no saved proposal has a distinct
+`interrupted-planning` recovery scope. Qualified read-only source, original pod and
+protected audit, retained cache, unchanged storage and empty versioned backend must
+all agree. The original grants and session grace must expire before a fresh human
+decision. A new admitted worker archives the retained tree and conditionally releases
+only the recorded stopped planner's lock under current execution authority. Attempt
+limits and apply approvals remain intact. Harness 18 and domain migration 058 require
+compatible Gateway, tick, API and workers deployed together while paused. See
+[interrupted planning recovery](docs/interrupted-planning-recovery.md).
+
 An installation outside AWS Organizations may explicitly set its lifecycle
 `aws_organization_id` to `standalone`. This limits managed/adopt requests to the
 same verified management account and forbids OU placement and account creation.
