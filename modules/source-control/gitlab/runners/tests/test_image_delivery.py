@@ -60,7 +60,8 @@ class ImageDeliveryTests(unittest.TestCase):
             host = root / "adp-job-host"
             host.write_text("#!/bin/sh\nprintf 'host %s\\n' \"$1\" >> \"$ADP_CALLS\"\n")
             manager = binaries / "systemctl"
-            manager.write_text("#!/bin/sh\nprintf 'systemctl %s %s\\n' \"$1\" \"$2\" >> \"$ADP_CALLS\"\n")
+            manager.write_text("#!/bin/sh\nprintf 'systemctl %s %s\\n' \"$1\" \"$2\" >> \"$ADP_CALLS\"\n"
+                               "test \"$1 $2\" != \"${ADP_SYSTEMCTL_FAIL:-}\"\n")
             docker = binaries / "docker"
             docker.write_text("#!/usr/bin/env python3\nimport json, os, sys\n"
                               "reference = sys.argv[-1]\n"
@@ -90,14 +91,25 @@ class ImageDeliveryTests(unittest.TestCase):
             entrypoint = root / "boot.sh"
             entrypoint.write_text(script)
             environment = dict(os.environ, PATH=f"{binaries}:{os.environ['PATH']}", ADP_CALLS=str(calls))
-            for missing, success in ((HELPER, False), (None, True)):
+            for missing, failure, success in ((HELPER, "", False), (None, "", True),
+                    (None, "start adp-job-observer.service", False),
+                    (None, "stop adp-job-observer.service", False),
+                    (None, "restart adp-job-firewall.service", False),
+                    (None, "restart docker.service", False)):
                 calls.write_text("")
                 environment["ADP_MISSING"] = missing or ""
+                environment["ADP_SYSTEMCTL_FAIL"] = failure
                 result = subprocess.run(["bash", str(entrypoint)], env=environment,
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode == 0, success, result.stderr)
                 history = calls.read_text()
                 if success:
+                    self.assertEqual(history.count("systemctl start adp-job-observer.service"), 2)
+                    self.assertLess(history.index("systemctl start adp-job-observer.service"), history.index("host --allow"))
+                    self.assertLess(history.index("systemctl stop adp-job-observer.service"),
+                                    history.index("systemctl restart adp-job-firewall.service"))
+                    self.assertLess(history.index("systemctl restart adp-job-firewall.service"),
+                                    history.index("systemctl restart docker.service"))
                     self.assertLess(history.index("systemctl restart docker.service"),
                                     history.index("host --ready"))
                     self.assertLess(history.index("host --ready"), history.index("systemctl restart sshd.service"))

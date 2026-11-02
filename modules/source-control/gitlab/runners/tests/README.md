@@ -2,10 +2,16 @@
 
 Run these checks from `modules/source-control/gitlab/runners`. Prerequisites are
 Terraform with the module's locked providers initialized, Python 3.11 or newer
-with pytest, boto3 and cryptography, OpenSSL, and the Runner executable from the trusted
-manager artifact pinned in `../versions.lock.json`. Put that executable on PATH
-as `gitlab-runner`, or set `GITLAB_RUNNER_BINARY` to its absolute path. The CLI
-regression checks its version and fails rather than skipping if it is missing.
+with pytest, boto3 and cryptography, and OpenSSL. The real Runner binary is
+release-locked in `versions.lock.json`; prepare it over HTTPS without Docker,
+verify its checksum and version, and keep the temporary executable private:
+
+```sh
+export GITLAB_RUNNER_BINARY="$(mktemp -d)/gitlab-runner"
+python3 scripts/prepare_test_runner.py --output "$GITLAB_RUNNER_BINARY"
+```
+
+The CLI regression fails rather than skipping if this binary is missing.
 
 ```sh
 terraform init -backend=false -input=false

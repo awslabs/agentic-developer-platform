@@ -272,3 +272,9 @@ variable "gateway_customer_role_arns" {
     error_message = "Customer role approvals must be exact IAM role ARNs without wildcards."
   }
 }
+
+variable "enable_gitlab_runner_build" {
+  description = "Opt in to the separately reviewed, scoped GitLab runner bootstrap build project."
+  type        = bool
+  default     = false
+}

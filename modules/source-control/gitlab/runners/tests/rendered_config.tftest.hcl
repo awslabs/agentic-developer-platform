@@ -229,8 +229,8 @@ run "verify_rendered_job_admission_path" {
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "extra_hosts = [\"gitlab.example.test:${data.aws_network_interface.endpoint["${group_id}/gitlab"].private_ip}\", \"s3.us-east-1.amazonaws.com:${data.aws_network_interface.endpoint["${group_id}/cache"].private_ip}\"]") &&
       !strcontains(nonsensitive(data.helm_template.manager[group_id].manifest), "/var/run/docker.sock") &&
       strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "test \"$(sha256sum /usr/local/libexec/adp-job-host | cut -d' ' -f1)\" = \"${filesha256("${path.module}/templates/job-user-data.sh.tftpl")}\"") &&
-      strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "/usr/local/libexec/adp-job-host --boot\n/usr/local/libexec/adp-job-host --allow \"${data.aws_network_interface.endpoint["${group_id}/gitlab"].private_ip}\" \"${data.aws_network_interface.endpoint["${group_id}/cache"].private_ip}\"") &&
-      strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "systemctl restart docker.service\ntest \"$(sha256sum /usr/local/libexec/adp-job-images | cut -d' ' -f1)\" = \"${filesha256("${path.module}/bootstrap/verify_images.py")}\"\npython3 /usr/local/libexec/adp-job-images '${var.job_image_digest}' '${try(local.release_lock.helper_image, "")}'\n/usr/local/libexec/adp-job-host --ready\nsystemctl restart sshd.service\n/usr/local/libexec/adp-job-host --verify")
+      strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "systemctl start adp-job-observer.service\n/usr/local/libexec/adp-job-host --allow \"${data.aws_network_interface.endpoint["${group_id}/gitlab"].private_ip}\" \"${data.aws_network_interface.endpoint["${group_id}/cache"].private_ip}\"") &&
+      strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "systemctl stop adp-job-observer.service\nsystemctl restart adp-job-firewall.service\nsystemctl restart docker.service\nsystemctl start adp-job-observer.service\ntest \"$(sha256sum /usr/local/libexec/adp-job-images | cut -d' ' -f1)\" = \"${filesha256("${path.module}/bootstrap/verify_images.py")}\"\npython3 /usr/local/libexec/adp-job-images '${var.job_image_digest}' '${try(local.release_lock.helper_image, "")}'\n/usr/local/libexec/adp-job-host --ready\nsystemctl restart sshd.service\n/usr/local/libexec/adp-job-host --verify")
     ])
     error_message = "The real chart's restricted job configuration must match the checked host script, group endpoints and deny-before-SSH boot order."
   }
@@ -352,7 +352,7 @@ run "runtime_registration_receipt" {
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["pre-entrypoint-script"], "/entrypoint verify --url= >/dev/null 2>&1") &&
       aws_ssm_parameter.registration_receipt[group_id].value == "pending" &&
       contains(jsondecode(aws_iam_role_policy.manager[group_id].policy).Statement[3].Resource,
-        "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gitlab-runners/${group_id}/registration-receipt") &&
+      "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gitlab-runners/${group_id}/registration-receipt") &&
       !strcontains(nonsensitive(data.helm_template.manager[group_id].manifest), var.groups[group_id].token_secret_arn)
     ])
     error_message = "Manager registration must be verified against the init receipt before non-secret group receipt publication."
