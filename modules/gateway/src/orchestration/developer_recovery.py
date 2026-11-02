@@ -307,6 +307,7 @@ async def recover_developer(session, node, *, now):
             return "budget_exhausted"
     if now < retry_at:
         return "retry_backoff"
+    continuation = {}
     if operations:
         from .accepted_node import accepted_node_contract
         from .operations_evidence import assignment_version_preserved, operational_expectations
@@ -340,6 +341,21 @@ async def recover_developer(session, node, *, now):
         )
         if blocker is not None:
             return blocker
+        from .story_checkpoints import CheckpointError, latest_checkpoint, report_scope
+        from .story_run_insights import failure_diagnosis
+
+        diagnostic = failure_diagnosis(assignment.terminal_receipt or {}, assignment.operations_report_receipt).code
+        if diagnostic in {"turn_limit", "context_limit"}:
+            continuation["runtime_diagnostic"] = diagnostic
+            # A checkpoint supplies context, never more authority. The ordinary
+            # settled-worker, policy, attempts, deadline and dispatch budget
+            # checks above/below remain mandatory for this continuation.
+            try:
+                saved = await latest_checkpoint(session, await report_scope(session, assignment))
+            except CheckpointError:
+                return "checkpoint_requires_reconciliation"
+            if saved is not None:
+                continuation["checkpoint_revision"] = saved["revision"]
     if native_cancellation:
         from .operations_cancelled_release import reconcile_cancelled_release
 
@@ -353,6 +369,10 @@ async def recover_developer(session, node, *, now):
     # failure cannot prevent the owner from amending its execution policy.
     if Action.REPAIR not in policy.allowed_actions or Action.REPAIR in policy.human_gates:
         return "repair_requires_approval"
+    from .recovery_control import automatic_recovery_enabled
+
+    if not await automatic_recovery_enabled(session, org_id=node.org_id, flow_id=node.flow_id):
+        return "automatic_recovery_disabled"
     # The result observer's settled execution and released exact-generation claim
     # are durable exit evidence. An advisory activity row can never enter here.
     decision = transition(
@@ -375,7 +395,9 @@ async def recover_developer(session, node, *, now):
         "plan_version": inputs.plan_version,
         "retry_at": retry_at.isoformat(),
         "reason": (
-            "claim_released_retry"
+            "operations_checkpoint_continuation"
+            if continuation.get("checkpoint_revision")
+            else "claim_released_retry"
             if released
             else "stall_retry"
             if stall
@@ -389,6 +411,8 @@ async def recover_developer(session, node, *, now):
         **({"fence_receipt": {"claim_id": claim.id, "claim_generation": claim.generation, "run_id": run_id}} if stall else {}),
         "previous_exit_code": details.get("exit_code"),
         "preserve_existing_work": True,
+        "automatic": True,
+        **continuation,
     }
     session.add(
         OrchestrationDecision(

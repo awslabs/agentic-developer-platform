@@ -218,7 +218,23 @@ export interface ValidationCheck {
   observed_at?: string | null;
 }
 
+export interface StoryAcceptance {
+  status: 'in_progress' | 'complete' | 'history_unavailable';
+  checks: Array<{
+    id: string;
+    label: string;
+    status: 'passed' | 'pending' | 'running' | 'waiting' | 'recovering' | 'blocked' | 'paused';
+    detail: string;
+    observed_at?: string | null;
+    evidence_id?: string | null;
+  }>;
+  detail: string;
+  next_action?: string | null;
+  next_check_at?: string | null;
+}
+
 export interface DeliveryProgress {
+  acceptance?: StoryAcceptance | null;
   validations?: ValidationCheck[];
   required_input?: string | null;
   stage: string;
@@ -480,6 +496,7 @@ export interface WaveMetadata {
 }
 
 export interface FlowGraph {
+  recovery_enabled?: boolean;
   activity_included?: boolean;
   archived_at?: string | null;
   execution_window?: ExecutionWindow | null;

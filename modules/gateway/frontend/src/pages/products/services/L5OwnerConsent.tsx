@@ -1,3 +1,4 @@
+import { ServiceDisclosure } from './L5ServiceJourney';
 import { useEffect, useRef, useState } from 'react';
 import { productReceipt } from '@/services/products';
 import type { Versioned } from '@/services/l5Services';
@@ -36,17 +37,18 @@ function ScopeDetails({ scope }: { scope: ConsentScope }) {
 
 export default function L5OwnerConsent(props: Props) {
   const configuration = props.configuration;
-  return <section aria-label="Owner consent" className="space-y-3 rounded border p-3" onKeyDown={event => {
+  return <section aria-label="Owner consent" className="space-y-3" onKeyDown={event => {
     // This panel can live inside a configuration form. Enter in consent inputs must not save that form.
     if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
   }}>
-    <h3>Owner consent</h3>
+    <ServiceDisclosure title="Owner consent" hint="Review access, scope and expiry">
     <p>Only the current Product and configuration owner can grant consent. Review the saved scope and choose an expiry; consent is never renewed automatically.</p>
     {configuration && configuration.scope.product_id === props.productId && configuration.scope.project_id === props.projectId
       ? <ConsentPanel {...props} configuration={configuration}
           key={[props.service, configuration.scope.tenant_id, props.productId, props.projectId, configuration.configuration_id,
             configuration.scope.owner_id, configuration.revision, configuration.hash].join(':')} />
       : <p>Save and load a service configuration before reviewing consent.</p>}
+    </ServiceDisclosure>
   </section>;
 }
 

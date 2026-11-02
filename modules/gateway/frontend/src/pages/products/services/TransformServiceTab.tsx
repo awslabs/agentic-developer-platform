@@ -1,7 +1,7 @@
 import L5OwnerConsent from './L5OwnerConsent';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import TransformRunsResults from './TransformRunsResults';
-import { CapabilitySummary, ProfileSetupSummary, ScheduleAvailability, ServiceJourney, ServiceSection } from './L5ServiceJourney';
+import { CapabilitySummary, ProfileSetupSummary, ScheduleAvailability, ServiceJourney, ServiceSection, ServiceDisclosure } from './L5ServiceJourney';
 import {
   getTransformConfiguration, getTransformConfigurationVersion, getTransformOptions, saveTransformConfiguration,
   type TransformConfiguration, type TransformOptions, type TransformSettings, type Versioned,
@@ -192,7 +192,7 @@ export default function TransformServiceTab({ productId, projectId, tenantId }: 
       <p>New Transform binding setup: Not available yet. Manual runs require an existing linked binding with a qualified executor and test policy. Saving references does not create or qualify a binding.</p>
       {options && !revoked ? <>
       {options.unavailable_reasons.length > 0 && <p>Unavailable inputs: {options.unavailable_reasons.join(', ')}</p>}
-      {configuration && <div><p>Revision {configuration.value.revision}: {configuration.value.state}; gaps: {configuration.value.gaps.join(', ') || 'none'}; handoff: {configuration.value.handoff_state}</p>
+      {configuration && <ServiceDisclosure title="Configuration history and status"><p>Revision {configuration.value.revision}: {configuration.value.state}; gaps: {configuration.value.gaps.join(', ') || 'none'}; handoff: {configuration.value.handoff_state}</p>
         {configuration.value.gaps.some(gap => ['executor_unqualified', 'executor_qualification_stale'].includes(gap)) && <p>Ask the Transform service operator to qualify the saved executor and test policy for this existing binding, then refresh configuration and run readiness. Saving the references again does not qualify the executor.</p>}
         <label>Configuration history <select aria-label="Configuration history" value={history?.revision ?? ''} onChange={event => event.target.value ? void showVersion(Number(event.target.value)) : setHistory(null)}>
           <option value="">Current revision</option>
@@ -200,7 +200,8 @@ export default function TransformServiceTab({ productId, projectId, tenantId }: 
             <option key={revision} value={revision}>Revision {revision}</option>)}
         </select></label>
         {history && <p role="status">Historical revision {history.revision}: {history.state}; gaps: {history.gaps.join(', ') || 'none'}. Read-only.</p>}
-      </div>}
+      </ServiceDisclosure>}
+      <ServiceDisclosure title="Edit Transform setup" hint="Review or change the service settings" open={!configuration}>
         <label>Repository commit <select value={source} onChange={event => setSource(event.target.value)}>
           <option value="">Choose an authorized source revision</option>
           {options.sources.filter(ref => ref.record_type === 'repository_commit').map(ref => {
@@ -217,6 +218,7 @@ export default function TransformServiceTab({ productId, projectId, tenantId }: 
         <label>Reason for explicit repository choice <input value={reason} onChange={event => setReason(event.target.value)} /></label>
         <p>Save setup and the goal, capability and enablement choices in Capabilities together before reviewing owner consent.</p>
         <button className="product-primary" type="submit" disabled={busy || conflicted || !capability || source === '' || connection === '' || upgradeTargetMissing}>Save Transform configuration</button>
+      </ServiceDisclosure>
       </> : <p>{revoked ? 'Setup details are unavailable for this workspace.' : busy ? 'Loading authorized setup choices.' : 'Setup choices are unavailable. Refresh access and configuration to try again.'}</p>}
       <L5OwnerConsent service="transform" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={busy || conflicted || revoked} />
     </ServiceSection>

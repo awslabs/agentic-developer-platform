@@ -157,6 +157,33 @@ async def test_staged_default_off_emits_no_report_contract(session, monkeypatch)
     assert (await session.scalars(select(OrchestrationRunReport))).all() == []
 
 
+async def test_disabling_recovery_after_scheduling_holds_dispatch_and_preserves_attempt(session, monkeypatch):
+    from src.orchestration.recovery_control import DISABLED
+
+    node = await prepare(session)
+    node.attempts = 1
+    context = AsyncMock(return_value={"automatic": True, "previous_attempt": 1, "preserve_existing_work": True})
+    monkeypatch.setattr("src.orchestration.developer_recovery.retry_context", context)
+    session.add(
+        OrchestrationDecision(
+            org_id=node.org_id,
+            flow_id=node.flow_id,
+            kind=DISABLED,
+            actor_id="owner",
+            actor_kind="human",
+            actor_role="owner",
+            reason="Recovery disabled before dispatch",
+        )
+    )
+    await session.flush()
+    result = await run_dispatch_pass(session, _config())
+    assert result.dispatched == 0 and result.pending == []
+    assert node.state == "ready" and node.attempts == 1
+    context.assert_awaited_once()
+    decisions = list(await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.node_id == node.id)))
+    assert any("automatic_recovery_disabled" in (row.rejection_reason or "") for row in decisions)
+
+
 async def test_replay_of_inactive_flow_is_reported_as_publish_failure(session):
     from src.orchestration.models import OrchestrationFlow
 

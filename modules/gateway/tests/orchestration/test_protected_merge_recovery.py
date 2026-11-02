@@ -303,7 +303,11 @@ async def test_preview_accept_and_replay_preserve_generation_review_attempts_spe
     assert ctx.calls == calls and not ctx.mutations
     assert ctx.store._read(f"TENANT#{ORG}", f"EXEC#{req.expected_run_id}") == raw
     after_history = await history(ctx)
-    assert [r for r in after_history[0] if r["kind"] != MERGE_KIND] == old_history[0]
+    from src.orchestration.story_acceptance import KIND as ACCEPTANCE_KIND
+
+    assert [r for r in after_history[0] if r["kind"] not in {MERGE_KIND, ACCEPTANCE_KIND}] == old_history[0]
+    acceptance = [r for r in after_history[0] if r["kind"] == ACCEPTANCE_KIND]
+    assert len(acceptance) == 1 and acceptance[0]["detail"]["completed_at"] is not None
     action = next(r for r in after_history[0] if r["kind"] == MERGE_KIND)
     receipt = MergeReceipt.model_validate(action["detail"]["merge_receipt"])
     assert receipt.claim_generation == 2 and receipt.accepted_plan_version == 2 and receipt.adopted

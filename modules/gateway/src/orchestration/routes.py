@@ -124,6 +124,7 @@ from src.orchestration.pr_bindings import (
 )
 from src.orchestration.pr_identity import PrIdentityError, resolve_pr_identity
 from src.orchestration.proposal import EpicMetadata, LoopProposal, NodeLineage, WaveMetadata, split_address
+from src.orchestration.recovery_control import automatic_recovery_enabled
 from src.orchestration.repository import OrchestrationRepository, WaveAggregate
 from src.orchestration.run_report_read import MAX_REPORTS_PER_PAGE, FlowRunReportsResponse, load_flow_run_reports
 from src.orchestration.security_evidence_roster import router as security_evidence_roster_router
@@ -1584,6 +1585,7 @@ class FlowGraphResponse(BaseModel):
     flow_id: str
     activity_included: bool = True
     execution_paused: bool = True
+    recovery_enabled: bool = True
     archived_at: str | None = None
     slug: str
     title: str
@@ -2020,10 +2022,12 @@ async def _flow_graph_core(
     bindings = await active_bindings_for_flow(db, org_id=current_user.org_id, flow_id=flow.id)
     executions_by_node = await current_executions(db, org_id=current_user.org_id, flow_id=flow.id)
     from .operations_progress import current_operations_progress, with_operations_progress
+    from .story_acceptance import current_story_acceptance, with_story_acceptance
     from .validation_diagnostics import current_validation_checks, with_validation_checks
 
     validation_checks = await current_validation_checks(db, org_id=current_user.org_id, executions=executions_by_node)
     operations_progress = await current_operations_progress(db, org_id=current_user.org_id, executions=executions_by_node)
+    acceptance_records = await current_story_acceptance(db, org_id=current_user.org_id, executions=executions_by_node)
 
     # Keyed by address because that is what `get_flow_cost` returns them under.
     # Built once rather than searched per node: a linear scan inside the node loop
@@ -2178,41 +2182,56 @@ async def _flow_graph_core(
                 run_id=dispatch.get("run_id"),
                 issue_url=issue_url,
                 result_summary=result.get("evidence"),
-                delivery_progress=with_validation_checks(
-                    with_operations_progress(
-                        node_progress(
-                            node=node,
-                            binding=candidate if has_current_binding else None,
-                            dispatch=dispatch,
-                            result=result,
-                            execution=executions_by_node.get(node.id),
-                            policy_enabled=policy_inputs.policy is not None or policy_inputs.refusal is not None,
-                            plan_version=policy_inputs.plan_version,
-                            preserved_execution=is_preserved_execution(executions_by_node.get(node.id), preserved),
-                            policy_hash=policy_inputs.policy.policy_hash if policy_inputs.policy else None,
-                            admission_refusal=admission_refusals.get(node.id),
-                            evaluation_wait=evaluation_waits.get(node.id),
-                            repository_refusal=await current_diagnostic(
-                                db, node, repository_refusals.get(node.id), repository_observations.get(node.id)
+                delivery_progress=with_story_acceptance(
+                    with_validation_checks(
+                        with_operations_progress(
+                            node_progress(
+                                node=node,
+                                binding=candidate if has_current_binding else None,
+                                dispatch=dispatch,
+                                result=result,
+                                execution=executions_by_node.get(node.id),
+                                policy_enabled=policy_inputs.policy is not None or policy_inputs.refusal is not None,
+                                plan_version=policy_inputs.plan_version,
+                                preserved_execution=is_preserved_execution(executions_by_node.get(node.id), preserved),
+                                policy_hash=policy_inputs.policy.policy_hash if policy_inputs.policy else None,
+                                admission_refusal=admission_refusals.get(node.id),
+                                evaluation_wait=evaluation_waits.get(node.id),
+                                repository_refusal=await current_diagnostic(
+                                    db, node, repository_refusals.get(node.id), repository_observations.get(node.id)
+                                ),
+                                developer_retry=developer_retries.get(node.id),
+                                observed_at=observed_at[node.id][1] if node.id in observed_at and observed_at[node.id][0] == node.attempts else None,
                             ),
-                            developer_retry=developer_retries.get(node.id),
-                            observed_at=observed_at[node.id][1] if node.id in observed_at and observed_at[node.id][0] == node.attempts else None,
+                            execution=executions_by_node.get(node.id),
+                            summaries=operations_progress,
                         ),
-                        execution=executions_by_node.get(node.id),
-                        summaries=operations_progress,
+                        checks=(
+                            validation_checks.get(executions_by_node[node.id].id, [])
+                            if node.id in executions_by_node
+                            and executions_by_node[node.id].cycle == node.attempts
+                            and (
+                                executions_by_node[node.id].accepted_plan_version == policy_inputs.plan_version
+                                or is_preserved_execution(executions_by_node[node.id], preserved)
+                            )
+                            else []
+                        ),
+                        configuration_problem=unresolved_input_problems.get(node.id),
+                        required_input_names=unresolved_input_names.get(node.id, []),
                     ),
-                    checks=(
-                        validation_checks.get(executions_by_node[node.id].id, [])
-                        if node.id in executions_by_node
+                    node=node,
+                    execution=executions_by_node.get(node.id),
+                    binding=candidate if has_current_binding else None,
+                    records=acceptance_records,
+                    paused=flow.execution_paused,
+                    current=(
+                        node.id in executions_by_node
                         and executions_by_node[node.id].cycle == node.attempts
                         and (
                             executions_by_node[node.id].accepted_plan_version == policy_inputs.plan_version
                             or is_preserved_execution(executions_by_node[node.id], preserved)
                         )
-                        else []
                     ),
-                    configuration_problem=unresolved_input_problems.get(node.id),
-                    required_input_names=unresolved_input_names.get(node.id, []),
                 ),
                 last_gate_decision=gate_decisions.get(node.id),
                 evaluation_waiver=waivers.get(node.id) if node.state == "waived" else None,
@@ -2269,6 +2288,7 @@ async def _flow_graph_core(
         product_status=product_status,
         planning_epics=planning_epics,
         execution_paused=flow.execution_paused,
+        recovery_enabled=await automatic_recovery_enabled(db, org_id=flow.org_id, flow_id=flow.id),
         archived_at=(flow.archived_at.replace(tzinfo=flow.archived_at.tzinfo or UTC).isoformat() if flow.archived_at else None),
         slug=flow.slug,
         title=flow.title,

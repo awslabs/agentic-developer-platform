@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import type { DeliveryProgress, GraphNode } from '@/types/orchestration';
 import { storyJourney } from '@/utils/storyJourney';
 import { DeliveryChecks } from './DeliveryChecks';
+import { StoryAcceptanceChecklist } from './StoryAcceptanceChecklist';
 
 const stageLabels: Record<string, string> = {
   development: 'Development', delivering: 'Development', repair: 'Repairs', repairing: 'Repairs',
@@ -88,15 +89,8 @@ function DeliveryDiagnosis({ progress }: { progress: DeliveryProgress }) {
 export function StoryJourney({ node, execution }: { node: GraphNode; execution?: React.ReactNode }) {
   const { headline, steps, historyNote } = storyJourney(node);
   const progress = node.delivery_progress;
-  return (
-    <div className="mt-2" data-testid={`story-journey-${node.node_ref}`}>
-      <p className="text-sm font-medium text-blue-700 dark:text-blue-300" data-testid={`node-stage-${node.node_ref}`}>
-        {progress && <span className="text-xs font-normal">Current stage: </span>}
-        <span>{progress?.blocker === 'budget_exhausted' ? `${stageLabels[progress.stage] ?? words(progress.stage)} blocked by budget` : progress ? stageLabels[progress.stage] ?? words(progress.stage) : headline}</span>
-      </p>
-      {progress && <DeliveryDiagnosis progress={progress} />}
-      {node.executor?.role === 'operate' && node.run_id && <Link to={`/activity?id=${encodeURIComponent(node.run_id)}`} className="mt-2 inline-block text-xs text-blue-600 underline dark:text-blue-400">View operations run</Link>}
-      {node.executor?.role !== 'operate' && <ol aria-label="Story journey" className="mt-3 space-y-2 border-l border-gray-200 pl-3 dark:border-gray-700">
+  const journeySteps = (
+    <ol aria-label="Story journey" className="mt-3 space-y-2 border-l border-gray-200 pl-3 dark:border-gray-700">
         {steps.map(step => (
           <li key={step.id} aria-current={step.progress === 'current' || (step.id === 'merged' && node.state === 'passed') ? 'step' : undefined}
             data-stage={step.id} data-progress={step.progress} className="relative text-xs">
@@ -106,7 +100,7 @@ export function StoryJourney({ node, execution }: { node: GraphNode; execution?:
                 : step.progress === 'complete' ? '✓' : step.progress === 'current' ? '▶' : step.progress === 'observed' ? '•' : '○'}
             </span>
             <div className="flex flex-wrap items-baseline gap-x-2">
-              <span className={`font-medium ${step.progress === 'current' ? 'text-blue-700 dark:text-blue-300' : 'text-gray-800 dark:text-gray-200'}`}>{step.label}</span>
+              <span className={`font-medium ${step.progress === 'current' ? 'text-blue-700 dark:text-blue-300' : 'text-gray-800 dark:text-gray-200'}`}>{step.id === 'merged' && progress?.acceptance?.status === 'in_progress' ? 'Merged' : step.label}</span>
               {node.run_id && step.id === 'development' && (
                 <Link to={`/activity?id=${encodeURIComponent(node.run_id)}`} className="text-blue-600 underline dark:text-blue-400">
                   View development run
@@ -124,10 +118,26 @@ export function StoryJourney({ node, execution }: { node: GraphNode; execution?:
                 </a>
               )}
             </div>
-            <span className="block text-gray-600 dark:text-gray-400">{step.detail}</span>
+            <span className="block text-gray-600 dark:text-gray-400">{step.id === 'merged' && progress?.acceptance?.status === 'in_progress' ? 'Code merged; engine acceptance continues.' : step.detail}</span>
           </li>
         ))}
-      </ol>}
+    </ol>
+  );
+  return (
+    <div className="mt-2" data-testid={`story-journey-${node.node_ref}`}>
+      <p className="text-sm font-medium text-blue-700 dark:text-blue-300" data-testid={`node-stage-${node.node_ref}`}>
+        {progress && <span className="text-xs font-normal">Current stage: </span>}
+        <span>{progress?.blocker === 'budget_exhausted' ? `${stageLabels[progress.stage] ?? words(progress.stage)} blocked by budget` : progress ? stageLabels[progress.stage] ?? words(progress.stage) : headline}</span>
+      </p>
+      {progress && <DeliveryDiagnosis progress={progress} />}
+      {progress?.acceptance && <StoryAcceptanceChecklist acceptance={progress.acceptance} />}
+      {node.executor?.role === 'operate' && node.run_id && <Link to={`/activity?id=${encodeURIComponent(node.run_id)}`} className="mt-2 inline-block text-xs text-blue-600 underline dark:text-blue-400">View operations run</Link>}
+      {node.executor?.role !== 'operate' && (progress?.acceptance ? (
+        <details className="mt-3 text-xs text-gray-600 dark:text-gray-300">
+          <summary className="cursor-pointer py-1 font-medium">Development and review history</summary>
+          {journeySteps}
+        </details>
+      ) : journeySteps)}
       {!progress && node.binding_hold && <p className="mt-1 text-sm text-amber-700 dark:text-amber-300">{node.binding_hold}</p>}
       {node.executor?.role !== 'operate' && historyNote && <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">{historyNote}</p>}
       {execution}

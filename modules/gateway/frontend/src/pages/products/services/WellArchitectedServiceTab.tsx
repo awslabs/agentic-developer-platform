@@ -10,7 +10,7 @@ import type { RecordReference } from '@/services/products';
 import WellArchitectedRunsResults from './WellArchitectedRunsResults';
 import WellArchitectedScheduleEditor, { sameScheduleTriggers, type SaveWellArchitectedSchedules } from './WellArchitectedScheduleEditor';
 import { providerAction, sameReference, scopedReference, validProviderInput, validProviderSelection } from './wellArchitectedProvider';
-import { CapabilitySummary, ProfileSetupSummary, ServiceJourney, ServiceSection } from './L5ServiceJourney';
+import { CapabilitySummary, ProfileSetupSummary, ServiceJourney, ServiceSection, ServiceDisclosure } from './L5ServiceJourney';
 import SecurityLimits, { limitsDraft, parseLimits } from './SecurityLimits';
 
 interface Props { productId: string; projectId: string; tenantId: string }
@@ -258,10 +258,11 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
           {setupGuidance[reason] ?? `Setup check ${reason.replace(/_/g, ' ')} needs attention. Refresh setup choices; if it persists, ask the platform administrator to inspect this check.`}
         </li>)}</ul>
       </aside>}
-      {configuration && <div>
+      {configuration && <ServiceDisclosure title="Configuration status">
         <p>Revision {configuration.value.revision}: {configuration.value.state}; gaps: {configuration.value.gaps.join(', ') || 'none'}; handoff: {configuration.value.handoff_state}</p>
         <p>Inherited: {configuration.value.inherited_fields.join(', ') || 'none'}; purpose: {configuration.value.settings.purpose || 'not provided'}; classification: {configuration.value.settings.classification || 'not provided'}</p>
-      </div>}
+      </ServiceDisclosure>}
+      <ServiceDisclosure title="Edit review setup" hint="Review or change the service settings" open={!configuration}>
         <fieldset disabled={busy || conflicted}><legend>Source-only provider setup</legend>
           <p>Enter the separate Well-Architected execution role and the private archive bucket installed for this runtime. Validation reads only these resources through your selected connection.</p>
           <label>Execution role ARN <input value={executionRole} onChange={event => { invalidateProvider(); setExecutionRole(event.target.value); }} /></label>
@@ -301,6 +302,7 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
         <label>Reason for explicit choices <input disabled={busy || conflicted} value={reason} onChange={event => setReason(event.target.value)} /></label>
         <p>Save setup and the review pillars selected in Capabilities together before reviewing owner consent or setting up a binding. Schedule changes are saved separately in Runs &amp; schedules.</p>
         <button type="submit" disabled={busy || validating || conflicted || !options.capabilities.includes('architecture_review') || !selectedSources.length || !selectedPillars.length}>Save review draft</button>
+      </ServiceDisclosure>
     </> : <p>{revoked ? 'Setup details are unavailable for this workspace.' : busy ? 'Loading authorized setup choices.' : 'Setup choices are unavailable. Refresh access to try again.'}</p>}
     <L5OwnerConsent service="well_architected" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={busy || conflicted || revoked} />
   </>;

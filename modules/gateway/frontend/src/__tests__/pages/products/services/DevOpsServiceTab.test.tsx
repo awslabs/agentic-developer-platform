@@ -32,6 +32,31 @@ const configuration = (projectId: string) => ({ value: {
   },
 }, etag: '"two"' });
 
+async function navigateTo(name: 'Setup' | 'Capabilities' | 'Runs & schedules' | 'Results') {
+  const navigation = screen.getByRole('navigation', { name: 'DevOps service sections' });
+  await userEvent.click(within(navigation).getByRole('link', { name }));
+  const section = screen.getByRole('region', { name });
+  expect(section).toBeVisible();
+  return section;
+}
+
+async function openDisclosure(title: string) {
+  const summary = await screen.findByText(title, { selector: 'summary' });
+  const details = summary.closest('details')!;
+  if (!details.open) await userEvent.click(summary);
+  expect(details).toHaveAttribute('open');
+}
+
+async function editSetup() {
+  await navigateTo('Setup');
+  await openDisclosure('Edit DevOps setup');
+}
+
+async function showStatus() {
+  await navigateTo('Setup');
+  await openDisclosure('Configuration status');
+}
+
 describe('DevOps project configuration', () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -45,9 +70,12 @@ describe('DevOps project configuration', () => {
   it('shows inherited values and gaps, saves explicit project overrides without starting setup', async () => {
     vi.mocked(saveDevOpsConfiguration).mockResolvedValue({ ...configuration('project-one'), etag: '"three"' } as never);
     render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await showStatus();
     expect(await screen.findByText(/Inherited from Profile: purpose, source_refs/)).toBeInTheDocument();
     expect(screen.getByText(/investigation.needs_space/)).toBeInTheDocument();
+    await navigateTo('Capabilities');
     expect(screen.getByText(/region_options_unavailable/)).toBeInTheDocument();
+    await editSetup();
     await userEvent.clear(screen.getByLabelText('AWS Region'));
     await userEvent.type(screen.getByLabelText('AWS Region'), 'us-west-2');
     await userEvent.type(screen.getByLabelText('Reason for explicit Region or environment override'), 'Use the project workload Region');
@@ -69,7 +97,9 @@ describe('DevOps project configuration', () => {
     vi.mocked(getDevOpsConfiguration).mockResolvedValue(active as never);
     vi.mocked(saveDevOpsConfiguration).mockResolvedValue(active as never);
     render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await showStatus();
     await screen.findByText(/Inherited from Profile/);
+    await editSetup();
     await userEvent.type(screen.getByLabelText('Reason for explicit Region or environment override'), 'Retain selected environment');
     await userEvent.click(screen.getByRole('button', { name: 'Save DevOps configuration' }));
     await waitFor(() => expect(saveDevOpsConfiguration).toHaveBeenCalledTimes(1));
@@ -83,6 +113,7 @@ describe('DevOps project configuration', () => {
     const view = render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
     view.rerender(<DevOpsServiceTab productId="product-one" projectId="project-two" tenantId="tenant-one" />);
     expect(await screen.findByText(/Project project-two/)).toBeInTheDocument();
+    await showStatus();
     await screen.findByText(/Inherited from Profile: purpose, source_refs/);
     resolveOld(options('project-one'));
     await waitFor(() => expect(screen.queryByText(/Project project-one/)).not.toBeInTheDocument());
@@ -96,7 +127,9 @@ describe('DevOps project configuration', () => {
   it('keeps unsaved selections visible when saving fails', async () => {
     vi.mocked(saveDevOpsConfiguration).mockRejectedValue({ status: 503 });
     render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await showStatus();
     await screen.findByText(/Inherited from Profile/);
+    await editSetup();
     await userEvent.clear(screen.getByLabelText('AWS Region'));
     await userEvent.type(screen.getByLabelText('AWS Region'), 'us-west-2');
     await userEvent.type(screen.getByLabelText('Reason for explicit Region or environment override'), 'Choose project Region');
@@ -108,14 +141,14 @@ describe('DevOps project configuration', () => {
 
   it('keeps four anchored sections mounted and retains draft edits while navigating', async () => {
     render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await showStatus();
     await screen.findByText(/Inherited from Profile/);
     await waitFor(() => expect(listDevOpsBindings).toHaveBeenCalledTimes(1));
+    await editSetup();
+    await openDisclosure('Provider connection');
     const region = screen.getByLabelText('AWS Region');
     const setup = region.closest('section')!;
-    const capabilities = screen.getByRole('group', { name: 'DevOps capabilities' }).closest('section')!;
-    expect(setup).not.toBe(capabilities);
     expect(setup.id).not.toBe('');
-    expect(capabilities.id).not.toBe('');
     expect(within(setup).getByRole('button', { name: 'Create provider binding' })).toBeInTheDocument();
     const save = within(setup).getByRole('button', { name: 'Save DevOps configuration' }) as HTMLButtonElement;
     expect(screen.getAllByRole('button', { name: 'Save DevOps configuration' })).toHaveLength(1);
@@ -124,14 +157,21 @@ describe('DevOps project configuration', () => {
     expect(within(setup).queryByRole('group', { name: 'DevOps capabilities' })).not.toBeInTheDocument();
     await userEvent.clear(region);
     await userEvent.type(region, 'us-west-2');
-    const links = screen.getAllByRole('link').filter(link => link.getAttribute('href')?.startsWith('#'));
+    await navigateTo('Capabilities');
+    const capabilities = screen.getByRole('group', { name: 'DevOps capabilities' }).closest('section')!;
+    expect(setup).not.toBe(capabilities);
+    expect(capabilities.id).not.toBe('');
+    const links = within(screen.getByRole('navigation', { name: 'DevOps service sections' })).getAllByRole('link');
     expect(links).toHaveLength(4);
     for (const link of links) {
       expect(document.getElementById(link.getAttribute('href')!.slice(1))).toBeInTheDocument();
       await userEvent.click(link);
+      expect(document.getElementById(link.getAttribute('href')!.slice(1))).toBeVisible();
     }
+    await editSetup();
     expect(screen.getByLabelText('AWS Region')).toBe(region);
     expect(region).toHaveValue('us-west-2');
+    await navigateTo('Capabilities');
     expect(screen.getByRole('checkbox', { name: 'investigation' })).toBeChecked();
     expect(listDevOpsBindings).toHaveBeenCalledTimes(1);
     expect(saveDevOpsConfiguration).not.toHaveBeenCalled();
@@ -143,6 +183,7 @@ describe('DevOps project configuration', () => {
     vi.mocked(getDevOpsConfiguration).mockResolvedValue({ ...current, value: { ...current.value,
       settings: { ...current.value.settings, capabilities: ['investigation', 'release_verification'] } } } as never);
     render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await navigateTo('Capabilities');
     const unavailable = await screen.findByRole('checkbox', { name: 'release_verification — Not available yet' });
     expect(unavailable).toBeDisabled();
     expect(unavailable).toBeChecked();
@@ -158,7 +199,9 @@ describe('DevOps project configuration', () => {
     vi.mocked(getDevOpsConfiguration).mockResolvedValueOnce(configuration('project-one') as never).mockResolvedValueOnce(latest as never);
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await showStatus();
     await screen.findByText(/Inherited from Profile/);
+    await editSetup();
     await userEvent.clear(screen.getByLabelText('AWS Region'));
     await userEvent.type(screen.getByLabelText('AWS Region'), 'us-west-2');
     await userEvent.type(screen.getByLabelText('Reason for explicit Region or environment override'), 'Project workload region');
@@ -172,7 +215,9 @@ describe('DevOps project configuration', () => {
     expect(screen.getByLabelText('AWS Region')).toHaveValue('us-west-2');
     confirm.mockReturnValue(true);
     await userEvent.click(screen.getByRole('button', { name: 'Refresh DevOps configuration' }));
+    await openDisclosure('Saved references and profile details');
     await waitFor(() => expect(screen.getByText(/Configuration revision 5 · Product profile revision/)).toBeInTheDocument());
+    await editSetup();
     expect(screen.getByLabelText('AWS Region')).toHaveValue('us-east-1');
     expect(saveDevOpsConfiguration).toHaveBeenCalledTimes(1);
     confirm.mockRestore();
@@ -181,7 +226,9 @@ describe('DevOps project configuration', () => {
   it('removes scoped content after access is denied during configuration save', async () => {
     vi.mocked(saveDevOpsConfiguration).mockRejectedValue({ status: 403 });
     render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await showStatus();
     await screen.findByText(/Inherited from Profile/);
+    await editSetup();
     await userEvent.type(screen.getByLabelText('Reason for explicit Region or environment override'), 'Confirm saved region');
     await userEvent.click(screen.getByRole('button', { name: 'Save DevOps configuration' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('access is unavailable');

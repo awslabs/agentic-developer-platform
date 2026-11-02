@@ -1,29 +1,69 @@
-import type { ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import './l5ServiceJourney.css';
 
 export type L5Service = 'security' | 'devops' | 'finops' | 'transform' | 'well_architected';
 export type ServiceStep = 'setup' | 'capabilities' | 'runs' | 'results';
 const names: Record<L5Service, string> = { security: 'Security', devops: 'DevOps', finops: 'FinOps', transform: 'Transform', well_architected: 'Well-Architected' };
 const steps: { id: ServiceStep; title: string; description: string }[] = [
-  { id: 'setup', title: 'Setup', description: 'Review the Product information used by this service, then complete its connections and settings.' },
+  { id: 'setup', title: 'Setup', description: 'See what is already saved and what you need to add.' },
   { id: 'capabilities', title: 'Capabilities', description: 'Choose what the agent can do with this setup. Availability and run readiness are checked separately.' },
   { id: 'runs', title: 'Runs & schedules', description: 'Start work with the saved setup and follow its progress. Scheduled work uses the same setup and authorization checks.' },
   { id: 'results', title: 'Results', description: 'Review outputs and retained evidence from previous runs.' },
 ];
 
+const SectionContext = createContext<ServiceStep | null>(null);
+const stepFromHash = (service: L5Service): ServiceStep => steps.find(step => window.location.hash === `#l5-${service}-${step.id}`)?.id ?? 'setup';
+
 export function ServiceJourney({ service, children }: { service: L5Service; children: ReactNode }) {
-  return <div className="l5-service-journey">
+  const [active, setActive] = useState<ServiceStep>(() => stepFromHash(service));
+  const [validation, setValidation] = useState<{ field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement; reveal: boolean } | null>(null);
+  const invalidField = validation?.field;
+  useEffect(() => {
+    const navigate = () => setActive(stepFromHash(service));
+    navigate();
+    window.addEventListener('hashchange', navigate);
+    return () => window.removeEventListener('hashchange', navigate);
+  }, [service]);
+  useEffect(() => {
+    if (!validation?.reveal || !invalidField?.isConnected) return;
+    // Native validation applies even when a form-associated input is in a hidden
+    // section. Reveal it before focusing; keep the browser's constraint checks.
+    let ancestor = invalidField.parentElement;
+    while (ancestor) {
+      if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
+      ancestor = ancestor.parentElement;
+    }
+    const section = invalidField.closest('.l5-service-section');
+    const step = steps.find(item => section?.id === `l5-${service}-${item.id}`);
+    if (step && active !== step.id) { setActive(step.id); return; }
+    invalidField.focus();
+    setValidation(current => current === validation ? { ...current, reveal: false } : current);
+  }, [validation, invalidField, active, service]);
+  return <SectionContext.Provider value={active}><div className="l5-service-journey"
+    onInputCapture={() => setValidation(null)}
+    onInvalidCapture={event => {
+      const target = event.target;
+      if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) return;
+      event.preventDefault();
+      setValidation(current => current?.reveal && current.field.isConnected ? current : { field: target, reveal: true });
+    }}>
     <nav aria-label={`${names[service]} service sections`} className="l5-journey-nav">
-      {steps.map((step, index) => <a key={step.id} href={`#l5-${service}-${step.id}`}><span aria-hidden="true">{index + 1}</span>{step.title}</a>)}
+      {steps.map(step => <a key={step.id} href={`#l5-${service}-${step.id}`} aria-current={active === step.id ? 'location' : undefined}
+        onClick={event => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          event.preventDefault(); setActive(step.id);
+        }}>{step.title}</a>)}
     </nav>
+    {invalidField?.isConnected && <p role="alert">Check the highlighted field before saving. {invalidField.validationMessage}</p>}
     {children}
-  </div>;
+  </div></SectionContext.Provider>;
 }
 
 export function ServiceSection({ service, step, description, children }: { service: L5Service; step: ServiceStep; description?: string; children: ReactNode }) {
+  const active = useContext(SectionContext);
   const definition = steps.find(item => item.id === step)!;
   const id = `l5-${service}-${step}`;
-  return <section id={id} aria-labelledby={`${id}-title`} className="l5-service-section blueprint-card product-card">
+  return <section id={id} aria-labelledby={`${id}-title`} className="l5-service-section" hidden={active !== null && active !== step}>
     <header><h2 id={`${id}-title`}>{definition.title}</h2><p className="product-muted">{description ?? definition.description}</p></header>
     {children}
   </section>;
@@ -32,6 +72,7 @@ export function ServiceSection({ service, step, description, children }: { servi
 type Reference = { record_id?: string; record_revision?: string; record_type?: string };
 interface SetupConfiguration {
   revision?: number;
+  gaps?: string[];
   inherited_fields?: string[];
   settings: {
     purpose?: unknown; classification?: unknown; profile_ref?: unknown; source_refs?: unknown;
@@ -62,21 +103,64 @@ export function ProfileSetupSummary({ configuration, productId, projectId }: { c
     { field: 'connection_ref', label: 'Connection', value: referenceLabel(settings.connection_ref ?? detail.hosting_connection_ref ?? detail.connection_ref) },
     { field: 'region', label: 'Region', value: textValue(settings.region ?? detail.region) },
   ];
+  const limits = object(settings.limits);
+  if (typeof limits.max_cost === 'string' && limits.max_cost) rows.push({ field: 'limits', label: 'Run limit', value: `${limits.max_cost} ${typeof limits.currency === 'string' ? limits.currency : 'USD'} per run` });
+  if (detail.space_mode === 'adopt') rows.push({ field: 'devops.space_mode', label: 'DevOps space', value: textValue(detail.existing_space_id) });
+  if (detail.space_mode === 'create') rows.push({ field: 'devops.space_mode', label: 'DevOps space', value: 'Create a new space (saved choice)' });
+  const origin = (field: string) => overrides.some(item => item.field === field) ? 'override' : inherited.includes(field) ? 'profile' : 'service';
+  const hasValue = (row: typeof rows[number]) => !['Not provided', 'Not selected', 'No sources selected'].includes(String(row.value));
+  const groups = [
+    { id: 'profile', title: 'From Product profile', empty: 'No saved values were inherited from the Product profile.' },
+    { id: 'service', title: 'Added for this service', empty: 'No additional service settings saved yet.' },
+  ];
+  const gaps = [...new Set(configuration.gaps ?? [])];
+  const actions: Record<string, string> = {
+    'investigation.needs_space': 'Create or connect a DevOps space in Provider connection.',
+    classification: 'Set the data classification in the Product profile, then refresh this setup.',
+    limits: 'Add run limits and an existing budget policy in the setup editor.',
+    execution_delegation: 'Review and grant execution access in Owner consent.',
+    connection_ref: 'Choose an AWS connection in the setup editor.',
+    region: 'Choose an AWS region in the setup editor.',
+    source_refs: 'Select the sources this service should use.',
+    executor_binding_ref_missing: 'Add the qualified executor reference in advanced capability settings.',
+    test_policy_ref_missing: 'Add the test policy reference in advanced capability settings.',
+  };
+  const displayValue = (row: typeof rows[number]) => row.field === 'source_refs'
+    ? <ul>{sources.slice(0, 3).map((ref, index) => <li key={index}>{textValue(object(ref).record_id)}</li>)}{sources.length > 3 && <li>and {sources.length - 3} more — see saved references</li>}</ul> : row.field === 'connection_ref'
+      ? String(row.value).split(' · revision ')[0] : row.value;
   return <div className="l5-profile-summary">
-    <h3>Saved setup and Product information</h3>
-    <p>Configuration revision {configuration.revision ?? 'not reported'} · Product profile revision {typeof profile.record_revision === 'string' ? profile.record_revision : 'not reported'}.</p>
-    <a href={`/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}`}>View Product profile</a>
-    <div className="l5-table-scroll"><table><caption className="sr-only">Values used by the saved service setup and where they came from</caption>
-      <thead><tr><th scope="col">Setting</th><th scope="col">Saved value</th><th scope="col">Source</th></tr></thead>
-      <tbody>{rows.map(row => {
-        const override = overrides.find(item => item.field === row.field);
-        return <tr key={row.field}><th scope="row">{row.label}</th><td>{row.value}</td><td>{override
-          ? <>Service override{typeof override.reason === 'string' && override.reason ? `: ${override.reason}` : ''}</>
-          : inherited.includes(row.field) ? 'Product profile' : 'Service setup'}</td></tr>;
-      })}</tbody>
-    </table></div>
-    <p className="product-muted">This is the saved configuration, including pinned source revisions. Edits to the Product profile are not automatically applied here.</p>
+    <p className="product-muted">These are saved values. New Product profile changes need review before they are applied.</p>
+    <div className="l5-setup-overview">{groups.map(group => <section key={group.id} aria-label={group.title}>
+      <h3>{group.title}</h3>
+      <dl>{rows.filter(row => hasValue(row) && (group.id === 'profile' ? origin(row.field) === 'profile' : origin(row.field) !== 'profile')).map(row =>
+        <div key={row.field}><dt>{row.label}{origin(row.field) === 'override' && <small>Service override</small>}</dt><dd>{displayValue(row)}</dd></div>)}</dl>
+      {!rows.some(row => hasValue(row) && (group.id === 'profile' ? origin(row.field) === 'profile' : origin(row.field) !== 'profile')) && <p className="product-muted">{group.empty}</p>}
+    </section>)}</div>
+    {gaps.length > 0 && <aside className="l5-setup-next" aria-label="Setup needs attention">
+      <h3>To finish setup</h3>
+      <ul>{gaps.map(gap => <li key={gap}>{actions[gap] ?? `Review ${gap.replace(/[._]/g, ' ')} in the service setup and readiness checks.`}</li>)}</ul>
+    </aside>}
+    <details className="l5-disclosure"><summary>Saved references and profile details</summary>
+      <p>Configuration revision {configuration.revision ?? 'not reported'} · Product profile revision {typeof profile.record_revision === 'string' ? profile.record_revision : 'not reported'}.</p>
+      <a href={`/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}`}>View Product profile</a>
+      {overrides.length > 0 && <ul>{overrides.map((override, index) => <li key={index}>{String(override.field).replace(/_/g, ' ')} override: {String(override.reason ?? 'No reason recorded')}</li>)}</ul>}
+      <div className="l5-table-scroll"><table><caption className="sr-only">Values used by the saved service setup and where they came from</caption>
+        <thead><tr><th scope="col">Setting</th><th scope="col">Saved value</th><th scope="col">Source</th></tr></thead>
+        <tbody>{rows.filter(row => ['source_refs', 'connection_ref'].includes(row.field)).map(row => {
+          const override = overrides.find(item => item.field === row.field);
+          return <tr key={row.field}><th scope="row">{row.label}</th><td>{row.value}</td><td>{!hasValue(row) ? 'Not set' : override
+            ? <>Service override{typeof override.reason === 'string' && override.reason ? `: ${override.reason}` : ''}</>
+            : inherited.includes(row.field) ? 'Product profile' : 'Service setup'}</td></tr>;
+        })}</tbody>
+      </table></div>
+      <p className="product-muted">This is the saved configuration, including pinned source revisions. Edits to the Product profile are not automatically applied here.</p>
+    </details>
   </div>;
+}
+
+/** Details stay mounted so folding a panel cannot reset edits, receipts or pending work. */
+export function ServiceDisclosure({ title, hint, open, children }: { title: string; hint?: string; open?: boolean; children: ReactNode }) {
+  return <details className="l5-disclosure" open={open}><summary>{title}{hint && <span>{hint}</span>}</summary><div className="l5-disclosure-content">{children}</div></details>;
 }
 
 interface Capability { id: string; title: string; description: string; requirements: string; unavailable?: boolean }
@@ -115,7 +199,7 @@ export function CapabilitySummary({ service, capabilities, selected = [], unavai
     <p className="l5-capability-state">{capability.unavailable || unavailable.includes(capability.id) ? 'Not available yet'
       : !capabilities.includes(capability.id) ? 'Not enabled for this Product'
         : selected.includes(capability.id) ? 'Selected · run readiness checked below' : 'Setup required'}</p>
-    <p className="product-muted">{capability.requirements}</p>
+    <details><summary>Requirements</summary><p className="product-muted">{capability.requirements}</p></details>
   </article>)}</div>;
 }
 

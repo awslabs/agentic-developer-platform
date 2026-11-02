@@ -154,7 +154,14 @@ describe('production Product routes', () => {
     expect(await screen.findByRole('navigation', { name: `${name} service sections` })).toBeVisible();
     await waitFor(() => expect(read).toHaveBeenCalledWith('product-1', 'project-1'));
     expect(screen.getByLabelText('Current route')).toHaveTextContent(`/products/product-1/projects/project-1/services/${id}`);
-    for (const section of ['Setup', 'Capabilities', 'Runs & schedules', 'Results']) expect(screen.getByRole('region', { name: section, exact: true })).toBeVisible();
+    const sections = within(screen.getByRole('navigation', { name: `${name} service sections` }));
+    for (const section of ['Setup', 'Capabilities', 'Runs & schedules', 'Results']) {
+      await userEvent.click(sections.getByRole('link', { name: section, exact: true }));
+      expect(screen.getByRole('region', { name: section, exact: true })).toBeVisible();
+      expect(document.querySelectorAll('.l5-service-section:not([hidden])')).toHaveLength(1);
+      expect(document.querySelectorAll('.l5-service-section')).toHaveLength(4);
+    }
+    await userEvent.click(sections.getByRole('link', { name: 'Capabilities' }));
     expect(within(screen.getByRole('navigation', { name: 'Product services' })).getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'page');
     if (id === 'security') expect(within(screen.getByRole('article', { name: 'Pen testing' })).getByText('Not available yet')).toBeVisible();
     if (id === 'finops') expect(within(screen.getByRole('article', { name: 'Cost inquiry' })).getByText('Not available yet')).toBeVisible();

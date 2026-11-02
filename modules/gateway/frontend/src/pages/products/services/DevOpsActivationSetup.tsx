@@ -27,7 +27,7 @@ const active = (grant: OwnerGrant) => !grant.revoked_at && Date.parse(grant.expi
 
 export default function DevOpsActivationSetup(props: Props) {
   const config = props.configuration.value;
-  return <section aria-label="Investigation activation setup" className="space-y-3 rounded border p-3" onKeyDown={event => {
+  return <section aria-label="Investigation activation setup" className="space-y-3" onKeyDown={event => {
     if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
   }}>
     <h3>Verify resources and activate Investigation</h3>

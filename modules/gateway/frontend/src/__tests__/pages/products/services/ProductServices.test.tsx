@@ -33,44 +33,51 @@ describe('Security configuration', () => {
     const titles = ['Setup', 'Capabilities', 'Runs & schedules', 'Results'];
     const ids = ['setup', 'capabilities', 'runs', 'results'];
     expect(within(navigation).getAllByRole('link')).toHaveLength(4);
-    titles.forEach((title, index) => {
+    for (const [index, title] of titles.entries()) {
+      await userEvent.click(within(navigation).getByRole('link', { name: title }));
       expect(screen.getByRole('region', { name: title })).toHaveAttribute('id', `l5-security-${ids[index]}`);
       expect(within(navigation).getByRole('link', { name: title })).toHaveAttribute('href', `#l5-security-${ids[index]}`);
-    });
+    }
+    await userEvent.click(within(navigation).getByRole('link', { name: 'Setup' }));
     const setup = within(screen.getByRole('region', { name: 'Setup' }));
     expect(setup.getByLabelText('AWS connection')).toBeInTheDocument();
     expect(setup.getByRole('region', { name: 'Security bindings' })).toBeInTheDocument();
     expect(setup.getByText('needs_input')).toBeInTheDocument();
     expect(setup.getByText('linked')).toBeInTheDocument();
     expect(setup.getByText('region, limits')).toBeInTheDocument();
-    expect(setup.getByText(/Assessment limits are missing/)).toBeInTheDocument();
+    expect(setup.getByText(/Add run limits and an existing budget policy/)).toBeVisible();
     const save = setup.getByRole('button', { name: 'Save Security configuration' }) as HTMLButtonElement;
     expect(screen.getAllByRole('button', { name: 'Save Security configuration' })).toHaveLength(1);
     expect(save.form).toBe(setup.getByLabelText('AWS connection').closest('form'));
     expect(save.compareDocumentPosition(setup.getByRole('region', { name: 'Security bindings' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await userEvent.click(within(navigation).getByRole('link', { name: 'Capabilities' }));
     const capabilities = within(screen.getByRole('region', { name: 'Capabilities' }));
     expect(capabilities.getByRole('checkbox', { name: 'threat model' })).toBeChecked();
     const penTesting = within(capabilities.getByRole('article', { name: 'Pen testing' }));
     expect(penTesting.getByText('Not available yet')).toBeInTheDocument();
     expect(penTesting.queryByRole('button')).not.toBeInTheDocument();
     expect(capabilities.queryByRole('checkbox', { name: /pen.?test/i })).not.toBeInTheDocument();
+    await userEvent.click(within(navigation).getByRole('link', { name: 'Runs & schedules' }));
     const runs = within(screen.getByRole('region', { name: 'Runs & schedules' }));
     expect(runs.getByLabelText('Allow manual assessments')).toBeInTheDocument();
     expect(runs.getByLabelText('Enable scheduled threat_model')).toBeInTheDocument();
     expect(runs.queryByLabelText(/Enable scheduled pentest/)).not.toBeInTheDocument();
     expect(runs.getByRole('region', { name: 'Security assessments' })).toBeInTheDocument();
+    await userEvent.click(within(navigation).getByRole('link', { name: 'Results' }));
     expect(within(screen.getByRole('region', { name: 'Results' })).getByRole('region', { name: 'Security results' })).toBeInTheDocument();
     expect(container.querySelector('form form')).toBeNull();
   });
 
-  it('keeps all sections visible before the first configuration without loading provider records', async () => {
+  it('keeps all sections navigable before the first configuration without loading provider records', async () => {
     vi.mocked(getSecurityConfiguration).mockRejectedValue({ status: 404 });
     render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
     await screen.findByText(/No Security configuration is saved yet/);
     for (const title of ['Setup', 'Capabilities', 'Runs & schedules', 'Results']) {
+      await userEvent.click(screen.getByRole('link', { name: title }));
       expect(screen.getByRole('region', { name: title })).toBeInTheDocument();
     }
-    expect(screen.getByLabelText('AWS connection')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Setup' }));
+    expect(screen.getByLabelText('AWS connection')).toBeVisible();
     expect(listSecurityBindings).not.toHaveBeenCalled();
     expect(listSecurityRuns).not.toHaveBeenCalled();
     expect(listSecurityResults).not.toHaveBeenCalled();
@@ -83,25 +90,29 @@ describe('Security configuration', () => {
     const verification = screen.getByText('Advanced release verification');
     const interval = screen.getByLabelText('Poll interval (seconds)');
     const request = screen.getByLabelText('Request ID');
-    expect(monitoring.closest('details')).not.toHaveAttribute('open');
-    expect(verification.closest('details')).not.toHaveAttribute('open');
     expect(interval).not.toBeVisible();
     expect(request).not.toBeVisible();
+    await userEvent.click(screen.getByRole('link', { name: 'Runs & schedules' }));
+    await userEvent.click(screen.getByText('Manual trigger and daily schedules'));
     await userEvent.click(monitoring);
+    expect(interval).toBeVisible();
     await userEvent.clear(interval);
     await userEvent.type(interval, '120');
+    await userEvent.click(monitoring);
+    await userEvent.click(screen.getByRole('link', { name: 'Setup' }));
+    await userEvent.click(screen.getByText('Advanced setup tools'));
+    await userEvent.click(screen.getByText('Advanced verification'));
     await userEvent.click(verification);
     expect(screen.getByText(/it does not authorize Security assessments/)).toBeVisible();
     await userEvent.type(request, 'request-one');
-    await userEvent.click(monitoring);
     await userEvent.click(verification);
-    await userEvent.type(screen.getByLabelText('AWS region'), 'us-west-2');
-    expect(interval).not.toBeVisible();
     expect(request).not.toBeVisible();
-    await userEvent.click(monitoring);
     await userEvent.click(verification);
-    expect(interval).toHaveValue(120);
     expect(request).toHaveValue('request-one');
+    await userEvent.click(screen.getByRole('link', { name: 'Runs & schedules' }));
+    await userEvent.click(monitoring);
+    expect(interval).toBeVisible();
+    expect(interval).toHaveValue(120);
     expect(saveSecurityConfiguration).not.toHaveBeenCalled();
     expect(startSecurityBindingOperation).not.toHaveBeenCalled();
   });
@@ -114,15 +125,18 @@ describe('Security configuration', () => {
     vi.mocked(saveSecurityConfiguration).mockResolvedValue(configuration as never);
     render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
     await screen.findByText('Secure collaboration tools');
+    await userEvent.click(screen.getByRole('link', { name: 'Capabilities' }));
     const capabilities = within(screen.getByRole('group', { name: 'Security capabilities' }));
     expect(capabilities.getAllByRole('checkbox')).toHaveLength(1);
     expect(capabilities.getByRole('checkbox', { name: 'threat model' })).toBeChecked();
+    await userEvent.click(screen.getByRole('link', { name: 'Runs & schedules' }));
     for (const label of ['Trigger capability', 'Assessment capability']) {
       const selector = within(screen.getByLabelText(label));
       expect(selector.getAllByRole('option')).toHaveLength(2);
       expect(selector.queryByRole('option', { name: /pentesting|unknown/ })).not.toBeInTheDocument();
     }
     expect(screen.queryByLabelText('Enable scheduled pentesting')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Setup' }));
     await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ capabilities: ['threat_model'] }), '"old"', undefined, undefined));
   });
@@ -320,6 +334,7 @@ describe('Security configuration', () => {
     vi.mocked(listSecurityResults).mockResolvedValueOnce({ items: [{ result_id: 'result-one', run_id: 'run-one', scope: configuration.value.scope, finding_count: 93 } as never] })
       .mockRejectedValueOnce({ status: 403 }).mockResolvedValueOnce({ items: [] });
     render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await userEvent.click(screen.getByRole('link', { name: 'Results' }));
     await screen.findByRole('option', { name: /result-one/ });
     expect(screen.getByRole('region', { name: 'Security configuration' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Refresh Security results' }));
@@ -348,11 +363,14 @@ describe('Security configuration', () => {
     vi.mocked(getSecurityBindingOperation).mockResolvedValue(unknown as never);
     vi.mocked(reconcileSecurityBindingOperation).mockRejectedValue({ status });
     render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await userEvent.click(screen.getByRole('link', { name: 'Results' }));
     await screen.findByRole('option', { name: /result-one/ });
     await userEvent.selectOptions(screen.getByLabelText('Visible results'), 'result-one');
     await screen.findByText(/Reported finding count: 93/);
     const panels = ['Security configuration', 'Security bindings', 'Security assessments', 'Security results'];
-    for (const panel of panels) expect(screen.getByRole('region', { name: panel })).toBeInTheDocument();
+    for (const panel of panels) expect(document.querySelector(`[aria-label="${panel}"]`)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Setup' }));
+    await userEvent.click(screen.getByText('Provider connection'));
     await userEvent.click(screen.getByRole('button', { name: 'Create provider binding' }));
     await userEvent.type(await screen.findByLabelText('Reason to reconcile'), 'Check original operation');
     await userEvent.click(screen.getByRole('button', { name: 'Reconcile original operation' }));
