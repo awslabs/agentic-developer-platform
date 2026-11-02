@@ -91,7 +91,7 @@ func (m *Manager) inspectTarget(ctx context.Context, target Target) string {
 	rules, err := client.AuthorizationV1().SelfSubjectRulesReviews().Create(ctx, &authorizationv1.SelfSubjectRulesReview{
 		Spec: authorizationv1.SelfSubjectRulesReviewSpec{Namespace: target.Namespace},
 	}, metav1.CreateOptions{})
-	if err != nil || !scopedReaderRules(rules.Status, target.SharedMembership) {
+	if err != nil || rules == nil || !dedicatedReaderRules(ctx, client, target, rules.Status) {
 		return "credential_not_read_only"
 	}
 	resources, err := dynamic.NewForConfig(config)
