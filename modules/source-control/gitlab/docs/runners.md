@@ -63,6 +63,12 @@ gates even when GitHub's environment has only branch restrictions.
 
 ## Registration and private CA
 
+The [module infrastructure map](../README.md) identifies each Terraform root
+and its shared platform inputs. Create or verify the module-owned
+[CA-exporter identity](runner-ca-exporter-infrastructure.md) before configuring
+the instance root; its identity does not require a deployment-local Terraform
+definition.
+
 Follow [the registration and CA procedure](runner-registration-live.md) for
 the separate exporter identity, approved CA root, HTTPS discovery, tenant
 ownership verification and registrar configuration. Apply the instance

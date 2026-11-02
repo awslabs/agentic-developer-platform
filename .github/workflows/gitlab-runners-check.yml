@@ -38,6 +38,12 @@ jobs:
           terraform -chdir=modules/source-control/gitlab/runners init -backend=false -input=false
           terraform -chdir=modules/source-control/gitlab/runners validate
           terraform -chdir=modules/source-control/gitlab/runners test
+          terraform -chdir=modules/source-control/gitlab/runners/ca-exporter/infra init -backend=false -input=false
+          terraform -chdir=modules/source-control/gitlab/runners/ca-exporter/infra validate
+          terraform -chdir=modules/source-control/gitlab/runners/ca-exporter/infra test
+          terraform -chdir=modules/source-control/gitlab/runners/image/infra init -backend=false -input=false
+          terraform -chdir=modules/source-control/gitlab/runners/image/infra validate
+          terraform -chdir=modules/source-control/gitlab/runners/image/infra test
           terraform -chdir=modules/source-control/gitlab/runners/builder/infra init -backend=false -input=false
           terraform -chdir=modules/source-control/gitlab/runners/builder/infra validate
           terraform -chdir=modules/source-control/gitlab/runners/builder/infra test
