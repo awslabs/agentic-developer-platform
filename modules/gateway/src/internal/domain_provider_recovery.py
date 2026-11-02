@@ -208,6 +208,7 @@ async def recover(
             terms, deadline, settled_review = runtime_review[0]
             if settled:
                 require(harness("settled_bootstrap").digest(proof["settled_bootstrap"]) == settled_review["closure_sha256"])
+                require(proof.get("provenance_assumption") == settled_review.get("provenance_assumption"))
             if terms is not None:
                 proof.update(runtime_amendment=terms, runtime_authority_expires_at=deadline.isoformat())
             return proof

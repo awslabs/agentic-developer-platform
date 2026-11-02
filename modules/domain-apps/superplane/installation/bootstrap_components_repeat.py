@@ -45,6 +45,8 @@ def _qualify(
     schema = contract()
     schema.validate_source(source_contract().qualified_source(evidence["source_image"]))
     row = repeat.journals_bound(closure, before["journals"])
+    if source_options.get("provenance_assumption") is not None:
+        source_options["provenance_assumption"].bind_journal(row)
     previous = repeat.retained_journals(closure)
     identity = schema.transition(
         row,
@@ -54,6 +56,15 @@ def _qualify(
     )
     require(before["journal"] == row)
     require(identity["generation"] == before["revoked_bootstrap"]["current_generation"])
+    from harness_jobs import bootstrap_provenance_assumption as assumption
+
+    assumption.validate_owner(
+        {
+            **evidence,
+            "evidence_kind": schema.KIND,
+            "revoked_bootstrap": before["revoked_bootstrap"],
+        }
+    )
     require(before == read_snapshot() and expiry == read_expiry())
     return schema, evidence, before, row, identity, expiry
 
@@ -85,6 +96,11 @@ def qualify_cleanup(
         "settled_bootstrap": evidence["settled_bootstrap"],
         "original_authority_expired": True,
         "issued_sessions_expired": True,
+        **(
+            {"provenance_assumption": evidence["provenance_assumption"]}
+            if "provenance_assumption" in evidence
+            else {}
+        ),
     }
 
 

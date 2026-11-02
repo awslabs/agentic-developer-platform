@@ -21,6 +21,9 @@ from src.shared.domain_bootstrap_revoked import NAMESPACE_KIND, validate_revoked
 
 
 def validate(value, *, require_fresh=True):
+    from src.internal.domain_operation_store import harness
+
+    harness("bootstrap_provenance_assumption").validate_owner(value)
     framing(value, require_fresh=require_fresh)
     source = qualified_source(value.get("source_image", ""))
     checked = datetime.fromisoformat(value["checked_at"])

@@ -234,3 +234,34 @@ async def test_successor_snapshot_refuses_changed_ownership_or_history(successor
         assert journals_bound(evidence["settled_bootstrap"], observed["journals"]) == row
         prior = next(j for j in evidence["revoked_bootstrap"]["journals"] if j["generation"] == old["generation"])
         transition(row, prior, complete=True)
+
+
+@pytest.mark.parametrize("settled_bootstrap", ["components-same-cap"], indirect=True)
+@pytest.mark.parametrize("fault", [None, "owner", "proof", "source", "journal"])
+async def test_approved_assumption_stays_bound_to_real_successor(successor, monkeypatch, fault):
+    from harness_jobs import bootstrap_provenance_assumption as assumption
+
+    _, _, _, _, _, _, evidence = successor
+    current = next(j for j in evidence["revoked_bootstrap"]["journals"] if j["generation"] == evidence["revoked_bootstrap"]["current_generation"])
+    monkeypatch.setattr(assumption, "CLOSURE_SHA256", digest(evidence["settled_bootstrap"]))
+    monkeypatch.setattr(assumption, "SOURCE_BINDING_SHA256", digest({k: evidence[k] for k in assumption.SOURCE_FIELDS}))
+    monkeypatch.setattr(assumption, "JOURNAL_BINDING_SHA256", digest({k: current[k] for k in assumption.JOURNAL_FIELDS}))
+    metadata = assumption.metadata(assumption.CLOSURE_SHA256)
+    evidence[assumption.FIELD] = metadata
+    evidence["source_audit"][assumption.FIELD] = metadata
+    proof = {"owner_evidence": evidence, assumption.FIELD: metadata}
+    if fault == "owner":
+        evidence.pop(assumption.FIELD)
+    elif fault == "proof":
+        proof.pop(assumption.FIELD)
+    elif fault == "source":
+        evidence["source_pod_uid"] = "different-pod"
+    elif fault == "journal":
+        current["claim"] = "different-claim"
+    if fault:
+        with pytest.raises(ValueError):
+            assumption.validate_proof(proof)
+    else:
+        assert validate(evidence) is evidence
+        assert assumption.validate_proof(proof) == metadata
+        assert metadata["executed_stdin_verified"] is False

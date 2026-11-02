@@ -595,7 +595,15 @@ def _complete_acquisition_extension(owner):
 
 
 def bootstrap_boundary_identity(proof):
+    from .bootstrap_provenance_assumption import validate_proof
+
     owner = proof.get("owner_evidence", {})
+    try:
+        validate_proof({**proof, "owner_evidence": owner})
+    except ValueError as error:
+        raise OperationRefused(
+            "bootstrap diagnostic assumption differs from its decision"
+        ) from error
     if "settled_bootstrap" in proof or "settled_bootstrap" in owner:
         from .settled_bootstrap import validate
 

@@ -46,23 +46,35 @@ def digest(value):
 
 
 def review_terms(value, runtime_amendment):
+    from .bootstrap_provenance_assumption import FIELD, metadata
+
+    closure_sha256 = digest(validate(value))
+    assumption = metadata(closure_sha256)
     return {
         "version": 1,
         "kind": "settled-bootstrap-review-v1",
-        "closure_sha256": digest(validate(value)),
+        "closure_sha256": closure_sha256,
         "runtime_amendment": runtime_amendment,
+        **({FIELD: assumption} if assumption is not None else {}),
     }
 
 
 def review_runtime(terms):
+    from .bootstrap_provenance_assumption import FIELD, validate_review
+
     require(
         isinstance(terms, dict)
-        and set(terms) == {"version", "kind", "closure_sha256", "runtime_amendment"}
+        and set(terms) - {FIELD}
+        == {"version", "kind", "closure_sha256", "runtime_amendment"}
     )
     require(terms["version"] == 1 and terms["kind"] == "settled-bootstrap-review-v1")
     require(
         isinstance(terms["closure_sha256"], str) and len(terms["closure_sha256"]) == 64
     )
+    try:
+        validate_review(terms)
+    except ValueError:
+        require(False)
     return terms["runtime_amendment"]
 
 

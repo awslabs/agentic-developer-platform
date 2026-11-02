@@ -67,12 +67,24 @@ def source_pod(
     bootstrap_diagnostics=False,
     environment_history=None,
     planning_diagnostics=None,
+    provenance_assumption=None,
 ):
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,252}", name))
     # Only bootstrap's separately authenticated archived-history context selects
     # this fixed window. Ordinary planning/full-original collection retains 24h.
     require(type(historical_bootstrap) is bool and type(bootstrap_diagnostics) is bool)
     require(environment_history is None or bootstrap_diagnostics)
+    if provenance_assumption is not None:
+        from .bootstrap_diagnostic_assumption import ApprovedDiagnosticAssumption
+
+        require(type(provenance_assumption) is ApprovedDiagnosticAssumption)
+        require(
+            bootstrap_diagnostics
+            and environment_history is None
+            and not historical_bootstrap
+            and planning_diagnostics is None
+        )
+        provenance_assumption.select(cluster, namespace, name, uid)
     maximum_age = timedelta(days=30 if historical_bootstrap else 1)
     require(now - maximum_age < acquired_at < now - timedelta(minutes=15))
     client = (
@@ -108,7 +120,10 @@ def source_pod(
     if bootstrap_diagnostics:
         from .bootstrap_diagnostics import component_source
 
-        if component_source(cluster, namespace, name):
+        if (
+            component_source(cluster, namespace, name)
+            or provenance_assumption is not None
+        ):
             # Keep every mutation and interactive stream for this finite source.
             # Ordinary reads cannot alter provenance and exceed the event bound.
             # Generated-name creates omit objectRef.name: retain their response.
@@ -185,7 +200,17 @@ def source_pod(
         "creation_event_id": event["eventId"],
         "terminal_event_ids": sorted(e["eventId"] for e, _ in terminals),
     }
-    if bootstrap_diagnostics:
+    if provenance_assumption is not None:
+        audit["provenance_assumption"] = provenance_assumption.qualify(
+            events,
+            cluster=cluster,
+            pod=pod,
+            creation_event=event,
+            terminals=terminals,
+            session=session,
+            management_region=management_region,
+        )
+    elif bootstrap_diagnostics:
         from .bootstrap_diagnostics import qualify
 
         historical = qualify(

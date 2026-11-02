@@ -323,7 +323,18 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
             effective_max_runtime_seconds=cls.authority_lifetime_seconds(
                 original, terms
             ),
+            **(
+                {"provenance_assumption": terms["provenance_assumption"]}
+                if "provenance_assumption" in terms
+                else {}
+            ),
         )
+        if "provenance_assumption" in terms:
+            ticket["recovery_scope"] += (
+                " This decision also accepts the separately approved assumption about "
+                "two historical diagnostic scripts. Their executed stdin bytes were "
+                "not captured in protected audit evidence."
+            )
         return ticket
 
     async def before_decision(self, session, row, result):

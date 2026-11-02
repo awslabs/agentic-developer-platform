@@ -46,6 +46,8 @@ def bootstrap_runtime_review(operation, original, renewal, *, pending_recovery):
                 closure = harness("settled_bootstrap").validate(proof.get("settled_bootstrap"))
                 if harness("settled_bootstrap").digest(closure) != settled_review["closure_sha256"]:
                     raise ValueError("settled closure differs from current human decision")
+                if proof.get("provenance_assumption") != settled_review.get("provenance_assumption"):
+                    raise ValueError("diagnostic assumption differs from current human decision")
             elif "settled_bootstrap" in proof:
                 raise ValueError("settled closure requires explicit review")
         operation["bootstrap_runtime_amendment"] = terms

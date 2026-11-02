@@ -524,6 +524,7 @@ async def prove(db, store, binding, operation, lease, call, *, settled=False):
         "issued_sessions_expired": True,
         "owner_evidence_id": evidence["record_id"],
         "owner_evidence": evidence,
+        **({"provenance_assumption": evidence["provenance_assumption"]} if "provenance_assumption" in evidence else {}),
         "source_artifact_id": p["lifecycle_artifact_id"],
         "source_artifact_sha256": artifact_digest,
         "issuance_audit_ids": sorted(str(row.id) for row in rows),
