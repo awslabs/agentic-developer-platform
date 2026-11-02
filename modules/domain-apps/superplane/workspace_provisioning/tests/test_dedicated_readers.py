@@ -75,7 +75,8 @@ def runtime():
             }
 
     class Issuer:
-        def issue(self, selected, current):
+        def issue(self, selected, current, authorize):
+            authorize()
             state.issued += 1
             if getattr(state, "replace_sa", False):
                 target["service_account_uid"] = "new-sa"

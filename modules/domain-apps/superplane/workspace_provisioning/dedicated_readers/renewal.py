@@ -204,7 +204,14 @@ class Renewal:
             self.current(selected) == target,
             "Native reader identity changed before issuance",
         )
-        token, expires_at = self.issuer.issue(selected, target)
+
+        def authorize():
+            require(
+                self.current(selected) == target,
+                "Native reader authority changed before TokenRequest",
+            )
+
+        token, expires_at = self.issuer.issue(selected, target, authorize)
         require(
             self.now() + timedelta(minutes=10)
             <= timestamp(expires_at)
