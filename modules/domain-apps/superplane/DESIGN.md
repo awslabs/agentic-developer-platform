@@ -47,6 +47,11 @@ sources are refused. It uses the existing bootstrap receipt scope with a distinc
 review and proof boundary, and requires a reviewed runtime amendment up to three
 hours. The review clock includes dispatch and setup.
 
+An original three-hour admission uses a distinct settled-only runtime
+reauthorization term to obtain a fresh three-hour window. Its new human decision
+binds the retained closure; it preserves the original envelope and attempt limit.
+The ordinary bootstrap extension contract remains strictly increasing.
+
 Harness schema 17 and domain migration `056_recovery_settlement_claims` preserve
 recovery settlements per claim. A later recovery writes a separate immutable receipt;
 a replayed old receipt cannot change a newer reservation or accounting projection.

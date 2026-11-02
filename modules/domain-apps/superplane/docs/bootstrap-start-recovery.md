@@ -464,6 +464,14 @@ unresolved provider intent. Include the current version, a new review key and
 its closure digest and the exact runtime amendment. The selected human's decision
 reconfirms only the unchanged retained budget; it does not edit the old approval.
 
+If the original admission already allowed 10800 seconds, this review uses the
+distinct `bootstrap-runtime-reauthorization-v1` term for a fresh 10800-second
+window. It requires the same settled closure and a new current human decision;
+Gateway and the immutable runtime receipt both validate that boundary. It does
+not enlarge the original envelope or attempt ceiling. Ordinary unstarted
+bootstrap extensions still require a strictly larger cap and cannot use this
+term; all bootstrap runtime authority remains bounded by three hours.
+
 Owner preflight uses `domain_bootstrap_recovery.cleanup_authority` on the actual
 closed source. It returns `settled_bootstrap` (the immutable source snapshot) and
 the original acquisition audit timestamp. Add these exact fields to the descriptor.
