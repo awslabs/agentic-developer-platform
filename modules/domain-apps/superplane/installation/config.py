@@ -222,6 +222,7 @@ def validate(
         "execution",
         "controller_profiles",
         "credential_controller",
+        "dedicated_readers",
         "api_adapters",
         "require_distinct_approver",
         "paid_worker",
@@ -270,6 +271,9 @@ def validate(
     from .credential_controller import validate as validate_credential_controller
 
     validate_credential_controller(env, lock)
+    from .dedicated_readers import validate as validate_dedicated_readers
+
+    validate_dedicated_readers(env, lock)
     require(
         env.get("image_execution", "docker") in {"docker", "cluster"},
         "image_execution must be docker or cluster",
