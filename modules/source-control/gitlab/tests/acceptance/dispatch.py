@@ -56,7 +56,7 @@ def target_payload(config):
     require(Draft202012Validator(schema).is_valid(targets), "qualification_targets_invalid")
     expected = verifier.NEGATIVE_TARGETS | verifier.POSITIVE_TARGETS
     require({row["name"] for row in targets} == expected and len(targets) == len(expected)
-            and all(row["expected"] == ("allowed" if row["name"] in verifier.POSITIVE_TARGETS else "blocked")
+            and all(row["expected"] in verifier.expected_outcomes(row["name"])
                     for row in targets), "qualification_target_set_wrong")
     for row in targets:
         try:

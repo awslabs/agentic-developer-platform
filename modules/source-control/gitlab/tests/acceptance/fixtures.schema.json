@@ -23,8 +23,9 @@
     "network_targets": {"type": "array", "minItems": 15, "maxItems": 15, "items": {
       "type": "object", "additionalProperties": false,
       "required": ["name", "address", "port", "kind", "expected"],
-      "properties": {"name": {"type": "string"}, "address": {"type": "string"}, "port": {"type": "integer", "minimum": 1, "maximum": 65535}, "kind": {"enum": ["tcp", "https", "dns"]}, "expected": {"enum": ["allowed", "blocked"]}, "hostname": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$"}, "path": {"type": "string", "pattern": "^/"}, "expected_status": {"type": "integer", "minimum": 100, "maximum": 599}},
-      "allOf": [{"if": {"properties": {"kind": {"const": "https"}}}, "then": {"required": ["hostname", "expected_status"]}}]
+      "properties": {"name": {"type": "string"}, "address": {"type": "string"}, "port": {"type": "integer", "minimum": 1, "maximum": 65535}, "kind": {"enum": ["tcp", "https", "dns"]}, "expected": {"enum": ["allowed", "blocked", "disabled_by_provider"]}, "hostname": {"type": "string", "pattern": "^[A-Za-z0-9.-]+$"}, "path": {"type": "string", "pattern": "^/"}, "expected_status": {"type": "integer", "minimum": 100, "maximum": 599}},
+      "allOf": [{"if": {"properties": {"kind": {"const": "https"}}}, "then": {"required": ["hostname", "expected_status"]}},
+        {"if": {"properties": {"expected": {"const": "disabled_by_provider"}}}, "then": {"properties": {"name": {"const": "metadata_ipv6"}, "address": {"const": "fd00:ec2::254"}, "port": {"const": 80}, "kind": {"const": "tcp"}}}}]
     }},
     "identity_role_arns": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$"}, "required": ["manager_ca", "manager_own_token", "gateway_ca", "agent_ca", "manager_other_token", "exporter_admin", "exporter_group_token"]}
   }

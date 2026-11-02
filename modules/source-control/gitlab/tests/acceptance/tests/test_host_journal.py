@@ -242,3 +242,69 @@ class ProviderHostTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IPv6MetadataProviderTests(unittest.TestCase):
+    def setUp(self):
+        self.fixtures = {'account_id': '123456789012', 'run_id': BOOT, 'source_revision': 'a' * 40,
+                         'vpc_id': 'vpc-a', 'private_subnet_ids': ['subnet-a'], 'ami_id': 'ami-a',
+                         'asg_names': ['owned-asg']}
+        self.instance = {'InstanceId': 'i-a', 'VpcId': 'vpc-a', 'SubnetId': 'subnet-a', 'ImageId': 'ami-a',
+                         'MetadataOptions': {'State': 'applied', 'HttpProtocolIpv6': 'disabled', 'HttpTokens': 'required'},
+                         'NetworkInterfaces': [{'NetworkInterfaceId': 'eni-a', 'Ipv6Addresses': []}]}
+        self.membership = {'InstanceId': 'i-a', 'AutoScalingGroupName': 'owned-asg', 'AvailabilityZone': 'us-east-1a',
+                           'LifecycleState': 'InService', 'HealthStatus': 'HEALTHY', 'ProtectedFromScaleIn': True,
+                           'LaunchTemplate': {'LaunchTemplateId': 'lt-a', 'Version': '7'}}
+        self.template = {'LaunchTemplateId': 'lt-a', 'VersionNumber': 7, 'LaunchTemplateData': {
+            'ImageId': 'ami-a', 'MetadataOptions': {'HttpProtocolIpv6': 'disabled', 'HttpTokens': 'required'}}}
+
+    def test_actual_sdk_collects_exact_instance_asg_and_template_version(self):
+        session = boto3.Session(aws_access_key_id='testing', aws_secret_access_key='testing', region_name='us-east-1')
+        ec2, asg = session.client('ec2'), session.client('autoscaling')
+        with Stubber(ec2) as e, Stubber(asg) as a:
+            e.add_response('describe_instances', {'Reservations': [{'Instances': [self.instance]}],
+                'ResponseMetadata': {'RequestId': 'ec2-request'}}, {'InstanceIds': ['i-a']})
+            a.add_response('describe_auto_scaling_instances', {'AutoScalingInstances': [self.membership],
+                'ResponseMetadata': {'RequestId': 'asg-request'}}, {'InstanceIds': ['i-a']})
+            e.add_response('describe_launch_template_versions', {'LaunchTemplateVersions': [self.template],
+                'ResponseMetadata': {'RequestId': 'template-request'}}, {'LaunchTemplateId': 'lt-a', 'Versions': ['7']})
+            receipt = collector.ipv6_metadata.collect(self.fixtures, 'i-a', ec2, asg)
+            e.assert_no_pending_responses(); a.assert_no_pending_responses()
+        self.assertEqual(receipt['launch_template']['version'], 7)
+        self.assertEqual(receipt['instance']['metadata_ipv6'], 'disabled')
+        collector.ipv6_metadata.validate(receipt, self.fixtures, 'i-a',
+            datetime.fromisoformat(receipt['started_at']), datetime.fromisoformat(receipt['observed_at']))
+
+    def test_missing_enabled_or_unscoped_provider_inputs_refuse_receipt(self):
+        cases = [
+            ('instance', lambda row: row.pop('MetadataOptions')),
+            ('instance', lambda row: row['MetadataOptions'].update(HttpProtocolIpv6='enabled')),
+            ('instance', lambda row: row['MetadataOptions'].update(State='pending')),
+            ('instance', lambda row: row.update(IamInstanceProfile={'Arn': 'unexpected'})),
+            ('instance', lambda row: row.pop('NetworkInterfaces')),
+            ('instance', lambda row: row['NetworkInterfaces'][0].pop('Ipv6Addresses')),
+            ('instance', lambda row: row['NetworkInterfaces'][0].update(Ipv6Addresses=[{'Ipv6Address': '2001:db8::1'}])),
+            ('membership', lambda row: row.update(AutoScalingGroupName='another-asg')),
+            ('membership', lambda row: row['LaunchTemplate'].update(Version='$Latest')),
+            ('template', lambda row: row.update(VersionNumber=8)),
+            ('template', lambda row: row['LaunchTemplateData']['MetadataOptions'].update(HttpProtocolIpv6='enabled')),
+            ('template', lambda row: row['LaunchTemplateData'].update(IamInstanceProfile={'Arn': 'unexpected'})),
+        ]
+        for which, mutation in cases:
+            rows = {name: copy.deepcopy(getattr(self, name)) for name in ('instance', 'membership', 'template')}
+            mutation(rows[which])
+            ec2, asg = Mock(), Mock()
+            ec2.describe_instances.return_value = {'Reservations': [{'Instances': [rows['instance']]}], 'ResponseMetadata': {'RequestId': 'e'}}
+            asg.describe_auto_scaling_instances.return_value = {'AutoScalingInstances': [rows['membership']], 'ResponseMetadata': {'RequestId': 'a'}}
+            ec2.describe_launch_template_versions.return_value = {'LaunchTemplateVersions': [rows['template']], 'ResponseMetadata': {'RequestId': 't'}}
+            with self.subTest(which=which, mutation=mutation), self.assertRaises((KeyError, ValueError)):
+                collector.ipv6_metadata.collect(self.fixtures, 'i-a', ec2, asg)
+
+    def test_only_terminated_instance_may_have_released_eni_details(self):
+        retained = collector.ipv6_metadata.instance_facts(self.instance)
+        released = {**self.instance, 'NetworkInterfaces': [], 'State': {'Name': 'terminated'}}
+        collector.ipv6_metadata.current_instance_matches(released, retained)
+        for change in ({'State': {'Name': 'running'}}, {'MetadataOptions': {}},
+                       {'IamInstanceProfile': {'Arn': 'unexpected'}}, {'ImageId': 'ami-other'}):
+            with self.subTest(change=change), self.assertRaises((KeyError, ValueError)):
+                collector.ipv6_metadata.current_instance_matches({**released, **change}, retained)

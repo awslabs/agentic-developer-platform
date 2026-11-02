@@ -191,7 +191,8 @@ run "launch_only_baked_fail_closed_host" {
         for group_id in ["42", "43"] :
         strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), filesha256("${path.module}/templates/job-user-data.sh.tftpl")) &&
         strcontains(base64decode(nonsensitive(aws_launch_template.job[group_id].user_data)), "--allow") &&
-        aws_launch_template.job[group_id].metadata_options[0].http_tokens == "required"
+        aws_launch_template.job[group_id].metadata_options[0].http_tokens == "required" &&
+        aws_launch_template.job[group_id].metadata_options[0].http_protocol_ipv6 == "disabled"
       ])
     )
     error_message = "Every group must boot through the reviewed fail-closed host entry point."

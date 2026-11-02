@@ -515,9 +515,31 @@ public comments. The target-file JSON passed to dispatch must have exactly
 shell variable. The metadata targets are **exactly** `169.254.169.254:80` and
 `fd00:ec2::254:80`, both `tcp`; another address in the same IP family is not
 a metadata check. Independently verify each other negative target is listening
-from a trusted reference host. If IPv6 is unavailable, stop and request an
-approved evidence amendment; do not replace the IPv6 address or record a
-synthetic timeout as an observed denial. The operator environment must have
+from a trusted reference host. For the approved IPv4-only mode, set only the
+`metadata_ipv6` target's `expected` value to `disabled_by_provider`. Its actual
+probe still runs against `fd00:ec2::254:80`, retains the transport outcome,
+connection attempt and errno, and never claims provider state from the job.
+Do not replace the IPv6 address or record a synthetic timeout as an observed
+denial. All other negative targets require a listening reference control.
+
+In this mode, poll `collect_host.py` while each instance is still in its ASG,
+including the network job and all lifecycle hosts. Every console snapshot
+includes fresh EC2 instance, ASG membership and exact launch-template-version
+readbacks with AWS request IDs. The template and instance must explicitly
+report IPv6 metadata disabled; the actual interfaces must have no IPv6
+addresses, and the instance and template must have no IAM profile. Missing,
+stale or mismatched evidence fails. Retain these observations before teardown
+removes the ASG/template; the final check independently rereads the instance.
+
+Trusted startup and container records must show the source-pinned guard and
+verified policy before admission and after the required Docker/firewall
+restart. Keep `metadata_ipv6_result: disabled_by_provider` in each cold-start
+and restart record, and an IPv6 control with `source: ec2_and_autoscaling_api`,
+`result: disabled_by_provider`, `reachable: false` and the exact metadata
+address/port. The independent provider receipts supply this control; a job
+report cannot. The verifier reports this as a distinct executed case and
+rejects connection refusal, skipped attempts, connected transports or the use
+of this exception for any other target. The operator environment must have
 `jsonschema` available for this private, failure-sanitized scope check:
 
 ```bash
@@ -542,8 +564,9 @@ PYTHON
    IDs from GitLab's API and use the private poller above; reject a late,
    skipped or cross-run observation.
 2. Run the network probe from the actual job. Independently confirm each denied
-   destination is listening from a trusted reference host. DNS errors, missing
-   IPv6 endpoints and invalid URLs are not proof of network denial. GitLab
+   destination is listening from a trusted reference host, except for the
+   explicitly configured provider-disabled IPv6 metadata case above. DNS errors,
+   missing endpoints and invalid URLs are not proof of firewall denial. GitLab
    HTTPS and an actual cache upload/download must succeed.
    Bound each connection to three seconds (the verifier allows at most 3.5
    seconds including measurement). Retain `transport_connected` from every
@@ -551,7 +574,9 @@ PYTHON
    reachability and must fail a denied-target
    check. Connection refusal, missing routes and local CA-file errors also
    leave isolation unproven; only a timed-out network attempt is classified
-   as blocked, subject to the independent listening-target controls.
+   as blocked, subject to the independent listening-target controls. In the
+   provider-disabled IPv6 case, a real timeout or explicit network/address-family
+   unavailability is retained without relabeling it as a firewall drop.
 3. Execute every case in `executor-negative-cases.json` through valid GitLab CI
    on the pinned executor. Retain provider job IDs and trusted host inspection
    of build/helper/service containers, namespaces, mounts, identities and
@@ -588,8 +613,10 @@ PYTHON
    streams on the same boot, different Docker **and** firewall systemd
    invocation IDs, and verified denial before and after restart. The first
    stream must contain no admitted container or ready marker; the second
-   stream must bind the instance's only job. Collect all five host histories
-   through the console poller, with complete per-poll receipt coverage.
+   stream must bind the instance's only job. Collect all five lifecycle host
+   histories through the console poller, with complete per-poll receipt coverage.
+   Provider-disabled IPv6 qualification additionally requires the separate
+   network job's host history, for six histories in total.
 5. For success, failure, cancellation and manager loss, observe every owned ASG
    and independent EC2 inventory until all owned instances are gone within
    15 minutes of idle/drain. Keep the manager READY 1/1 using a fresh
@@ -610,13 +637,15 @@ PYTHON
    Publish only sanitized hit counts and the fact of full coverage.
 
 The acceptance verifier checks retained historical observations and makes
-fresh independent GitLab, AWS and Kubernetes readbacks:
+fresh independent GitLab, AWS and Kubernetes readbacks. This example uses the
+provider-disabled IPv6 mode; omit `HOST_NETWORK` only for packet-denial mode:
 
 ```bash
 python3 modules/source-control/gitlab/tests/acceptance/verify.py \
   --fixtures "$FIXTURES" --evidence "$EVIDENCE" \
   --host-history "$HOST_COLD_1" --host-history "$HOST_COLD_2" \
   --host-history "$HOST_COLD_3" --host-history "$HOST_FAILED" \
+  --host-history "$HOST_RESTART" --host-history "$HOST_NETWORK" \
   --aws-profile "$OPERATOR_PROFILE" --region "$REGION" \
   --expected-role "$OPERATOR_ROLE_ARN" --gitlab-url "$PRIVATE_RUNNER_URL" \
   --admin-secret-arn "$ADMIN_SECRET_ARN" --ca-file "$ROOT_FILE" \

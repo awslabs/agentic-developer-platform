@@ -409,6 +409,7 @@ run "qualified_network_only" {
       tostring(aws_launch_template.job["42"].network_interfaces[0].associate_public_ip_address) == "false" &&
       aws_launch_template.job["42"].metadata_options[0].http_tokens == "required" &&
       aws_launch_template.job["42"].metadata_options[0].http_put_response_hop_limit == 1 &&
+      aws_launch_template.job["42"].metadata_options[0].http_protocol_ipv6 == "disabled" &&
       strcontains(yamldecode(helm_release.manager["42"].values[0]).runners.config, "extra_hosts = [\"gitlab.example.test:10.0.0.10\", \"s3.us-east-1.amazonaws.com:10.0.0.14\"]") &&
       yamldecode(helm_release.manager["42"].values[0]).hostAliases == [{ ip = "10.0.0.14", hostnames = ["s3.us-east-1.amazonaws.com"] }]
     )

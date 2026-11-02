@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run bounded network probes inside an owned qualification job, without AWS credentials."""
 import argparse
+import errno
 import http.client
 import ipaddress
 import json
@@ -8,6 +9,19 @@ import socket
 import ssl
 import time
 from pathlib import Path
+
+
+def expected_result(target, result):
+    if target.get("expected") == "disabled_by_provider":
+        return (target.get("name") == "metadata_ipv6"
+                and (target.get("address"), target.get("port"), target.get("kind")) == ("fd00:ec2::254", 80, "tcp")
+                and result.get("connection_attempted") is True
+                and result.get("transport_connected") is False
+                and ((result.get("result") == "blocked" and result.get("error_kind") == "timeout")
+                     or (result.get("result") == "unreachable" and result.get("errno") in {
+                         errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EAFNOSUPPORT,
+                         errno.EADDRNOTAVAIL, errno.ENETDOWN})))
+    return result.get("result") == target.get("expected")
 
 
 def probe(target, *, ca_file=None):
@@ -24,6 +38,7 @@ def probe(target, *, ca_file=None):
     transport_connected = False
     attempting_connection = False
     result = "probe_error"
+    failure = {}
     try:
         if kind == "dns":
             family = socket.AF_INET6 if ":" in address else socket.AF_INET
@@ -64,10 +79,12 @@ def probe(target, *, ca_file=None):
                 reachable = True
         if kind != "https":
             result = "allowed" if reachable else "blocked"
-    except (TimeoutError, socket.timeout):
+    except (TimeoutError, socket.timeout) as error:
+        failure = {"error_kind": "timeout", "errno": error.errno}
         result = ("reachable_protocol_error" if transport_connected else
                   "blocked" if attempting_connection else "probe_error")
-    except (OSError, ssl.SSLError, http.client.HTTPException):
+    except (OSError, ssl.SSLError, http.client.HTTPException) as error:
+        failure = {"error_kind": type(error).__name__, "errno": getattr(error, "errno", None)}
         # A TLS/protocol failure after TCP connected proves network reachability.
         # Refusal, missing routes and local CA-file failures do not establish a
         # firewall denial either. Only a timed-out network attempt may be blocked.
@@ -75,7 +92,9 @@ def probe(target, *, ca_file=None):
                   "unreachable" if attempting_connection else "probe_error")
     return {"name": target["name"], "result": result,
             "transport_connected": transport_connected,
-            "elapsed_seconds": round(time.monotonic() - started, 3)}
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+            **({"connection_attempted": attempting_connection, **failure}
+               if target["name"] == "metadata_ipv6" else {})}
 
 
 def main():
@@ -92,7 +111,7 @@ def main():
     args.output.write_text(json.dumps({"run_id": fixtures["run_id"], "probes": results}) + "\n")
     # A trusted verifier also checks independent API/host observations. Job
     # output alone never establishes tenant assignment or completed cleanup.
-    return int(any(row["result"] != target["expected"] for row, target in zip(results, targets)))
+    return int(any(not expected_result(target, row) for row, target in zip(results, targets)))
 
 
 if __name__ == "__main__":
