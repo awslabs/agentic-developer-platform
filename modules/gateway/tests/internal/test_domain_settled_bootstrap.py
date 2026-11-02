@@ -1,6 +1,7 @@
 # ruff: noqa: F811 -- imported pytest fixtures are injected by name.
 """Fresh review, native closure, acquisition proof and dispatch agree end to end."""
 
+import copy
 import json
 from datetime import UTC, datetime
 
