@@ -4,6 +4,7 @@ from .config import image, require
 
 REPORT = {
     "dedicated_reader_contract_version": 1,
+    "provider_health_contract_version": 1,
     "route": "/internal/readers/{workspace_id}",
     "configuration_verified": False,
     "authority_verified": False,
@@ -28,6 +29,8 @@ from superplane_bootstrap.grant_plan import BootstrapRelease
 from app.routers.dedicated_readers import native_identity, reader_target, router
 from app.endpoint_inventory import INTERNAL_ROUTES
 from app.management import MANAGEMENT_ROUTES
+from app.services.provider_health import installed_skypilot_health, project_provider_health
+from app.skypilot_proxy import health_token
 from kubernetes import client
 import boto3
 import httpx
@@ -38,6 +41,7 @@ def check(condition):
         raise RuntimeError("Packaged dedicated reader contract differs")
 
 check(callable(main) and callable(native_identity))
+check(callable(installed_skypilot_health) and callable(project_provider_health) and callable(health_token))
 check("reader_renewal" in BootstrapRelease.__dataclass_fields__)
 for owner, methods in (
     (Renewal, ("reconcile",)),
@@ -50,6 +54,7 @@ check(route in INTERNAL_ROUTES and route in MANAGEMENT_ROUTES)
 check(any(r.path == route[1] and route[0] in r.methods and r.endpoint is reader_target for r in router.routes))
 print(json.dumps({
     "dedicated_reader_contract_version": 1,
+    "provider_health_contract_version": 1,
     "route": route[1],
     "configuration_verified": False,
     "authority_verified": False,
