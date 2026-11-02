@@ -66,6 +66,10 @@ class Projector:
             ).read_text()
 
         selected.refresh_api_key_hook = refresh
+        # auth_settings() only invokes the refresh hook for registered keys.
+        # Seed the entry before ApiClient copies this configuration; later
+        # requests still reread the projected token through the hook.
+        refresh(selected)
         self.client = client.ApiClient(selected)
         self.core = client.CoreV1Api(self.client)
 
