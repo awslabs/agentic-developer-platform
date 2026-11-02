@@ -50,6 +50,12 @@ lock. A changed lock or withdrawn execution authority prevents that release.
 Infrastructure apply still requires a separate approval of the resulting saved
 plan.
 
+Queued redeliveries of an expired recovery attempt can also be acknowledged once
+the retained retry receipt supersedes that attempt's exact source fence. The
+handler checks its protected mapping, complete envelope and expired grant; it
+preserves the old execution and pod binding. Current and successor generations
+remain ineligible for this acknowledgement.
+
 Deploy compatible Harness 18, domain migration `058_interrupted_planning`,
 Gateway/tick, API and worker consumers together under the maintenance lock while
 dispatch remains paused. Prepare builds first; publish the final one-hour owner
