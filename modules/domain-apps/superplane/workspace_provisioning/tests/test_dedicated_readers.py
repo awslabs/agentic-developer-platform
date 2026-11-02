@@ -257,3 +257,71 @@ def test_effective_rules_include_a_foreign_namespace_binding():
             Auth(), api, [("superplane-system", "a"), ("other-tenant", "b")]
         )
     assert queried == ["superplane-system", "other-tenant"]
+
+
+@pytest.mark.parametrize(
+    "mismatch", [None, "old-prefix", "other-workspace", "extra-group"]
+)
+def test_issuer_requires_the_exact_eks_compatible_group(mismatch):
+    from workspace_provisioning.dedicated_readers.transports import Issuer
+
+    workspace = "22222222-2222-4222-8222-222222222222"
+    role = "arn:aws:iam::123456789012:role/reader"
+    group = "superplane:reader:" + workspace
+    selected = {
+        "workspace_id": workspace,
+        "cluster_name": "workspace",
+        "cluster_arn": "arn:aws:eks:us-east-1:123456789012:cluster/workspace",
+        "endpoint": "https://workspace.example",
+        "certificate_authority_data": "test-ca",
+        "access_entry_arn": "exact-entry",
+    }
+    entry = {
+        "accessEntryArn": "exact-entry",
+        "principalArn": role,
+        "type": "STANDARD",
+        "username": group + ":{{SessionName}}",
+        "kubernetesGroups": [group],
+    }
+    if mismatch == "old-prefix":
+        entry["kubernetesGroups"] = ["superplane:workspace-reader:" + workspace]
+    elif mismatch == "other-workspace":
+        entry["kubernetesGroups"] = [
+            "superplane:reader:33333333-3333-4333-8333-333333333333"
+        ]
+    elif mismatch == "extra-group":
+        entry["kubernetesGroups"].append("system:masters")
+    eks = SimpleNamespace(
+        describe_cluster=lambda **kwargs: {
+            "cluster": {
+                "status": "ACTIVE",
+                "arn": selected["cluster_arn"],
+                "endpoint": selected["endpoint"],
+                "certificateAuthority": {
+                    "data": selected["certificate_authority_data"]
+                },
+            }
+        },
+        describe_access_entry=lambda **kwargs: {"accessEntry": entry},
+        list_associated_access_policies=lambda **kwargs: {
+            "associatedAccessPolicies": []
+        },
+    )
+    sts = SimpleNamespace(
+        get_caller_identity=lambda: {
+            "Account": "123456789012",
+            "UserId": "role-id:session",
+        }
+    )
+    issuer = Issuer.__new__(Issuer)
+    issuer.config = {
+        "account_id": "123456789012",
+        "role_id": "role-id",
+        "role_arn": role,
+    }
+    issuer.source = SimpleNamespace(client=lambda name: {"sts": sts, "eks": eks}[name])
+    if mismatch:
+        with pytest.raises(ReaderRefused, match="access entry changed"):
+            issuer.aws_identity(selected)
+    else:
+        issuer.aws_identity(selected)
