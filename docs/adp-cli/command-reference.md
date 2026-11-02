@@ -233,6 +233,27 @@ Superplane mutations support `--dry-run` and require interactive confirmation
 or `--yes`. A provider secret is read from a hidden prompt or stdin, never from a
 secret-valued command argument.
 
+## Project budgets
+
+| Command | Options / arguments | What it does |
+|---|---|---|
+| `adp product budget show` | Required `--product PRODUCT_ID --project PROJECT_ID`; optional `--json` | Reads the Project cap, spent and reserved amounts, available headroom, accounting status, and per-flow spend and run counts. A null `budget_usd` means **no cap, metered** (`cap_status: "none_metered"` in JSON), not free usage. |
+| `adp product budget set` | Required `--product PRODUCT_ID --project PROJECT_ID --budget-usd 250.00 --reason TEXT`; optional `--json` | Sets the Project cap as its Product owner or a platform administrator; the reason is saved with the change audit event. Only a positive USD amount with exactly two decimal places, up to `99999999.99`, is accepted. |
+
+The `show` command uses the owner's Project visibility and can read through the
+Dev Box host-run adapter when the host-run CLI binding is available. `set` is
+laptop-only: a Dev Box refuses the command before making a request. A gateway
+permission refusal reports the route message with exit 3; invalid values and
+Dev Box writes exit 2 without a request. Both commands accept `--json` for the
+shared CLI result envelope; human output labels an uncapped Project explicitly.
+
+Before setting a cap, the CLI checks that the Project belongs to the selected
+Product; a mismatch stops before the write. Audit reasons support Unicode text
+up to 500 characters. The CLI sends UTF-8 bytes as base64 in
+`X-ADP-Budget-Reason-Base64`, leaving the decimal budget body unchanged. The
+gateway also accepts the legacy `X-ADP-Budget-Reason` header (but not both reason
+headers together) and dashboard writes without a reason.
+
 ## Capability discovery and diagnosis
 
 Both commands only read. Neither changes configuration, starts work, nor runs a

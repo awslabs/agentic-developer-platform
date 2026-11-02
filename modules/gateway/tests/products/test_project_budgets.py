@@ -1,6 +1,7 @@
 """Base Project defaults, authorization, shared allowances and durable accounting."""
 
 import asyncio
+import base64
 from dataclasses import replace
 from decimal import Decimal
 
@@ -23,6 +24,7 @@ from src.products.work_scope import (
     resolve_project,
     resolve_run_project,
 )
+from src.shared.models.audit import AuditLog
 from src.shared.models.budget import BudgetUsage
 from src.shared.models.organization import TeamMembership, User
 from tests.products.test_i05 import REQUEST, headers
@@ -42,6 +44,49 @@ async def product(test_client, source_member):
     created = await test_client.post("/v1/products", json=REQUEST, headers={"Idempotency-Key": "project_budget_fixture"})
     assert created.status_code == 201, created.text
     return created.json()
+
+
+async def test_budget_write_records_cli_reason_without_changing_dashboard_calls(test_client, db_session, source_member, product, meter):
+    url = f"/v1/projects/{product['project_id']}/budget"
+    changed = await test_client.put(url, json={"budget_usd": "250.00"}, headers={"X-ADP-Budget-Reason": "  Approved limit  "})
+    assert changed.status_code == 200, changed.text
+    audit = await db_session.scalar(select(AuditLog).where(AuditLog.event_type == "project_budget_changed"))
+    assert audit.details["reason"] == "Approved limit"
+    assert audit.details["budget_usd"] == "250.00"
+
+    dashboard = await test_client.put(url, json={"budget_usd": "200.00"})
+    assert dashboard.status_code == 200, dashboard.text
+    audits = (await db_session.scalars(select(AuditLog).where(AuditLog.event_type == "project_budget_changed"))).all()
+    assert len(audits) == 2
+    assert "reason" not in audits[-1].details
+
+
+async def test_budget_write_refuses_blank_reason(test_client, db_session, source_member, product, meter):
+    response = await test_client.put(
+        f"/v1/projects/{product['project_id']}/budget",
+        json={"budget_usd": "250.00"},
+        headers={"X-ADP-Budget-Reason": "   "},
+    )
+    assert response.status_code == 422
+    assert not (await db_session.scalars(select(AuditLog).where(AuditLog.event_type == "project_budget_changed"))).all()
+
+
+@pytest.mark.parametrize(
+    "reason_headers",
+    [
+        {"X-ADP-Budget-Reason-Base64": "not base64!"},
+        {"X-ADP-Budget-Reason-Base64": base64.b64encode(b"\xff").decode("ascii")},
+        {"X-ADP-Budget-Reason-Base64": base64.b64encode(b" ").decode("ascii")},
+        {"X-ADP-Budget-Reason-Base64": base64.b64encode(b"x" * 501).decode("ascii")},
+        {"X-ADP-Budget-Reason-Base64": "eA==", "X-ADP-Budget-Reason": "another reason"},
+    ],
+)
+async def test_invalid_encoded_reason_cannot_change_budget(test_client, db_session, source_member, product, meter, reason_headers):
+    url = f"/v1/projects/{product['project_id']}/budget"
+    response = await test_client.put(url, json={"budget_usd": "250.00"}, headers=reason_headers)
+    assert response.status_code == 422, response.text
+    assert (await test_client.get(url)).json()["budget_usd"] is None
+    assert await db_session.scalar(select(AuditLog).where(AuditLog.event_type == "project_budget_changed")) is None
 
 
 async def test_base_default_and_explicit_project_are_tenant_scoped(test_client, db_session, source_member, product):

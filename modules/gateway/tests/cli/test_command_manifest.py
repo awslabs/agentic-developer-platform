@@ -485,6 +485,9 @@ def test_http_mutations_have_capabilities_and_setup_declares_provider_variants(c
         if row["mutates"] and row["request"]["kind"] == "http":
             if row["command"] in {"adp mcp", "adp tools logout"}:
                 assert not row["required_capabilities"]
+            elif row.get("authentication") == "project-budget-owner":
+                assert row["command"] == "adp product budget set"
+                assert not row["required_capabilities"]
             elif row.get("capability_source") == "/activity/invocations/{invocation_id}/agent/state":
                 assert row["command"] in {"adp agent " + action for action in ("pause", "resume", "steer", "abort")}
                 assert row["helper"] == "adp-agent.py"

@@ -2140,7 +2140,7 @@ Check what works here, and why something failed:
     service prevention status|configure   Inspect or control selected DevOps prevention
     insights context show --project ID --product ID --as-of RFC3339 [--portfolio ID] [--json]
                           Read dated, authorized business context without changing native costs
-    product list|create|show|update
+    product list|create|show|update|budget show|budget set
     product lifecycle    Archive or restore with --action and --revision
                           Hosted chat readiness and owned retained history
     tenant list           List visible ADP tenant memberships

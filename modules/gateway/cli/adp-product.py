@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 import re
 import sys
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -79,6 +82,18 @@ def parser():
             if name != "bindings":
                 command.add_argument("--revision", type=int, required=True)
                 command.add_argument("--idempotency-key", required=True)
+    budgets = commands.add_parser("budget")
+    budget_actions = budgets.add_subparsers(dest="budget_verb", required=True, parser_class=common.Parser)
+    show_budget = budget_actions.add_parser("show")
+    show_budget.add_argument("--product", required=True)
+    show_budget.add_argument("--project", required=True)
+    show_budget.add_argument("--json", action="store_true")
+    set_budget = budget_actions.add_parser("set")
+    set_budget.add_argument("--product", required=True)
+    set_budget.add_argument("--project", required=True)
+    set_budget.add_argument("--budget-usd", required=True)
+    set_budget.add_argument("--reason", required=True)
+    set_budget.add_argument("--json", action="store_true")
     return root
 
 
@@ -101,6 +116,12 @@ def identifier(value):
     if not isinstance(value, str) or len(value) > 255 or "/" in value or value in {".", ".."} or not re.fullmatch(r"\S(?:.*\S)?", value):
         usage("--product and --project must be exact IDs.")
     return quote(value, safe="")
+
+
+def budget_amount(value):
+    if not re.fullmatch(r"[0-9]{1,8}\.[0-9]{2}", value) or not Decimal("0") < Decimal(value) <= Decimal("99999999.99"):
+        raise common.CliError("--budget-usd must be greater than 0, at most 99999999.99, and have exactly two decimal places.", "usage_error", 2)
+    return value
 
 
 def mutation_headers(args):
@@ -166,10 +187,40 @@ def execute_project(args, client):
     return client.request("DELETE", path, extra_headers=headers)
 
 
+def validate_budget_selection(result, args):
+    if not isinstance(result, dict) or result.get("product_id") != args.product or result.get("project_id") != args.project:
+        raise common.CliError("Project budget response does not match the selected Product and Project.", "invalid_response")
+
+
 def execute(args, client):
     path = "/v1/products"
     command = "product " + args.verb
-    if args.verb == "list":
+    if args.verb == "budget":
+        command += " " + args.budget_verb
+        budget_path = "/v1/projects/" + identifier(args.project) + "/budget"
+        if args.budget_verb == "show":
+            result = client.request("GET", budget_path)
+        else:
+            if any(os.environ.get(key) for key in ("ADP_CREW_TOOLS_URL", "ADP_CREW_TOOLS_TOKEN", "ADP_CREW_RUN_ID", "SIGV4_PROXY_TARGET")):
+                raise common.CliError("Budget set is not available on a Dev Box.", "usage_error", 2)
+            if not args.reason.strip():
+                raise common.CliError("--reason must explain the budget change.", "usage_error", 2)
+            if len(args.reason) > 500:
+                raise common.CliError("--reason must be at most 500 characters.", "usage_error", 2)
+            amount = budget_amount(args.budget_usd)
+            try:
+                validate_budget_selection(client.request("GET", budget_path), args)
+                result = client.request(
+                    "PUT", budget_path, {"budget_usd": amount},
+                    extra_headers={"X-ADP-Budget-Reason-Base64": base64.b64encode(args.reason.encode("utf-8")).decode("ascii")},
+                )
+            except common.CliError as exc:
+                if exc.status_code != 403:
+                    raise
+                raise common.CliError(exc.server_message or str(exc), exc.code, 3, status_code=403) from None
+        validate_budget_selection(result, args)
+        result = {**result, "cap_status": "none_metered" if result.get("budget_usd") is None else "capped"}
+    elif args.verb == "list":
         if args.limit < 1 or args.limit > 100:
             usage("--limit must be between 1 and 100.")
         query = {"limit": args.limit}
@@ -258,14 +309,35 @@ def execute(args, client):
     return common.envelope("ok", command, result)
 
 
+def emit_budget(result, as_json):
+    if as_json:
+        return common.emit(result, True)
+    detail = result["detail"]
+    print(result["command"] + ": " + result["status"])
+    print("Project: " + str(detail["project_name"]) + " (" + str(detail["project_id"]) + ")")
+    print("Budget: " + ("no cap, metered" if detail["budget_usd"] is None else str(detail["budget_usd"]) + " USD"))
+    for field in ("spent_usd", "reserved_usd", "available_usd", "accounting_status"):
+        print(field + ": " + str(detail.get(field)))
+    print("Flows:")
+    for flow in detail.get("flows", []):
+        print("  " + str(flow.get("flow_name") or flow.get("flow_id")) + ": " + str(flow.get("spent_usd")) + " USD (" + str(flow.get("run_count")) + " runs)")
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     try:
         args = parser().parse_args(argv)
-        return common.emit(execute(args, common.Api()), args.json)
+        result = execute(args, common.Api())
+        if args.verb == "budget":
+            return emit_budget(result, args.json)
+        return common.emit(result, args.json)
     except (common.CliError, OSError, ValueError, TypeError) as exc:
         if isinstance(exc, common.CliError) and exc.code == "unknown_mutation_outcome":
             exc = common.CliError(
+                "Budget write outcome is unknown. Use `adp product budget show` with the same --product and --project "
+                "to read the current cap and reconcile the change before retrying."
+                if args.verb == "budget" else
                 "Product write outcome is unknown. Read the current Product first, then retry only the exact same "
                 "command with unchanged --idempotency-key, --revision and input; do not choose a new key.",
                 "unknown_mutation_outcome",

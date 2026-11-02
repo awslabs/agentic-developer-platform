@@ -1,8 +1,10 @@
 """A Project's shared execution budget and the Product's cost rollup."""
 
+import base64
+import time
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,10 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.auth.dependencies import get_current_user
 from src.budget.enforcement_service import budget_enforcement_service
 from src.budget.project_budget import prepare_project_budget, project_target, reconcile_project_budget
+from src.crew.host_routes import host_run_route
+from src.crew.host_tools import current_host_target
 from src.orchestration.models import OrchestrationFlow
 from src.products.models import Product, ProductProjectBinding, Project
 from src.products.routes import current_owner
 from src.products.work_scope import resolve_project
+from src.proxy.routes import set_agent_run_id_from_header
 from src.shared.database import get_db
 from src.shared.identity.product_scope import product_visibility_scope
 from src.shared.models.audit import AuditLog
@@ -117,18 +122,57 @@ class ProjectBudgetWrite(BaseModel):
     budget_usd: Decimal = Field(gt=0, le=Decimal("99999999.99"), decimal_places=2)
 
 
+host_run_route("/v1/projects/{project_id}/budget")
+
+
+async def budget_read_context(request: Request, actor: TokenContext = Depends(get_current_user)):
+    request.state.token_context = actor
+    return actor
+
+
 @router.get("/projects/{project_id}/budget")
 async def get_project_budget(
-    project_id: str, response: Response, db: AsyncSession = Depends(get_db), actor: TokenContext = Depends(get_current_user)
+    project_id: str,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(budget_read_context),
+    run_id: str | None = Depends(set_agent_run_id_from_header),
 ):
+    if actor.account_type != "human":
+        owner, _ = await current_host_target(actor, run_id, now=int(time.time()))
+        actor = TokenContext(
+            user_id=owner.user_id,
+            org_id=owner.tenant_id,
+            team_id="",
+            department_id="",
+            account_type="human",
+            expires_at=actor.expires_at,
+        )
     response.headers["Cache-Control"] = "no-store"
     return await budget_view(db, actor, project_id)
 
 
 @router.put("/projects/{project_id}/budget")
 async def set_project_budget(
-    project_id: str, body: ProjectBudgetWrite, response: Response, db: AsyncSession = Depends(get_db), actor: TokenContext = Depends(get_current_user)
+    project_id: str,
+    body: ProjectBudgetWrite,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+    reason: str | None = Header(default=None, alias="X-ADP-Budget-Reason", max_length=500),
+    encoded_reason: str | None = Header(default=None, alias="X-ADP-Budget-Reason-Base64", max_length=2668),
 ):
+    if encoded_reason is not None:
+        if reason is not None:
+            raise HTTPException(422, detail={"code": "validation_error", "message": "Supply only one budget change reason header."})
+        try:
+            reason = base64.b64decode(encoded_reason, validate=True).decode("utf-8")
+        except (ValueError, UnicodeError):
+            raise HTTPException(422, detail={"code": "validation_error", "message": "Budget change reason must be base64-encoded UTF-8."}) from None
+    if reason is not None and len(reason) > 500:
+        raise HTTPException(422, detail={"code": "validation_error", "message": "Budget change reason must be at most 500 characters."})
+    if reason is not None and not reason.strip():
+        raise HTTPException(422, detail={"code": "validation_error", "message": "Budget change reason must not be empty."})
     product, _, _, _ = await accessible_project(db, actor, project_id, write=True)
     # Same Project lock as admission, so two writes cannot create two budgets.
     await db.scalar(select(Project).where(Project.tenant_id == actor.org_id, Project.id == project_id).with_for_update())
@@ -173,6 +217,7 @@ async def set_project_budget(
                 "project_id": project_id,
                 "previous_budget_usd": previous,
                 "budget_usd": str(body.budget_usd),
+                **({"reason": reason.strip()} if reason is not None else {}),
             },
         )
     )

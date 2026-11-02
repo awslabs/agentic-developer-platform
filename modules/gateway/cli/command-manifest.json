@@ -11206,6 +11206,33 @@
       "tests": ["tests/products/test_i04.py"]
     },
     {
+      "command": "adp product budget show",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "",
+      "flags": ["--json", "--product", "--project"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET"], "paths": ["/v1/projects/{project_id}/budget"], "schema": "Owner-visible Project budget and per-flow spend"},
+      "response": {"stream": "single-json", "schema": "Budget, accounting, and cap status in CLI envelope"},
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_product_budget.py"]
+    },
+    {
+      "command": "adp product budget set",
+      "helper": "adp-product.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "",
+      "flags": ["--budget-usd", "--json", "--product", "--project", "--reason"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["PUT"], "paths": ["/v1/projects/{project_id}/budget"], "schema": "Project cap and audited reason header"},
+      "response": {"stream": "single-json", "schema": "Saved Project budget in CLI envelope"},
+      "authentication": "project-budget-owner",
+      "required_capabilities": [],
+      "tests": ["tests/cli/test_adp_product_budget.py"]
+    },
+    {
       "command": "adp product create",
       "helper": "adp-product.py",
       "status": "shipped",

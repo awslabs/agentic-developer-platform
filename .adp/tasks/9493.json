@@ -1,0 +1,484 @@
+{
+  "version": 2,
+  "issue": 9493,
+  "updated_at": "2026-11-02T23:16:44.730Z",
+  "node_address": "intent-to-flow-9481-r2/epic-9481/foundations/budget-cli",
+  "flow_id": "bc691b51-5dd5-4250-b10a-69d66ab21da8",
+  "plan": [
+    {
+      "id": "read",
+      "title": "Show Project budget and remaining headroom in both output formats",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "write",
+      "title": "Let authorized laptop users set a Project cap with an audit reason",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "safety",
+      "title": "Reject unauthorized, host-run, and invalid budget changes before harm",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-05-c1",
+        "AC-05-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "integration",
+      "title": "Make the commands discoverable and verify the complete CLI scenario",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required gateway checks without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-01-t1",
+        "CI-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Expose Project budget reads and format capped and uncapped results",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py"
+      ],
+      "note": "Prior verified completion retained; unchanged in this frontend CI repair.",
+      "planStep": {
+        "id": "read",
+        "title": "Show Project budget and remaining headroom in both output formats"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; unchanged in this frontend CI repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register owner-scoped Project budget GET for gateway host runs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/budget_routes.py"
+      ],
+      "note": "Earlier shared-context repair and verification retained. Adapter pass-through remains outside this PR.",
+      "planStep": {
+        "id": "read",
+        "title": "Show Project budget and remaining headroom in both output formats"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Earlier shared-context repair and verification retained. Adapter pass-through remains outside this PR."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run CLI recorded-GET fixture tests for null cap and spend rollup",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_product_budget.py"
+      ],
+      "note": "Prior 58-test budget-suite result retained; not rerun in this frontend-only batch.",
+      "planStep": {
+        "id": "read",
+        "title": "Show Project budget and remaining headroom in both output formats"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior 58-test budget-suite result retained; not rerun in this frontend-only batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run owner-scoped gateway host-run GET and refusal tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_project_budget_host_read.py",
+        "modules/gateway/tests/proxy/test_agent_run_id.py"
+      ],
+      "note": "Prior host-read, refusal, and proxy test results retained; affected code is unchanged.",
+      "planStep": {
+        "id": "read",
+        "title": "Show Project budget and remaining headroom in both output formats"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior host-read, refusal, and proxy test results retained; affected code is unchanged."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Send validated Project budget writes from the laptop CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py"
+      ],
+      "note": "Verified selection preflight and secondary response validation remain unchanged.",
+      "planStep": {
+        "id": "write",
+        "title": "Let authorized laptop users set a Project cap with an audit reason"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Verified selection preflight and secondary response validation remain unchanged."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Record the supplied budget-change reason in the existing audit event",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py",
+        "modules/gateway/src/products/budget_routes.py"
+      ],
+      "note": "Verified UTF-8/base64 transport, strict decoding, and compatibility behavior remain unchanged.",
+      "planStep": {
+        "id": "write",
+        "title": "Let authorized laptop users set a Project cap with an audit reason"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Verified UTF-8/base64 transport, strict decoding, and compatibility behavior remain unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run CLI recorded-PUT fixture test for decimal body and successful output",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_product_budget.py",
+        "modules/gateway/tests/products/test_project_budget_cli.py"
+      ],
+      "note": "Prior exact-body, output, and wrong-target prevention test results retained.",
+      "planStep": {
+        "id": "write",
+        "title": "Let authorized laptop users set a Project cap with an audit reason"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior exact-body, output, and wrong-target prevention test results retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway budget route test for audit reason persistence",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_project_budgets.py",
+        "modules/gateway/tests/products/test_project_budget_cli.py"
+      ],
+      "note": "Prior Unicode transport, audit persistence, compatibility, and invalid-reason test results retained.",
+      "planStep": {
+        "id": "write",
+        "title": "Let authorized laptop users set a Project cap with an audit reason"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior Unicode transport, audit persistence, compatibility, and invalid-reason test results retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve the route's permission refusal as a CLI exit-three error",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py"
+      ],
+      "note": "Prior verified completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unauthorized, host-run, and invalid budget changes before harm"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run CLI 403 fixture test for message, exit three, and no retry",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_product_budget.py"
+      ],
+      "note": "Prior passing GET and PUT refusal tests retained; not rerun in this batch.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unauthorized, host-run, and invalid budget changes before harm"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing GET and PUT refusal tests retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Refuse Dev Box budget writes before constructing a request",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py"
+      ],
+      "note": "Prior verified completion retained; implementation unchanged.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unauthorized, host-run, and invalid budget changes before harm"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; implementation unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run CLI crew-environment test for exit two and zero requests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_product_budget.py"
+      ],
+      "note": "Prior passing crew-environment refusal tests retained; not rerun in this batch.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unauthorized, host-run, and invalid budget changes before harm"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing crew-environment refusal tests retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Reject zero, excessive, and overprecision budget amounts locally",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-product.py"
+      ],
+      "note": "Prior verified amount and reason validation remain unchanged.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unauthorized, host-run, and invalid budget changes before harm"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified amount and reason validation remain unchanged."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run CLI invalid-decimal fixture tests for exit two and zero requests",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_product_budget.py"
+      ],
+      "note": "Prior passing invalid-input and valid-maximum tests retained; not rerun in this batch.",
+      "planStep": {
+        "id": "safety",
+        "title": "Reject unauthorized, host-run, and invalid budget changes before harm"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing invalid-input and valid-maximum tests retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire both commands into CLI entry points and document their behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp",
+        "modules/gateway/cli/command-manifest.json",
+        "docs/adp-cli/command-reference.md"
+      ],
+      "note": "Discovery wiring, documentation, and prior verification are unchanged.",
+      "planStep": {
+        "id": "integration",
+        "title": "Make the commands discoverable and verify the complete CLI scenario"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Discovery wiring, documentation, and prior verification are unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run CLI scenario fixtures and command-dispatch checks across all cases",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_product_budget.py",
+        "modules/gateway/tests/cli/test_command_manifest.py",
+        "modules/gateway/tests/products/test_project_budget_cli.py"
+      ],
+      "note": "Prior CLI, transport, manifest, and documentation-check results retained. Required remote CI remains controller-owned.",
+      "planStep": {
+        "id": "integration",
+        "title": "Make the commands discoverable and verify the complete CLI scenario"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior CLI, transport, manifest, and documentation-check results retained. Required remote CI remains controller-owned."
+    },
+    {
+      "id": "CI-01-t1",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Make budget tests satisfy required Ruff formatting",
+      "status": "done",
+      "covers": [
+        "AC-01-t2",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-01-t1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_product_budget.py",
+        "modules/gateway/tests/crew/test_project_budget_host_read.py",
+        "modules/gateway/tests/products/test_project_budget_cli.py",
+        "modules/gateway/tests/products/test_project_budgets.py"
+      ],
+      "note": "Prior formatting repair retained. The supplied current-head CI observation confirms Lint succeeded.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway checks without changing behavior"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained. The supplied current-head CI observation confirms Lint succeeded."
+    },
+    {
+      "id": "CI-02-t1",
+      "kind": "test",
+      "criterion": "Required CI: Frontend Unit Tests",
+      "title": "Wait for loaded security results before testing selection changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/SecurityResults.test.tsx"
+      ],
+      "note": "Applied the existing base-branch option-readiness fix without changing assertions or timeouts. All 23 affected tests, targeted ESLint, frontend typechecking, and diff checks pass. Full-suite validation had two unchanged Well-Architected timeouts; all 34 tests in that file passed in isolation. Remote CI verification remains pending.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway checks without changing behavior"
+      },
+      "started_at": "2026-11-02T23:16:44.730Z",
+      "finished_at": "2026-11-02T23:16:44.730Z",
+      "run_id": "bf6e332c-021f-5464-b8d4-bcb476e9b1f9",
+      "attempt": 1,
+      "checkpoint_note": "Applied the existing base-branch option-readiness fix without changing assertions or timeouts. All 23 affected tests, targeted ESLint, frontend typechecking, and diff checks pass. Full-suite validation had two unchanged Well-Architected timeouts; all 34 tests in that file passed in isolation. Remote CI verification remains pending."
+    }
+  ]
+}

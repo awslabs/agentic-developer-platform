@@ -166,6 +166,7 @@ class TestHostRunRouteAllowlist:
         "/crew/host-checkpoint/complete",
         "/crew/github-token",
         "/crew/aws-credentials",
+        "/v1/projects/{project_id}/budget",
         "/openai/v1/responses",
     }
 
@@ -175,6 +176,7 @@ class TestHostRunRouteAllowlist:
         import src.crew.host_github  # noqa: F401
         import src.crew.host_tools  # noqa: F401
         import src.crew.proxy  # noqa: F401
+        import src.products.budget_routes  # noqa: F401
         import src.proxy.routes  # noqa: F401
         from src.crew.host_routes import HOST_RUN_ROUTE_PATHS
 
