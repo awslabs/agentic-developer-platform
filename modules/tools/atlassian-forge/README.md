@@ -25,8 +25,10 @@ one-time registration. Set the owner credentials in the protected
 with `register_app=true`, the owner's `developer_space_id`, and an `app_name`.
 This registers the app for that owner and accepts Forge's registration terms.
 It refuses a configured app ID and refuses a rerun of a registration attempt.
-The registration artifact preserves the new app ID even if publication later
-fails. Save that ID as `ADP_ATLASSIAN_FORGE_APP_ID`; all subsequent releases use
+The registration artifact preserves the new app ID in private S3 evidence for
+90 days even if publication later fails. Retrieve it from the location in the
+workflow summary using authorized AWS access. Save that ID as
+`ADP_ATLASSIAN_FORGE_APP_ID`; all subsequent releases use
 `register_app=false`. If registration has an uncertain result, inspect the
 artifact and Developer Console before any new registration. Never assume that a
 failed workflow means no app was created.
@@ -78,7 +80,9 @@ Forge CLI, keeps Forge's deployment checks enabled, and retains a release
 artifact with the app ID, discovered environment UUID, reviewed source commit
 and manifest hash. When an installation link is configured, the artifact also
 contains the matching gateway configuration. No publishing credential is in the
-artifacts. Generated working files are removed at the end. Publication does not
+artifacts. The release artifact uses the existing private S3 evidence transport
+with seven-day retention; its location is in the workflow summary. Generated
+working files are removed at the end. Publication does not
 install the app, grant Product access, or prove live acceptance.
 
 After the first publication, open the app in the

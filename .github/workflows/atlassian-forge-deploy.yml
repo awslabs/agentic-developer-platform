@@ -103,12 +103,12 @@ jobs:
           PY
       - name: Preserve registered app identity even if publication fails
         if: always() && inputs.register_app
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: adp-forge-registration-${{ inputs.environment }}-${{ github.run_id }}
           path: ${{ runner.temp }}/adp-forge-registration-${{ github.run_id }}.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 90
       - name: Build, verify and publish Forge artifact
         env:
           FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
@@ -135,7 +135,7 @@ jobs:
             --manifest "$ADP_FORGE_BUILD/manifest.yml" \
             --output "$RUNNER_TEMP/adp-forge-release-${GITHUB_RUN_ID}.json"
       - name: Retain publication and ADP configuration receipt
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: adp-forge-release-${{ inputs.environment }}-${{ github.run_id }}
           path: ${{ runner.temp }}/adp-forge-release-${{ github.run_id }}.json
