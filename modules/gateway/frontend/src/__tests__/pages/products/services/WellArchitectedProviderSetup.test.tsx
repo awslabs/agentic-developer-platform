@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactNode } from 'react';
 import WellArchitectedServiceTab from '@/pages/products/services/WellArchitectedServiceTab';
 import { getWellArchitectedConfiguration, getWellArchitectedOptions, saveWellArchitectedConfiguration, validateWellArchitectedProviderSelection,
+  listWellArchitectedBindings, listWellArchitectedRuns, listWellArchitectedResults,
   type WellArchitectedConfiguration, type WellArchitectedProviderSelection, type Versioned } from '@/services/l5Services';
 
 vi.mock('@/services/l5Services', async original => ({ ...await original<typeof import('@/services/l5Services')>(),
-  getWellArchitectedConfiguration: vi.fn(), getWellArchitectedOptions: vi.fn(), saveWellArchitectedConfiguration: vi.fn(), validateWellArchitectedProviderSelection: vi.fn() }));
-vi.mock('@/pages/products/services/WellArchitectedRunsResults', () => ({ default: ({ setupContent, capabilitiesContent }: { setupContent: ReactNode; capabilitiesContent: ReactNode }) => <>{setupContent}{capabilitiesContent}</> }));
+  getWellArchitectedConfiguration: vi.fn(), getWellArchitectedOptions: vi.fn(), saveWellArchitectedConfiguration: vi.fn(), validateWellArchitectedProviderSelection: vi.fn(),
+  listWellArchitectedBindings: vi.fn(), listWellArchitectedRuns: vi.fn(), listWellArchitectedResults: vi.fn() }));
 
 const props = { tenantId: 'tenant-one', productId: 'product-one', projectId: 'project-one' };
 const connection = { tenant_id: props.tenantId, project_id: props.projectId, source_connection_id: 'connection-one', record_type: 'connection', record_id: 'connection-one', record_revision: '7' };
@@ -32,8 +32,19 @@ const config: Versioned<WellArchitectedConfiguration> = { etag: '"hash-one"', va
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
 const validateButton = () => screen.getByRole('button', { name: 'Validate provider resources' });
 const saveButton = () => screen.getByRole('button', { name: 'Save review draft' });
+async function navigate(name: 'Setup' | 'Capabilities' | 'Runs & schedules' | 'Results') {
+  const navigation = await screen.findByRole('navigation', { name: 'Well-Architected service sections' });
+  await userEvent.click(within(navigation).getByRole('link', { name }));
+  expect(screen.getByRole('region', { name })).toBeVisible();
+}
+async function openSetup() {
+  await navigate('Setup');
+  const summary = await screen.findByText('Edit review setup');
+  if (!summary.closest('details')!.open) await userEvent.click(summary);
+  expect(screen.getByLabelText('Execution role ARN')).toBeVisible();
+}
 async function enterResources() {
-  await screen.findByLabelText('Execution role ARN');
+  await openSetup();
   await userEvent.type(screen.getByLabelText('Execution role ARN'), roleArn);
   await userEvent.type(screen.getByLabelText('Source bucket name'), bucket);
   await userEvent.type(screen.getByLabelText('Reason for explicit choices'), 'Review exact source-only resources');
@@ -46,6 +57,9 @@ async function validateAndReview() {
 describe('Well-Architected explicit provider setup', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(listWellArchitectedBindings).mockResolvedValue({ items: [] });
+    vi.mocked(listWellArchitectedRuns).mockResolvedValue({ items: [] });
+    vi.mocked(listWellArchitectedResults).mockResolvedValue({ items: [] });
     vi.mocked(getWellArchitectedOptions).mockResolvedValue(options);
     vi.mocked(getWellArchitectedConfiguration).mockResolvedValue(config);
     vi.mocked(validateWellArchitectedProviderSelection).mockResolvedValue(selection);
@@ -97,6 +111,7 @@ describe('Well-Architected explicit provider setup', () => {
 
   it('keeps missing classification and limits empty when saving a disabled draft', async () => {
     render(<WellArchitectedServiceTab {...props} />);
+    await openSetup();
     expect(await screen.findByLabelText('Data classification')).toHaveValue('');
     expect(Array.from((screen.getByRole('combobox', { name: 'Data classification' }) as HTMLSelectElement).options, option => option.value))
       .toEqual(['', 'public', 'internal', 'confidential', 'restricted']);
@@ -118,6 +133,7 @@ describe('Well-Architected explicit provider setup', () => {
     vi.mocked(getWellArchitectedConfiguration).mockResolvedValue({ ...config, value: { ...config.value,
       settings: { ...config.value.settings, classification: 'internal', limits } } });
     render(<WellArchitectedServiceTab {...props} />);
+    await openSetup();
     expect(await screen.findByLabelText('Data classification')).toHaveValue('internal');
     expect(screen.getByLabelText('Run deadline (seconds)')).toHaveValue(600);
     expect(screen.getByLabelText('Budget policy ID')).toHaveValue('existing-policy');
@@ -135,6 +151,7 @@ describe('Well-Architected explicit provider setup', () => {
 
   it('requires complete explicit limits instead of filling in an unknown budget policy', async () => {
     render(<WellArchitectedServiceTab {...props} />);
+    await openSetup();
     await screen.findByLabelText('Run deadline (seconds)');
     await userEvent.type(screen.getByLabelText('Run deadline (seconds)'), '600');
     await userEvent.type(screen.getByLabelText('Reason for explicit choices'), 'Set a finite review deadline');
@@ -165,7 +182,7 @@ describe('Well-Architected explicit provider setup', () => {
 
   it('validates input format before contacting the provider', async () => {
     render(<WellArchitectedServiceTab {...props} />);
-    await screen.findByLabelText('Execution role ARN');
+    await openSetup();
     await userEvent.type(screen.getByLabelText('Execution role ARN'), 'not-an-arn');
     await userEvent.click(validateButton());
     expect(await screen.findByRole('alert')).toHaveTextContent('Enter an execution role ARN');
@@ -188,9 +205,11 @@ describe('Well-Architected explicit provider setup', () => {
   it.each(['Source bucket name', 'Execution role ARN', 'Provider region', 'RESILIENCE', 'document: design-one (5)'])('invalidates reviewed references when %s changes', async label => {
     render(<WellArchitectedServiceTab {...props} />);
     await enterResources(); await validateAndReview();
+    if (label === 'RESILIENCE') await navigate('Capabilities');
     const field = screen.getByLabelText(label);
     if (field.getAttribute('type') === 'checkbox') await userEvent.click(field);
     else await userEvent.type(field, '-changed');
+    await openSetup();
     expect(screen.queryByLabelText('I reviewed these pinned provider resources')).not.toBeInTheDocument();
     await userEvent.click(saveButton());
     expect(saveWellArchitectedConfiguration).not.toHaveBeenCalled();
@@ -244,7 +263,7 @@ describe('Well-Architected explicit provider setup', () => {
     vi.mocked(getWellArchitectedOptions).mockResolvedValue({ ...options, sources: [], connections: [] });
     vi.mocked(getWellArchitectedConfiguration).mockRejectedValue({ status: 404 });
     view.rerender(<WellArchitectedServiceTab {...props} projectId="project-two" />);
-    await screen.findByLabelText('Execution role ARN');
+    await openSetup();
     await act(async () => pending.resolve(config));
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Execution role ARN')).toHaveValue('');
@@ -256,7 +275,7 @@ describe('Well-Architected explicit provider setup', () => {
     } } };
     vi.mocked(getWellArchitectedConfiguration).mockResolvedValue(saved);
     render(<WellArchitectedServiceTab {...props} />);
-    await screen.findByLabelText('Execution role ARN');
+    await openSetup();
     expect(screen.getByLabelText('Enable this review configuration when saved')).toBeChecked();
     await userEvent.click(screen.getByLabelText('Enable this review configuration when saved'));
     await userEvent.type(screen.getByLabelText('Reason for explicit choices'), 'Pause review admission');
@@ -275,7 +294,7 @@ describe('Well-Architected explicit provider setup', () => {
     vi.mocked(getWellArchitectedOptions).mockResolvedValue({ ...options, connections: [], sources: [] });
     vi.mocked(getWellArchitectedConfiguration).mockRejectedValue({ status: 404 });
     view.rerender(<WellArchitectedServiceTab {...props} projectId="project-two" />);
-    await screen.findByLabelText('Execution role ARN');
+    await openSetup();
     await act(async () => pending.resolve(config));
     expect(screen.queryByText(/Documented decisions/)).not.toBeInTheDocument();
     expect(screen.queryByText(/design-one/)).not.toBeInTheDocument();

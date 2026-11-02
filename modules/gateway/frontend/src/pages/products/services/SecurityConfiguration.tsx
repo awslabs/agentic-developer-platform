@@ -4,7 +4,7 @@ import SecurityEvidencePanel from './SecurityEvidencePanel';
 import SecurityLimits, { limitsDraft, parseLimits } from './SecurityLimits';
 import SecurityProfileRefresh from './SecurityProfileRefresh';
 import SourceCapturePreflight from './SourceCapturePreflight';
-import { ServiceSection, ProfileSetupSummary, CapabilitySummary } from './L5ServiceJourney';
+import { ServiceSection, ProfileSetupSummary, CapabilitySummary, ServiceDisclosure } from './L5ServiceJourney';
 import type { RecordReference } from '@/services/products';
 import { isSecurityCapability } from '@/services/securityCapabilityReadiness';
 import { getSecurityConfiguration, getSecurityOptions, listSecurityBindings, saveSecurityConfiguration, securityReadinessSummary, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration as Configuration, type SecurityOptions, type Versioned } from '@/services/l5Services';
@@ -295,39 +295,31 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   };
   const editingLocked = busy || conflicted || evidenceUncertain;
   return <section aria-label="Security configuration" className="space-y-5">
-    <ServiceSection service="security" step="setup" description="Review the Product context, choose the AWS connection and prepare the provider binding.">
-      <ProfileSetupSummary configuration={configuration?.value ?? null} productId={productId} projectId={projectId} />
-      {configuration && <SourceCapturePreflight productId={productId} projectId={projectId}
-        configurationId={configuration.value.configuration_id} configurationRevision={configuration.value.revision}
-        disabled={busy || conflicted || evidenceUncertain || editedSinceRefresh} />}
-      <h3>Security configuration</h3>
-      {configuration && <dl>
-        <div><dt>Configured state</dt><dd>{configuration.value.state}</dd></div>
-        <div><dt>Profile handoff</dt><dd>{configuration.value.handoff_state}</dd></div>
-        <div><dt>Missing requirements</dt><dd>{configuration.value.gaps.join(', ') || 'None'}</dd></div>
-      </dl>}
-      {configuration?.value.gaps.includes('limits') && <p>Assessment limits are missing. Complete the limits and existing budget policy below.</p>}
-      <p>Product purpose, classification and authorized sources are reused. Choose the AWS connection and region explicitly.</p>
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       {needFreshEdit && !conflicted && !editedSinceRefresh && <p role="status">Latest configuration loaded. Review it and make a new edit before saving; the stale changes were not replayed.</p>}
+
+    <ServiceSection service="security" step="setup" description="Review what came from the Product profile, then add the service settings below.">
+      <ProfileSetupSummary configuration={configuration?.value ?? null} productId={productId} projectId={projectId} />
+
       <button type="button" className="product-text-button" onClick={() => void load()} disabled={busy}>Refresh Security configuration</button>
-      {configuration && <SecurityProfileRefresh key={`${productId}:${projectId}:${configuration.value.hash}`} productId={productId} projectId={projectId}
-        configuration={configuration} disabled={busy || conflicted || evidenceUncertain} dirty={editedSinceRefresh}
-        onBusy={value => { setBusy(value); if (value) onRead?.(null, null); }} onApplied={load} onUncertain={() => { setConflicted(true); onRead?.(null, null); }}
-        onAccessDenied={() => { setOptions(null); setConfiguration(null); onRead?.(null, null); onAccessDenied?.(); }} />}
       {busy && !options && <p role="status">Loading Security choices…</p>}
       {options && <>
-        {options.unavailable_reasons.length > 0 && <p role="status">Unavailable choices: {options.unavailable_reasons.join(', ').replace(/_/g, ' ')}</p>}
         {!configuration && <p>No Security configuration is saved yet. Select a capability below, review setup, then save.</p>}
+        <ServiceDisclosure title="Edit Security setup" hint="Sources, connection, region and run limits" open={!configuration || Boolean(error)}>
+        {options.unavailable_reasons.length > 0 && <p role="status">Unavailable choices: {options.unavailable_reasons.join(', ').replace(/_/g, ' ')}</p>}
         <form id={formId} onSubmit={event => void save(event)} onChangeCapture={markEdited} className="space-y-4">
         <fieldset disabled={editingLocked}>
+        <ServiceDisclosure title="Change sources used by Security" hint="Overrides the saved source selection">
         <fieldset><legend>Source revisions for Security</legend>
           {options.sources.map((source, index) => <label className="block" key={`${source.source_connection_id}:${source.record_id}:${source.record_revision}`}>
             <input type="checkbox" checked={sources.includes(String(index))} onChange={event => { setSourceSelectionTouched(true); setSources(current => event.target.checked ? [...current, String(index)] : current.filter(item => item !== String(index))); }} /> {source.record_type} {source.record_id} (revision {source.record_revision})
           </label>)}
           {!options.sources.length && <p>No authorized source revisions are available.</p>}
         </fieldset>
+        </ServiceDisclosure>
+        <h3>Service settings</h3>
+        <p className="product-muted">Choose these for Security. They are not filled from the Product profile automatically.</p>
         <label className="block">AWS connection
           <select className="mt-1 block rounded border p-2" value={connection} onChange={event => setConnection(event.target.value)}>
             <option value="">Select an authorized connection</option>
@@ -344,20 +336,48 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         </select></label>
         <label className="block">Reason for explicit Security choices <input name="override-reason" className="mt-1 block rounded border p-2" value={overrideReason} onChange={event => setOverrideReason(event.target.value)} placeholder="Explain the AWS choices or overrides of Product sources" /></label>
         <label className="block"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Enable configuration</label>
+        <ServiceDisclosure title="Run limits and budget" hint={configuration?.value.settings.limits ? "Review saved limits" : "Required before running"}>
         <SecurityLimits value={limits} onChange={value => { setLimits(value); setLimitsTouched(true); }} />
+        </ServiceDisclosure>
         </fieldset>
         <p>Save setup, selected capabilities, manual triggers and daily schedules together before reviewing owner consent or starting provider setup.</p>
         <button form={formId} className="product-primary" type="submit" disabled={busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save Security configuration</button>
         </form>
+        </ServiceDisclosure>
       </>}
       <L5OwnerConsent service="security" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={busy || conflicted || evidenceUncertain} />
+      <ServiceDisclosure title="Provider connection" hint="Prepare or inspect the Security provider">
       {bindingsPanel ?? <p>Save a Security configuration to create or inspect a provider binding.</p>}
+      </ServiceDisclosure>
+      <ServiceDisclosure title="Advanced setup tools" hint="Profile refresh, source checks and diagnostics">
+      <ServiceDisclosure title="Refresh from Product profile" hint="Review changes before applying them">
+      {configuration && <SecurityProfileRefresh key={`${productId}:${projectId}:${configuration.value.hash}`} productId={productId} projectId={projectId}
+        configuration={configuration} disabled={busy || conflicted || evidenceUncertain} dirty={editedSinceRefresh}
+        onBusy={value => { setBusy(value); if (value) onRead?.(null, null); }} onApplied={load} onUncertain={() => { setConflicted(true); onRead?.(null, null); }}
+        onAccessDenied={() => { setOptions(null); setConfiguration(null); onRead?.(null, null); onAccessDenied?.(); }} />}
+      </ServiceDisclosure>
+      <ServiceDisclosure title="Source capture checks" hint="Check saved repository sizes">
+      {configuration && <SourceCapturePreflight productId={productId} projectId={projectId}
+        configurationId={configuration.value.configuration_id} configurationRevision={configuration.value.revision}
+        disabled={busy || conflicted || evidenceUncertain || editedSinceRefresh} />}
+      </ServiceDisclosure>
+      <ServiceDisclosure title="Configuration status" hint="Saved state and setup diagnostics">
+      <h3>Security configuration</h3>
+      {configuration && <dl>
+        <div><dt>Configured state</dt><dd>{configuration.value.state}</dd></div>
+        <div><dt>Profile handoff</dt><dd>{configuration.value.handoff_state}</dd></div>
+        <div><dt>Missing requirements</dt><dd>{configuration.value.gaps.join(', ') || 'None'}</dd></div>
+      </dl>}
+      </ServiceDisclosure>
+      <ServiceDisclosure title="Advanced verification" hint="Release evidence and recovery">
       <fieldset disabled={busy}><SecurityEvidencePanel productId={productId} projectId={projectId} tenantId={tenantId}
         onReconciled={handleEvidenceReconciled} onChallenge={handleEvidenceChallenge} /></fieldset>
+      </ServiceDisclosure>
+      </ServiceDisclosure>
     </ServiceSection>
     <ServiceSection service="security" step="capabilities" description="Choose what Security should assess for this Product.">
       <CapabilitySummary service="security" capabilities={options?.capabilities ?? []} selected={capabilities} />
-      <p>Select capabilities below, then use Save Security configuration in Setup and review owner authorization before running an assessment.</p>
+      <ServiceDisclosure title="Change Security capabilities" hint="Select the assessments to include in setup" open={!configuration}>
       {options ? <div onChangeCapture={markEdited}>
         <fieldset disabled={editingLocked}><legend>Security capabilities</legend>
           {options.capabilities.map(capability => <label className="block" key={capability}>
@@ -366,8 +386,10 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
           {!options.capabilities.length && <p>No Security capabilities are selected in this Product profile.</p>}
         </fieldset>
       </div> : <p>Load the Product choices to select Security capabilities.</p>}
+      </ServiceDisclosure>
     </ServiceSection>
     <ServiceSection service="security" step="runs" description="Save manual or daily schedules, then start and monitor assessments.">
+      <ServiceDisclosure title="Manual trigger and daily schedules" hint="Review or change when assessments run">
       {options && <fieldset disabled={editingLocked} onChangeCapture={markEdited} className="space-y-4">
         <details className="border rounded p-3">
         <summary>Advanced monitoring settings</summary>
@@ -438,6 +460,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         </fieldset>
         <p>Use Save Security configuration in Setup to save all choices together, then start an assessment separately.</p>
       </fieldset>}
+      </ServiceDisclosure>
       {assessmentsPanel ?? <p>Save configuration and prepare a binding before starting assessments. Run history will appear here.</p>}
     </ServiceSection>
     <ServiceSection service="security" step="results" description="Inspect assessment coverage, findings, triage and publication.">

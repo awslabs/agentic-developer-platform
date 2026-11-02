@@ -1,6 +1,7 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import { CapabilitySummary, ProfileSetupSummary, ScheduleAvailability } from '@/pages/products/services/L5ServiceJourney';
+import { render, screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { CapabilitySummary, ProfileSetupSummary, ScheduleAvailability, ServiceJourney, ServiceSection, ServiceDisclosure } from '@/pages/products/services/L5ServiceJourney';
 
 describe('shared service information', () => {
   it('shows actual saved values, pinned revisions and override provenance without claiming the latest Profile', () => {
@@ -11,10 +12,14 @@ describe('shared service information', () => {
     } }} />);
     expect(screen.getByText(/Product profile revision 3/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View Product profile' })).toHaveAttribute('href', '/products/product%2Fa/projects/project%2Fa');
-    expect(screen.getByRole('row', { name: /Purpose Order processing Product profile/ })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: /Data classification confidential Product profile/ })).toBeInTheDocument();
+    const profile = within(screen.getByRole('region', { name: 'From Product profile' }));
+    expect(profile.getByText('Order processing')).toBeVisible();
+    expect(profile.getByText('confidential')).toBeVisible();
     expect(screen.getByRole('row', { name: /Sources architecture.md · revision sha-one Product profile/ })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: /Region us-east-1 Service override: Approved staging region/ })).toBeInTheDocument();
+    const service = within(screen.getByRole('region', { name: 'Added for this service' }));
+    expect(service.getByText('us-east-1')).toBeVisible();
+    expect(service.getByText('Service override')).toBeVisible();
+    expect(screen.getByText('region override: Approved staging region')).toBeInTheDocument();
     expect(screen.getByText(/Edits to the Product profile are not automatically applied/)).toBeInTheDocument();
   });
 
@@ -61,4 +66,77 @@ describe('shared service information', () => {
     expect(screen.getByText(/Scheduled inquiries: Not available yet/)).toBeInTheDocument();
     expect(screen.queryByText(/Existing backend schedules/)).not.toBeInTheDocument();
   });
+  it('shows only the selected section while preserving drafts when sections or editors are closed', async () => {
+    render(<ServiceJourney service="security">
+      <ServiceSection service="security" step="setup"><ServiceDisclosure title="Edit setup"><label>Region<input defaultValue="us-east-1" /></label></ServiceDisclosure></ServiceSection>
+      <ServiceSection service="security" step="runs"><p>Run history</p></ServiceSection>
+    </ServiceJourney>);
+    const editor = screen.getByText('Edit setup');
+    const input = screen.getByLabelText('Region');
+    expect(input).not.toBeVisible();
+    await userEvent.click(editor);
+    await userEvent.clear(input);
+    await userEvent.type(input, 'us-west-2');
+    await userEvent.click(editor);
+    expect(input).not.toBeVisible();
+    await userEvent.click(screen.getByRole('link', { name: 'Runs & schedules' }));
+    expect(screen.queryByRole('region', { name: 'Setup' })).not.toBeInTheDocument();
+    expect(screen.getByText('Run history')).toBeVisible();
+    await userEvent.click(screen.getByRole('link', { name: 'Setup' }));
+    await userEvent.click(editor);
+    expect(screen.getByLabelText('Region')).toBe(input);
+    expect(input).toBeVisible();
+    expect(input).toHaveValue('us-west-2');
+    expect(screen.getByText('Run history')).not.toBeVisible();
+  });
+
+  it('does not call a missing value inherited and keeps missing inputs in view', () => {
+    render(<ProfileSetupSummary productId="p" projectId="j" configuration={{ inherited_fields: ['classification'], gaps: ['classification'], settings: {} }} />);
+    expect(within(screen.getByRole('region', { name: 'From Product profile' })).getByText(/No saved values were inherited/)).toBeVisible();
+    expect(screen.getByText('Set the data classification in the Product profile, then refresh this setup.')).toBeVisible();
+    expect(screen.getByText('Saved references and profile details').closest('details')).not.toHaveAttribute('open');
+  });
+
+  it('opens an existing section deep link on arrival', () => {
+    const previous = window.location.href;
+    try {
+      window.history.replaceState(null, '', '#l5-security-results');
+      render(<ServiceJourney service="security">
+        <ServiceSection service="security" step="setup">Setup fields</ServiceSection>
+        <ServiceSection service="security" step="results">Retained results</ServiceSection>
+      </ServiceJourney>);
+      expect(screen.getByText('Retained results')).toBeVisible();
+      expect(screen.getByText('Setup fields')).not.toBeVisible();
+      expect(screen.getByRole('link', { name: 'Results' })).toHaveAttribute('aria-current', 'location');
+    } finally {
+      window.history.replaceState(null, '', previous);
+    }
+  });
+
+  it('reveals and focuses an invalid form-associated field in a hidden section without submitting', async () => {
+    const submitted = vi.fn();
+    render(<ServiceJourney service="security">
+      <ServiceSection service="security" step="setup"><form id="setup-form" onSubmit={event => { event.preventDefault(); submitted(); }}><button>Save setup</button></form></ServiceSection>
+      <ServiceSection service="security" step="runs"><ServiceDisclosure title="Monitoring"><label>Poll interval<input form="setup-form" type="number" min={60} defaultValue={10} /></label></ServiceDisclosure></ServiceSection>
+    </ServiceJourney>);
+    const input = screen.getByLabelText('Poll interval');
+    expect(input).not.toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
+    expect(submitted).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Check the highlighted field before saving');
+    expect(screen.getByRole('region', { name: 'Runs & schedules' })).toBeVisible();
+    expect(input).toBeVisible();
+    await waitFor(() => expect(input).toHaveFocus());
+    await userEvent.click(screen.getByRole('link', { name: 'Setup' }));
+    expect(screen.getByRole('region', { name: 'Setup' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
+    await waitFor(() => expect(input).toHaveFocus());
+    await userEvent.clear(input);
+    await userEvent.type(input, '120');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Setup' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
+    expect(submitted).toHaveBeenCalledOnce();
+  });
+
 });

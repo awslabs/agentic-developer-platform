@@ -1,3 +1,4 @@
+import { ServiceDisclosure } from './L5ServiceJourney';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { devOpsSetupDraft, devOpsSetupTarget, sameConsentScope } from '@/services/l5OwnerConsent';
 import { devOpsSetupStorageKey, readDevOpsSetupReceipt, retainDevOpsSetupReceipt, setupOperationMatches, type DevOpsSetupReceipt } from '@/services/devOpsSetupReceipt';
@@ -599,12 +600,13 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
         {currentInvestigation.gaps.map(code => <p key={code}>{investigationGapAction(code)} <small>({code})</small></p>)}
       </div>}
       <button type="button" disabled={!settings.enabled || !settings.capabilities.includes(capability) || capability !== 'investigation' || !ready(capability) || busy || Boolean(uncertain)} onClick={() => void submitRun()}>Submit DevOps run</button>
-      <h3>Prevention schedule</h3>
+      <ServiceDisclosure title="Prevention schedule" hint="New schedules are not available yet">
       <p>New prevention schedules: Not available yet. Native goal controls exist, but activation of a prevention configuration is not supported yet. Existing schedule status remains visible; an authorized owner can request a pause.</p>
       {preventionError && <p role="status">{preventionError}</p>}
       {prevention && <div><p>Prevention: {prevention.status}; desired: {prevention.desired.enabled ? 'enabled' : 'disabled'}; observed: {prevention.observed ? 'read back' : 'not observed'}. {prevention.reason ?? ''}</p>
         {(['enable', 'pause', 'resume'] as const).map(action => <button type="button" key={action} disabled={readbackFailed || busy || action !== 'pause'} onClick={() => void preventionAction(action)}>{action} prevention</button>)}
       </div>}
+      </ServiceDisclosure>
     </div> : <p>Select a ready provider binding in Setup before starting a run or changing prevention.</p>}
     <h3>Run history</h3>
     {!runs.length && <p>No DevOps runs are available in the current readback.</p>}
@@ -627,13 +629,12 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
         {['retry_wait', 'unavailable'].includes(publication.state) && <button type="button" disabled={busy} onClick={() => void retryPublication()}>Retry publication</button>}
       </p>}
     </div>}
-    {detail && <>
-      <h3>Native events and evidence</h3>
+    {detail && <ServiceDisclosure title="Native events and evidence" hint="Inspect event records and advanced verification">
       <p>Native-origin events: {events.length || 'none observed'}.</p>
       <ul>{events.map(item => <li key={item.event_id}>{item.event_id}: {item.state} (native event){item.result_ref ? `; result ${item.result_ref.record_id}` : ''}</li>)}</ul>
       <DevOpsReleaseEvidence productId={productId} projectId={projectId} bindingId={detail.value.binding_id} configurationId={configuration.value.configuration_id} revision={configuration.value.revision} runId={evidenceRun} launchReceipt={evidenceLaunch} onSelect={selectEvidence} onNativeArrival={setNativeArrival} />
       <DevOpsKnowledgeEvidence key={`${detail.value.binding_id}:${detail.value.generation}:${configuration.value.revision}`} selection={{ tenant_id: scope.tenant_id, product_id: productId, project_id: projectId, configuration_id: configuration.value.configuration_id, configuration_revision: configuration.value.revision, binding_id: detail.value.binding_id, binding_generation: detail.value.generation }} disabled={configuration.value.state === 'disabled'} nativeArrival={nativeArrival} onAccessDenied={onAccessDenied} />
-    </>}
+    </ServiceDisclosure>}
   </>;
   const sections = { status, setup, capabilities, runs: runControls, results: resultReadback };
   if (children) return children(sections);

@@ -9,7 +9,7 @@ import {
   type SecurityPublication, type Versioned,
 } from '@/services/l5Services';
 
-import { ServiceJourney, ServiceSection, ProfileSetupSummary, CapabilitySummary, ScheduleAvailability } from './L5ServiceJourney';
+import { ServiceJourney, ServiceSection, ServiceDisclosure, ProfileSetupSummary, CapabilitySummary, ScheduleAvailability } from './L5ServiceJourney';
 import FinOpsSetupFields from './FinOpsSetupFields';
 import { checkFinOpsConfiguration, finOpsBindingReady, finOpsReadinessAction } from '@/services/finopsReadiness';
 
@@ -329,7 +329,8 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
       <ServiceSection service="finops" step="setup">
       <ProfileSetupSummary configuration={configuration?.value} productId={productId} projectId={projectId} />
       {unavailable.length > 0 && <p>Readiness: {unavailable.join(', ')}</p>}
-      <p>Available AWS connection references: {connections.map(ref => `${ref.record_id} (${ref.record_revision})`).join(', ') || 'none'}; regions: {regions.join(', ') || 'none'}.</p>
+
+      <ServiceDisclosure title="Edit FinOps setup" hint="Review or change the service settings" open={!configuration}>
       <form onSubmit={event => void save(event)}>
         <FinOpsSetupFields value={choices} onChange={setChoices} connections={connections} regions={regions} />
         <details><summary>Advanced settings</summary>
@@ -338,7 +339,8 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
         <p>These are the same draft values as the setup fields above, including retained execution limits and policies.</p></details>
         <button disabled={busy || stale} type="submit">Save FinOps configuration</button>
       </form>
-      {configuration && <>
+      </ServiceDisclosure>
+      {configuration && <ServiceDisclosure title="Provider connection" hint="Connect an existing FinOps agent">
         <p>Configuration {configuration.value.state}; revision {configuration.value.revision}; ETag {configuration.etag}; setup {configuration.value.handoff_state}.</p>
         <p>Gaps: {configuration.value.gaps.join(', ') || 'none reported'}</p>
         {configuration.value.settings.finops.agent_mode === 'adopt' && <label>Revisioned scoped FinOps agent reference (JSON)
@@ -349,7 +351,7 @@ export default function FinOpsServiceTab({ productId, projectId, tenantId }: Pro
           <button type="button" onClick={() => void readOperation(operation.operation_id)}>Read setup status</button>
         </p>}
         {configuration.value.settings.finops.agent_mode !== 'adopt' && <p>Creating a new FinOps agent: Not available yet. Select an existing agent in Setup and save the configuration.</p>}
-      </>}
+      </ServiceDisclosure>}
       <L5OwnerConsent service="finops" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={busy || stale || refreshing || revoked} />
       </ServiceSection>
       <ServiceSection service="finops" step="capabilities">

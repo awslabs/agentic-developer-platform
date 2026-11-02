@@ -49,6 +49,18 @@ const result = { scope, result_id: 'result-example', run_id: 'run-example', revi
   comparison: { state: 'incomparable', delta: null, display_quantum: null, reason: 'incomplete_or_unknown_source' },
   billing_scope: { account_ids: ['123456789012'], view_ref: 'view-example', snapshot_artifact: artifact } };
 const renderTab = () => render(<FinOpsServiceTab productId="product-example" projectId="project-example" tenantId="tenant-example" />);
+const visitSection = async (name: 'Setup' | 'Capabilities' | 'Runs & schedules' | 'Results') => {
+  const link = within(screen.getByRole('navigation', { name: 'FinOps service sections' })).getByRole('link', { name, exact: true });
+  await userEvent.click(link);
+  expect(link).toHaveAttribute('aria-current', 'location');
+  expect(screen.getByRole('region', { name, exact: true })).toBeVisible();
+};
+const openSetup = async (title: 'Edit FinOps setup' | 'Provider connection' | 'Owner consent') => {
+  await visitSection('Setup');
+  const summary = await screen.findByText(title, { selector: 'summary' });
+  if (!summary.closest('details')?.open) await userEvent.click(summary);
+  expect(summary.closest('details')).toHaveAttribute('open');
+};
 
 describe('FinOps Product service', () => {
   beforeEach(() => {
@@ -71,7 +83,9 @@ describe('FinOps Product service', () => {
     const user = userEvent.setup();
     vi.mocked(saveFinOpsConfiguration).mockResolvedValue({ value: config, etag: '"saved-etag"' } as never);
     renderTab();
+    await openSetup('Provider connection');
     expect(await screen.findByText(/Configuration ready; revision 1; ETag/)).toHaveTextContent('"config-etag"');
+    await openSetup('Edit FinOps setup');
     await user.click(screen.getByRole('button', { name: 'Save FinOps configuration' }));
     expect(saveFinOpsConfiguration).toHaveBeenCalledWith('product-example', 'project-example', {
       service_id: 'finops', enabled: true, connection_ref: connection, finops: config.settings.finops,
@@ -79,6 +93,7 @@ describe('FinOps Product service', () => {
     expect(screen.getByRole('button', { name: 'Start FinOps setup' })).toBeDisabled();
     expect(screen.getByText(/Creating a new FinOps agent: Not available yet/)).toBeInTheDocument();
     expect(startFinOpsBinding).not.toHaveBeenCalled();
+    await visitSection('Runs & schedules');
     await user.type(screen.getByLabelText('Original question'), 'What did this cost?');
     await user.type(screen.getByLabelText('Start (inclusive)'), '2026-01-01');
     await user.type(screen.getByLabelText('End (exclusive)'), '2026-02-01');
@@ -89,8 +104,10 @@ describe('FinOps Product service', () => {
       query: { start: '2026-01-01', end: '2026-02-01', metric: 'UnblendedCost', granularity: 'MONTHLY', group_by: ['SERVICE'], currency: 'USD' },
     }), expect.any(String)));
     expect(screen.getByText(/Inquiry admitted; run run-example/)).toHaveTextContent('Accepted does not mean answered');
+    await visitSection('Results');
     await user.click(screen.getByRole('button', { name: 'result-example: outcome_unknown; billing partial' }));
     expect(screen.getByLabelText('FinOps answer and evidence')).toHaveTextContent('native outcome_unknown; billing partial');
+    await user.click(screen.getByText('Evidence and technical details'));
     expect(await screen.findByLabelText('FinOps answer and evidence')).toHaveTextContent('"amount": null');
     expect(screen.getByLabelText('FinOps answer and evidence')).toHaveTextContent('"amount": "-12.3400"');
     expect(getFinOpsPublication).not.toHaveBeenCalled();
@@ -106,7 +123,9 @@ describe('FinOps Product service', () => {
   it('starts the first inquiry after current readiness passes while the stored configuration is needs_input', async () => {
     vi.mocked(getFinOpsConfiguration).mockResolvedValue({ value: { ...config, state: 'needs_input' }, etag: '"config-etag"' } as never);
     renderTab();
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration needs_input/);
+    await visitSection('Runs & schedules');
     await userEvent.type(screen.getByLabelText('Original question'), 'What did this cost?');
     await userEvent.type(screen.getByLabelText('Start (inclusive)'), '2026-01-01');
     await userEvent.type(screen.getByLabelText('End (exclusive)'), '2026-02-01');
@@ -121,8 +140,11 @@ describe('FinOps Product service', () => {
   it.each([false, undefined])('blocks new inquiries when deployment availability is %s despite a ready binding and check', async admissions_enabled => {
     vi.mocked(getFinOpsOptions).mockResolvedValue({ capabilities: ['cost_inquiry'], unavailable_reasons: [], admissions_enabled });
     renderTab();
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready/);
+    await visitSection('Capabilities');
     expect(within(screen.getByRole('article', { name: 'Cost inquiry' })).getByText('Not available yet')).toBeInTheDocument();
+    await visitSection('Runs & schedules');
     await userEvent.type(screen.getByLabelText('Original question'), 'Retain this draft question');
     await userEvent.type(screen.getByLabelText('Start (inclusive)'), '2026-01-01');
     await userEvent.type(screen.getByLabelText('End (exclusive)'), '2026-02-01');
@@ -133,8 +155,11 @@ describe('FinOps Product service', () => {
     fireEvent.submit(submit.closest('form')!);
     expect(submitFinOpsRun).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Original question')).toHaveValue('Retain this draft question');
+    await openSetup('Edit FinOps setup');
     expect(screen.getByRole('button', { name: 'Save FinOps configuration' })).toBeEnabled();
+    await visitSection('Runs & schedules');
     expect(screen.getByRole('button', { name: 'run-example: admitted' })).toBeEnabled();
+    await visitSection('Results');
     await userEvent.click(screen.getByRole('button', { name: 'result-example: outcome_unknown; billing partial' }));
     expect(await screen.findByLabelText('FinOps answer and evidence')).toHaveTextContent('-12.3400 USD');
     expect(screen.getByLabelText('FinOps answer and evidence')).toHaveTextContent('Original answer content unavailable');
@@ -144,9 +169,13 @@ describe('FinOps Product service', () => {
   it('removes inquiry availability when a fresh readiness check reports admission disabled', async () => {
     vi.mocked(checkFinOpsConfiguration).mockResolvedValue({ ready: false, gaps: ['finops_admissions_disabled'] });
     renderTab();
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready/);
+    await visitSection('Runs & schedules');
     await userEvent.click(screen.getByRole('button', { name: 'Check FinOps readiness' }));
+    await visitSection('Capabilities');
     expect(within(screen.getByRole('article', { name: 'Cost inquiry' })).getByText('Not available yet')).toBeInTheDocument();
+    await visitSection('Runs & schedules');
     expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeDisabled();
     expect(screen.getAllByText(/platform administrator must qualify FinOps execution/).length).toBeGreaterThan(0);
     expect(submitFinOpsRun).not.toHaveBeenCalled();
@@ -161,7 +190,9 @@ describe('FinOps Product service', () => {
     vi.mocked(submitFinOpsRun).mockRejectedValue({ status: code === 'work_queue_unavailable' ? 503 : 409,
       detail: { code, message: 'private-provider-secret' } });
     renderTab();
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready/);
+    await visitSection('Runs & schedules');
     await userEvent.type(screen.getByLabelText('Original question'), 'Keep this billing question');
     await userEvent.type(screen.getByLabelText('Start (inclusive)'), '2026-01-01');
     await userEvent.type(screen.getByLabelText('End (exclusive)'), '2026-02-01');
@@ -176,6 +207,7 @@ describe('FinOps Product service', () => {
     expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeDisabled();
     expect(submitFinOpsRun).toHaveBeenCalledOnce();
     if (code === 'finops_admissions_disabled') {
+      await visitSection('Capabilities');
       expect(within(screen.getByRole('article', { name: 'Cost inquiry' })).getByText('Not available yet')).toBeInTheDocument();
     }
   });
@@ -183,7 +215,9 @@ describe('FinOps Product service', () => {
   it('requires another check after the selected binding or current readback changes', async () => {
     vi.mocked(listFinOpsBindings).mockResolvedValue({ items: [binding, { ...binding, binding_id: 'binding-two' }] } as never);
     renderTab();
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready/);
+    await visitSection('Runs & schedules');
     const submit = screen.getByRole('button', { name: 'Submit cost inquiry' });
     const check = screen.getByRole('button', { name: 'Check FinOps readiness' });
     await userEvent.click(check);
@@ -202,12 +236,16 @@ describe('FinOps Product service', () => {
     let resolveCheck!: (value: { ready: boolean; gaps: string[] }) => void;
     vi.mocked(checkFinOpsConfiguration).mockImplementationOnce(() => new Promise(resolve => { resolveCheck = resolve; }));
     renderTab();
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready/);
+    await visitSection('Runs & schedules');
     await userEvent.click(screen.getByRole('button', { name: 'Check FinOps readiness' }));
     vi.mocked(getFinOpsConfiguration).mockResolvedValue({ value: { ...config, revision: 2 }, etag: '"config-two"' } as never);
     vi.mocked(listFinOpsBindings).mockResolvedValue({ items: [{ ...binding, native_configuration_revision: 2 }] } as never);
     await userEvent.click(screen.getByRole('button', { name: 'Refresh FinOps state' }));
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready; revision 2/);
+    await visitSection('Runs & schedules');
     await act(async () => resolveCheck({ ready: true, gaps: [] }));
     expect(screen.queryByText('FinOps readiness: ready; gaps: none.')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeDisabled();
@@ -218,11 +256,16 @@ describe('FinOps Product service', () => {
   it('invalidates a passed check before a configuration save', async () => {
     vi.mocked(saveFinOpsConfiguration).mockResolvedValue({ value: { ...config, revision: 2 }, etag: '"config-two"' } as never);
     renderTab();
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready/);
+    await visitSection('Runs & schedules');
     await userEvent.click(screen.getByRole('button', { name: 'Check FinOps readiness' }));
     expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeEnabled();
+    await openSetup('Edit FinOps setup');
     await userEvent.click(screen.getByRole('button', { name: 'Save FinOps configuration' }));
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready; revision 2/);
+    await visitSection('Runs & schedules');
     expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeDisabled();
     expect(screen.queryByText('FinOps readiness: ready; gaps: none.')).not.toBeInTheDocument();
   });
@@ -235,7 +278,9 @@ describe('FinOps Product service', () => {
     vi.mocked(getFinOpsConfiguration).mockResolvedValue({ value: { ...config, settings: { ...config.settings, enabled } }, etag: '"config-etag"' } as never);
     vi.mocked(checkFinOpsConfiguration).mockResolvedValue({ ready: readiness.ready, gaps: [...readiness.gaps] });
     renderTab();
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready/);
+    await visitSection('Runs & schedules');
     await userEvent.click(screen.getByRole('button', { name: 'Check FinOps readiness' }));
     expect(screen.getByRole('button', { name: 'Submit cost inquiry' })).toBeDisabled();
     expect(submitFinOpsRun).not.toHaveBeenCalled();
@@ -244,7 +289,9 @@ describe('FinOps Product service', () => {
   it.each([403, 404])('removes retained details when the current readiness check denies access (%s)', async status => {
     vi.mocked(checkFinOpsConfiguration).mockRejectedValue({ status });
     renderTab();
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready/);
+    await visitSection('Runs & schedules');
     await userEvent.click(screen.getByRole('button', { name: 'Check FinOps readiness' }));
     expect(await screen.findByText('FinOps details are unavailable for this scope.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Submit cost inquiry' })).not.toBeInTheDocument();
@@ -259,6 +306,7 @@ describe('FinOps Product service', () => {
     const native = { tenant_id: scope.tenant_id, project_id: scope.project_id, source_connection_id: 'connection-example',
       record_type: 'finops_agent', record_id: 'existing-agent', record_revision: 'observed-revision' };
     renderTab();
+    await openSetup('Provider connection');
     await user.click(await screen.findByLabelText('Revisioned scoped FinOps agent reference (JSON)'));
     await user.paste(JSON.stringify(native));
     await user.click(screen.getByRole('button', { name: 'Start FinOps setup' }));
@@ -283,7 +331,9 @@ describe('FinOps Product service', () => {
     const user = userEvent.setup();
     vi.mocked(saveFinOpsConfiguration).mockRejectedValue({ status, detail: { code, message: 'private-provider-secret' } });
     renderTab();
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready; revision/);
+    await openSetup('Edit FinOps setup');
     await user.click(screen.getByRole('button', { name: 'Save FinOps configuration' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(`HTTP ${status} ${code}`);
     expect(screen.getByRole('alert')).not.toHaveTextContent('private-provider-secret');
@@ -295,6 +345,7 @@ describe('FinOps Product service', () => {
     vi.mocked(getFinOpsRun).mockRejectedValueOnce({ status: 503, detail: { code: 'service_unavailable', message: 'private-provider-secret' } })
       .mockRejectedValueOnce({ status: 404, detail: { code: 'not_found' } });
     renderTab();
+    await visitSection('Runs & schedules');
     await user.click(await screen.findByRole('button', { name: 'run-example: admitted' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 503 service_unavailable');
     expect(screen.getByRole('alert')).not.toHaveTextContent('private-provider-secret');
@@ -308,7 +359,9 @@ describe('FinOps Product service', () => {
     const user = userEvent.setup();
     vi.mocked(saveFinOpsConfiguration).mockRejectedValue({ status: 412, detail: { code: 'stale_revision', message: 'private-provider-secret' } });
     renderTab();
+    await openSetup('Provider connection');
     await screen.findByText(/Configuration ready; revision/);
+    await openSetup('Edit FinOps setup');
     await user.click(screen.getByRole('button', { name: 'Save FinOps configuration' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Refresh before editing');
     expect(screen.getByRole('alert')).toHaveTextContent('HTTP 412 stale_revision');
@@ -327,6 +380,7 @@ describe('FinOps Product service', () => {
       vi.mocked(listFinOpsResults).mockResolvedValue({ items: [variant] } as never);
       vi.mocked(getFinOpsResult).mockResolvedValue({ value: variant, etag: '"result-etag"' } as never);
       renderTab();
+      await visitSection('Results');
       await user.click(await screen.findByRole('button', { name: `result-example: ${status}; billing partial` }));
       const answer = await screen.findByLabelText('FinOps answer and evidence');
       await user.click(screen.getByText('Evidence and technical details'));
@@ -352,9 +406,11 @@ describe('FinOps Product service', () => {
     vi.mocked(getFinOpsResult).mockResolvedValue({ value: pending, etag: '"result-etag"' } as never);
     vi.mocked(getFinOpsPublication).mockRejectedValue({ status: 503, detail: { code: 'service_unavailable' } });
     renderTab();
+    await visitSection('Results');
     await user.click(await screen.findByRole('button', { name: 'result-example: outcome_unknown; billing partial' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Publication status is unavailable');
     expect(screen.getByLabelText('FinOps answer and evidence')).toHaveTextContent('Publication: status unavailable');
+    await user.click(screen.getByText('Evidence and technical details'));
     expect(JSON.parse(screen.getByText('Native answer receipt').nextElementSibling?.textContent ?? 'null')).toEqual(pending.native);
     expect(submitFinOpsRun).not.toHaveBeenCalled();
   });
@@ -366,6 +422,7 @@ describe('FinOps Product service', () => {
     vi.mocked(getFinOpsResult).mockResolvedValue({ value: pending, etag: '"result-etag"' } as never);
     vi.mocked(getFinOpsPublication).mockReturnValue(publicationRead);
     renderTab();
+    await visitSection('Results');
     await user.click(await screen.findByRole('button', { name: 'result-example: outcome_unknown; billing partial' }));
     expect(await screen.findByLabelText('FinOps answer and evidence')).toBeInTheDocument();
     await act(async () => rejectPublication({ status, detail: { code: 'not_found' } }));
@@ -389,18 +446,21 @@ describe('FinOps Product service', () => {
     vi.mocked(getFinOpsRun).mockResolvedValue({ value: laterRun, etag: '"run-26"' } as never);
     vi.mocked(getFinOpsResult).mockResolvedValue({ value: laterResult, etag: '"result-26"' } as never);
     renderTab();
+    await visitSection('Runs & schedules');
     await user.click(await screen.findByRole('button', { name: 'Load more inquiries' }));
     await user.click(await screen.findByRole('button', { name: 'run-26: admitted' }));
     expect(listFinOpsRuns).toHaveBeenLastCalledWith('product-example', 'project-example', 'runs-page-2');
     expect(getFinOpsRun).toHaveBeenCalledWith('product-example', 'project-example', 'run-26');
     expect(screen.getAllByRole('button', { name: /^run-\d+: admitted$/ })).toHaveLength(26);
+    await visitSection('Results');
     await user.click(screen.getByRole('button', { name: 'Load more results' }));
     await user.click(await screen.findByRole('button', { name: 'result-26: outcome_unknown; billing partial' }));
     expect(listFinOpsResults).toHaveBeenLastCalledWith('product-example', 'project-example', 'results-page-2');
     expect(getFinOpsResult).toHaveBeenCalledWith('product-example', 'project-example', 'result-26');
     expect(screen.getAllByRole('button', { name: /^result-\d+:/ })).toHaveLength(26);
-    expect(screen.queryByRole('button', { name: 'Load more inquiries' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Load more results' })).not.toBeInTheDocument();
+    await visitSection('Runs & schedules');
+    expect(screen.queryByRole('button', { name: 'Load more inquiries' })).not.toBeInTheDocument();
     expect(submitFinOpsRun).not.toHaveBeenCalled();
   });
 
@@ -413,7 +473,9 @@ describe('FinOps Product service', () => {
     vi.mocked(listFinOpsResults).mockResolvedValueOnce({ items: [result], next_cursor: 'old-results' } as never)
       .mockReturnValueOnce(new Promise<never>(resolve => { resolveResults = resolve; }));
     const view = render(<ProductServices productId="product-example" projectId="project-example" tenantId="tenant-example" activeService="finops" />);
+    await visitSection('Runs & schedules');
     await user.click(await screen.findByRole('button', { name: 'Load more inquiries' }));
+    await visitSection('Results');
     await user.click(screen.getByRole('button', { name: 'Load more results' }));
     const nextScope = { ...scope, [`${dimension}_id`]: `${dimension}-other` };
     vi.mocked(getFinOpsConfiguration).mockResolvedValue({ value: { ...config, scope: nextScope }, etag: '"other"' } as never);
@@ -421,12 +483,16 @@ describe('FinOps Product service', () => {
     vi.mocked(listFinOpsRuns).mockResolvedValue({ items: [] });
     vi.mocked(listFinOpsResults).mockResolvedValue({ items: [] });
     view.rerender(<ProductServices productId="product-example" projectId={nextScope.project_id} tenantId={nextScope.tenant_id} activeService="finops" />);
+    await openSetup('Provider connection');
     await waitFor(() => expect(screen.getByText(/Configuration ready/)).toHaveTextContent('ETag "other"'));
     await act(async () => {
       resolveRuns({ items: [run], next_cursor: 'stale-runs' } as never);
       resolveResults({ items: [result], next_cursor: 'stale-results' } as never);
     });
+    await visitSection('Runs & schedules');
     expect(screen.queryByRole('button', { name: 'run-example: admitted' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Load more/ })).not.toBeInTheDocument();
+    await visitSection('Results');
     expect(screen.queryByRole('button', { name: 'result-example: outcome_unknown; billing partial' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Load more/ })).not.toBeInTheDocument();
     expect(listFinOpsRuns).toHaveBeenLastCalledWith('product-example', nextScope.project_id);
@@ -444,8 +510,10 @@ describe('FinOps Product service', () => {
         .mockResolvedValueOnce({ items: [{ ...result, scope: foreignScope, result_id: 'foreign-result' }] } as never);
     }
     renderTab();
+    await visitSection('Results');
     await user.click(await screen.findByRole('button', { name: 'result-example: outcome_unknown; billing partial' }));
     expect(await screen.findByLabelText('FinOps answer and evidence')).toBeInTheDocument();
+    await visitSection(kind === 'inquiries' ? 'Runs & schedules' : 'Results');
     await user.click(screen.getByRole('button', { name: `Load more ${kind}` }));
     expect(await screen.findByText('FinOps details are unavailable for this scope.')).toBeInTheDocument();
     expect(screen.queryByLabelText('FinOps answer and evidence')).not.toBeInTheDocument();
@@ -461,8 +529,10 @@ describe('FinOps Product service', () => {
     vi.mocked(getFinOpsResult).mockResolvedValue({ value: { ...result, publication_id: 'publication-example' }, etag: '"result-etag"' } as never);
     vi.mocked(getFinOpsPublication).mockRejectedValue({ status: 404 });
     renderTab();
+    await visitSection('Runs & schedules');
     await user.click(await screen.findByRole('button', { name: 'Load more inquiries' }));
     expect(screen.getByRole('button', { name: 'Load more inquiries' })).toBeDisabled();
+    await visitSection('Results');
     await user.click(screen.getByRole('button', { name: 'result-example: outcome_unknown; billing partial' }));
     expect(await screen.findByText('FinOps details are unavailable for this scope.')).toBeInTheDocument();
     await act(async () => resolvePage({ items: [run], next_cursor: 'stale-next' } as never));
@@ -477,6 +547,7 @@ describe('FinOps Product service', () => {
       .mockReturnValueOnce(new Promise<never>(resolve => { resolvePage = resolve; }))
       .mockResolvedValueOnce({ items: [{ ...run, run_id: 'fresh-run' }] } as never);
     renderTab();
+    await visitSection('Runs & schedules');
     await user.click(await screen.findByRole('button', { name: 'Load more inquiries' }));
     await user.click(screen.getByRole('button', { name: 'Refresh FinOps state' }));
     expect(await screen.findByRole('button', { name: 'fresh-run: admitted' })).toBeInTheDocument();
@@ -499,6 +570,7 @@ describe('FinOps Product service', () => {
     vi.mocked(getFinOpsPublication).mockImplementation(async (_product, _project, publicationId) =>
       publicationId === 'publication-first' ? firstRead : ({ state: 'pending' } as never));
     renderTab();
+    await visitSection('Results');
     await user.click(await screen.findByRole('button', { name: 'result-example: outcome_unknown; billing partial' }));
     await waitFor(() => expect(getFinOpsPublication).toHaveBeenCalledWith(
       'product-example', 'project-example', 'publication-first'));
@@ -520,6 +592,7 @@ describe('FinOps Product service', () => {
     vi.mocked(getFinOpsResult).mockResolvedValue({ value: answered, etag: '"result-etag"' } as never);
     vi.mocked(getFinOpsNativeAnswer).mockRejectedValue({ status, detail: { code: 'not_found' } });
     renderTab();
+    await visitSection('Results');
     await user.click(await screen.findByRole('button', { name: 'result-example: answered; billing partial' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Previously shown details were removed.');
     expect(screen.queryByLabelText('FinOps answer and evidence')).not.toBeInTheDocument();
@@ -533,6 +606,7 @@ describe('FinOps Product service', () => {
     vi.mocked(getFinOpsNativeAnswer).mockResolvedValue({ result_id: result.result_id,
       run_id: result.run_id, revision: 2, artifact, text: 'wrong-revision answer' });
     renderTab();
+    await visitSection('Results');
     await user.click(await screen.findByRole('button', { name: 'result-example: answered; billing partial' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('previous answer is not a fresh read');
     expect(screen.queryByLabelText('FinOps answer and evidence')).not.toBeInTheDocument();
