@@ -126,11 +126,9 @@ class Issuer:
             and entry["principalArn"] == self.config["role_arn"]
             and entry["type"] == "STANDARD"
             and entry.get("username")
-            == "superplane:workspace-reader:"
-            + selected["workspace_id"]
-            + ":{{SessionName}}"
+            == "superplane:reader:" + selected["workspace_id"] + ":{{SessionName}}"
             and entry.get("kubernetesGroups")
-            == ["superplane:workspace-reader:" + selected["workspace_id"]],
+            == ["superplane:reader:" + selected["workspace_id"]],
             "Reader EKS access entry changed",
         )
         policies = eks.list_associated_access_policies(

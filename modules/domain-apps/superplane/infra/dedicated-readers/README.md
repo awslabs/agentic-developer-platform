@@ -10,7 +10,7 @@ Trust binds the management cluster OIDC provider and exactly
 `system:serviceaccount:<namespace>:superplane-dedicated-readers`. There is no
 operator assumption, PassRole, IAM mutation, service policy attachment or EKS
 admin policy in the runtime authority. Access entries map only to each
-workspace's native `superplane:workspace-reader:<workspace-id>` group. Actual
+workspace's native `superplane:reader:<workspace-id>` group. Actual
 Kubernetes delegation belongs to the native bootstrap journal.
 
 Plan with the authorized installation account and review the saved plan before
