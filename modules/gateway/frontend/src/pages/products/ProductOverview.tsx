@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createScope, getProduct, linkScope, listProductScopes, listProjectBindings, listProjects, productPath, unlinkScope, updateProduct, updateProject, productReceipt, type GovernedProject, type ProductProfile } from '@/services/products';
-import { Button } from '@/components/ui';
+import { Button, Modal } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import ProductOnboarding from './ProductOnboarding';
 import ProductSources from './ProductSources';
@@ -54,10 +54,12 @@ export default function ProductOverview() {
   const [scopes, setScopes] = useState<string[]>([]);
   const [scopeRefresh, setScopeRefresh] = useState(0);
   const [manageOpen, setManageOpen] = useState(false);
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [scopesStatus, setScopesStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const workspaceKey = `product-workspace:${user?.orgId}:${user?.id}:${productId}`;
   const savedWorkspace = (() => { try { return JSON.parse(sessionStorage.getItem(workspaceKey) || '{}'); } catch { return {}; } })();
-  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge' | 'budget' | 'flows'>(flowsRoute ? 'flows' : servicesRoute ? 'services' : ['overview', 'setup', 'knowledge', 'budget'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
+  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge' | 'budget' | 'flows' | 'projects'>(flowsRoute ? 'flows' : servicesRoute ? 'services' : ['overview', 'setup', 'knowledge', 'budget', 'projects'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
   const [section, setSection] = useState<'information' | 'basic' | 'advanced' | 'financials'>(['information', 'basic', 'advanced', 'financials'].includes(savedWorkspace.section) ? savedWorkspace.section : 'information');
   useEffect(() => {
     if (servicesRoute) setTab('services');
@@ -171,14 +173,16 @@ export default function ProductOverview() {
   useEffect(() => {
     setScopes([]);
     setScopeNames({});
+    setBaseProjectId(null);
+    setScopesStatus('loading');
     if (!productId) return;
     let active = true;
     const load = async () => {
       try {
         const visible = await listProductScopes(productId, names => { if (active) setScopeNames(names); }, id => { if (active) setBaseProjectId(id); });
-        if (active) setScopes(visible);
+        if (active) { setScopes(visible); setScopesStatus('ready'); }
       } catch {
-        if (active) setScopes([]);
+        if (active) setScopesStatus('unavailable');
       }
     };
     void load();
@@ -292,6 +296,7 @@ export default function ProductOverview() {
       if (latest.revision < changed.revision || currentKey.current !== key) throw new Error('Binding readback unavailable.');
       setBindingWrite(null);
       writeBindingWrite(bindingKey, null);
+      setCreatingProject(false);
       setNewScopeName('');
       setSelectedCandidate('');
       setScopeRefresh((revision) => revision + 1);
@@ -390,21 +395,21 @@ export default function ProductOverview() {
       <header className="product-heading">
         <div className="flex items-center gap-4"><div className="product-symbol" aria-hidden="true">P</div><div>
           <p className="product-eyebrow">Product workspace</p><h1>{server.product.name}</h1>
-          <p className="product-muted">{server.project?.name ?? 'Your delivery scope'} · {server.product.lifecycle_status ?? 'Saved'}</p>
+          <p className="product-muted">{server.project?.name ?? 'Current project'} · {server.product.lifecycle_status ?? 'Saved'}</p>
         </div></div>
-      {scopes.length > 1 && <label className="block">Delivery scope
+      <label className="product-project-switcher">Project
         <select className="mt-1 block w-full rounded border p-2" value={projectId} disabled={projectSaving || saving || !!pending} onChange={(event) => {
           if (productId && scopes.includes(event.target.value)) navigate(servicesRoute
             ? productServicePath(productId, event.target.value, activeService)
             : `${productPath(productId, event.target.value)}${tab === 'flows' ? `/flows${location.search}` : ''}`);
         }}>
-          {scopes.map((scope, index) => <option key={scope} value={scope}>{scope === projectId ? server.project?.name ?? 'Current scope' : scopeNames[scope] ?? `Delivery scope ${index + 1}`}{scope === baseProjectId ? ' (Base)' : ''}</option>)}
+          {(scopes.length ? scopes : [projectId!]).map((scope, index) => <option key={scope} value={scope}>{scope === projectId ? server.project?.name ?? 'Current project' : scopeNames[scope] ?? `Project ${index + 1}`}{scope === baseProjectId ? ' (Base)' : ''}</option>)}
         </select>
-      </label>}
+      </label>
 
       </header>
       <nav aria-label="Product workspace" className="product-tabs">
-        {([['overview', 'Overview'], ['setup', 'Profile setup'], ['services', 'Services'], ['flows', 'Delivery flows'], ['knowledge', 'Knowledge'], ['budget', 'Budget & spend']] as const).map(([value, label]) =>
+        {([['overview', 'Overview'], ['setup', 'Profile setup'], ['projects', 'Projects'], ['services', 'Services'], ['flows', 'Delivery flows'], ['knowledge', 'Knowledge'], ['budget', 'Budget & spend']] as const).map(([value, label]) =>
           <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => {
             setTab(value);
             if (productId && projectId) {
@@ -417,7 +422,114 @@ export default function ProductOverview() {
       {tab === 'knowledge' && productId && <Knowledge productId={productId} />}
       {tab === 'budget' && productId && projectId && <ProductBudget key={key} productId={productId} projectId={projectId} />}
       {tab === 'flows' && productId && <ProductDeliveryFlows key={productId} productId={productId} />}
-      <div hidden={tab === 'knowledge' || tab === 'budget' || tab === 'flows'} className={tab === 'knowledge' || tab === 'budget' || tab === 'flows' ? undefined : 'product-content-grid'}>
+      <div hidden={tab !== 'projects'} className="space-y-5">
+        <section className="blueprint-card product-card product-projects" aria-label="Product projects">
+          <div className="product-section-heading"><div><h2>Projects</h2><p className="product-muted">Organize this product’s delivery flows, agents and budgets.</p></div>
+            <Button disabled={!isOwner || bindingSaving || !!bindingWrite} onClick={() => setCreatingProject(true)}>New project</Button>
+          </div>
+          <p className="product-muted">The Base project is the default for work that is not assigned to another project.</p>
+          {scopesStatus === 'loading' && <p role="status">Loading projects…</p>}
+          {scopesStatus === 'unavailable' && <p role="alert">Could not load the project list. <button type="button" onClick={() => setScopeRefresh(value => value + 1)}>Retry</button></p>}
+          {scopesStatus === 'ready' && <ul className="product-project-list">
+            {scopes.map((id, index) => <li key={id}>
+              <div><strong>{id === projectId ? server.project?.name ?? scopeNames[id] ?? 'Current project' : scopeNames[id] ?? `Project ${index + 1}`}</strong>
+                {id === baseProjectId && <span className="product-status-chip">Base</span>}
+                {id === projectId && <span className="product-muted">Current project</span>}
+              </div>
+              <Button variant="secondary" disabled={id === projectId || projectSaving || saving || !!pending || bindingSaving}
+                onClick={() => productId && navigate(productPath(productId, id))}>{id === projectId ? 'Current' : 'Open project'}</Button>
+            </li>)}
+          </ul>}
+          {!isOwner && <p className="product-muted">{people ? 'The product owner can create or link projects.' : 'Checking project permissions…'}</p>}
+          {bindingSaving && <p role="status">Saving project…</p>}
+          {bindingWrite && !bindingSaving && !creatingProject && <button type="button" className="product-text-button" onClick={() => void applyBinding(bindingWrite)}>Check project save status</button>}
+          {managementError && !creatingProject && <p role="alert">{managementError}</p>}
+        </section>
+        {isOwner && <details className="blueprint-card product-card" onToggle={(event) => setManageOpen(event.currentTarget.open)}>
+          <summary>Link an existing project</summary>
+          <p className="product-muted">Choose a project that is not already assigned to a product.</p>
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              if (!selectedCandidate || bindingWrite) return;
+              const write = { kind: 'link' as const, value: selectedCandidate, revision: server.revision, receipt: productReceipt() };
+              setBindingWrite(write);
+              writeBindingWrite(bindingKey, write);
+              void applyBinding(write);
+            }}>
+              <label className="block">Existing Project<select className="ml-2 rounded border p-2" value={selectedCandidate}
+                onChange={(event) => setSelectedCandidate(event.target.value)}>
+                <option value="">Select an eligible Project</option>
+                {candidates.filter((candidate) => candidate.product_id === null).map((candidate) =>
+                  <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
+              </select></label>
+              <button className="underline" disabled={bindingSaving || !!bindingWrite || !selectedCandidate}>Link Project</button>
+            </form>
+            {candidateCursor && <button type="button" className="underline" onClick={() => void loadCandidates(candidateCursor)}>Load more Projects</button>}
+
+        </details>}
+        <details className="blueprint-card product-card"><summary>Current project settings</summary>
+      {server.project && projectLoadedKey.current === projectKey && <section aria-label="Project configuration" className="mt-4 space-y-4">
+        <form className="space-y-3" onSubmit={(event) => {
+          event.preventDefault();
+          if (!projectName.trim() || projectName.trim().length > 200 || projectPending || projectSaving || projectConflict || projectName === projectBaseline) return;
+          const write = { name: projectName, revision: server.revision, receipt: productReceipt() };
+          setProjectPending(write);
+          writeProjectDraft(projectKey, { name: projectName, baseline: projectBaseline, revision: projectRevisionRef.current, pending: write });
+          void saveProject(write);
+        }}>
+          <label className="block">Project name<input className="mt-1 block w-full rounded border p-2" value={projectName} maxLength={200}
+            disabled={!!projectPending || projectSaving} onChange={(event) => {
+              projectNameRef.current = event.target.value;
+              setProjectName(event.target.value);
+              writeProjectDraft(projectKey, event.target.value !== projectBaseline
+                ? { name: event.target.value, baseline: projectBaseline, revision: projectRevisionRef.current } : null);
+            }} /></label>
+          {projectConflict && <div role="alert">Project changed elsewhere. Your draft is retained.
+            <button type="button" className="ml-2 underline" onClick={() => {
+              projectBaselineRef.current = server.project!.name;
+              projectRevisionRef.current = server.revision;
+              setProjectBaseline(server.project!.name);
+              writeProjectDraft(projectKey, { name: projectName, baseline: server.project!.name, revision: server.revision });
+            }}>Review latest Project before saving my draft</button>
+          </div>}
+          {projectStatus && <p role="status">{projectStatus}</p>}
+          {projectPending && <button type="button" className="underline" disabled={projectSaving} onClick={() => void saveProject(projectPending)}>Check Project save status</button>}
+          <Button type="submit" disabled={projectSaving || !!projectPending || projectConflict || projectName === projectBaseline || !projectName.trim()}>Save Project</Button>
+        </form>
+      </section>}
+
+          {isOwner && scopes.length > 1 && projectId !== baseProjectId && <button type="button" className="underline" disabled={bindingSaving || !!bindingWrite}
+              onClick={() => {
+                if (!projectId || !window.confirm('Unlink this Project? Saved configuration and assets will be kept.')) return;
+                const write = { kind: 'unlink' as const, value: projectId, revision: server.revision, receipt: productReceipt() };
+                setBindingWrite(write);
+                writeBindingWrite(bindingKey, write);
+                void applyBinding(write);
+              }}>Unlink this Project</button>}
+        </details>
+      </div>
+      <Modal isOpen={creatingProject && tab === 'projects'} onClose={() => { if (!bindingSaving) setCreatingProject(false); }} title="New project" size="sm">
+        <div className="product-workspace product-project-create space-y-4">
+          <p>Create a project in {server.product.name}. It will have its own delivery flows, agent runs and budget.</p>
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              if (!isOwner || bindingSaving || !productId || !newScopeName.trim() || newScopeName.trim().length > 200 || bindingWrite) return;
+              const write = { kind: 'create' as const, value: newScopeName.trim(), revision: server.revision, receipt: productReceipt() };
+              setBindingWrite(write);
+              writeBindingWrite(bindingKey, write);
+              void applyBinding(write);
+            }}>
+              <label className="block">New project name<input className="mt-1 rounded border p-2" value={newScopeName} maxLength={200} autoFocus disabled={bindingSaving || !!bindingWrite}
+                onChange={(event) => setNewScopeName(event.target.value)} /></label>
+              <Button type="submit" disabled={bindingSaving || !!bindingWrite || !newScopeName.trim()}>Create project</Button>
+            </form>
+
+          {bindingSaving && <p role="status">Creating project…</p>}
+          {managementError && <p role="alert">{managementError}</p>}
+          {bindingWrite && !bindingSaving && <Button variant="secondary" onClick={() => void applyBinding(bindingWrite)}>Check project save status</Button>}
+        </div>
+      </Modal>
+      <div hidden={tab === 'knowledge' || tab === 'budget' || tab === 'flows' || tab === 'projects'} className={tab === 'knowledge' || tab === 'budget' || tab === 'flows' || tab === 'projects' ? undefined : 'product-content-grid'}>
         <div className="min-w-0 space-y-5">
           <div hidden={tab !== 'overview'} className="space-y-5">
             {productId && projectId && <ProductServiceSelection productId={productId} projectId={projectId} />}
@@ -477,86 +589,6 @@ export default function ProductOverview() {
               </details>}
             </div>
             <div hidden={section !== 'basic' && section !== 'advanced'}>{sourcesVisited && productId && projectId && <ProductSources key={`${productId}:${projectId}`} productId={productId} projectId={projectId} section={section === 'advanced' ? 'advanced' : 'basic'} onSaved={refresh} />}</div>
-            <div hidden={section !== 'advanced'} className="space-y-5">
-      {server.project && projectLoadedKey.current === projectKey && <section aria-label="Project configuration" className="blueprint-card product-card space-y-4">
-        <h2 className="text-xl font-semibold">Project configuration</h2>
-        <form className="space-y-3" onSubmit={(event) => {
-          event.preventDefault();
-          if (!projectName.trim() || projectName.trim().length > 200 || projectPending || projectSaving || projectConflict || projectName === projectBaseline) return;
-          const write = { name: projectName, revision: server.revision, receipt: productReceipt() };
-          setProjectPending(write);
-          writeProjectDraft(projectKey, { name: projectName, baseline: projectBaseline, revision: projectRevisionRef.current, pending: write });
-          void saveProject(write);
-        }}>
-          <label className="block">Project name<input className="mt-1 block w-full rounded border p-2" value={projectName} maxLength={200}
-            disabled={!!projectPending || projectSaving} onChange={(event) => {
-              projectNameRef.current = event.target.value;
-              setProjectName(event.target.value);
-              writeProjectDraft(projectKey, event.target.value !== projectBaseline
-                ? { name: event.target.value, baseline: projectBaseline, revision: projectRevisionRef.current } : null);
-            }} /></label>
-          {projectConflict && <div role="alert">Project changed elsewhere. Your draft is retained.
-            <button type="button" className="ml-2 underline" onClick={() => {
-              projectBaselineRef.current = server.project!.name;
-              projectRevisionRef.current = server.revision;
-              setProjectBaseline(server.project!.name);
-              writeProjectDraft(projectKey, { name: projectName, baseline: server.project!.name, revision: server.revision });
-            }}>Review latest Project before saving my draft</button>
-          </div>}
-          {projectStatus && <p role="status">{projectStatus}</p>}
-          {projectPending && <button type="button" className="underline" disabled={projectSaving} onClick={() => void saveProject(projectPending)}>Check Project save status</button>}
-          <Button type="submit" disabled={projectSaving || !!projectPending || projectConflict || projectName === projectBaseline || !projectName.trim()}>Save Project</Button>
-        </form>
-      </section>}
-      <details className="blueprint-card product-card" onToggle={(event) => setManageOpen(event.currentTarget.open)}>
-        <summary>More options</summary>
-        <section className="mt-4 space-y-4" aria-label="Manage delivery scopes">
-          <h2 className="font-semibold">Manage delivery scopes</h2>
-          {!isOwner ? <p>Ask your organization administrator for team access and the Product owner to manage delivery scopes. You can still edit permitted Product information.</p> : <>
-            <form onSubmit={(event) => {
-              event.preventDefault();
-              if (!productId || !newScopeName.trim() || newScopeName.trim().length > 200 || bindingWrite) return;
-              const write = { kind: 'create' as const, value: newScopeName.trim(), revision: server.revision, receipt: productReceipt() };
-              setBindingWrite(write);
-              writeBindingWrite(bindingKey, write);
-              void applyBinding(write);
-            }}>
-              <label className="block">New Project name<input className="mt-1 rounded border p-2" value={newScopeName} maxLength={200}
-                onChange={(event) => setNewScopeName(event.target.value)} /></label>
-              <button className="underline" disabled={bindingSaving || !!bindingWrite || !newScopeName.trim()}>Add delivery scope</button>
-            </form>
-            <form onSubmit={(event) => {
-              event.preventDefault();
-              if (!selectedCandidate || bindingWrite) return;
-              const write = { kind: 'link' as const, value: selectedCandidate, revision: server.revision, receipt: productReceipt() };
-              setBindingWrite(write);
-              writeBindingWrite(bindingKey, write);
-              void applyBinding(write);
-            }}>
-              <label className="block">Existing Project<select className="ml-2 rounded border p-2" value={selectedCandidate}
-                onChange={(event) => setSelectedCandidate(event.target.value)}>
-                <option value="">Select an eligible Project</option>
-                {candidates.filter((candidate) => candidate.product_id === null).map((candidate) =>
-                  <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
-              </select></label>
-              <button className="underline" disabled={bindingSaving || !!bindingWrite || !selectedCandidate}>Link Project</button>
-            </form>
-            {candidateCursor && <button type="button" className="underline" onClick={() => void loadCandidates(candidateCursor)}>Load more Projects</button>}
-            {scopes.length > 1 && projectId !== baseProjectId && <button type="button" className="underline" disabled={bindingSaving || !!bindingWrite}
-              onClick={() => {
-                if (!projectId || !window.confirm('Unlink this Project? Saved configuration and assets will be kept.')) return;
-                const write = { kind: 'unlink' as const, value: projectId, revision: server.revision, receipt: productReceipt() };
-                setBindingWrite(write);
-                writeBindingWrite(bindingKey, write);
-                void applyBinding(write);
-              }}>Unlink this Project</button>}
-            {bindingWrite && !bindingSaving && <button type="button" className="underline" onClick={() => void applyBinding(bindingWrite)}>Check binding status</button>}
-            {managementError && <p role="alert">{managementError}</p>}
-          </>}
-        </section>
-      </details>
-
-            </div>
             <div hidden={section !== 'financials'}>{financialsVisited && productId && projectId && user?.id && user?.orgId && <ProductOnboarding productId={productId} projectId={projectId} revision={server.revision} userId={user.id} orgId={user.orgId} onSaved={refresh} />}</div>
           </div>
           <div hidden={tab !== 'services'}>
@@ -572,7 +604,7 @@ export default function ProductOverview() {
           {productId && <ProductGitlabHome key={`${user?.orgId}:${user?.id}:${productId}`} productId={productId} />}
           <section className="blueprint-card product-card"><p className="product-eyebrow">Profile at a glance</p><h2 className="mt-2">{server.progress?.maturity?.replace(/_/g, ' ') ?? 'Saved'}</h2>
             {server.progress && <><p className="product-muted mt-3">{server.progress.completed} of {server.progress.applicable} checks complete</p><progress className="product-progress" max={100} value={server.progress.percentage}>{server.progress.percentage}%</progress></>}
-            <dl className="product-summary-list"><div><dt>Owner</dt><dd>{people?.owner.name ?? 'Loading…'}</dd></div><div><dt>Team</dt><dd>{people ? people.team?.name ?? 'Not assigned' : 'Loading…'}</dd></div><div><dt>Delivery scopes</dt><dd>{scopes.length || 1}</dd></div></dl>
+            <dl className="product-summary-list"><div><dt>Owner</dt><dd>{people?.owner.name ?? 'Loading…'}</dd></div><div><dt>Team</dt><dd>{people ? people.team?.name ?? 'Not assigned' : 'Loading…'}</dd></div><div><dt>Projects</dt><dd>{scopes.length || 1}</dd></div></dl>
             <p className="product-muted">Start with the essentials. Add more detail as your product grows.</p>
           </section>
           <details className="blueprint-card product-card"><summary>CLI &amp; saved details</summary><p className="product-muted mt-3">Read this same profile from the CLI.</p><code className="product-command">adp product show --product {productId} --project {projectId} --json</code><p className="product-muted mt-3">Saved revision {server.revision}</p>{bindingId && <p className="product-muted break-all">Binding: {bindingId}</p>}</details>

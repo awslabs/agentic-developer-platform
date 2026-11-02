@@ -1,6 +1,88 @@
 import { test, expect, type Page } from '@playwright/test';
 
 for (const width of [390, 1440]) {
+  test(`project navigation and 135 workflows at ${width}px`, async ({ page }, testInfo) => {
+    const api = await installFixture(page);
+    const scope = '/api/v1/products/product-1/projects/project-1';
+    const profile = { tenant_id: 'tenant-a', product_id: 'product-1', project_id: 'project-1', revision: 1, configuration: {},
+      product: { name: 'Release Planner', purpose: 'Plan releases', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'actor-a' } },
+      project: { id: 'project-1', name: 'General', owner_user_id: 'actor-a' } };
+    api.profiles.set('product-1', profile);
+    const projects = [{ id: 'project-1', name: 'General', is_base: true }, { id: 'project-2', name: 'Mobile release' }];
+    const connection = { connection_ref: { kind: 'github_installation', id: 'connection-1' }, provider: 'github', label: 'Engineering', health: 'healthy', coverage: 'complete', capabilities: ['repository', 'pipeline'] };
+    const repository = { kind: 'repository', name: 'release-planner', native_id: '10', namespace: '20', source_revision: 'repo-rev' };
+    const workflows = Array.from({ length: 135 }, (_, index) => ({ kind: 'pipeline', name: `Release ${index + 1}`, native_id: String(1000 + index), namespace: '20', repository_id: '10', source_revision: `rev-${index}` }));
+    const bindings: unknown[] = [];
+    let writes = 0;
+    let projectCreated = false;
+    await page.route('**/api/**', async route => {
+      const url = new URL(route.request().url());
+      const respond = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+      if (url.pathname === '/api/v1/products' && route.request().method() === 'GET') return respond({ items: [{ id: 'product-1', name: profile.product.name, revision: profile.revision, project_ids: projects.map(p => p.id), projects, base_project_id: 'project-1' }], next_cursor: null });
+      if (url.pathname === '/api/v1/products/product-1/projects' && route.request().method() === 'POST') {
+        expect(route.request().postDataJSON()).toEqual({ mode: 'create', name: 'Next release' });
+        projects.push({ id: 'project-3', name: 'Next release' });
+        projectCreated = true;
+        return respond({ ...profile, project_id: 'project-3', project: { id: 'project-3', name: 'Next release' }, revision: 2 });
+      }
+      if (url.pathname === '/api/v1/products/product-1/projects/project-3' && projectCreated) return respond({ ...profile, project_id: 'project-3', project: { id: 'project-3', name: 'Next release' }, revision: 2 });
+      if (url.pathname.endsWith('/people')) return respond({ product_id: 'product-1', revision: 1, owner: { id: 'actor-a', name: 'Example owner' }, team: null, members: [], next_offset: null, is_owner: true, permissions: {} });
+      if (url.pathname === `${scope}/sources`) {
+        if (url.searchParams.has('pipeline_repository_id')) {
+          const index = Number(url.searchParams.get('resource_cursor') ?? 1);
+          return respond({ items: [{ ...connection, resources: workflows.slice((index - 1) * 50, index * 50), resource_cursor: index < 3 ? String(index + 1) : undefined }] });
+        }
+        return respond({ items: [url.searchParams.has('connection_id') ? { ...connection, resources: [repository] } : connection], next_cursor: null });
+      }
+      if (url.pathname === `${scope}/bindings`) {
+        if (route.request().method() === 'GET') return respond({ items: bindings });
+        expect(route.request().postDataJSON()).toMatchObject({ kind: 'pipeline', native_id: '1124', repository_id: '10', source_revision: 'rev-124' });
+        writes += 1;
+        const binding = { id: 'binding-1', project_id: 'project-1', status: 'healthy', selection: route.request().postDataJSON() };
+        bindings.push(binding);
+        return respond(binding);
+      }
+      return route.fallback();
+    });
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto('/products/product-1/projects/project-1');
+    await page.getByRole('button', { name: 'Projects', exact: true }).click();
+    const projectsRegion = page.getByRole('region', { name: 'Product projects' });
+    await expect(projectsRegion.getByText('General', { exact: true })).toBeVisible();
+    await expect(projectsRegion.getByText('Mobile release', { exact: true })).toBeVisible();
+    await expect(projectsRegion.getByText('Base', { exact: true })).toBeVisible();
+    await projectsRegion.getByRole('button', { name: 'New project', exact: true }).click();
+    const create = page.getByRole('dialog', { name: 'New project' });
+    await create.getByRole('textbox', { name: 'New project name' }).fill('Next release');
+    await create.getByRole('button', { name: 'Create project', exact: true }).click();
+    await expect(page.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('project-3');
+    await expect(projectsRegion.getByText('Next release', { exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`projects-${width}.png`) });
+    await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption('project-1');
+    await page.getByRole('button', { name: 'Profile setup', exact: true }).click();
+    await page.getByRole('button', { name: /Connections & people/ }).click();
+    await page.getByRole('button', { name: 'Browse Engineering', exact: true }).click();
+    await page.getByRole('button', { name: 'Browse workflows' }).click();
+    const picker = page.getByRole('dialog', { name: 'Workflows in release-planner' });
+    await expect(picker.getByText('1–10 of 135 workflows')).toBeVisible();
+    await expect(picker.getByRole('listitem')).toHaveCount(10);
+    expect(writes).toBe(0);
+    await picker.getByRole('button', { name: 'Next', exact: true }).click();
+    await expect(picker.getByText('11–20 of 135 workflows')).toBeVisible();
+    await picker.getByRole('searchbox', { name: 'Search workflows' }).fill('Release 125');
+    await picker.getByRole('button', { name: 'Link to project', exact: true }).click();
+    await expect(picker.getByRole('button', { name: 'Linked', exact: true })).toBeDisabled();
+    await expect(picker.getByRole('status')).toHaveText('Linked workflow to this project.');
+    await expect(picker.getByRole('status')).toBeInViewport();
+    expect(writes).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`workflows-${width}.png`) });
+    await picker.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Browse workflows' })).toBeFocused();
+  });
+}
+
+for (const width of [390, 1440]) {
   test(`product connections at ${width}px show actions and feedback beside the source`, async ({ page }, testInfo) => {
     const api = await installFixture(page);
     const scope = '/api/v1/products/product-1/projects/project-1';
@@ -19,7 +101,7 @@ for (const width of [390, 1440]) {
     const discovery = new Promise<void>(resolve => { releaseDiscovery = resolve; });
     let releaseSelection!: () => void;
     const selection = new Promise<void>(resolve => { releaseSelection = resolve; });
-    const binding = { id: 'binding-1', project_id: 'project-1', status: 'healthy' };
+    const binding = { id: 'binding-1', project_id: 'project-1', status: 'healthy', selection: { kind: 'repository', native_id: 'repo-0', namespace: 'example-org', provider: 'github', connection_ref: connections[0].connection_ref } };
     let selected = false;
     await page.route('**/api/**', async route => {
       const url = new URL(route.request().url());
@@ -44,25 +126,27 @@ for (const width of [390, 1440]) {
     const sources = page.getByRole('region', { name: 'Project sources', exact: true });
     await sources.getByRole('button', { name: 'Add connection', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Add connection', exact: true });
-    await expect(dialog.getByRole('link', { name: 'AWS account' })).toHaveAttribute('href', '/settings/credentials/aws/connect');
+    await expect(dialog.getByRole('button', { name: 'AWS account', exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: 'Close modal' }).click();
-    const inspect = sources.getByRole('button', { name: /Inspect GitHub 1/ });
+    const inspect = sources.getByRole('button', { name: /Browse GitHub 1/ });
     await inspect.click();
     await expect(sources.getByText('Loading sources…', { exact: true })).toBeInViewport();
     await expect(inspect).toBeDisabled();
     releaseDiscovery();
     const resource = sources.getByRole('group', { name: 'repository: repository-0', exact: true });
-    await resource.getByRole('button', { name: 'Select repository', exact: true }).click();
-    await expect(resource.getByRole('status')).toHaveText('Selecting repository…');
+    await resource.getByRole('button', { name: 'Link repository to project', exact: true }).click();
+    await expect(resource.getByRole('status')).toHaveText('Linking repository…');
     await expect(resource.getByRole('status')).toBeInViewport();
     releaseSelection();
-    await expect(resource.getByRole('status')).toHaveText('Selected repository for this Project.');
+    await expect(resource.getByRole('status')).toHaveText('Linked repository to this project.');
+    await expect(resource.getByRole('button', { name: 'Linked', exact: true })).toBeDisabled();
     await expect(resource.getByRole('status')).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`connections-${width}.png`) });
     await sources.getByRole('button', { name: 'Add connection', exact: true }).click();
-    await dialog.getByRole('link', { name: 'GitHub', exact: true }).click();
-    await expect(page).toHaveURL(/\/settings\/connections$/);
+    await dialog.getByRole('button', { name: 'GitHub', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Connect GitHub', exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/products\/product-1\/projects\/project-1$/);
   });
 }
 

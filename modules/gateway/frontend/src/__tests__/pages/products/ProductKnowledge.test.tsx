@@ -49,7 +49,7 @@ describe('Product Knowledge tab', () => {
     const view = renderProduct();
     await userEvent.click(await screen.findByRole('button', { name: 'Knowledge' }));
     await screen.findByRole('button', { name: 'Add information' });
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Delivery scope' }), 'project-b');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project' }), 'project-b');
     await waitFor(() => expect(getProduct).toHaveBeenCalledWith('product-one', 'project-b'));
     expect(await screen.findByRole('button', { name: 'Knowledge' })).toHaveAttribute('aria-current', 'page');
     await screen.findByRole('button', { name: 'Add information' });

@@ -190,7 +190,7 @@ describe('production Product routes', () => {
     vi.mocked(getProduct).mockImplementation(async (_productId, projectId) => ({ ...profile, project_id: projectId }));
     await renderApp('/products/product-1/projects/project-1/services/devops');
     await waitFor(() => expect(l5.getDevOpsConfiguration).toHaveBeenCalledWith('product-1', 'project-1'));
-    await userEvent.selectOptions(await screen.findByLabelText('Delivery scope'), 'project-2');
+    await userEvent.selectOptions(await screen.findByLabelText('Project'), 'project-2');
     await waitFor(() => expect(l5.getDevOpsConfiguration).toHaveBeenLastCalledWith('product-1', 'project-2'));
     expect(screen.getByLabelText('Current route')).toHaveTextContent('/products/product-1/projects/project-2/services/devops');
     expect(screen.getByRole('navigation', { name: 'DevOps service sections' })).toBeVisible();

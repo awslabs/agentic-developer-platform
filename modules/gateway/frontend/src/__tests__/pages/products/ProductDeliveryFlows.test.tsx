@@ -75,7 +75,7 @@ describe('Product Delivery flows tab', () => {
     expect(screen.getByTestId('location')).toHaveTextContent(`${base}/flows`);
     expect(listFlows).toHaveBeenCalledWith(expect.objectContaining({ product_id: 'product-a' }), expect.any(AbortSignal));
     expect(screen.queryByRole('complementary', { name: 'Product summary' })).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Delivery scope' }), 'project-b');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), 'project-b');
     await waitFor(() => expect(getProduct).toHaveBeenCalledWith('product-a', 'project-b'));
     expect(await screen.findByText('Release checkout')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delivery flows' })).toHaveAttribute('aria-current', 'page');

@@ -320,7 +320,7 @@ export interface ProductSource {
 }
 export interface SourceBinding {
   id: string; project_id: string; status: string;
-  selection?: { kind: string; provider: string; namespace: string; native_id: string };
+  selection?: { kind: string; provider: string; namespace: string; native_id: string; connection_ref?: ProductSource['connection_ref'] };
 }
 export const listProductSources = (productId: string, projectId: string, cursor?: string) =>
   apiClient.get<{ items: ProductSource[]; next_cursor: string | null }>(

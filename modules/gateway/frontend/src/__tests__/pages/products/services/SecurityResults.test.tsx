@@ -13,7 +13,11 @@ const finding = { finding_id: 'finding-one', native_id: 'native-one', kind: 'can
 const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, configuration_id: 'config-one' }, etag: '"config-one"' } as never;
 const publication = { publication_id: 'publication-one', result_id: 'result-one', state: 'retry_wait' as const, contribution_hash: 'hash-one', invalidation_watermark: 0 };
 const mount = (onAccessDenied?: () => void) => render(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
-const selectResult = async () => userEvent.selectOptions(await screen.findByLabelText('Visible results'), 'result-one');
+const selectResult = async () => {
+  const select = await screen.findByLabelText('Visible results');
+  await within(select).findByRole('option', { name: /^result-one — run / });
+  await userEvent.selectOptions(select, 'result-one');
+};
 
 describe('Security results', () => {
   beforeEach(() => {

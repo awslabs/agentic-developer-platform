@@ -1,11 +1,13 @@
 import JiraContextSources from './JiraContextSources';
+import ProductWorkflowPicker from './ProductWorkflowPicker';
+import { Button } from '@/components/ui';
 import ProductConnectionSetup from './ProductConnectionSetup';
 import { isConnectionService } from '@/services/productConnectionSetup';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { LineIcon } from '@/components/ui/LineIcon';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
-import { bindProductSource, confirmRepository, getProduct, inspectProductPipelines, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
+import { bindProductSource, confirmRepository, getProduct, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
 
 type Props = { productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced' };
 
@@ -35,6 +37,8 @@ function providerLabel(provider: string) {
   }
 }
 
+const sourceLabel = (source: ProductSource) => /^\d+$/.test(source.label) ? `${providerLabel(source.provider)} connection` : source.label;
+
 export default function ProductSources({ productId, projectId, onSaved, section }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedService = searchParams.get('connection_setup');
@@ -42,11 +46,12 @@ export default function ProductSources({ productId, projectId, onSaved, section 
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   const loadVersion = useRef(0);
-  const pipelineVersion = useRef(0);
   const [sources, setSources] = useState<ProductSource[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<ProductSource | null>(null);
-  const [pipelineSelection, setPipelineSelection] = useState<{ repositoryId: string; source: ProductSource } | null>(null);
+  const [pipelineRepository, setPipelineRepository] = useState<SourceResource | null>(null);
+  const [resourceQuery, setResourceQuery] = useState('');
+  const [resourcePage, setResourcePage] = useState(0);
   const [bindings, setBindings] = useState<SourceBinding[]>([]);
   const [coverage, setCoverage] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [message, setMessage] = useState('');
@@ -55,6 +60,7 @@ export default function ProductSources({ productId, projectId, onSaved, section 
   const [addingConnection, setAddingConnection] = useState(isConnectionService(requestedService));
   const [jiraRevision, setJiraRevision] = useState(0);
   const addConnectionButton = useRef<HTMLButtonElement>(null);
+  const workflowButton = useRef<HTMLButtonElement>(null);
   const [inspecting, setInspecting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [environmentName, setEnvironmentName] = useState('');
@@ -75,11 +81,12 @@ export default function ProductSources({ productId, projectId, onSaved, section 
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
-    ++pipelineVersion.current;
     setBusy(false);
     setCoverage('loading');
     setSelected(null);
-    setPipelineSelection(null);
+    setPipelineRepository(null);
+    setResourceQuery('');
+    setResourcePage(0);
     setSources([]);
     setNextCursor(null);
     setBindings([]);
@@ -125,9 +132,10 @@ export default function ProductSources({ productId, projectId, onSaved, section 
   async function inspect(source: ProductSource) {
     if (busy || inspecting) return;
     const version = loadVersion.current;
-    ++pipelineVersion.current;
     setSelected(null);
-    setPipelineSelection(null);
+    setPipelineRepository(null);
+    setResourceQuery('');
+    setResourcePage(0);
     setFeedbackFor(connectionKey(source));
     setInspecting(connectionKey(source));
     setMessage('Loading sources…');
@@ -173,64 +181,20 @@ export default function ProductSources({ productId, projectId, onSaved, section 
     }
   }
 
-  async function inspectPipelines(repository: SourceResource) {
-    if (!selected || busy) return;
-    const version = loadVersion.current;
-    const request = ++pipelineVersion.current;
-    setPipelineSelection(null);
-    setFeedbackFor(resourceKey(repository));
-    setMessage('Loading pipelines…');
-    try {
-      const page = await inspectProductPipelines(productId, projectId, selected.connection_ref, repository.native_id);
-      if (scopeRef.current === scope && loadVersion.current === version && pipelineVersion.current === request) {
-        setPipelineSelection(page.items[0] ? { repositoryId: repository.native_id, source: page.items[0] } : null);
-        setMessage(page.items[0]?.resources?.length ? '' : 'No pipelines are available for this repository.');
-      }
-    } catch {
-      if (scopeRef.current === scope && loadVersion.current === version && pipelineVersion.current === request) {
-        setMessage('Pipeline read access unavailable. Existing repository selection remains available.');
-      }
-    }
-  }
-
-  async function morePipelines() {
-    if (!pipelineSelection?.source.resource_cursor || busy) return;
-    const version = loadVersion.current;
-    const request = pipelineVersion.current;
-    setBusy(true);
-    const repository = selected?.resources?.find(resource => resource.kind === 'repository' && resource.native_id === pipelineSelection.repositoryId);
-    setFeedbackFor(repository ? resourceKey(repository) : null);
-    setMessage('Loading more pipelines…');
-    try {
-      const { repositoryId, source } = pipelineSelection;
-      const page = await inspectProductPipelines(productId, projectId, source.connection_ref, repositoryId, source.resource_cursor);
-      if (scopeRef.current !== scope || loadVersion.current !== version || pipelineVersion.current !== request) return;
-      const next = page.items[0];
-      if (!next || next.coverage === 'denied' || next.coverage === 'unavailable') {
-        setPipelineSelection(null);
-        setMessage('Pipeline read access changed. Inspect the repository again.');
-        return;
-      }
-      setPipelineSelection({ repositoryId, source: { ...next, resources: [...(source.resources ?? []), ...(next.resources ?? [])] } });
-      setMessage('');
-    } catch {
-      if (scopeRef.current === scope && pipelineVersion.current === request) {
-        setPipelineSelection(null);
-        setMessage('Could not load more pipelines. Inspect the repository again to retry.');
-      }
-    } finally {
-      if (scopeRef.current === scope) setBusy(false);
-    }
+  function inspectPipelines(repository: SourceResource) {
+    if (!selected || busy || pending.current) return;
+    setMessage('');
+    setFeedbackFor(null);
+    setPipelineRepository(repository);
   }
 
   async function choose(source: ProductSource, resource: SourceResource) {
-    if (busy || !source.resources?.some((item) => item.kind === resource.kind && item.native_id === resource.native_id
+    if (busy || pending.current || !source.resources?.some((item) => item.kind === resource.kind && item.native_id === resource.native_id
       && item.namespace === resource.namespace && item.source_revision === resource.source_revision)) return;
     const version = loadVersion.current;
-    ++pipelineVersion.current;
     setBusy(true);
     setFeedbackFor(resourceKey(resource));
-    setMessage(`Selecting ${resource.kind}…`);
+    setMessage(`Linking ${resource.kind === 'pipeline' ? 'workflow' : resource.kind}…`);
     try {
       const current = await getProduct(productId, projectId);
       if (scopeRef.current !== scope || loadVersion.current !== version || current.project_id !== projectId) return;
@@ -286,7 +250,7 @@ export default function ProductSources({ productId, projectId, onSaved, section 
       setBindings(readback.items);
       if (readback.items.some((binding) => binding.id === saved.id && binding.project_id === projectId)) {
         pending.current = null;
-        setMessage(`Selected ${resource.kind} for this Project.`);
+        setMessage(`Linked ${resource.kind === 'pipeline' ? 'workflow' : resource.kind} to this project.`);
         onSaved();
       } else {
         setMessage('Source write outcome is unknown. Check the saved Project before retrying the same selection.');
@@ -361,6 +325,18 @@ export default function ProductSources({ productId, projectId, onSaved, section 
     }
   }
 
+  const isLinked = (source: ProductSource, resource: SourceResource) => bindings.some(binding => binding.project_id === projectId
+    && !['unlinked', 'restricted', 'revoked'].includes(binding.status) && binding.selection?.kind === resource.kind
+    && binding.selection.provider === source.provider && binding.selection.namespace === resource.namespace && binding.selection.native_id === resource.native_id);
+  const linkedCount = (source: ProductSource) => bindings.filter(binding => binding.project_id === projectId
+    && !['unlinked', 'restricted', 'revoked'].includes(binding.status)
+    && binding.selection?.connection_ref?.kind === source.connection_ref.kind
+    && binding.selection.connection_ref.id === source.connection_ref.id).length;
+  const availableResources = (selected?.resources ?? []).filter(resource => accepts(resource.kind) || (section === 'advanced' && resource.kind === 'repository'));
+  const filteredResources = availableResources.filter(resource => `${resource.name} ${resource.native_id}`.toLocaleLowerCase().includes(resourceQuery.trim().toLocaleLowerCase()));
+  const currentResourcePage = Math.min(resourcePage, Math.max(0, Math.ceil(filteredResources.length / 10) - 1));
+  const visibleResources = filteredResources.slice(currentResourcePage * 10, (currentResourcePage + 1) * 10);
+
   const feedback = (target: string | null) => feedbackFor === target && (message || pending.current)
     ? <div ref={feedbackRef} className="product-source-feedback">
       {message && <p role="status">{message}</p>}
@@ -378,28 +354,34 @@ export default function ProductSources({ productId, projectId, onSaved, section 
         setJiraRevision(current => current + 1); void load();
         window.setTimeout(() => addConnectionButton.current?.focus(), 0);
       }} />}
+    {pipelineRepository && selected && <ProductWorkflowPicker key={`${scope}:${connectionKey(selected)}:${pipelineRepository.native_id}`}
+      productId={productId} projectId={projectId} connection={selected} repository={pipelineRepository} busy={busy} pending={!!pending.current}
+      feedback={feedback(feedbackFor)} isLinked={resource => isLinked(selected, resource)} onLink={(source, resource) => void choose(source, resource)}
+      onClose={() => { setPipelineRepository(null); setFeedbackFor(null); window.setTimeout(() => workflowButton.current?.focus(), 0); }} />}
     <h3 className="font-semibold">Existing connections</h3>
-    <p>Choose a connection to add its sources to this product.</p>
+    <p>Browse a connection, then link the sources this project uses.</p>
     {feedback(null)}
     {coverage === 'loading' && <p role="status">Checking authorized connections…</p>}
     {coverage === 'unavailable' && <p role="alert">Sources unavailable. Retry or check your connections; Product saving remains available.</p>}
     {coverage === 'ready' && !sources.length && !nextCursor && <p>No connected sources yet. Use Add connection to connect your first service.</p>}
     {coverage === 'ready' && sources.map((source) => <div className="product-connection" key={`${source.connection_ref.kind}:${source.connection_ref.id}`}>
-      <button type="button" disabled={busy || inspecting !== null} aria-busy={inspecting === connectionKey(source)} aria-expanded={selected?.connection_ref.kind === source.connection_ref.kind && selected.connection_ref.id === source.connection_ref.id}
+      <button type="button" disabled={busy || inspecting !== null} aria-label={`Browse ${sourceLabel(source)}`} aria-busy={inspecting === connectionKey(source)} aria-expanded={selected?.connection_ref.kind === source.connection_ref.kind && selected.connection_ref.id === source.connection_ref.id}
         onClick={() => void inspect(source)}>
         <span className="product-connection-identity">
           <span className="product-provider-icon"><ProviderIcon provider={source.provider} /></span>
-          <span className="product-connection-copy"><span>Inspect {source.label}</span><span className="product-provider-label">{providerLabel(source.provider)}</span></span>
+          <span className="product-connection-copy"><span>{sourceLabel(source)}</span><span className="product-provider-label">{providerLabel(source.provider)}{/^\d+$/.test(source.label) ? ` · Account ${source.label}` : ''}{linkedCount(source) > 0 ? ` · ${linkedCount(source)} linked` : ''}</span></span>
         </span>
-        <LineIcon className="h-4 w-4 shrink-0"><path d="m9 5 7 7-7 7" /></LineIcon>
+        <span className="flex items-center gap-2">Browse<LineIcon className="h-4 w-4 shrink-0"><path d="m9 5 7 7-7 7" /></LineIcon></span>
       </button>
       {feedback(connectionKey(source))}
       {selected && connectionKey(selected) === connectionKey(source) && <div aria-label="Source coverage" className="product-source-results">
-        <p className="flex items-center gap-2"><ProviderIcon provider={selected.provider} /><span>{selected.label} · {providerLabel(selected.provider)} · {selected.coverage} coverage · {selected.health}</span></p>
-        {selected.coverage === 'partial' && <p>Only listed native IDs are covered. Verify other regions or add a supported adapter before selecting them.</p>}
+        <h4 className="font-semibold">Sources in {sourceLabel(selected)}</h4>
+        {selected.coverage === 'partial' && <p className="product-muted">Showing the sources this connection can currently access.</p>}
         {(selected.coverage === 'unavailable' || selected.coverage === 'denied') && <p role="alert">Connection metadata unavailable. Verify or reconnect before selecting; Product saving remains available.</p>}
-        {selected.resources?.filter(resource => accepts(resource.kind) || (section === 'advanced' && resource.kind === 'repository')).map((resource) => <div role="group" aria-label={`${resource.kind}: ${resource.name}`} className="product-source-resource" key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>
-          <p>{resource.kind}: {resource.name}</p><details><summary>Source identity</summary><p>{resource.native_id}</p></details>
+        {availableResources.length > 0 && <label>Search {selected.resource_cursor ? 'loaded ' : ''}sources<input type="search" placeholder="Source name" disabled={busy || !!pending.current} value={resourceQuery} onChange={event => { setResourceQuery(event.target.value); setResourcePage(0); }} /></label>}
+        {availableResources.length > 0 && !filteredResources.length && <p>No loaded sources match your search.{selected.resource_cursor && ' Load more sources to continue searching.'}</p>}
+        {visibleResources.map((resource) => <div role="group" aria-label={`${resource.kind}: ${resource.name}`} className="product-source-resource" key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>
+          <div className="product-resource-heading"><strong>{resource.name}</strong><span className="product-muted">{resource.kind}</span></div>
           {resource.verified_environment && <p>Verified account {resource.verified_environment.account_id} · role {resource.verified_environment.role_ref} · regions {resource.verified_environment.regions.join(', ')}</p>}
           {resource.kind === 'environment' && <>
             <label>Environment name <input value={environmentName} onChange={(event) => setEnvironmentName(event.target.value)} /></label>
@@ -407,11 +389,17 @@ export default function ProductSources({ productId, projectId, onSaved, section 
               {(['development', 'test', 'staging', 'production', 'other'] as const).map((kind) => <option key={kind} value={kind}>{kind}</option>)}
             </select></label>
           </>}
-          {accepts(resource.kind) && <button type="button" disabled={busy || (resource.kind === 'environment' && !environmentName.trim())} onClick={() => void choose(selected, resource)}>Select {resource.kind}</button>}
+          {accepts(resource.kind) && <button type="button" disabled={busy || !!pending.current || isLinked(selected, resource) || (resource.kind === 'environment' && !environmentName.trim())} onClick={() => void choose(selected, resource)}>{isLinked(selected, resource) ? 'Linked' : `Link ${resource.kind} to project`}</button>}
           {resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
-            <button type="button" disabled={busy} onClick={() => void inspectPipelines(resource)}>Inspect existing pipelines</button>}
+            <button type="button" disabled={busy || !!pending.current} onClick={event => { workflowButton.current = event.currentTarget; inspectPipelines(resource); }}>Browse workflows</button>}
           {section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
-            <button type="button" disabled={busy || !repositoryName.trim()} onClick={() => void prepareRepository(selected, resource)}>Preview creation from this template</button>}
+            <details><summary>Create a repository from this template</summary>
+              <label>New repository name<input value={repositoryName} onChange={event => { setRepositoryName(event.target.value); setRepositoryPreview(null); }} /></label>
+              <label>Visibility<select value={repositoryVisibility} onChange={event => { setRepositoryVisibility(event.target.value as typeof repositoryVisibility); setRepositoryPreview(null); }}>
+                <option value="private">Private</option><option value="public">Public</option><option value="internal">Internal</option>
+              </select></label>
+              <button type="button" disabled={busy || !!pending.current || !repositoryName.trim()} onClick={() => void prepareRepository(selected, resource)}>Preview repository</button>
+            </details>}
           {section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
             <details><summary>Connect a financial document</summary>
               <p>Choose a JSON financial plan in this repository. Review its suggested amount and date in Financials.</p>
@@ -422,17 +410,12 @@ export default function ProductSources({ productId, projectId, onSaved, section 
                 onClick={() => void connectDocument(selected, resource)}>Connect document from {resource.name}</button>
             </details>}
           {feedback(resourceKey(resource))}
-          {pipelineSelection && pipelineSelection.repositoryId === resource.native_id && <div aria-label="Existing pipelines">
-            <p>Existing pipelines for repository {pipelineSelection.repositoryId} · {pipelineSelection.source.coverage} coverage</p>
-            {(pipelineSelection.source.coverage === 'denied' || pipelineSelection.source.coverage === 'unavailable') && <p role="alert">Pipeline read access unavailable; no provider configuration changed.</p>}
-            {pipelineSelection.source.resources?.map((resource) => <div key={`${resource.native_id}:${resource.source_revision}`}>
-              <p>pipeline: {resource.name} · {resource.native_id}</p>
-              <button type="button" disabled={busy} onClick={() => void choose(pipelineSelection.source, resource)}>Select pipeline</button>
-              {feedback(resourceKey(resource))}
-            </div>)}
-            {pipelineSelection.source.resource_cursor && <button type="button" disabled={busy} onClick={() => void morePipelines()}>More pipelines</button>}
-          </div>}
         </div>)}
+        {filteredResources.length > 10 && <nav className="product-list-pagination" aria-label="Source pages">
+          <span className="product-muted">{currentResourcePage * 10 + 1}–{Math.min((currentResourcePage + 1) * 10, filteredResources.length)} of {filteredResources.length} loaded sources</span>
+          <Button variant="secondary" disabled={busy || !!pending.current || currentResourcePage === 0} onClick={() => setResourcePage(currentResourcePage - 1)}>Previous</Button>
+          <Button variant="secondary" disabled={busy || !!pending.current || (currentResourcePage + 1) * 10 >= filteredResources.length} onClick={() => setResourcePage(currentResourcePage + 1)}>Next</Button>
+        </nav>}
         {selected.resource_cursor && <button type="button" disabled={busy} onClick={() => void moreResources()}>More resources</button>}
       </div>}
     </div>)}
@@ -440,12 +423,6 @@ export default function ProductSources({ productId, projectId, onSaved, section 
     {coverage === 'ready' && nextCursor && <p>Other connections may have additional adapters; load them to check coverage.</p>}
     {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
     {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('support') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
-    {section !== 'advanced' && selected?.connection_ref.kind === 'github_installation' && <div>
-      <label>New repository name <input value={repositoryName} onChange={(event) => { setRepositoryName(event.target.value); setRepositoryPreview(null); }} /></label>
-      <label>Visibility <select value={repositoryVisibility} onChange={(event) => { setRepositoryVisibility(event.target.value as typeof repositoryVisibility); setRepositoryPreview(null); }}>
-        <option value="private">Private</option><option value="public">Public</option><option value="internal">Internal</option>
-      </select></label>
-    </div>}
     {repositoryPreview && <div aria-label="Repository creation preview">
       <p>Owner ID {repositoryPreview.plan.owner_native_id} · {repositoryPreview.plan.name} · {repositoryPreview.plan.visibility}</p>
       <p>Template ID {repositoryPreview.plan.template_ref.record_id} at {repositoryPreview.plan.template_ref.record_revision}</p>
@@ -453,7 +430,7 @@ export default function ProductSources({ productId, projectId, onSaved, section 
       <pre>{JSON.stringify(repositoryPreview.protections, null, 2)}</pre>
       <button type="button" disabled={busy} onClick={() => void createRepository()}>Confirm and create this repository</button>
     </div>}
-    {bindings.map((binding) => <p key={binding.id}>{binding.selection ? `${binding.selection.kind}: ${binding.selection.native_id}` : 'Restricted source'} · {binding.status}</p>)}
+    {bindings.length > 0 && <details><summary>Linked source details</summary>{bindings.map((binding) => <p key={binding.id}>{binding.selection ? `${binding.selection.kind}: ${binding.selection.native_id}` : 'Restricted source'} · {binding.status}</p>)}</details>}
 
     <button type="button" onClick={() => void load()}>Refresh sources</button>
     {section !== 'advanced' && !addingConnection && <JiraContextSources key={`${scope}:${jiraRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} />}

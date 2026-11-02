@@ -77,6 +77,26 @@
 .product-source-resource > button { margin-right: 8px; }
 .product-source-resource details p { margin: 8px 0; font-size: 13px; color: var(--product-muted); }
 .product-source-resource details button { margin-top: 10px; }
+.product-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.product-project-switcher { min-width: 220px; }
+.product-project-list, .product-workflow-list { list-style: none; margin: 16px 0; padding: 0; }
+.product-project-list > li, .product-workflow-list > li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--product-line); }
+.product-project-list > li:last-child, .product-workflow-list > li:last-child { border-bottom: 0; }
+.product-project-list > li > div, .product-workflow-list > li > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.product-project-list button, .product-workflow-list button { flex-shrink: 0; }
+.product-workflow-list > li > div { display: grid; gap: 2px; }
+.product-status-chip { background: #edf4ff; color: #193d84; border-radius: 4px; font-size: 12px; padding: 2px 7px; }
+.product-list-pagination { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.product-list-pagination > span { margin-right: auto; }
+.product-project-create form > * + * { margin-top: 16px; }
+.product-connection > button { border: 0; border-bottom: 1px solid var(--product-line); border-radius: 0; background: transparent; }
+.product-source-results { border-top: 0; padding: 16px; background: var(--color-gray-50); }
+.product-source-resource { border: 0; border-bottom: 1px solid var(--product-line); border-radius: 0; background: transparent; padding: 14px 0; }
+.product-resource-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.product-source-resource > details { font-size: 12px; }
+.product-source-resource > details > summary { color: var(--product-muted); font-weight: 400; }
+.product-workflow-picker .product-source-feedback { position: sticky; bottom: 0; }
+@media (max-width: 600px) { .product-section-heading { align-items: flex-start; flex-direction: column; } .product-project-switcher { width: 100%; } .product-source-results { padding: 12px 0; } }
 /* Financial planning uses the same cards and controls as the workspace. */
 .product-financials > * + * { margin-top: 18px; }
 .product-financials { overflow-wrap: anywhere; }

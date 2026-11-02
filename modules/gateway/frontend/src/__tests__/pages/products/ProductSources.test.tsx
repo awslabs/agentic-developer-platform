@@ -69,7 +69,7 @@ describe('Product sources', () => {
     let resolve!: (result: { items: ProductSource[] }) => void;
     vi.mocked(inspectProductSource).mockReturnValue(new Promise(done => { resolve = done; }));
     renderPicker();
-    const button = await screen.findByRole('button', { name: /Inspect Test AWS/ });
+    const button = await screen.findByRole('button', { name: /Browse Test AWS/ });
     fireEvent.click(button);
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute('aria-busy', 'true');
@@ -79,7 +79,7 @@ describe('Product sources', () => {
     await act(async () => { resolve({ items: [discovered] }); });
     expect(button).toBeEnabled();
     expect(screen.queryByText('Loading sources…')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Select environment' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Link environment to project' })).toBeInTheDocument();
   });
 
   it('keeps selection progress and success beside the selected source', async () => {
@@ -89,27 +89,27 @@ describe('Product sources', () => {
       { id: 'binding-1', project_id: 'project-1', status: 'healthy' },
     ] });
     renderPicker();
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Test AWS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Test AWS/ }));
     const group = await screen.findByRole('group', { name: 'environment: 123456789012 · eu-west-1' });
     fireEvent.change(within(group).getByLabelText('Environment name'), { target: { value: 'Staging' } });
-    fireEvent.click(within(group).getByRole('button', { name: 'Select environment' }));
-    expect(within(group).getByRole('status')).toHaveTextContent('Selecting environment…');
+    fireEvent.click(within(group).getByRole('button', { name: 'Link environment to project' }));
+    expect(within(group).getByRole('status')).toHaveTextContent('Linking environment…');
     await waitFor(() => expect(bindProductSource).toHaveBeenCalledTimes(1));
     await act(async () => { resolve({ id: 'binding-1', project_id: 'project-1', status: 'healthy' }); });
-    expect(within(group).getByRole('status')).toHaveTextContent('Selected environment for this Project.');
+    expect(within(group).getByRole('status')).toHaveTextContent('Linked environment to this project.');
     expect(screen.queryByRole('button', { name: 'Check source selection' })).not.toBeInTheDocument();
   });
 
   it('shows a rejected selection beside its source and permits a corrected attempt', async () => {
     vi.mocked(bindProductSource).mockRejectedValue({ status: 409, detail: { code: 'connection_not_verified' } });
     renderPicker();
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Test AWS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Test AWS/ }));
     const group = await screen.findByRole('group', { name: 'environment: 123456789012 · eu-west-1' });
     fireEvent.change(within(group).getByLabelText('Environment name'), { target: { value: 'Staging' } });
-    fireEvent.click(within(group).getByRole('button', { name: 'Select environment' }));
+    fireEvent.click(within(group).getByRole('button', { name: 'Link environment to project' }));
     await waitFor(() => expect(within(group).getByRole('status')).toHaveTextContent('Verify this connection before adding its sources.'));
     expect(screen.queryByRole('button', { name: 'Check source selection' })).not.toBeInTheDocument();
-    expect(within(group).getByRole('button', { name: 'Select environment' })).toBeEnabled();
+    expect(within(group).getByRole('button', { name: 'Link environment to project' })).toBeEnabled();
   });
 
   it('keeps a page error visible when the previously selected resource disappears', async () => {
@@ -119,13 +119,13 @@ describe('Product sources', () => {
       { id: 'binding-1', project_id: 'project-1', status: 'healthy' },
     ] });
     renderPicker();
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Test AWS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Test AWS/ }));
     fireEvent.change(await screen.findByLabelText('Environment name'), { target: { value: 'Staging' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Select environment' }));
-    await screen.findByText('Selected environment for this Project.');
+    fireEvent.click(screen.getByRole('button', { name: 'Link environment to project' }));
+    await screen.findByText('Linked environment to this project.');
     fireEvent.click(screen.getByRole('button', { name: 'More resources' }));
     expect(await screen.findByText('Source access changed. Refresh choices or reconnect.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Select environment' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Link environment to project' })).not.toBeInTheDocument();
   });
 
   it('connects a document using the chosen repository and connection without asking for IDs', async () => {
@@ -136,7 +136,7 @@ describe('Product sources', () => {
       { kind: 'repository', namespace: '27', native_id: '35', name: 'existing', source_revision: 'repo-rev' },
     ] }] });
     renderPicker();
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Existing GitHub/ }));
     fireEvent.click(await screen.findByText('Connect a financial document'));
     fireEvent.change(screen.getByLabelText('Document path in existing'), { target: { value: 'plans/financials.json' } });
     fireEvent.click(screen.getByRole('button', { name: 'Connect document from existing' }));
@@ -149,12 +149,12 @@ describe('Product sources', () => {
     renderPicker();
     expect(await screen.findByText(/Pipeline selection unavailable/)).toBeInTheDocument();
     expect(screen.getByText(/Support selection unavailable/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Inspect Test AWS/ }));
-    expect(await screen.findByText(/partial coverage/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Browse Test AWS/ }));
+    expect(await screen.findByText(/Showing the sources this connection/)).toBeInTheDocument();
     expect(screen.getByText(/Verified account 123456789012/)).toHaveTextContent('ADP-Agent-Role');
     expect(screen.queryByText(/pipeline: /)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Environment name'), { target: { value: 'Staging' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Select environment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Link environment to project' }));
     await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, expect.objectContaining({
       kind: 'environment', native_id: 'eu-west-1', namespace: '123456789012',
       environment: { name: 'Staging', environment_class: 'development', production: false },
@@ -169,10 +169,10 @@ describe('Product sources', () => {
       { kind: 'repository', namespace: '27', native_id: '35', name: 'existing', source_revision: 'repo-rev' },
     ] }] });
     renderPicker();
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
-    expect(await screen.findByText('repository: existing')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Existing GitHub/ }));
+    expect(await screen.findByText('existing')).toBeInTheDocument();
     expect(screen.queryByLabelText(/repository id|account id/i)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Select repository' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Link repository to project' }));
     await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, {
       kind: 'repository', provider: 'github', namespace: '27', native_id: '35',
       connection_ref: github.connection_ref,
@@ -200,11 +200,11 @@ describe('Product sources', () => {
     expect(await screen.findByRole('button', { name: 'More connections' })).toBeInTheDocument();
     expect(screen.queryByText(/Pipeline selection unavailable/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'More connections' }));
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
-    expect(await screen.findByText('repository: first')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Existing GitHub/ }));
+    expect(await screen.findByText('first')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'More resources' }));
-    expect(await screen.findByText('repository: second')).toBeInTheDocument();
-    expect(screen.getByText('repository: first')).toBeInTheDocument();
+    expect(await screen.findByText('second')).toBeInTheDocument();
+    expect(screen.getByText('first')).toBeInTheDocument();
     expect(inspectProductSource).toHaveBeenCalledWith('product-1', 'project-1', nextConnection.connection_ref, '2');
   });
 
@@ -230,13 +230,13 @@ describe('Product sources', () => {
       }] }] };
     });
     renderPicker();
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Existing GitHub/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'More resources' }));
     expect(await screen.findByText(/Source access changed/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Inspect Existing GitHub/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Browse Existing GitHub/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'More resources' }));
-    expect(await screen.findByText('repository: second')).toBeInTheDocument();
-    expect(screen.getAllByText('repository: first')).toHaveLength(1);
+    expect(await screen.findByText('second')).toBeInTheDocument();
+    expect(screen.getAllByText('first')).toHaveLength(1);
     expect(inspectProductSource).toHaveBeenLastCalledWith('product-1', 'project-1', github.connection_ref, '2');
     fireEvent.click(screen.getByRole('button', { name: 'Refresh sources' }));
     expect(await screen.findByText('repository: 35 · unlinked')).toBeInTheDocument();
@@ -255,11 +255,11 @@ describe('Product sources', () => {
       { kind: 'pipeline', namespace: '27', native_id: '77', name: 'Existing build', source_revision: 'pipeline-rev', repository_id: '35' },
     ] }] });
     renderPicker();
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Inspect existing pipelines' }));
-    expect(await screen.findByText('pipeline: Existing build · 77')).toBeInTheDocument();
-    expect(inspectProductPipelines).toHaveBeenCalledWith('product-1', 'project-1', connection.connection_ref, '35');
-    fireEvent.click(screen.getByRole('button', { name: 'Select pipeline' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Existing GitHub/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse workflows' }));
+    expect(await screen.findByText('Existing build')).toBeInTheDocument();
+    expect(inspectProductPipelines).toHaveBeenCalledWith('product-1', 'project-1', connection.connection_ref, '35', undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Link to project' }));
     await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, {
       kind: 'pipeline', provider: 'github', namespace: '27', native_id: '77', connection_ref: connection.connection_ref,
       repository_id: '35', source_revision: 'pipeline-rev',
@@ -275,14 +275,14 @@ describe('Product sources', () => {
     let resolvePipelines!: (page: { items: ProductSource[] }) => void;
     vi.mocked(inspectProductPipelines).mockReturnValue(new Promise((resolve) => { resolvePipelines = resolve; }));
     renderPicker();
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Existing GitHub/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Inspect existing pipelines' }));
-    fireEvent.click(screen.getByRole('button', { name: /Inspect Test AWS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Existing GitHub/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse workflows' }));
+    fireEvent.click(screen.getByRole('button', { name: /Browse Test AWS/ }));
     await screen.findByText(/Verified account 123456789012/);
     await act(async () => resolvePipelines({ items: [{ ...github, resources: [
       { kind: 'pipeline', namespace: '27', native_id: '77', repository_id: '35', name: 'Existing build', source_revision: 'pipeline-rev' },
     ] }] }));
-    expect(screen.queryByRole('button', { name: 'Select pipeline' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Link to project' })).not.toBeInTheDocument();
   });
 
   it('clears old source details on Project switch and revoked reload', async () => {
@@ -294,10 +294,10 @@ describe('Product sources', () => {
         selection: { kind: 'environment', provider: 'aws', namespace: '123456789012', native_id: 'eu-west-1' } }],
     }));
     const view = render(<MemoryRouter><ProductSources key="project-1" productId="product-1" projectId="project-1" onSaved={vi.fn()} /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Test AWS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Test AWS/ }));
     await screen.findByText(/Verified account 123456789012/);
     view.rerender(<MemoryRouter><ProductSources key="project-2" productId="product-1" projectId="project-2" onSaved={vi.fn()} /></MemoryRouter>);
-    expect(await screen.findByRole('button', { name: /Inspect Other Project AWS/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Browse Other Project AWS/ })).toBeInTheDocument();
     expect(screen.queryByText(/Verified account 123456789012/)).not.toBeInTheDocument();
     vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ id: 'binding-2', project_id: 'project-2', status: 'restricted' }] });
@@ -310,9 +310,9 @@ describe('Product sources', () => {
   it('leaves Product saving usable when a connection is unavailable', async () => {
     vi.mocked(inspectProductSource).mockResolvedValue({ items: [aws] });
     renderPicker();
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Test AWS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Test AWS/ }));
     expect(await screen.findByText(/Connection metadata unavailable/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Select environment' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Link environment to project' })).not.toBeInTheDocument();
     expect(bindProductSource).not.toHaveBeenCalled();
   });
 
@@ -327,10 +327,10 @@ describe('Product sources', () => {
       .mockResolvedValue({ items: [{ id: 'binding-1', project_id: 'project-1', status: 'restricted' }] });
     const onSaved = vi.fn();
     render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={onSaved} /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Test AWS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Test AWS/ }));
     await screen.findByText(/Verified account 123456789012/);
     fireEvent.change(screen.getByLabelText('Environment name'), { target: { value: 'Staging' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Select environment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Link environment to project' }));
     await waitFor(() => expect(listSourceBindings).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole('button', { name: 'Refresh sources' }));
     expect(await screen.findByText('Restricted source · restricted')).toBeInTheDocument();
@@ -361,10 +361,10 @@ describe('Product sources', () => {
     vi.mocked(getProduct).mockReturnValueOnce(new Promise((resolve) => { resolveProfile = resolve; }));
     const onSaved = vi.fn();
     render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={onSaved} /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', { name: /Inspect Test AWS/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Browse Test AWS/ }));
     await screen.findByText(/Verified account 123456789012/);
     fireEvent.change(screen.getByLabelText('Environment name'), { target: { value: 'Staging' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Select environment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Link environment to project' }));
     await waitFor(() => expect(getProduct).toHaveBeenCalledTimes(2));
     vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh sources' }));
