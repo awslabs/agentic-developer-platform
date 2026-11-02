@@ -3,18 +3,18 @@ import { listProducts, type ProductSummary } from '@/services/products';
 import { disconnectJiraSystemConnection, verifyJiraSystemConnection, listJiraSystemConnections, saveJiraSystemConnection, type JiraSystemConnection as Connection } from '@/services/jiraContext';
 import { startJiraForgePairing, updateJiraConnectionAccess, type ForgePairing } from '@/services/jiraContext';
 
-type Props = { productId?: string; onChanged?: () => void };
+type Props = { productId?: string; onChanged?: () => void; initialSetup?: boolean };
 
-export default function JiraSystemConnection({ productId, onChanged }: Props) {
+export default function JiraSystemConnection({ productId, onChanged, initialSetup = false }: Props) {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [products, setProducts] = useState<ProductSummary[]>([]);
   const [selected, setSelected] = useState<Connection | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(initialSetup);
   const [label, setLabel] = useState('Shared Jira');
   const [site, setSite] = useState('');
   const [key, setKey] = useState('');
   const [expiry, setExpiry] = useState('');
-  const [allowed, setAllowed] = useState<string[]>([]);
+  const [allowed, setAllowed] = useState<string[]>(productId ? [productId] : []);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [ready, setReady] = useState(false);
@@ -81,7 +81,9 @@ export default function JiraSystemConnection({ productId, onChanged }: Props) {
     setMethod(connection?.connection_method ?? (forgeAvailable ? 'forge_app' : 'service_account'));
   }
   async function save(event: React.FormEvent) {
-    event.preventDefault(); setBusy(true); setMessage('');
+    event.preventDefault();
+    if (!ready || busy) return;
+    setBusy(true); setMessage('');
     const apiKey = key;
     setKey('');
     try {
@@ -127,11 +129,26 @@ export default function JiraSystemConnection({ productId, onChanged }: Props) {
     } catch { setMessage('Could not confirm revocation. Refresh status before retrying.'); }
     finally { setBusy(false); }
   }
+  async function shareExisting(connection: Connection) {
+    if (!productId) return;
+    setBusy(true); setMessage('');
+    try {
+      await updateJiraConnectionAccess(connection.id, { label: connection.label, product_ids: [...connection.product_ids, productId], expected_revision: connection.revision });
+      setEditing(false); setKey(''); await reload();
+      setMessage('Shared Jira access enabled for this Product. Choose a Jira project below.');
+    } catch { setMessage('Could not enable this connection. Refresh its status before retrying.'); }
+    finally { setBusy(false); }
+  }
   const visibleConnections = productId ? connections.filter(connection => connection.product_ids.includes(productId)) : connections;
-  return <details open={productId ? true : undefined} className="mt-4 border-t pt-3">
-    <summary className="cursor-pointer font-medium">{productId ? 'Shared Jira access for this Product' : 'Shared Jira access for Products'}</summary>
-    <p className="mt-2 text-sm">Share Jira access with Product members and their agents through {forgeAvailable ? 'an installed app or a service account' : 'a service account'}.</p>
+  const reusableConnections = productId && initialSetup ? connections.filter(connection => !connection.product_ids.includes(productId) && connection.status === 'ready' && new Date(connection.expires_at) > new Date()) : [];
+  const Wrapper = productId ? 'section' : 'details';
+  const Heading = productId ? 'h4' : 'summary';
+  return <Wrapper className="mt-4 border-t pt-3">
+    <Heading className="font-medium">{productId ? 'Shared Jira access for this Product' : 'Shared Jira access for Products'}</Heading>
+    {!initialSetup && <p className="mt-2 text-sm">Share Jira access with Product members and their agents through {forgeAvailable ? 'an installed app or a service account' : 'a service account'}.</p>}
     {message && <p aria-live="polite" className="mt-2 text-sm">{message}</p>}
+    {!ready && !message && <p role="status">Checking shared Jira setup…</p>}
+    {!ready && message && <button type="button" disabled={busy} className="underline" onClick={() => { setBusy(true); void reload().then(() => setMessage('')).catch(() => setMessage('Shared Jira setup is unavailable. Check your access and try again.')).finally(() => setBusy(false)); }}>Retry setup</button>}
     {visibleConnections.map(connection => <div className="mt-3 rounded border p-3" key={connection.id}>
       <p>{connection.label} · {new Date(connection.expires_at) <= new Date() && connection.status === 'ready' ? 'expired' : connection.status}</p>
       <p className="text-sm">{connection.connection_method === 'forge_app' ? 'ADP app · Automatic token refresh' : `Service account · Expires ${new Date(connection.expires_at).toLocaleDateString()}`} · {connection.product_ids.length} Products</p>
@@ -139,7 +156,14 @@ export default function JiraSystemConnection({ productId, onChanged }: Props) {
       {(!productId || connection.connection_method !== 'forge_app' || connection.status !== 'ready') && <button type="button" disabled={busy} className="mr-3 underline" onClick={() => edit(connection)}>{connection.connection_method === 'forge_app' ? (connection.status === 'ready' ? 'Change Product access' : 'Reconnect app') : productId ? 'Replace token' : 'Replace token or change access'}</button>}
       {!productId && <button type="button" disabled={busy} className="underline" onClick={() => void disconnect(connection)}>{connection.status === 'revoked' ? 'Retry cleanup' : 'Revoke shared access'}</button>}
     </div>)}
-    {productId && <p className="mt-2 text-sm">To share an existing connection with this Product or revoke access across Products, use <a href="/settings/connections" className="underline">Settings → Connections</a>.</p>}
+    {productId && !initialSetup && <p className="mt-2 text-sm">To manage sharing and revocation across Products, use <a href="/settings/connections" className="underline">Settings → Connections</a>.</p>}
+    {ready && reusableConnections.length > 0 && <details className="mt-3 rounded border p-3">
+      <summary>Use an existing shared Jira connection</summary>
+      <p className="text-sm">Enable the same Jira access for members of this Product. Existing Product access is preserved.</p>
+      {reusableConnections.map(connection => <div className="mt-2" key={connection.id}>
+        <span>{connection.label} </span><button type="button" disabled={busy} className="underline" onClick={() => void shareExisting(connection)}>Use {connection.label} for this Product</button>
+      </div>)}
+    </details>}
     {pairing && <div className="mt-3 space-y-2 rounded border p-3">
       <a href={pairing.install_url} target="_blank" rel="noreferrer" className="underline">Install or open ADP app in Jira</a>
       <label className="block">Connection code<input readOnly autoComplete="off" value={pairing.pairing_code} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
@@ -159,7 +183,7 @@ export default function JiraSystemConnection({ productId, onChanged }: Props) {
       {method === 'service_account' && <>
       <label className="block">Jira site ID<input required readOnly={!!selected} placeholder="Cloud ID (UUID)" value={site} onChange={e => setSite(e.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
       <label className="block">Service account token<input required type="password" autoComplete="off" value={key} onChange={e => setKey(e.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
-      <p className="text-sm">The token is stored in AgentCore Identity. ADP does not display it again. Replace it here before it expires.</p>
+      <p className="text-sm">ADP stores this token securely and does not display it again. Replace it here before it expires.</p>
       <label className="block">Token expiry date (UTC)<input required type="date" value={expiry} onChange={e => setExpiry(e.target.value)} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
       </>}
       {productId ? <div>
@@ -170,8 +194,8 @@ export default function JiraSystemConnection({ productId, onChanged }: Props) {
         {products.map(product => <label className="block" key={product.id}><input type="checkbox" checked={allowed.includes(product.id)} onChange={e => setAllowed(current => e.target.checked ? [...current, product.id] : current.filter(id => id !== product.id))} /> {product.name}</label>)}
         {!products.length && <p>Create a Product before setting up shared Jira.</p>}
       </fieldset>}
-      <button disabled={busy || !allowed.length} className="rounded border px-3 py-1" type="submit">{busy ? 'Verifying…' : method === 'forge_app' ? (selected?.status === 'ready' ? 'Save Product access' : 'Create connection code') : 'Verify and save'}</button>
+      <button disabled={busy || !ready || !allowed.length} className="rounded border px-3 py-1" type="submit">{busy ? 'Verifying…' : method === 'forge_app' ? (selected?.status === 'ready' ? 'Save Product access' : 'Create connection code') : 'Verify and save'}</button>
       <button disabled={busy} type="button" className="ml-3 underline" onClick={() => { setEditing(false); setKey(''); }}>Cancel</button>
     </form>}
-  </details>;
+  </Wrapper>;
 }

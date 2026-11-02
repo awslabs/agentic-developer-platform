@@ -15,6 +15,7 @@ import { productServiceFromPath, productServicePath } from './services/productSe
 import ProductGitlabHome from './ProductGitlabHome';
 import Knowledge from '@/pages/Knowledge';
 import type { ProductPeople as People } from '@/services/products';
+import { isConnectionService } from '@/services/productConnectionSetup';
 import './productWorkspace.css';
 import { productDraftKey, readProductDraft, readProjectDraft, writeProjectDraft, readBindingWrite, writeBindingWrite, serverFieldErrors, validateProductFields, writeProductDraft, type FieldErrors, type PendingProductWrite, type PendingProjectWrite, type PendingBindingWrite } from './productDraft';
 
@@ -67,6 +68,11 @@ export default function ProductOverview() {
     try { sessionStorage.setItem(workspaceKey, JSON.stringify({ tab, section })); } catch { /* Navigation still works without storage. */ }
   }, [workspaceKey, tab, section]);
   const [sourcesVisited, setSourcesVisited] = useState(false);
+  useEffect(() => {
+    if (isConnectionService(new URLSearchParams(location.search).get('connection_setup'))) {
+      setTab('setup'); setSection('basic'); setSourcesVisited(true);
+    }
+  }, [location.search]);
   const [financialsVisited, setFinancialsVisited] = useState(false);
   useEffect(() => {
     if (tab === 'setup' && (section === 'basic' || section === 'advanced')) setSourcesVisited(true);

@@ -44,10 +44,11 @@ describe('Product sources', () => {
     renderPicker();
     fireEvent.click(screen.getByRole('button', { name: 'Add connection', exact: true }));
     const dialog = screen.getByRole('dialog', { name: 'Add connection' });
-    expect(within(dialog).getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute('href', '/settings/connections');
-    expect(within(dialog).getByRole('link', { name: 'AWS account' })).toHaveAttribute('href', '/settings/credentials/aws/connect');
+    expect(within(dialog).getByRole('button', { name: 'GitHub', exact: true })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'AWS account' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Jira', exact: true })).toBeInTheDocument();
-    expect(within(dialog).getByRole('link', { name: 'Other tools' })).toHaveAttribute('href', '/settings/connections');
+    expect(within(dialog).getByRole('button', { name: 'Slack', exact: true })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('link')).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close modal' }));
     expect(screen.getByRole('heading', { name: 'Existing connections' })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('Checking authorized connections…')).not.toBeInTheDocument());
@@ -57,8 +58,10 @@ describe('Product sources', () => {
     render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} section={section} /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: 'Add connection', exact: true }));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Add connection' })).getByRole('button', { name: 'Jira', exact: true }));
+    expect(screen.getByRole('dialog', { name: 'Connect Jira' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close setup' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Jira connection setup')).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add connection' })).toHaveFocus());
     await waitFor(() => expect(screen.queryByText('Checking authorized connections…')).not.toBeInTheDocument());
   });
 

@@ -29,6 +29,17 @@ beforeEach(() => {
 });
 
 describe('Shared Jira', () => {
+  it('enables an existing shared identity inside setup without a new token or removing other grants', async () => {
+    const connection: jira.JiraSystemConnection = { id: 'shared', revision: 'r7', label: 'Existing Jira', site_id: 'site', account_id: null,
+      product_ids: ['another-product'], status: 'ready', expires_at: '2099-01-01T00:00:00Z', verified_at: null, capabilities: [] };
+    vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [connection] });
+    render(<JiraSystemConnection productId="product" initialSetup />);
+    fireEvent.click(await screen.findByText('Use an existing shared Jira connection'));
+    fireEvent.click(screen.getByRole('button', { name: 'Use Existing Jira for this Product' }));
+    await waitFor(() => expect(jira.updateJiraConnectionAccess).toHaveBeenCalledWith('shared', { label: 'Existing Jira', product_ids: ['another-product', 'product'], expected_revision: 'r7' }));
+    expect(jira.saveJiraSystemConnection).not.toHaveBeenCalled();
+    expect(await screen.findByText(/Shared Jira access enabled/)).toBeInTheDocument();
+  });
   it('sets up shared access for the current Product and immediately offers its Jira projects', async () => {
     hasRole.mockImplementation(role => role === AdminRole.PLATFORM_ADMIN);
     vi.mocked(jira.jiraConnections).mockResolvedValueOnce({ connections: [] });

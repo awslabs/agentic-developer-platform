@@ -60,6 +60,9 @@
 .product-add-connection-options :is(a, button) { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid #d7e0eb; border-radius: 6px; color: #193d84; }
 .product-add-connection-options :is(a, button):hover { background: #edf4ff; }
 .product-add-connection-options svg { width: 24px; height: 24px; }
+.product-add-connection-options button { width: 100%; text-align: left; }
+.product-connection-setup input:not([type=checkbox]):not([type=radio]), .product-connection-setup select { display: block; width: 100%; margin: 6px 0 0; padding: 9px 10px; border: 1px solid #b9c9df; border-radius: 6px; }
+.product-connection-setup [aria-current=step] { font-weight: 700; color: #193d84; }
 .product-connection > button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 14px; }
 .product-connection > button[aria-expanded=true] { background: #e7efff; border-color: #91ace1; }
 .product-connection-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }

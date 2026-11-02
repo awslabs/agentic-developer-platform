@@ -5,23 +5,24 @@ import JiraSystemConnection from '@/pages/settings/JiraSystemConnection';
 import { jiraConnections, jiraResources, jiraSources, readJiraSource, selectJiraSource, unlinkJiraSource,
   type JiraConnection, type JiraContextResult, type JiraResource, type JiraSource, type JiraView } from '@/services/jiraContext';
 
-type Props = { productId: string; projectId: string; onSaved: () => void };
+type Props = { productId: string; projectId: string; onSaved: () => void; setup?: boolean; onReadyChange?: (ready: boolean) => void };
 
-export default function JiraContextSources({ productId, projectId, onSaved }: Props) {
+export default function JiraContextSources({ productId, projectId, onSaved, setup = false, onReadyChange }: Props) {
   const { hasRole } = useAuth();
   const isPlatformAdmin = hasRole(AdminRole.PLATFORM_ADMIN);
   const [connectionRevision, setConnectionRevision] = useState(0);
   const refreshConnections = useCallback(() => setConnectionRevision(current => current + 1), []);
 
   return <div aria-label="Jira context" className="space-y-3 rounded border p-4">
-    <h3 className="font-semibold">Jira context</h3>
-    <p>Connect Jira projects and boards for live issue, backlog and sprint reads. Context is fetched when you or an agent asks for it.</p>
-    {isPlatformAdmin && <JiraSystemConnection key={productId} productId={productId} onChanged={refreshConnections} />}
-    <JiraSourceSelection key={`${productId}:${projectId}:${connectionRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} isPlatformAdmin={isPlatformAdmin} />
+    {!setup && <><h3 className="font-semibold">Jira context</h3>
+    <p>Connect Jira projects and boards for live issue, backlog and sprint reads. Context is fetched when you or an agent asks for it.</p></>}
+    {isPlatformAdmin && <JiraSystemConnection key={productId} productId={productId} onChanged={refreshConnections} initialSetup={setup} />}
+    {!isPlatformAdmin && setup && <p role="status">Shared credentials require a platform administrator. You can select a Jira source below once an administrator has enabled a connection for this Product.</p>}
+    <JiraSourceSelection key={`${productId}:${projectId}:${connectionRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} isPlatformAdmin={isPlatformAdmin} onReadyChange={onReadyChange} />
   </div>;
 }
 
-function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin }: Props & { isPlatformAdmin: boolean }) {
+function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin, onReadyChange }: Props & { isPlatformAdmin: boolean }) {
   const active = useRef(true);
   const [connections, setConnections] = useState<JiraConnection[]>([]);
   const [sources, setSources] = useState<JiraSource[]>([]);
@@ -38,6 +39,7 @@ function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin }:
   const [message, setMessage] = useState('');
   const [available, setAvailable] = useState(false);
   const [preview, setPreview] = useState<JiraContextResult | null>(null);
+  useEffect(() => { onReadyChange?.(sources.some(source => source.available !== false)); }, [sources, onReadyChange]);
 
   useEffect(() => {
     active.current = true;

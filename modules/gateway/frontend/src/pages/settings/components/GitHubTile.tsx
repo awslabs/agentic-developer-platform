@@ -25,6 +25,7 @@ import { InstallationCard } from './InstallationCard';
 import { VerificationRow, hasUnhealthyCheck } from './VerificationRow';
 
 interface GitHubTileProps {
+  setupOnly?: boolean;
   personalAccount?: ReactNode;
   connections: GitHubConnectionItem[];
   isLoading: boolean;
@@ -85,6 +86,7 @@ export function GitHubTile({
   platformVerification = null,
   onRevalidateApp,
   personalAccount,
+  setupOnly = false,
 }: GitHubTileProps) {
   const [existingInstallationId, setExistingInstallationId] = useState('');
   const parsedInstallationId = Number(existingInstallationId);
@@ -215,7 +217,7 @@ export function GitHubTile({
           <PlatformVerificationPanel verification={platformVerification} />
 
           {/* App info (platform admin only) */}
-          {isPlatformAdmin && appStatus && (
+          {!setupOnly && isPlatformAdmin && appStatus && (
             <AppInfoPanel
               appStatus={appStatus}
               onRotateKey={onRotateKey}
@@ -225,7 +227,7 @@ export function GitHubTile({
             />
           )}
 
-          {isPlatformAdmin && (
+          {!setupOnly && isPlatformAdmin && (
             <div className="mt-4 text-sm text-gray-600 dark:text-gray-400">
               <p>Preparing a replacement App? Review its settings before disconnecting the current App.</p>
               <GitHubAppImportGuide />
@@ -237,6 +239,15 @@ export function GitHubTile({
             <div className="mt-4 animate-pulse space-y-3">
               <div className="h-16 rounded-lg bg-gray-100 dark:bg-gray-800" />
             </div>
+          ) : setupOnly ? (
+            <ul className="mt-4 space-y-3">
+              {connections.filter(connection => connection.is_active_tenant !== false).map(connection => <li key={connection.installation_id} className="rounded border p-3">
+                <p className="font-medium">{connection.account_login}</p>
+                <p className="text-sm">{connection.revocation_pending ? 'Access revoked; cleanup is pending.' : `${connection.repository_count} repositories selected`}</p>
+                {connection.verification?.repositories_live !== true && <p className="text-sm">Repository access needs verification. Refresh the connection after checking its GitHub permissions.</p>}
+                {connection.manage_url?.startsWith('https://') && <a className="text-sm underline" href={connection.manage_url} target="_blank" rel="noreferrer">Select repositories on GitHub</a>}
+              </li>)}
+            </ul>
           ) : connections.length > 0 ? (
             <ConnectionsList connections={connections} onDisconnect={onDisconnect} onSwitchTenant={onSwitchTenant} />
           ) : null}

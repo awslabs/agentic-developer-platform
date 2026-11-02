@@ -42,6 +42,7 @@ import { OAuthAppSetup } from "./components/OAuthAppSetup";
 import { listCredentials, setCredentialAgentConsent, type CredentialItem } from "@/services/credentials";
 import { extractCredentialError } from "@/services/credentials";
 import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getAtlassianConnectionStatus, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, resumeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection, type AtlassianConnectionStatus, type OAuthProviderStatus } from "@/services/oauthConnections";
+import { rememberProductConnection, takeProductConnectionReturn, type ProductConnectionContext } from '@/services/productConnectionSetup';
 
 /** Well-known org ID for the adp-default free-tier workspace. */
 const ADP_DEFAULT_ORG_ID = "00000000-0000-4000-a000-000000000001";
@@ -50,7 +51,9 @@ const OAUTH_PROVIDERS = [
   { service: "slack", provider: "slack", name: "Slack" },
 ];
 
-export default function Connections() {
+type ConnectionsProps = { service?: 'github' | 'slack'; productContext?: ProductConnectionContext; onReadyChange?: (ready: boolean) => void };
+
+export default function Connections({ service: focusedService, productContext, onReadyChange }: ConnectionsProps = {}) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialOAuthReturn = useRef(searchParams.has("oauth_consent")).current;
@@ -59,6 +62,14 @@ export default function Connections() {
   const { user, hasRole } = useAuth();
 
   const isPlatformAdmin = hasRole(AdminRole.PLATFORM_ADMIN);
+  const showGithub = !focusedService || focusedService === 'github';
+  const showAtlassian = !focusedService;
+  const showSlack = !focusedService || focusedService === 'slack';
+  const loadPersonalAccounts = focusedService !== 'github';
+  const returnToProduct = useCallback((service?: string) => {
+    const path = takeProductConnectionReturn(user, service);
+    if (path) navigate(path, { replace: true });
+  }, [user, navigate]);
 
   const [connections, setConnections] = useState<GitHubConnectionItem[]>([]);
   const [oauthCredentials, setOauthCredentials] = useState<CredentialItem[]>([]);
@@ -77,6 +88,7 @@ export default function Connections() {
     useState<PlatformVerification | null>(null);
   const [appStatus, setAppStatus] = useState<AppStatusResponse | null>(null);
   const [appStatusError, setAppStatusError] = useState(false);
+  const [appStatusLoading, setAppStatusLoading] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
   const [isInstalling, setIsInstalling] = useState(false);
   // Issue #2984: Track post-install success state to show what's-next panel
@@ -101,6 +113,7 @@ export default function Connections() {
       setConnections(data?.connections ?? []);
       setPlatformVerification(data?.platform_verification ?? null);
     } catch (err: unknown) {
+      setConnections([]);
       const message =
         err instanceof Error ? err.message : "Failed to load connections";
       toast.error(message);
@@ -111,6 +124,7 @@ export default function Connections() {
 
   const loadAppStatus = useCallback(async () => {
     if (!isPlatformAdmin) return;
+    setAppStatusLoading(true);
     try {
       const status = await getGitHubAppStatus();
       setAppStatus(status);
@@ -120,13 +134,14 @@ export default function Connections() {
       // "not registered" from "status unavailable" and avoid showing the
       // dangerous "Set up GitHub App" CTA that could overwrite a live App.
       setAppStatusError(true);
+    } finally {
+      setAppStatusLoading(false);
     }
   }, [isPlatformAdmin]);
 
   useEffect(() => {
-    loadConnections();
-    loadAppStatus();
-  }, [loadConnections, loadAppStatus]);
+    if (showGithub) { loadConnections(); loadAppStatus(); }
+  }, [loadConnections, loadAppStatus, showGithub]);
 
   const loadOauthCredentials = useCallback(async () => {
     setOauthLoading(true);
@@ -149,8 +164,8 @@ export default function Connections() {
   }, []);
 
   useEffect(() => {
-    if (!initialOAuthReturn) loadOauthCredentials().catch(() => {});
-  }, [initialOAuthReturn, loadOauthCredentials]);
+    if (loadPersonalAccounts && !initialOAuthReturn) loadOauthCredentials().catch(() => {});
+  }, [initialOAuthReturn, loadOauthCredentials, loadPersonalAccounts]);
 
   const loadOAuthProviders = useCallback(async () => {
     setProvidersLoading(true);
@@ -164,7 +179,7 @@ export default function Connections() {
     }
   }, []);
 
-  useEffect(() => { loadOAuthProviders(); }, [loadOAuthProviders]);
+  useEffect(() => { if (loadPersonalAccounts) loadOAuthProviders(); }, [loadOAuthProviders, loadPersonalAccounts]);
 
   const loadAtlassianStatus = useCallback(async () => {
     setAtlassianLoading(true);
@@ -180,7 +195,16 @@ export default function Connections() {
     }
   }, []);
 
-  useEffect(() => { loadAtlassianStatus(); }, [loadAtlassianStatus]);
+  useEffect(() => { if (showAtlassian) loadAtlassianStatus(); }, [loadAtlassianStatus, showAtlassian]);
+
+  const githubReady = !isLoading && connections.some(connection =>
+    !connection.revocation_pending && connection.is_active_tenant !== false
+    && (!connection.tenant_id || connection.tenant_id === user?.orgId)
+    && connection.repository_count > 0 && connection.verification?.repositories_live === true);
+  const slackReady = !oauthLoading && !oauthError && !providersLoading
+    && oauthCredentials.some(credential => credential.service === 'slack' && credential.agent_consent)
+    && oauthProviders.some(provider => provider.service === 'slack' && provider.connection_status === 'verified' && !provider.tool_setup_required);
+  useEffect(() => { onReadyChange?.(focusedService === 'github' ? githubReady : focusedService === 'slack' && slackReady); }, [focusedService, githubReady, slackReady, onReadyChange]);
 
   useEffect(() => {
     const consent = searchParams.get("oauth_consent");
@@ -195,6 +219,7 @@ export default function Connections() {
       loadOauthCredentials().catch(() => {});
       loadAtlassianStatus();
       toast.error("Consent was cancelled or expired. The account was not connected.");
+      returnToProduct();
       return;
     }
     let attempt: { state: string; session_uri: string; service: string; return_to?: string; session_sha256?: string };
@@ -210,6 +235,7 @@ export default function Connections() {
       loadOauthCredentials().catch(() => {});
       loadAtlassianStatus();
       toast.error("Consent session was lost. Please connect again.");
+      returnToProduct();
       return;
     }
     setOauthBusy(attempt.service);
@@ -246,8 +272,14 @@ export default function Connections() {
         toast.error(extractCredentialError(error));
         loadOauthCredentials().catch(() => {});
       })
-      .finally(() => setOauthBusy(null));
-  }, [loadAtlassianStatus, loadOauthCredentials, loadOAuthProviders, navigate, searchParams, setSearchParams, toast]);
+      .finally(() => {
+        setOauthBusy(null);
+        if (attempt.service === 'github' && attempt.return_to === '/settings/dev-box') {
+          // An explicitly requested Dev Box return takes precedence over abandoned Product setup.
+          takeProductConnectionReturn(user, 'github');
+        } else returnToProduct(attempt.service);
+      });
+  }, [loadAtlassianStatus, loadOauthCredentials, loadOAuthProviders, navigate, searchParams, setSearchParams, toast, returnToProduct, user]);
 
   const handleAtlassianConnect = async (capabilitySet: 'reads' | 'jira-writes' = 'reads') => {
     setOauthBusy('atlassian-mcp');
@@ -356,6 +388,7 @@ export default function Connections() {
       window.sessionStorage.setItem("oauth_connection_pending", JSON.stringify({
         state: started.state, session_uri: started.session_uri, service,
       }));
+      if (service === 'github' || service === 'slack') rememberProductConnection(productContext, service, user);
       window.location.href = started.authorization_url;
     } catch (error: unknown) {
       toast.error(extractCredentialError(error));
@@ -416,6 +449,7 @@ export default function Connections() {
       setShowPostInstall(true);
       loadConnections();
       setSearchParams({}, { replace: true });
+      returnToProduct('github');
     } else if (githubApp === "registered") {
       // Issue #2708: the register flow appends login_enabled=false when the
       // broker OAuth-secret write-through failed (e.g. IAM). Warn instead of
@@ -429,12 +463,14 @@ export default function Connections() {
       }
       loadAppStatus();
       setSearchParams({}, { replace: true });
+      returnToProduct('github');
     } else if (errorCode) {
       const displayMessage =
         errorMessage ||
         `GitHub connection failed (${errorCode}). Please try again.`;
       toast.error(displayMessage);
       setSearchParams({}, { replace: true });
+      returnToProduct('github');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -447,6 +483,7 @@ export default function Connections() {
     setIsInstalling(true);
     try {
       const result = await startGitHubInstall();
+      rememberProductConnection(productContext, 'github', user);
       if (installationId) {
         const base = (deploymentSetting('VITE_API_URL') || '/api').replace(/\/$/, '');
         const params = new URLSearchParams({ installation_id: String(installationId), state: result.state_token });
@@ -506,6 +543,7 @@ export default function Connections() {
         return;
       }
       if (result.post_url && result.manifest) {
+        rememberProductConnection(productContext, 'github', user);
         // Submit manifest to GitHub in the same tab (preserves SPA session for
         // the callback redirect). State nonce is included as a form field so
         // GitHub echoes it back as ?state= on the redirect.
@@ -693,7 +731,7 @@ export default function Connections() {
         {!providersLoading && !registered && !needsSetup && <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
           Connection setup is unavailable. <button type="button" onClick={loadOAuthProviders} className="underline">Check again</button>
         </p>}
-        {isPlatformAdmin && needsSetup && <button type="button" className="mt-2 rounded border px-3 py-1 text-sm"
+        {isPlatformAdmin && needsSetup && focusedService !== service && <button type="button" className="mt-2 rounded border px-3 py-1 text-sm"
           onClick={() => setSetupProvider(setupProvider === provider ? null : provider)}>Set up {name}</button>}
         {credential && <label className="mt-2 flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
           <input type="checkbox" checked={credential.agent_consent} disabled={oauthBusy !== null}
@@ -734,7 +772,7 @@ export default function Connections() {
         {isPlatformAdmin && !needsSetup && <button type="button" className="mt-2 underline"
           onClick={() => setSetupProvider(setupProvider === provider ? null : provider)}>App settings</button>}
         </details>}
-        {isPlatformAdmin && setupProvider === provider && <OAuthAppSetup provider={provider} name={name} onRegistered={loadOAuthProviders} />}
+        {isPlatformAdmin && (setupProvider === provider || (focusedService === service && needsSetup)) && <OAuthAppSetup provider={provider} name={name} onRegistered={loadOAuthProviders} />}
       </div>
     );
   };
@@ -744,16 +782,16 @@ export default function Connections() {
   // -------------------------------------------------------------------------
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8">
+    <div className={focusedService ? 'space-y-4' : 'mx-auto max-w-3xl px-4 py-8'}>
       {/* Page header */}
-      <div className="mb-8">
+      {!focusedService && <div className="mb-8">
         <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
           Connections
         </h1>
         <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
           Connect external services to enable agent triggers and integrations.
         </p>
-      </div>
+      </div>}
 
       {/* Issue #3072: Auto-switch confirmation banner */}
       {switchBanner && (
@@ -787,10 +825,10 @@ export default function Connections() {
       )}
 
       {/* Free tier banner — shown when user is on adp-default */}
-      {user?.orgId === ADP_DEFAULT_ORG_ID && <FreeTierBanner />}
+      {!focusedService && user?.orgId === ADP_DEFAULT_ORG_ID && <FreeTierBanner />}
 
       {/* Issue #2984: Post-install what's-next panel */}
-      {showPostInstall && (
+      {!focusedService && showPostInstall && (
         <div className="mb-6">
           <PostInstallPanel
             repoCount={
@@ -829,9 +867,10 @@ export default function Connections() {
 
       {/* GitHub section */}
       <section aria-label="Service connections" className="space-y-6">
-        <GitHubTile
+        {showGithub && <GitHubTile
+          setupOnly={!!focusedService}
           connections={connections}
-          isLoading={isLoading}
+          isLoading={isLoading || (isPlatformAdmin && appStatusLoading)}
           onInstall={() => handleInstall()}
           onConnectExisting={handleInstall}
           onDisconnect={handleDisconnect}
@@ -846,13 +885,14 @@ export default function Connections() {
           onRegisterManual={isPlatformAdmin ? handleRegisterManual : undefined}
           platformVerification={platformVerification}
           onRevalidateApp={isPlatformAdmin ? handleRevalidateApp : undefined}
-          personalAccount={!oauthLoading && !oauthError ? renderOAuthAccount(OAUTH_PROVIDERS[0]) : null}
-        />
+          personalAccount={!focusedService && !oauthLoading && !oauthError ? renderOAuthAccount(OAUTH_PROVIDERS[0]) : null}
+        />}
+        {focusedService === 'github' && <button type="button" className="underline" disabled={isLoading || isInstalling} onClick={() => { void loadConnections(); void loadAppStatus(); }}>Refresh GitHub connection</button>}
 
         <div className="space-y-3">
-          {oauthError && <p role="alert">Could not load third-party connections. Refresh to try again.</p>}
-          {oauthLoading && <p role="status">Loading third-party connections…</p>}
-          <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900" aria-label="Atlassian — Jira & Confluence">
+          {loadPersonalAccounts && oauthError && <p role="alert">Could not load third-party connections. <button type="button" className="underline" onClick={() => { void loadOauthCredentials().catch(() => {}); void loadOAuthProviders(); }}>Retry connection status</button></p>}
+          {loadPersonalAccounts && oauthLoading && <p role="status">Loading third-party connections…</p>}
+          {showAtlassian && <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900" aria-label="Atlassian — Jira & Confluence">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold">Atlassian — Jira &amp; Confluence</h3>
               <span role="status">{atlassianLoading ? 'Checking connection…' : atlassianStatus?.status === 'policy_blocked' ? 'Policy approval needed' : atlassianStatus?.status === 'setup_required' ? 'Admin setup needed' : atlassianStatus?.status === 'consent_required' ? 'Account verification needed' : atlassianStatus?.status !== 'ready' ? 'Unavailable' : !atlassianStatus.connection ? 'Not connected' : !atlassianStatus.connection.selected_site_id ? 'Choose a site' : 'Site selected'}</span>
@@ -889,8 +929,9 @@ export default function Connections() {
               <p>Your existing Jira connection is unchanged while you move to Atlassian. Cancelling or failing consent does not remove it.</p>
               {!atlassianLoading && atlassianStatus?.status === 'ready' && atlassianStatus.connection?.selected_site_id && <button type="button" disabled={oauthBusy !== null} onClick={handleLegacyJiraDisconnect} className="mt-2 underline disabled:opacity-50">Disconnect old Jira connection</button>}
             </div>}
-          </div>
-          {!oauthLoading && !oauthError && OAUTH_PROVIDERS.filter(({ service }) => service !== "github").map(renderOAuthAccount)}
+          </div>}
+          {showSlack && !oauthLoading && !oauthError && OAUTH_PROVIDERS.filter(({ service }) => service !== "github").map(renderOAuthAccount)}
+          {focusedService === 'slack' && <button type="button" className="underline" disabled={oauthBusy !== null} onClick={() => { void loadOauthCredentials().catch(() => {}); void loadOAuthProviders(); }}>Refresh Slack connection</button>}
         </div>
       </section>
     </div>

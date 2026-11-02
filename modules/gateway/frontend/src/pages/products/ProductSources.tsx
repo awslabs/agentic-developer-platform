@@ -1,9 +1,10 @@
 import JiraContextSources from './JiraContextSources';
+import ProductConnectionSetup from './ProductConnectionSetup';
+import { isConnectionService } from '@/services/productConnectionSetup';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { LineIcon } from '@/components/ui/LineIcon';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
-import { Modal } from '@/components/ui';
 import { bindProductSource, confirmRepository, getProduct, inspectProductPipelines, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
 
 type Props = { productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced' };
@@ -35,6 +36,8 @@ function providerLabel(provider: string) {
 }
 
 export default function ProductSources({ productId, projectId, onSaved, section }: Props) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedService = searchParams.get('connection_setup');
   const scope = `${productId}:${projectId}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -49,9 +52,9 @@ export default function ProductSources({ productId, projectId, onSaved, section 
   const [message, setMessage] = useState('');
   const [feedbackFor, setFeedbackFor] = useState<string | null>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
-  const [addingConnection, setAddingConnection] = useState(false);
-  const [jiraRequested, setJiraRequested] = useState(false);
-  const jiraSection = useRef<HTMLDivElement>(null);
+  const [addingConnection, setAddingConnection] = useState(isConnectionService(requestedService));
+  const [jiraRevision, setJiraRevision] = useState(0);
+  const addConnectionButton = useRef<HTMLButtonElement>(null);
   const [inspecting, setInspecting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [environmentName, setEnvironmentName] = useState('');
@@ -67,11 +70,8 @@ export default function ProductSources({ productId, projectId, onSaved, section 
   }, [message, feedbackFor]);
 
   useEffect(() => {
-    if (jiraRequested && !addingConnection) {
-      jiraSection.current?.focus();
-      jiraSection.current?.scrollIntoView?.({ block: 'start' });
-    }
-  }, [jiraRequested, addingConnection]);
+    if (isConnectionService(requestedService)) setAddingConnection(true);
+  }, [requestedService]);
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
@@ -369,16 +369,15 @@ export default function ProductSources({ productId, projectId, onSaved, section 
 
   return <section aria-label="Project sources" className="blueprint-card product-card product-sources space-y-3">
     <h2 className="text-xl font-semibold">{section === 'basic' ? 'Connections' : section === 'advanced' ? 'Environments & delivery' : 'Existing Project sources'}</h2>
-    <button type="button" className="product-primary" onClick={() => setAddingConnection(true)}>Add connection</button>
-    <Modal isOpen={addingConnection} onClose={() => setAddingConnection(false)} title="Add connection" size="sm">
-      <p className="text-sm text-gray-600">Choose the service to connect.</p>
-      <div className="product-add-connection-options">
-        <Link to="/settings/connections"><ProviderIcon provider="github" />GitHub</Link>
-        <Link to="/settings/credentials/aws/connect"><ProviderIcon provider="aws" />AWS account</Link>
-        <button type="button" onClick={() => { setAddingConnection(false); setJiraRequested(true); }}><ProviderIcon provider="jira" />Jira</button>
-        <Link to="/settings/connections">Other tools</Link>
-      </div>
-    </Modal>
+    <button ref={addConnectionButton} type="button" className="product-primary" onClick={() => setAddingConnection(true)}>Add connection</button>
+    {addingConnection && <ProductConnectionSetup productId={productId} projectId={projectId} onSaved={onSaved}
+      initialService={isConnectionService(requestedService) ? requestedService : undefined}
+      onClose={() => {
+        setAddingConnection(false);
+        const next = new URLSearchParams(searchParams); next.delete('connection_setup'); setSearchParams(next, { replace: true });
+        setJiraRevision(current => current + 1); void load();
+        window.setTimeout(() => addConnectionButton.current?.focus(), 0);
+      }} />}
     <h3 className="font-semibold">Existing connections</h3>
     <p>Choose a connection to add its sources to this product.</p>
     {feedback(null)}
@@ -457,6 +456,6 @@ export default function ProductSources({ productId, projectId, onSaved, section 
     {bindings.map((binding) => <p key={binding.id}>{binding.selection ? `${binding.selection.kind}: ${binding.selection.native_id}` : 'Restricted source'} · {binding.status}</p>)}
 
     <button type="button" onClick={() => void load()}>Refresh sources</button>
-    {(section !== 'advanced' || jiraRequested) && <div ref={jiraSection} tabIndex={-1} aria-label="Jira connection setup"><JiraContextSources key={scope} productId={productId} projectId={projectId} onSaved={onSaved} /></div>}
+    {section !== 'advanced' && !addingConnection && <JiraContextSources key={`${scope}:${jiraRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} />}
   </section>;
 }
