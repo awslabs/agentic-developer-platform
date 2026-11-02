@@ -51,9 +51,10 @@ def test_gateway_staging_copies_shared_validator_and_fixture(tmp_path):
     jira_contract = repo / "modules/tools/adp_tools/jira_context.py"
     jira_contract.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / "modules/tools/adp_tools/jira_context.py", jira_contract)
-    qualification = Path("modules/domain-apps/superplane/installation/evidence/bootstrap-worker-61fcfc.json")
-    (repo / qualification).parent.mkdir(parents=True)
-    shutil.copyfile(ROOT / qualification, repo / qualification)
+    for name in ("bootstrap-worker-61fcfc.json", "bootstrap-management-worker-0025522e.json"):
+        qualification = Path("modules/domain-apps/superplane/installation/evidence") / name
+        (repo / qualification).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / qualification, repo / qualification)
     script = scripts / "stage-contracts.sh"
     subprocess.run(["bash", str(script)], check=True, capture_output=True, text=True)
     for name in ("models.py", "evaluation-receipt.golden.json"):

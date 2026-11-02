@@ -328,9 +328,15 @@ async def test_retained_management_components_resume_only_from_the_same_settled_
 async def test_same_cap_requires_exact_fresh_settled_review(settled_bootstrap, fault):
     paid, body, _ = settled_bootstrap
     async with paid.connect() as connection:
-        before = {table: dict(await connection.fetchrow("SELECT * FROM " + table)) for table in (
-            "harness_operations", "harness_operation_leases", "harness_approval_consumption", "operation_approvals",
-        )}
+        before = {
+            table: dict(await connection.fetchrow("SELECT * FROM " + table))
+            for table in (
+                "harness_operations",
+                "harness_operation_leases",
+                "harness_approval_consumption",
+                "operation_approvals",
+            )
+        }
         terms = json.loads(await connection.fetchval("SELECT amendment_json FROM operation_reauthorizations"))
         if fault == "unwrapped":
             terms = terms["runtime_amendment"]
