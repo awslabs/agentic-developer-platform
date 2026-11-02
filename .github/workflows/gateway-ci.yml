@@ -142,6 +142,8 @@ on:
       # paths, editing the script or a fixture triggers no workflow at all and a
       # broken validator ships unnoticed (the same gap #4145 fixed for cli/).
       - '.github/scripts/validate_loop_proposal.py'
+      - 'modules/agent-factory/skills/_shared/**'
+      - 'modules/agent-factory/skills/aidlc-emit-issues/SKILL.md'
       - 'aidlc/spaces/issue-4120/construction/loop-proposal/**'
       - '.github/workflows/gateway-ci.yml'
       - '.github/scripts/pytest_resources.py'
@@ -206,6 +208,8 @@ on:
       # unconfigurable. Same lockstep pattern as #4029/#4539.
       - 'modules/gateway/scripts/sync_personas.py'
       - 'modules/agent-factory/webhook-ingress/lambda/common/personas.py'
+      - 'modules/agent-factory/skills/_shared/**'
+      - 'modules/agent-factory/skills/aidlc-emit-issues/SKILL.md'
       - 'modules/agent-factory/agent/package.json'
       - 'modules/agent-factory/agent/package-lock.json'
       - 'modules/agent-factory/agent/tsconfig.json'
@@ -341,6 +345,11 @@ jobs:
             exit 1
           fi
           echo "Loop-proposal validator required --authored for the unresolved-tenant fixture as expected."
+
+          python3 .github/scripts/validate_loop_proposal.py --authored \
+            modules/gateway/tests/orchestration/fixtures/proposal.bounded.json
+          python3 modules/agent-factory/skills/_shared/check_proposal.py \
+            modules/gateway/tests/orchestration/fixtures/proposal.bounded.json
 
   # Select duration-balanced files before collection, then use four workers per
   # PR runner. Every discovered file, including unmeasured new files, is assigned.

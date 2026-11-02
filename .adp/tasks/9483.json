@@ -1,0 +1,495 @@
+{
+  "version": 2,
+  "issue": 9483,
+  "updated_at": "2026-11-02T22:55:37.662Z",
+  "node_address": "intent-to-flow-9481-r2/epic-9481/foundations/authoring-core",
+  "flow_id": "bc691b51-5dd5-4250-b10a-69d66ab21da8",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Emit plans with bounded execution authority",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-05-c1",
+        "AC-05-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Bind each story to its Product and repository",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Prove the shared proposal contract before review",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P4",
+      "title": "Avoid false operations lint failures",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Define shared bounded execution-policy default and Step 7e emission requirements",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Emit plans with bounded execution authority"
+      },
+      "commits": [
+        "a406833"
+      ],
+      "started_at": "2026-11-02T22:24:18.943Z",
+      "finished_at": "2026-11-02T22:28:36.828Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; unchanged by this repair."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Gateway test-client preview of bounded authored fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Existing completion retained; gateway preview was not rerun in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Emit plans with bounded execution authority"
+      },
+      "started_at": "2026-11-02T22:28:36.828Z",
+      "finished_at": "2026-11-02T22:28:36.828Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; gateway preview was not rerun in this repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Gateway fixture check rejects omitted evaluation acceptance mapping",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Existing completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Emit plans with bounded execution authority"
+      },
+      "started_at": "2026-11-02T22:28:36.828Z",
+      "finished_at": "2026-11-02T22:28:36.828Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; unchanged by this repair."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Require Product and per-story repository binding from verified context",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/aidlc-emit-issues/SKILL.md",
+        "modules/agent-factory/agent-worker-image/tests/test_amendment_authoring_contract.py"
+      ],
+      "note": "F1 repaired: supported REST lookup supplies full_name and numeric id. Staged-guidance regression failed before the fix and passed afterward.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind each story to its Product and repository"
+      },
+      "commits": [
+        "94a8118"
+      ],
+      "started_at": "2026-11-02T22:29:59.647Z",
+      "finished_at": "2026-11-02T22:33:03.142Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "F1 repaired: supported REST lookup supplies full_name and numeric id. Staged-guidance regression failed before the fix and passed afterward."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Verify hosted registration preserves Product and repository fields",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Worker registration suite passed, including Product, policy, and repository-binding pass-through.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind each story to its Product and repository"
+      },
+      "started_at": "2026-11-02T22:33:03.142Z",
+      "finished_at": "2026-11-02T22:33:03.142Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Worker registration suite passed, including Product, policy, and repository-binding pass-through."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Pytest fixture assertions for Product and every story repository binding",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Hosted registration test and bounded-fixture authoring check passed; gateway fixture tests were not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind each story to its Product and repository"
+      },
+      "started_at": "2026-11-02T22:33:03.142Z",
+      "finished_at": "2026-11-02T22:33:03.142Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Hosted registration test and bounded-fixture authoring check passed; gateway fixture tests were not rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Gateway preview fixture asserts no pending repository verification",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Existing completion retained; dispatch-hold tests were not rerun in this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Bind each story to its Product and repository"
+      },
+      "started_at": "2026-11-02T22:33:03.142Z",
+      "finished_at": "2026-11-02T22:33:03.142Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; dispatch-hold tests were not rerun in this repair."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Make the authored proposal fixture valid for the existing validator",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged bounded fixture passed the authored validator.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove the shared proposal contract before review"
+      },
+      "commits": [
+        "b346b54"
+      ],
+      "started_at": "2026-11-02T22:33:03.142Z",
+      "finished_at": "2026-11-02T22:34:57.212Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged bounded fixture passed the authored validator."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run authored validator on bounded proposal fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Local authored-validator command passed; hosted CI remains controller-owned.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove the shared proposal contract before review"
+      },
+      "started_at": "2026-11-02T22:34:57.212Z",
+      "finished_at": "2026-11-02T22:34:57.212Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Local authored-validator command passed; hosted CI remains controller-owned."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Restrict lint rules one through four to waves containing operate executors",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; operations-lint guidance unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Avoid false operations lint failures"
+      },
+      "commits": [
+        "1ceccc8"
+      ],
+      "started_at": "2026-11-02T22:35:57.195Z",
+      "finished_at": "2026-11-02T22:37:26.305Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; operations-lint guidance unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Versioned code-only lint table showing N/A reasons and rule-five evaluation",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Existing completion retained; previously pending independent manual assessment was not performed in this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Avoid false operations lint failures"
+      },
+      "started_at": "2026-11-02T22:37:26.305Z",
+      "finished_at": "2026-11-02T22:37:26.305Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; previously pending independent manual assessment was not performed in this repair."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Versioned lint example for false-gate failure avoidance",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Existing completion retained; lint example unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Avoid false operations lint failures"
+      },
+      "started_at": "2026-11-02T22:37:26.305Z",
+      "finished_at": "2026-11-02T22:37:26.305Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; lint example unchanged."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Require self-check to stop when preview reports unbounded execution",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Emit plans with bounded execution authority"
+      },
+      "commits": [
+        "51edf61"
+      ],
+      "started_at": "2026-11-02T22:28:36.828Z",
+      "finished_at": "2026-11-02T22:29:59.647Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; unchanged by this repair."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Gateway negative preview test for missing-policy fixture",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Existing completion retained; negative preview was not rerun in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Emit plans with bounded execution authority"
+      },
+      "started_at": "2026-11-02T22:29:59.647Z",
+      "finished_at": "2026-11-02T22:29:59.647Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; negative preview was not rerun in this repair."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Supply paired bounded and unbounded preview fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; fixtures unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove the shared proposal contract before review"
+      },
+      "commits": [
+        "ad1a998"
+      ],
+      "started_at": "2026-11-02T22:34:57.212Z",
+      "finished_at": "2026-11-02T22:35:57.195Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; fixtures unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Gateway integration tests preview both fixture documents",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Existing completion retained; paired preview tests were not rerun in this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove the shared proposal contract before review"
+      },
+      "started_at": "2026-11-02T22:35:57.195Z",
+      "finished_at": "2026-11-02T22:35:57.195Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; paired preview tests were not rerun in this repair."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire authored fixture validation into existing CI workflow",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; CI configuration unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove the shared proposal contract before review"
+      },
+      "started_at": "2026-11-02T22:34:57.212Z",
+      "finished_at": "2026-11-02T22:34:57.212Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; CI configuration unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run CI-equivalent authored-validator command against fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Authored validator and proposal checker passed locally; hosted CI remains controller-owned.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prove the shared proposal contract before review"
+      },
+      "started_at": "2026-11-02T22:34:57.212Z",
+      "finished_at": "2026-11-02T22:34:57.212Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Authored validator and proposal checker passed locally; hosted CI remains controller-owned."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Document plan directory convention and code-only lint example",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing completion retained; plan-directory documentation unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Avoid false operations lint failures"
+      },
+      "commits": [
+        "f036157"
+      ],
+      "started_at": "2026-11-02T22:37:26.305Z",
+      "finished_at": "2026-11-02T22:40:21.376Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained; plan-directory documentation unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Review versioned lint table and run public-docs checker",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Public-docs checker passed across 2,037 files with zero findings. Previously pending independent lint-table assessment was not performed in this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Avoid false operations lint failures"
+      },
+      "started_at": "2026-11-02T22:40:21.376Z",
+      "finished_at": "2026-11-02T22:40:21.376Z",
+      "run_id": "orch:8d285da4-67c2-535a-8d5d-ed39c7d06477",
+      "attempt": 1,
+      "checkpoint_note": "Public-docs checker passed across 2,037 files with zero findings. Previously pending independent lint-table assessment was not performed in this repair."
+    }
+  ]
+}

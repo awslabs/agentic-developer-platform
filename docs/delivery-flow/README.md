@@ -21,6 +21,30 @@ Both end at the same place: an **inert draft** whose acceptance gate you answer.
 runs before that answer. The rest of this page follows the first route; the second
 reaches step 4 with the plan the agent derived.
 
+### Plan directory for skill-authored flows
+
+When a planning skill builds the delivery plan, keep its reviewable artifacts
+under `docs/delivery-flow/plans/<slug>/` in the delivery home repository.
+Use `<home-repo-short>-<epic-number>` for the slug; append `-r2` for a second
+registration rather than overwriting the first plan. A hand-authored plan may
+still use any local JSON file with `adp flow create`.
+
+| File | Written during | Purpose |
+|---|---|---|
+| `intent.md` | Intent confirmation | Records the agreed intent before issue creation. |
+| `story-mapping.json` | Story creation | Records each story alias, repository, issue number, node id, URL, creation time and native-link status for resumable publication. |
+| `README.md` | Plan composition | Explains waves, repositories, gates, submission and the proposed approval command. |
+| `proposal.authored.json` | Plan composition | Holds the machine-readable Product-bound plan, repository-bound stories and proposed execution policy. |
+| `policy-intent.json` | Plan composition | Records the proposed policy, evaluation issues and unresolved bindings (which must be empty); `status` is `proposed_not_authorized`. |
+| `submission.json` | Inert registration | Records `flow_id`, `plan_version`, `plan_hash`, `acceptance_gate_id` and `status: registered_inert_not_accepted`. |
+
+The authored proposal is a request for review, not execution authority. The
+submission receipt confirms an inert draft, not approval or dispatch; the
+owner's acceptance gate remains a separate decision. Hosted AIDLC Step 7e
+also writes `aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json`
+for worker registration; that artifact is not the skill's delivery-home plan
+directory and existing committed copies are not rewritten.
+
 ## 1. Stories first
 
 The engine delivers **issues**. Before any plan:
