@@ -131,7 +131,7 @@ from .identity import MAX_ALLOCATION_ID_LENGTH
 # returned. That is the safe direction, but it fails quietly as "nothing to release"
 # rather than loudly as "the schema is behind", which is exactly what
 # `check_schema_version` exists to convert into the latter.
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 
 class SupportsExecute(Protocol):
@@ -1851,7 +1851,31 @@ UPGRADES[17] = (
     "ON harness_recovery_settlements(operation_id,claim_fence_token)",
 )
 
+UPGRADES[18] = (
+    "ALTER TABLE harness_provider_retries DROP CONSTRAINT "
+    "harness_provider_retries_recovery_scope_check",
+    "ALTER TABLE harness_provider_retries ADD CONSTRAINT "
+    "harness_provider_retries_recovery_scope_check "
+    "CHECK(recovery_scope IN ('uncredentialed-planning','unstarted-planning',"
+    "'saved-plan-completion','partial-apply-repair','unstarted-bootstrap','interrupted-planning'))",
+)
+
 DOWNGRADES: dict[int, tuple[str, ...]] = {
+    18: (
+        """DO $$ BEGIN
+            LOCK TABLE harness_provider_retries IN ACCESS EXCLUSIVE MODE;
+            IF EXISTS(SELECT 1 FROM harness_provider_retries
+                      WHERE recovery_scope='interrupted-planning') THEN
+                RAISE EXCEPTION 'cannot discard interrupted plan recovery history';
+            END IF;
+            ALTER TABLE harness_provider_retries DROP CONSTRAINT
+                harness_provider_retries_recovery_scope_check;
+            ALTER TABLE harness_provider_retries ADD CONSTRAINT
+                harness_provider_retries_recovery_scope_check
+                CHECK(recovery_scope IN ('uncredentialed-planning','unstarted-planning',
+                    'saved-plan-completion','partial-apply-repair','unstarted-bootstrap'));
+        END $$""",
+    ),
     17: (
         """DO $$ BEGIN
             IF EXISTS(SELECT 1 FROM harness_recovery_settlements

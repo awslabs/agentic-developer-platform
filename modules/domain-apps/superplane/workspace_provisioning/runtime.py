@@ -317,7 +317,11 @@ async def _run_validated_lifecycle(operation, context, phase_state):
                     receipt["replacement_key"] != call.idempotency_key
                     or receipt["source_fence"] >= lease.fence_token
                     or receipt["recovery_scope"]
-                    not in {"unstarted-planning", "saved-plan-completion"}
+                    not in {
+                        "unstarted-planning",
+                        "saved-plan-completion",
+                        "interrupted-planning",
+                    }
                     or any(
                         receipt[k] != getattr(lease, k)
                         for k in ("org_id", "workspace_id", "operation_id")
@@ -344,6 +348,17 @@ async def _run_validated_lifecycle(operation, context, phase_state):
                         (lease.org_id, lease.workspace_id, lease.operation_id),
                         dict(receipt),
                     )
+                    if receipt["recovery_scope"] == "interrupted-planning":
+                        from .interrupted_plan import release_plan_lock
+
+                        await asyncio.to_thread(
+                            release_plan_lock,
+                            session,
+                            config,
+                            json.loads(receipt["proof"]),
+                            verify=verify,
+                        )
+                        await current_operation(current, context)
                 await current_operation(current, context)
         directory = directory or operation_directory(
             context.state_root,

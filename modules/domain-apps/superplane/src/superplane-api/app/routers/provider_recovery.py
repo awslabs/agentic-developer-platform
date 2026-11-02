@@ -13,6 +13,7 @@ from app.services.provider_recovery import (
     SettledBootstrapRecoveryService,
     UnstartedBootstrapRecoveryService,
     SavedPlanCompletionService,
+    InterruptedPlanningRecoveryService,
     UnstartedPlanningRecoveryService,
 )
 
@@ -131,6 +132,50 @@ async def completion_decide(workspace_id: uuid.UUID, body: Decision, request: Re
 async def completion_resume(workspace_id: uuid.UUID, body: Resume, request: Request):
     return await call(
         completion_service(request).resume(
+            str(workspace_id),
+            str(body.reauthorization_id),
+        )
+    )
+
+
+interrupted_router = APIRouter(
+    prefix="/workspaces/{workspace_id}/interrupted-planning-recovery",
+    tags=["workspace-recovery"],
+)
+
+
+def interrupted_service(request):
+    return InterruptedPlanningRecoveryService(
+        async_session_factory, _composition(request)
+    )
+
+
+@interrupted_router.post("/review")
+async def interrupted_review(workspace_id: uuid.UUID, body: Review, request: Request):
+    return await call(
+        interrupted_service(request).request(
+            str(workspace_id),
+            expected_version=body.expected_version,
+            idempotency_key=str(body.idempotency_key),
+        )
+    )
+
+
+@interrupted_router.post("/decision")
+async def interrupted_decide(workspace_id: uuid.UUID, body: Decision, request: Request):
+    return await call(
+        interrupted_service(request).decide(
+            str(workspace_id),
+            str(body.reauthorization_id),
+            body.result,
+        )
+    )
+
+
+@interrupted_router.post("/resume")
+async def interrupted_resume(workspace_id: uuid.UUID, body: Resume, request: Request):
+    return await call(
+        interrupted_service(request).resume(
             str(workspace_id),
             str(body.reauthorization_id),
         )

@@ -338,6 +338,7 @@ def test_identity_preflight_has_exact_readiness_invoke_route(managed):
         "controller-execution/recover-undispatched",
         "controller-execution/recover-uncredentialed",
         "controller-execution/recover-unstarted-planning",
+        "controller-execution/recover-interrupted-planning",
         "controller-execution/recover-unstarted-bootstrap",
         "controller-execution/recover-settled-bootstrap",
         "controller-execution/complete-saved-plan",

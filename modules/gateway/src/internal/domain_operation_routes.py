@@ -594,6 +594,19 @@ async def recover_unstarted_planning(body: DispatchRecoveryRequest, request: Req
     return result
 
 
+@router.post("/recover-interrupted-planning")
+async def recover_interrupted_planning(body: DispatchRecoveryRequest, request: Request, db=Depends(get_db)):
+    from src.internal.domain_provider_recovery import recover
+
+    binding = producer(request, body)
+    try:
+        result = await recover(binding, body, bootstrap_store(), db, authorize_producer=lambda: producer(request, body), interrupted=True)
+    except (harness("identity").OperationRefused, ValueError, KeyError, TypeError):
+        raise HTTPException(409, "qualified interrupted planning evidence unavailable") from None
+    producer(request, body)
+    return result
+
+
 @router.post("/recover-unstarted-bootstrap")
 async def recover_unstarted_bootstrap(body: DispatchRecoveryRequest, request: Request, db=Depends(get_db)):
     from src.internal.domain_provider_recovery import recover
@@ -662,9 +675,14 @@ async def repair_partial_apply(body: DispatchRecoveryRequest, request: Request, 
 @router.post("/provider-preflight")
 async def provider_preflight_route(body: ProviderSessionRequest, request: Request, db=Depends(get_db), sm=Depends(get_secrets_manager)):
     from src.auth.vault_delivery import DeliveryRefusedError
+    from src.internal.domain_failure_diagnostics import record
     from src.internal.domain_provider_session import provider_session
 
     try:
         return await provider_session(request, body, db, sm, preflight_only=True)
-    except (DeliveryRefusedError, ValueError, KeyError, TypeError):
+    except (DeliveryRefusedError, ValueError, KeyError, TypeError) as error:
+        record(error)
         raise HTTPException(403, "paid provider preflight refused") from None
+    except Exception as error:
+        record(error)
+        raise
