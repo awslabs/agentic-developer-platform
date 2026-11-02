@@ -18,6 +18,16 @@ const pillars: WellArchitectedSettings['pillars'] = [
   'COST_OPTIMIZATION', 'SECURITY', 'RESILIENCE', 'PERFORMANCE', 'OPERATIONAL_EXCELLENCE',
 ];
 const statusOf = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined;
+const setupGuidance: Record<string, string> = {
+  provider_unqualified: 'Review readiness has not been confirmed. Complete and save the source-only provider setup, review owner consent, then set up a binding and check review readiness.',
+  capability_not_selected: 'Select Well-Architected in the Product capabilities, then refresh these setup choices.',
+  repository_revision_unpinned: 'Pin the repository source to a commit in the Product, then refresh and select that revision.',
+  source_coverage_incomplete: 'The authorized source list is incomplete. Refresh the Product sources before selecting review inputs.',
+  connection_revision_unavailable: 'Verify an authorized AWS connection for this Product and project, then refresh and select its current revision.',
+  source_options_unavailable: 'Add an authorized document or pinned repository source to the Product, then refresh these setup choices.',
+  region_options_unavailable: 'Choose the AWS region for the selected connection and enter it in Provider region; suggested regions are unavailable.',
+  catalog_mapping_unresolved: 'Ask the platform administrator to complete the Well-Architected capability mapping for this Product, then refresh these setup choices.',
+};
 
 export default function WellArchitectedServiceTab(props: Props) {
   // Scope changes remove all prior drafts and fence pending responses immediately.
@@ -242,7 +252,12 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
   const setupContent = <>
     <ProfileSetupSummary configuration={configuration?.value} productId={productId} projectId={projectId} />
     {options && !revoked ? <>
-      {options.unavailable_reasons.length > 0 && <p>Unavailable: {options.unavailable_reasons.join(', ')}</p>}
+      {options.unavailable_reasons.length > 0 && <aside aria-label="Review setup guidance">
+        <h3>Before starting a review</h3>
+        <ul className="list-disc space-y-2 pl-5">{options.unavailable_reasons.map(reason => <li key={reason}>
+          {setupGuidance[reason] ?? `Setup check ${reason.replace(/_/g, ' ')} needs attention. Refresh setup choices; if it persists, ask the platform administrator to inspect this check.`}
+        </li>)}</ul>
+      </aside>}
       {configuration && <div>
         <p>Revision {configuration.value.revision}: {configuration.value.state}; gaps: {configuration.value.gaps.join(', ') || 'none'}; handoff: {configuration.value.handoff_state}</p>
         <p>Inherited: {configuration.value.inherited_fields.join(', ') || 'none'}; purpose: {configuration.value.settings.purpose || 'not provided'}; classification: {configuration.value.settings.classification || 'not provided'}</p>

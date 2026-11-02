@@ -421,10 +421,11 @@ class GatewayConfigurationBackend:
             raise HTTPException(409, detail={"code": "prevention_outcome_unverified"}) from None
 
     async def binding_store(self, product_id, project_id, service_id):
-        if service_id == "transform" and self.actor.account_type == "human":
-            store, _ = await self.binding_authority(product_id, project_id, service_id)
-            return store
-        await self.current(product_id, project_id, service_id)
+        configuration, _ = await self.current(product_id, project_id, service_id)
+        if service_id == "transform" and self.actor.account_type == "human" and configuration.owner_id != self.actor.user_id:
+            raise HTTPException(404, detail={"code": "not_found"})
+        # Read saved metadata under current Product/source/connection authority.
+        # Setup, reconciliation and admission separately require execution consent.
         return BindingStore(self.db, self.store.tenant_id, product_id, project_id, service_id)
 
     async def list_bindings(self, product_id, project_id, service_id):

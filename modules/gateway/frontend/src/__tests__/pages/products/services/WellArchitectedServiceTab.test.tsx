@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import WellArchitectedServiceTab from '@/pages/products/services/WellArchitectedServiceTab';
+import ProductServices from '@/pages/products/services/ProductServices';
 import { compareWellArchitectedResults, checkWellArchitectedConfiguration, getWellArchitectedConfiguration, getWellArchitectedOptions, saveWellArchitectedConfiguration,
   getWellArchitectedPublicationStatus, getWellArchitectedResult, getWellArchitectedRun, listWellArchitectedBindings,
   listWellArchitectedResults, listWellArchitectedRuns, startWellArchitectedBinding, submitWellArchitectedRun } from '@/services/l5Services';
@@ -30,10 +31,25 @@ describe('Well-Architected Product tab', () => {
     vi.mocked(listWellArchitectedRuns).mockResolvedValue({ items: [] });
     vi.mocked(listWellArchitectedResults).mockResolvedValue({ items: [] }); });
 
-  it('keeps the journey available before a review draft is saved', async () => {
+  it('keeps initial setup and service selection available when no configuration is visible and readiness is unconfirmed', async () => {
+    const repository = { ...source, record_type: 'repository_commit', record_id: 'repository-one', record_revision: 'a'.repeat(40) };
+    vi.mocked(getWellArchitectedOptions).mockResolvedValue({ ...options, sources: [source, repository], unavailable_reasons: ['provider_unqualified'] });
     vi.mocked(getWellArchitectedConfiguration).mockRejectedValue({ status: 404 });
-    render(<WellArchitectedServiceTab {...props} />);
+    vi.mocked(listWellArchitectedBindings).mockRejectedValue({ status: 404 });
+    render(<ProductServices {...props} activeService="well_architected" />);
     await screen.findByLabelText('Authorized connection');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Review setup guidance' })).toHaveTextContent('Review readiness has not been confirmed. Complete and save the source-only provider setup, review owner consent, then set up a binding and check review readiness.');
+    expect(screen.queryByText(/Unavailable:|provider_unqualified/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('document: design-one (5)')).toBeEnabled();
+    expect(screen.getByLabelText(`repository_commit: repository-one (${'a'.repeat(40)})`)).toBeEnabled();
+    expect(screen.getByLabelText('Authorized connection')).toBeEnabled();
+    expect(screen.getByLabelText('Enable this review configuration when saved')).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Save review draft' })).toBeDisabled();
+    const services = within(screen.getByRole('navigation', { name: 'Product services' }));
+    expect(services.getAllByRole('button')).toHaveLength(5);
+    services.getAllByRole('button').forEach(button => expect(button).toBeEnabled());
+    expect(services.getByRole('button', { name: 'Well-Architected' })).toHaveAttribute('aria-current', 'page');
     const navigation = screen.getByRole('navigation', { name: 'Well-Architected service sections' });
     for (const [name, step] of [['Setup', 'setup'], ['Capabilities', 'capabilities'], ['Runs & schedules', 'runs'], ['Results', 'results']]) {
       expect(screen.getByRole('region', { name })).toHaveAttribute('id', `l5-well_architected-${step}`);
@@ -41,7 +57,12 @@ describe('Well-Architected Product tab', () => {
     }
     expect(screen.queryByRole('button', { name: 'Set up review binding' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Start source-only review' })).not.toBeInTheDocument();
+    expect(listWellArchitectedBindings).not.toHaveBeenCalled();
+    expect(listWellArchitectedRuns).not.toHaveBeenCalled();
+    expect(listWellArchitectedResults).not.toHaveBeenCalled();
+    expect(saveWellArchitectedConfiguration).not.toHaveBeenCalled();
     expect(startWellArchitectedBinding).not.toHaveBeenCalled();
+    expect(submitWellArchitectedRun).not.toHaveBeenCalled();
   });
 
   it('separates setup, source-only capabilities, runs, and results without resetting drafts or read receipts', async () => {
@@ -156,7 +177,7 @@ describe('Well-Architected Product tab', () => {
   it('disables ineligible capabilities and explains why', async () => {
     vi.mocked(getWellArchitectedOptions).mockResolvedValue({ ...options, capabilities: [], unavailable_reasons: ['catalog_mapping_unresolved'] });
     render(<WellArchitectedServiceTab {...props} />);
-    expect(await screen.findByText(/catalog_mapping_unresolved/)).toBeInTheDocument();
+    expect(await screen.findByText(/Ask the platform administrator to complete the Well-Architected capability mapping/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save review draft' })).toBeDisabled();
   });
 });
