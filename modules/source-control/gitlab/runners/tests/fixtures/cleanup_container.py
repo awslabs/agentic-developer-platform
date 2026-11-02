@@ -25,4 +25,7 @@ for p in binpath.iterdir():p.chmod(0o755)
 env={**os.environ,'PATH':str(binpath)+':'+os.environ['PATH'],'MODE':mode}
 result=subprocess.run(['bash','/fixture-scrub.sh'],env=env,capture_output=True,text=True)
 record={'mode':mode,'returncode':result.returncode,'remaining':[p for p in paths if Path(p).exists()],'marker':Path('/var/lib/adp-image-build/sanitized').exists(),'calls':[json.loads(line) for line in Path('/run/fixture-calls').read_text().splitlines()] if Path('/run/fixture-calls').exists() else []}
+machine_id = Path('/etc/machine-id')
+record['fresh_machine_id_mountpoint'] = (machine_id.is_file() and not machine_id.is_symlink()
+    and machine_id.read_bytes() == b'' and machine_id.stat().st_mode & 0o777 == 0o644)
 print(json.dumps(record))

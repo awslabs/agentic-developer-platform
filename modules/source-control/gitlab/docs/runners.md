@@ -267,8 +267,11 @@ networking on subsequent boots. A builder-only shutdown service runs after the
 SSM agent stops and removes all SSM state, AWS/Docker credentials, provisioning
 and SSH host keys, and cloud-init state. Keep the active SSM unit unmasked during
 provisioning so its shutdown ordering remains intact. Cleanup masks it without
-reloading systemd only after verifying that the agent has stopped, then removes
+reloading systemd only after verifying that the agent has stopped, then clears
 the machine ID explicitly for compatibility with AL2023's cloud-init 22.2.
+Leave `/etc/machine-id` as an empty regular file: AL2023's early read-only root
+needs that mountpoint for systemd to generate a fresh identity. Remove the
+separate D-Bus machine-ID copy so it cannot restore the builder's identity.
 This avoids a live SSM agent rewriting credentials after cleanup. SSM is masked
 in the candidate. Before accepting
 the AMI, independently verify the shutdown cleanup marker and the absence of

@@ -197,7 +197,8 @@ class BuilderCleanupContainerTests(unittest.TestCase):
     def test_stopped_writer_cleanup_removes_identity_and_records_completion(self):
         row = self.run_cleanup("inactive")
         self.assertEqual(row["returncode"], 0)
-        self.assertEqual(row["remaining"], [])
+        self.assertEqual(row["remaining"], ["/etc/machine-id"])
+        self.assertTrue(row["fresh_machine_id_mountpoint"])
         self.assertTrue(row["marker"])
         self.assertEqual(row["calls"], [
             ["is-active", "--quiet", "amazon-ssm-agent.service"],
@@ -212,6 +213,7 @@ class BuilderCleanupContainerTests(unittest.TestCase):
                 self.assertNotEqual(row["returncode"], 0)
                 self.assertEqual(len(row["remaining"]), 11)
                 self.assertFalse(row["marker"])
+                self.assertFalse(row["fresh_machine_id_mountpoint"])
                 self.assertFalse(any(call[0] == "cloud-init" for call in row["calls"]))
 
 if __name__ == "__main__":
