@@ -3,6 +3,7 @@
 import re
 from datetime import UTC, datetime, timedelta
 
+from src.shared import domain_bootstrap_components_repeat as repeated_components
 from src.shared.domain_bootstrap_acquisition import KIND as ACQUISITION_KIND
 from src.shared.domain_bootstrap_acquisition import extension_boundary, validate_precomponent_failures, validate_source_prefix
 from src.shared.domain_bootstrap_boundary import qualified_source, validate_attempt_extension
@@ -26,7 +27,8 @@ def validate(value, *, require_fresh=True):
     expiry = datetime.fromisoformat(value["expires_at"])
     if (
         value.get("version") != 1
-        or value.get("evidence_kind") not in {"bootstrap-journal-barrier-v1", DENIED_KIND, RETAINED_KIND, COMPONENTS_KIND, *REVOKED_KINDS}
+        or value.get("evidence_kind")
+        not in {"bootstrap-journal-barrier-v1", DENIED_KIND, RETAINED_KIND, COMPONENTS_KIND, repeated_components.KIND, *REVOKED_KINDS}
         or value.get("record_id") != record_id(value)
         or checked.tzinfo is None
         or expiry.tzinfo is None
@@ -59,7 +61,10 @@ def validate(value, *, require_fresh=True):
         )
     ):
         raise ValueError("bootstrap source boundary is unavailable or expired")
-    if value["evidence_kind"] == COMPONENTS_KIND:
+    if value["evidence_kind"] == repeated_components.KIND:
+        repeated_components.validate_source(source)
+        repeated_components.validate(value)
+    elif value["evidence_kind"] == COMPONENTS_KIND:
         validate_components_source(source)
         validate_components(value)
     elif value["evidence_kind"] in REVOKED_KINDS:
@@ -90,7 +95,7 @@ def validate(value, *, require_fresh=True):
 
         closure = harness("settled_bootstrap").validate(value["settled_bootstrap"])
         if (
-            value["evidence_kind"] not in {ACQUISITION_KIND, COMPONENTS_KIND}
+            value["evidence_kind"] not in {ACQUISITION_KIND, COMPONENTS_KIND, repeated_components.KIND}
             or any(closure["operation"][k] != value[k] for k in ("operation_id", "org_id", "workspace_id", "plan_digest"))
             or closure["call"]["idempotency_key"] != value["source_key"]
             or closure["call"]["fence_token"] != value["source_fence"]

@@ -73,6 +73,10 @@ def require(value):
 
 def validate(value):
     """Validate retained history without treating it as current authority."""
+    from . import settled_bootstrap_repeat as repeated
+
+    if isinstance(value, dict) and value.get("kind") == repeated.KIND:
+        return repeated.validate(value)
     require(
         isinstance(value, dict)
         and set(value)
@@ -230,7 +234,12 @@ def journal_bound(value, row):
 
 
 async def read(connection, operation, lease, call):
-    from .provider_retry import verify_partial_source_claim
+    from . import settled_bootstrap_repeat as repeated
+    from .provider_retry import (
+        active_call_rows,
+        receipts_for,
+        verify_partial_source_claim,
+    )
 
     require(lease is not None and call is not None)
     current = await connection.fetchrow(
@@ -245,19 +254,18 @@ async def read(connection, operation, lease, call):
         "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
         operation["operation_id"],
     )
+    receipts = await receipts_for(connection, operation["operation_id"])
+    prior = None
+    if receipts:
+        prior = await repeated.predecessor(connection, operation, receipts)
+        require(len(calls) == 2)
+        calls = await active_call_rows(connection, operation["operation_id"], calls)
     require(current is not None and current_lease is not None and len(calls) == 1)
     require(all(current[k] == operation[k] for k in OPERATION_FIELDS))
     require(dict(current_lease) == dict(lease) and dict(calls[0]) == dict(call))
     await verify_partial_source_claim(connection, lease, call, closed=True)
-    # This boundary covers an original stopped bootstrap, never a second terminal
-    # settlement or a replacement of a previously consumed owner proof.
-    require(
-        not await connection.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM harness_provider_retries WHERE "
-            "operation_id=$1)",
-            operation["operation_id"],
-        )
-    )
+    # An original closure remains v1. The distinct successor boundary above
+    # verifies the immutable component retry and its retained first settlement.
     audits = await connection.fetch(
         "SELECT * FROM harness_execution_audit WHERE operation_id=$1 AND allowed "
         "AND ((event='recovery.settled' AND fence_token=$2) "
@@ -288,7 +296,8 @@ async def read(connection, operation, lease, call):
     value = validate(
         snapshot(
             {
-                "kind": KIND,
+                "kind": repeated.KIND if prior is not None else KIND,
+                **({"predecessor": prior} if prior is not None else {}),
                 "operation": {k: operation[k] for k in OPERATION_FIELDS},
                 "lease": dict(lease),
                 "call": dict(call),

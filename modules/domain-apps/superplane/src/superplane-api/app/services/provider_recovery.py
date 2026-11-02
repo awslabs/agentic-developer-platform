@@ -1,8 +1,8 @@
 """Fresh decisions for the original planning call rejected before credentials."""
 
 import json
-from decimal import Decimal
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from harness_jobs.provider_retry import active_call_rows
 
@@ -245,11 +245,12 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
         idempotency_key,
         max_runtime_seconds=None,
     ):
-        from harness_jobs.settled_bootstrap import read, review_terms
         from harness_jobs.bootstrap_runtime_authorization import (
             MAX_BOOTSTRAP_RUNTIME_SECONDS,
             SETTLED_REAUTHORIZATION_KIND,
         )
+        from harness_jobs.settled_bootstrap import read, review_terms
+
         from app.models.operation_approval import OperationApproval
 
         _, operation = await self.original(workspace_id)
@@ -262,9 +263,10 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
                 "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
                 operation["operation_id"],
             )
+            calls = await active_call_rows(connection, operation["operation_id"], calls)
             if len(calls) != 1:
                 raise ApprovalDenied(
-                    "settled bootstrap requires its original unique call"
+                    "settled bootstrap requires its unique active call"
                 )
             closure = await read(connection, operation, lease, calls[0])
         async with self.sessions() as session:
@@ -293,11 +295,11 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
 
     @classmethod
     def authority_lifetime_seconds(cls, original, review_terms):
-        from harness_jobs.settled_bootstrap import review_runtime
         from harness_jobs.bootstrap_runtime_authorization import (
             settled_runtime_amendment,
         )
         from harness_jobs.identity import OperationRefused
+        from harness_jobs.settled_bootstrap import review_runtime
 
         try:
             return settled_runtime_amendment(
@@ -325,10 +327,11 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
         return ticket
 
     async def before_decision(self, session, row, result):
-        from sqlalchemy import select
         from harness_jobs.settled_bootstrap import digest, read
-        from app.models.operation_budget import OperationBudgetReservation
+        from sqlalchemy import select
+
         from app.models.operation_approval import OperationApproval
+        from app.models.operation_budget import OperationBudgetReservation
 
         await super().before_decision(session, row, result)
         if result != "allowed-once":
@@ -354,6 +357,7 @@ class SettledBootstrapRecoveryService(UnstartedBootstrapRecoveryService):
                 "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
                 row.operation_id,
             )
+            calls = await active_call_rows(connection, row.operation_id, calls)
             if len(calls) != 1:
                 raise ApprovalDenied("settled bootstrap source changed")
             closure = await read(connection, operation, lease, calls[0])
