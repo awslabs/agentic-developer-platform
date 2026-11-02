@@ -247,6 +247,18 @@ def run_alembic(url: str, *args: str) -> subprocess.CompletedProcess:
     # it a runner can load a different libpython and lose the installed packages.
     # Preserve interpreter configuration without inheriting production DB/AWS env.
     runtime_env = {name: os.environ[name] for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "PYTHONHOME", "PYTHONUSERBASE") if name in os.environ}
+    python_paths = [GATEWAY_ROOT]
+    # Packaged qualification mounts tests at /app/tests and uses installed
+    # dependencies. Add sibling sources only for the repository checkout layout.
+    if GATEWAY_ROOT.name == "gateway" and GATEWAY_ROOT.parent.name == "modules":
+        python_paths.extend(
+            path
+            for path in (
+                GATEWAY_ROOT.parent / "L5-services/src",
+                GATEWAY_ROOT.parent.parent / "libs/python/adp-common/src",
+            )
+            if path.is_dir()
+        )
     return subprocess.run(
         [sys.executable, "-m", "alembic", *args],
         cwd=GATEWAY_ROOT,
@@ -257,9 +269,7 @@ def run_alembic(url: str, *args: str) -> subprocess.CompletedProcess:
             "PATH": "/usr/bin:/bin:/usr/local/bin",
             "BG_DATABASE_URL": to_async_url(url),
             "BG_RDS_IAM_AUTH": "false",
-            "PYTHONPATH": os.pathsep.join(
-                map(str, [GATEWAY_ROOT, GATEWAY_ROOT.parent / "L5-services/src", GATEWAY_ROOT.parents[1] / "libs/python/adp-common/src"])
-            ),
+            "PYTHONPATH": os.pathsep.join(map(str, python_paths)),
         },
         check=False,
     )
