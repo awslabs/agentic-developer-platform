@@ -2,6 +2,7 @@ import copy
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
 from src.shared.domain_planning_recovery import record_id, validate
 
 

@@ -17,7 +17,6 @@ RUN python -c 'import sys; assert sys.version_info[:2] == (3, 12), "Python 3.12 
 
 # Copy dependency spec and install
 COPY pyproject.toml .
-RUN pip install --no-cache-dir --prefix=/install .
 
 # Stage the maintained auth, contracts, shared executor, account and workspace
 # lifecycle packages from the same reviewed checkout. Docker's component context
@@ -49,11 +48,15 @@ RUN set -eu; \
         exit 1; \
       fi; \
     done; \
-    pip install --no-cache-dir --prefix=/install \
+    pip install --no-cache-dir --prefix=/install . \
       ./vendor/superplane-auth ./vendor/superplane-contracts ./vendor/harness-jobs \
       ./vendor/account-factory ./vendor/account-provisioning \
       ./vendor/superplane-bootstrap ./vendor/workspace-provisioning \
       ./vendor/superplane-executor
+
+# Resolve the API and its local packages together. Repeated prefix installs can
+# retain metadata from an older dependency beside newly downloaded code.
+RUN PYTHONPATH=/install/lib/python3.12/site-packages python -m pip check
 
 # Exercise installed wheels and their maintained data during the remote image
 # build, without importing the source checkout or contacting a provider.
