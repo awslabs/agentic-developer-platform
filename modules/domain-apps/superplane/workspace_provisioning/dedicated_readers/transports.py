@@ -201,7 +201,7 @@ class Issuer:
             "Reader namespace or ServiceAccount was replaced",
         )
 
-    def issue(self, selected, target):
+    def issue(self, selected, target, authorize):
         from kubernetes import client
 
         with (
@@ -210,6 +210,7 @@ class Issuer:
         ):
             core = client.CoreV1Api(api)
             self.identities(core, target)
+            authorize()
             result = core.create_namespaced_service_account_token(
                 target["service_account"],
                 target["namespace"],
@@ -224,6 +225,7 @@ class Issuer:
                 _request_timeout=8,
             )
             self.identities(core, target)
+            authorize()
             return (
                 result.status.token,
                 result.status.expiration_timestamp.isoformat(),
