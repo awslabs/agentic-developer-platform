@@ -346,6 +346,8 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         <label className="block"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Enable configuration</label>
         <SecurityLimits value={limits} onChange={value => { setLimits(value); setLimitsTouched(true); }} />
         </fieldset>
+        <p>Save setup, selected capabilities, manual triggers and daily schedules together before reviewing owner consent or starting provider setup.</p>
+        <button form={formId} className="product-primary" type="submit" disabled={busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save Security configuration</button>
         </form>
       </>}
       <L5OwnerConsent service="security" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={busy || conflicted || evidenceUncertain} />
@@ -355,7 +357,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
     </ServiceSection>
     <ServiceSection service="security" step="capabilities" description="Choose what Security should assess for this Product.">
       <CapabilitySummary service="security" capabilities={options?.capabilities ?? []} selected={capabilities} />
-      <p>Select capabilities below, then complete setup and owner authorization before running an assessment.</p>
+      <p>Select capabilities below, then use Save Security configuration in Setup and review owner authorization before running an assessment.</p>
       {options ? <div onChangeCapture={markEdited}>
         <fieldset disabled={editingLocked}><legend>Security capabilities</legend>
           {options.capabilities.map(capability => <label className="block" key={capability}>
@@ -434,8 +436,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
             </div>;
           })}
         </fieldset>
-        <button form={formId} className="product-primary" type="submit" disabled={busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save Security configuration</button>
-        <p>Save all choices together, then start provider setup or an assessment separately.</p>
+        <p>Use Save Security configuration in Setup to save all choices together, then start an assessment separately.</p>
       </fieldset>}
       {assessmentsPanel ?? <p>Save configuration and prepare a binding before starting assessments. Run history will appear here.</p>}
     </ServiceSection>

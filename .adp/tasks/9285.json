@@ -1,0 +1,748 @@
+{
+  "version": 2,
+  "issue": 9285,
+  "updated_at": "2026-11-02T02:02:00.997Z",
+  "node_address": "gitlab-runners-9283-r2/epic-9283/acceptance/workflows-and-runbook",
+  "flow_id": "8ca31f07-2f00-4d1d-b5fa-6f7bf78f020b",
+  "plan": [
+    {
+      "id": "delivery",
+      "title": "Make runner deployment and teardown repeatable without weakening safety gates",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "live",
+      "title": "Confirm the deployed runner actually meets the acceptance contract",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-t2",
+        "AC-02-t2",
+        "AC-03-t2",
+        "SCN-01-t2"
+      ],
+      "completed": 0,
+      "total": 4
+    },
+    {
+      "id": "probes",
+      "title": "Make isolation and privilege failures observable and independently checkable",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-c3",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "secrets",
+      "title": "Prevent runner secrets from leaking during deployment",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "procedure",
+      "title": "Give operators a repeatable and safe dev acceptance procedure",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "review-repair",
+      "title": "Correct the four reviewed runner delivery failures",
+      "status": "done",
+      "taskIds": [
+        "repair-R1",
+        "repair-R2",
+        "repair-R3",
+        "repair-R4",
+        "repair-validation"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "console-repair",
+      "title": "Collect SDK-decoded host evidence without weakening validation",
+      "status": "done",
+      "taskIds": [
+        "repair-F1",
+        "repair-F1-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Add guarded runner check, trusted build, apply and destroy workflows",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gitlab-runners-check.yml"
+      ],
+      "note": "Previously completed status retained; workflows were not changed or revalidated in this bounded repair.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make runner deployment and teardown repeatable without weakening safety gates"
+      },
+      "commits": [
+        "f99c894",
+        "24f1191",
+        "5f1921b",
+        "ed3809b",
+        "7f69f98",
+        "4729018"
+      ],
+      "started_at": "2026-11-01T23:48:00.523Z",
+      "finished_at": "2026-11-02T00:00:21.419Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 2,
+      "checkpoint_note": "Previously completed status retained; workflows were not changed or revalidated in this bounded repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Add independent orphan-instance reconciliation path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gitlab-runners-reconcile.yml"
+      ],
+      "note": "Previously completed status retained. No live cleanup attempted.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make runner deployment and teardown repeatable without weakening safety gates"
+      },
+      "commits": [
+        "d715d2c"
+      ],
+      "started_at": "2026-11-02T00:00:21.419Z",
+      "finished_at": "2026-11-02T00:00:21.419Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 2,
+      "checkpoint_note": "Previously completed status retained. No live cleanup attempted."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect workflow inputs and outputs to the existing runner stack",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gitlab-runners-apply.yml"
+      ],
+      "note": "Previously completed status retained; stack wiring was not changed.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make runner deployment and teardown repeatable without weakening safety gates"
+      },
+      "commits": [
+        "c85aaa7"
+      ],
+      "started_at": "2026-11-01T23:43:38.559Z",
+      "finished_at": "2026-11-01T23:48:00.523Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 2,
+      "checkpoint_note": "Previously completed status retained; stack wiring was not changed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline workflow and stack-contract tests with synthetic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        ".github/scripts/tests/test_gitlab_runners_workflows.py"
+      ],
+      "note": "Prior completion retained; workflow and stack-contract suites were not rerun in this repair.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make runner deployment and teardown repeatable without weakening safety gates"
+      },
+      "commits": [
+        "6ddb339"
+      ],
+      "started_at": "2026-11-01T23:48:00.523Z",
+      "finished_at": "2026-11-01T23:48:00.523Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained; workflow and stack-contract suites were not rerun in this repair."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Observe group isolation, three cold starts and idle cleanup on live dev",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/source-control/gitlab/docs/runners.md"
+      ],
+      "note": "Unchanged: delivery owner under #9291 needs authorized deployment, private fixtures, reviewed plans and independent live evidence.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm the deployed runner actually meets the acceptance contract"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: delivery owner under #9291 needs authorized deployment, private fixtures, reviewed plans and independent live evidence."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Define real Docker job network and privilege-negative probes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/executor.gitlab-ci.yml"
+      ],
+      "note": "Previously completed status retained. Offline executor and network-probe tests pass in the current acceptance suite.",
+      "planStep": {
+        "id": "probes",
+        "title": "Make isolation and privilege failures observable and independently checkable"
+      },
+      "commits": [
+        "d5d641e"
+      ],
+      "started_at": "2026-11-02T00:00:21.419Z",
+      "finished_at": "2026-11-02T00:06:47.636Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed status retained. Offline executor and network-probe tests pass in the current acceptance suite."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Verify private GitLab, EC2/ASG and manager evidence against fixture schema",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/dispatch.py",
+        "modules/source-control/gitlab/tests/acceptance/verify.py"
+      ],
+      "note": "Previously completed status retained. Acceptance-package regressions pass; IPv6 requirements remain unchanged.",
+      "planStep": {
+        "id": "probes",
+        "title": "Make isolation and privilege failures observable and independently checkable"
+      },
+      "commits": [
+        "1b51697",
+        "86376c8",
+        "aa5e537"
+      ],
+      "started_at": "2026-11-02T00:06:47.636Z",
+      "finished_at": "2026-11-02T00:22:01.712Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed status retained. Acceptance-package regressions pass; IPv6 requirements remain unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline executor and network-probe tests with synthetic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/tests/test_executor_probe.py",
+        "modules/source-control/gitlab/tests/acceptance/tests/test_probe.py"
+      ],
+      "note": "Revalidated within the current acceptance suite: 212 tests and 36 subtests passed overall.",
+      "planStep": {
+        "id": "probes",
+        "title": "Make isolation and privilege failures observable and independently checkable"
+      },
+      "started_at": "2026-11-02T00:06:47.636Z",
+      "finished_at": "2026-11-02T00:06:47.636Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within the current acceptance suite: 212 tests and 36 subtests passed overall."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run Docker network and privilege negatives on live dev",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c3"
+      ],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/executor.gitlab-ci.yml"
+      ],
+      "note": "Unchanged: delivery owner under #9291 needs qualified runners and listening private targets. Dev IPv6 evidence awaits an owner decision.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm the deployed runner actually meets the acceptance contract"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: delivery owner under #9291 needs qualified runners and listening private targets. Dev IPv6 evidence awaits an owner decision."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep runner credentials and CA material out of workflow logs and artifacts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gitlab-runners-apply.yml",
+        ".github/workflows/gitlab-runners-destroy.yml"
+      ],
+      "note": "Previously completed status retained. Workflow private-output handling is unchanged; live logs remain uninspected.",
+      "planStep": {
+        "id": "secrets",
+        "title": "Prevent runner secrets from leaking during deployment"
+      },
+      "commits": [
+        "988a7ad"
+      ],
+      "started_at": "2026-11-02T00:22:01.712Z",
+      "finished_at": "2026-11-02T00:30:02.472Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed status retained. Workflow private-output handling is unchanged; live logs remain uninspected."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run synthetic secret canary workflow-safety checks",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        ".github/scripts/tests/test_gitlab_runners_workflows.py"
+      ],
+      "note": "Prior completion retained; workflow canary checks were not rerun in this repair.",
+      "planStep": {
+        "id": "secrets",
+        "title": "Prevent runner secrets from leaking during deployment"
+      },
+      "commits": [
+        "5e7be68"
+      ],
+      "started_at": "2026-11-02T00:30:02.472Z",
+      "finished_at": "2026-11-02T00:30:02.472Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; workflow canary checks were not rerun in this repair."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Inspect full live apply logs and artifacts for token and CA canaries",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/docs/runners.md"
+      ],
+      "note": "Unchanged: delivery owner under #9291 needs an authorized apply and private log/artifact inspection.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm the deployed runner actually meets the acceptance contract"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: delivery owner under #9291 needs an authorized apply and private log/artifact inspection."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Document registration, deployment, qualification, acceptance, rotation and teardown",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/docs/runners.md"
+      ],
+      "note": "Previously completed status retained. Documentation was not changed.",
+      "planStep": {
+        "id": "procedure",
+        "title": "Give operators a repeatable and safe dev acceptance procedure"
+      },
+      "commits": [
+        "6557518"
+      ],
+      "started_at": "2026-11-02T00:30:02.472Z",
+      "finished_at": "2026-11-02T00:34:28.159Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed status retained. Documentation was not changed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run offline runbook assertions and public documentation scanner",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/tests/test_runbook.py"
+      ],
+      "note": "Runbook assertions pass in the current acceptance suite after correcting subprocess PATH. Prior documentation-scan completion retained; scanner was not rerun because documentation is unchanged.",
+      "planStep": {
+        "id": "procedure",
+        "title": "Give operators a repeatable and safe dev acceptance procedure"
+      },
+      "commits": [
+        "1c96414"
+      ],
+      "started_at": "2026-11-02T00:34:28.159Z",
+      "finished_at": "2026-11-02T00:34:28.159Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 1,
+      "checkpoint_note": "Runbook assertions pass in the current acceptance suite after correcting subprocess PATH. Prior documentation-scan completion retained; scanner was not rerun because documentation is unchanged."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Record every live attempt and post sanitized acceptance results to the epic",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/docs/runners.md"
+      ],
+      "note": "Unchanged: delivery owner under #9291 needs authorized dev readiness and privately retained raw AC-01–03 evidence.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm the deployed runner actually meets the acceptance contract"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: delivery owner under #9291 needs authorized dev readiness and privately retained raw AC-01–03 evidence."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run full offline build, rendered-stack and reconciliation checks with synthetic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/builder/infra/tests/test_check_plan.py",
+        ".github/scripts/tests/test_gitlab_runners_workflows.py"
+      ],
+      "note": "Prior completion retained. Build, Terraform and reconciliation checks were not rerun for this parser-only repair. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Make runner deployment and teardown repeatable without weakening safety gates"
+      },
+      "started_at": "2026-11-02T00:00:21.419Z",
+      "finished_at": "2026-11-02T00:00:21.419Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Build, Terraform and reconciliation checks were not rerun for this parser-only repair. Remote CI remains controller-owned."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Collect early-denial and failed-bootstrap evidence from retained host and provider observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/collect_host.py",
+        "modules/source-control/gitlab/tests/acceptance/host_journal.py",
+        "modules/source-control/gitlab/tests/acceptance/verify.py",
+        "modules/source-control/gitlab/runners/image/adp-job-observer.service"
+      ],
+      "note": "Corrected the assigned SDK console-decoding defect. Stubbed provider collection and retained-history tests pass; no live host verification occurred.",
+      "planStep": {
+        "id": "probes",
+        "title": "Make isolation and privilege failures observable and independently checkable"
+      },
+      "commits": [
+        "f5b8fb9"
+      ],
+      "started_at": "2026-11-02T00:34:28.159Z",
+      "finished_at": "2026-11-02T00:43:42.694Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 1,
+      "checkpoint_note": "Corrected the assigned SDK console-decoding defect. Stubbed provider collection and retained-history tests pass; no live host verification occurred."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline independent pipeline and evidence-correlation tests with synthetic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/tests/test_verify.py"
+      ],
+      "note": "Revalidated in the current acceptance suite. No live GitLab job ran.",
+      "planStep": {
+        "id": "probes",
+        "title": "Make isolation and privilege failures observable and independently checkable"
+      },
+      "started_at": "2026-11-02T00:22:01.712Z",
+      "finished_at": "2026-11-02T00:22:01.712Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current acceptance suite. No live GitLab job ran."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline cold-start, restart and failed-bootstrap evidence tests with synthetic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/tests/test_host_journal.py",
+        "modules/source-control/gitlab/tests/acceptance/tests/test_verify.py",
+        "modules/source-control/gitlab/tests/acceptance/tests/test_runbook.py"
+      ],
+      "note": "Revalidated in the current acceptance suite, including the new real-SDK-handler regression. Synthetic evidence is not live acceptance.",
+      "planStep": {
+        "id": "probes",
+        "title": "Make isolation and privilege failures observable and independently checkable"
+      },
+      "commits": [
+        "6ec116e"
+      ],
+      "started_at": "2026-11-02T00:43:42.694Z",
+      "finished_at": "2026-11-02T00:43:42.694Z",
+      "run_id": "orch:5a8a43fa-1a7e-5ec2-9d71-ac0e989a215d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the current acceptance suite, including the new real-SDK-handler regression. Synthetic evidence is not live acceptance."
+    },
+    {
+      "id": "repair-R1",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Accept legitimate runner resources in saved apply and destroy plans",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/runner-stack-plan-guard.py"
+      ],
+      "note": "Previously completed repair retained; not changed or revalidated in this batch.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Correct the four reviewed runner delivery failures"
+      },
+      "started_at": "2026-11-02T01:08:46.274Z",
+      "finished_at": "2026-11-02T01:08:46.274Z",
+      "run_id": "bba0c7ed-2425-5cf3-87d6-ab32aa0570a8",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed repair retained; not changed or revalidated in this batch."
+    },
+    {
+      "id": "repair-R2",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Allow verified no-op plans to reach credential-rotation rollout",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/scripts/deployment_guard.py"
+      ],
+      "note": "Previously completed repair retained; not changed or revalidated in this batch.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Correct the four reviewed runner delivery failures"
+      },
+      "started_at": "2026-11-02T01:08:46.274Z",
+      "finished_at": "2026-11-02T01:08:46.274Z",
+      "run_id": "bba0c7ed-2425-5cf3-87d6-ab32aa0570a8",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed repair retained; not changed or revalidated in this batch."
+    },
+    {
+      "id": "repair-R3",
+      "kind": "code",
+      "criterion": "R3",
+      "title": "Trust the private GitLab CA in the executor network probe",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/executor.gitlab-ci.yml"
+      ],
+      "note": "Previously completed repair retained. Related probe regressions pass in the current acceptance suite.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Correct the four reviewed runner delivery failures"
+      },
+      "started_at": "2026-11-02T01:08:46.274Z",
+      "finished_at": "2026-11-02T01:08:46.274Z",
+      "run_id": "bba0c7ed-2425-5cf3-87d6-ab32aa0570a8",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed repair retained. Related probe regressions pass in the current acceptance suite."
+    },
+    {
+      "id": "repair-R4",
+      "kind": "code",
+      "criterion": "R4",
+      "title": "Retain failed image-build recovery receipts without overwriting success",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/scripts/build_runtime_images.py",
+        "modules/source-control/gitlab/docs/runners.md"
+      ],
+      "note": "Previously completed repair retained; build receipt behavior was not changed or revalidated in this batch.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Correct the four reviewed runner delivery failures"
+      },
+      "started_at": "2026-11-02T01:08:46.274Z",
+      "finished_at": "2026-11-02T01:08:46.274Z",
+      "run_id": "bba0c7ed-2425-5cf3-87d6-ab32aa0570a8",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed repair retained; build receipt behavior was not changed or revalidated in this batch."
+    },
+    {
+      "id": "repair-validation",
+      "kind": "test",
+      "criterion": "R1–R4",
+      "title": "Verify repaired behavior and affected safety contracts",
+      "status": "done",
+      "covers": [
+        "repair-R1",
+        "repair-R2",
+        "repair-R3",
+        "repair-R4"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/tests/test_runner_stack_guards.py",
+        "modules/source-control/gitlab/runners/tests/test_activate_manager.py",
+        "modules/source-control/gitlab/runners/tests/test_runtime_images.py",
+        "modules/source-control/gitlab/tests/acceptance/tests/test_probe.py"
+      ],
+      "note": "Prior repair-validation completion retained. This batch does not claim a fresh run of the earlier 350-test or Terraform suites.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Correct the four reviewed runner delivery failures"
+      },
+      "started_at": "2026-11-02T01:08:46.274Z",
+      "finished_at": "2026-11-02T01:08:46.274Z",
+      "run_id": "bba0c7ed-2425-5cf3-87d6-ab32aa0570a8",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair-validation completion retained. This batch does not claim a fresh run of the earlier 350-test or Terraform suites."
+    },
+    {
+      "id": "repair-F1",
+      "kind": "code",
+      "criterion": "F1",
+      "title": "Consume SDK-decoded console text while preserving journal validation",
+      "status": "done",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/collect_host.py"
+      ],
+      "note": "Removed the redundant outer base64 decode. Individual payload decoding and existing security checks remain intact. Repair is local and uncommitted.",
+      "planStep": {
+        "id": "console-repair",
+        "title": "Collect SDK-decoded host evidence without weakening validation"
+      },
+      "started_at": "2026-11-02T02:02:00.997Z",
+      "finished_at": "2026-11-02T02:02:00.997Z",
+      "run_id": "758bc2f5-23e9-5f63-a6e7-558e8b5ec045",
+      "attempt": 1,
+      "checkpoint_note": "Removed the redundant outer base64 decode. Individual payload decoding and existing security checks remain intact. Repair is local and uncommitted."
+    },
+    {
+      "id": "repair-F1-tests",
+      "kind": "test",
+      "criterion": "F1",
+      "title": "Reproduce SDK decoding and verify collection and acceptance regressions",
+      "status": "done",
+      "covers": [
+        "repair-F1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/tests/test_host_journal.py"
+      ],
+      "note": "Actual Boto3/Botocore 1.43.123 handler with Stubber reproduced F1 before repair and passes afterward. Corrected mock representations and added byte-limit coverage. Focused suite: 13 tests and 14 subtests passed. Full acceptance suite: 212 tests and 36 subtests passed. Whitespace check passed; no AWS calls.",
+      "planStep": {
+        "id": "console-repair",
+        "title": "Collect SDK-decoded host evidence without weakening validation"
+      },
+      "started_at": "2026-11-02T02:02:00.997Z",
+      "finished_at": "2026-11-02T02:02:00.997Z",
+      "run_id": "758bc2f5-23e9-5f63-a6e7-558e8b5ec045",
+      "attempt": 1,
+      "checkpoint_note": "Actual Boto3/Botocore 1.43.123 handler with Stubber reproduced F1 before repair and passes afterward. Corrected mock representations and added byte-limit coverage. Focused suite: 13 tests and 14 subtests passed. Full acceptance suite: 212 tests and 36 subtests passed. Whitespace check passed; no AWS calls."
+    }
+  ]
+}

@@ -1,17 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { apiClient } from '@/services/api';
 import DevOpsOperations from '@/pages/products/services/DevOpsOperations';
 import { checkInvestigationReadiness } from '@/services/devOpsReadiness';
-import { configureDevOpsPrevention, getDevOpsBinding, getDevOpsPrevention, getDevOpsPublication, launchDevOpsBrowser, listDevOpsBindings, listDevOpsEvents, listDevOpsFindings, listDevOpsResults, listDevOpsRuns, startDevOpsBindingOperation, submitDevOpsRun } from '@/services/l5Services';
+import { checkNativeEligibility } from '@/services/devOpsNativeAccess';
+import { readDevOpsInvestigationReport } from '@/services/devopsInvestigationReport';
+import { configureDevOpsPrevention, getDevOpsBinding, getDevOpsPrevention, getDevOpsPublication, getDevOpsRun, retryDevOpsPublication, launchDevOpsBrowser, listDevOpsBindings, listDevOpsEvents, listDevOpsFindings, listDevOpsResults, listDevOpsRuns, startDevOpsBindingOperation, submitDevOpsRun } from '@/services/l5Services';
 
+vi.mock('@/services/devopsInvestigationReport', async original => ({ ...await original<typeof import('@/services/devopsInvestigationReport')>(), readDevOpsInvestigationReport: vi.fn() }));
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('@/services/devOpsReadiness', async importOriginal => ({ ...await importOriginal<typeof import('@/services/devOpsReadiness')>(), checkInvestigationReadiness: vi.fn() }));
+vi.mock('@/services/devOpsNativeAccess', async importOriginal => ({ ...await importOriginal<typeof import('@/services/devOpsNativeAccess')>(), checkNativeEligibility: vi.fn() }));
 
 vi.mock('@/services/l5Services', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/l5Services')>(),
-  configureDevOpsPrevention: vi.fn(), getDevOpsBinding: vi.fn(), getDevOpsPrevention: vi.fn(), getDevOpsPublication: vi.fn(),
+  configureDevOpsPrevention: vi.fn(), getDevOpsBinding: vi.fn(), getDevOpsPrevention: vi.fn(), getDevOpsPublication: vi.fn(), getDevOpsRun: vi.fn(), retryDevOpsPublication: vi.fn(),
   launchDevOpsBrowser: vi.fn(), listDevOpsBindings: vi.fn(), listDevOpsEvents: vi.fn(), listDevOpsFindings: vi.fn(),
   listDevOpsResults: vi.fn(), listDevOpsRuns: vi.fn(), startDevOpsBindingOperation: vi.fn(), submitDevOpsRun: vi.fn(),
 }));
@@ -21,10 +25,13 @@ const reference = { tenant_id: 'tenant-one', project_id: 'project-one', source_c
 const configuration = { value: { scope, configuration_id: 'config-one', revision: 4, hash: 'configuration-four', state: 'ready', settings: { service_id: 'devops', enabled: true, capabilities: ['investigation'], triggers: [], devops: { space_mode: 'create', integrations: [], trigger_policies: [], permitted_native_actions: [], prevention_enabled: false, browser_launch_policy: 'disabled' } } }, etag: '"configuration-four"' } as never;
 const preventionConfiguration = { ...(configuration as object), value: { ...(configuration as { value: object }).value,
   settings: { ...(configuration as { value: { settings: object } }).value.settings, capabilities: ['investigation', 'prevention'] } } } as never;
-const investigation = () => ({ ready: true, gaps: [], scope, configuration_id: 'config-one', configuration_revision: 4, configuration_hash: 'configuration-four',
+const investigation = () => {
+  const now = Date.now();
+  return { ready: true, gaps: [], scope, configuration_id: 'config-one', configuration_revision: 4, configuration_hash: 'configuration-four',
   capability: 'investigation' as const, binding_id: 'binding-one', binding_generation: 2, binding_revision: 2,
-  checked_at: new Date(Date.now() - 1_000).toISOString(), valid_until: new Date(Date.now() + 59_000).toISOString() });
-const setupConfiguration = { ...configuration as object, value: { ...(configuration as unknown as { value: object }).value, state: 'disabled', settings: { service_id: 'devops', enabled: false, capabilities: ['investigation'], triggers: [], devops: { space_mode: 'create', integrations: [], trigger_policies: [], permitted_native_actions: [], prevention_enabled: false, browser_launch_policy: 'disabled' } } } } as never;
+  checked_at: new Date(now - 1_000).toISOString(), valid_until: new Date(now + 59_000).toISOString() };
+};
+const setupConfiguration = { ...configuration as object, value: { ...(configuration as unknown as { value: object }).value, scope: { ...scope, owner_id: 'owner-one' }, state: 'disabled', settings: { service_id: 'devops', enabled: false, capabilities: ['investigation'], triggers: [], devops: { space_mode: 'create', integrations: [], trigger_policies: [], permitted_native_actions: [], prevention_enabled: false, browser_launch_policy: 'disabled' } } } } as never;
 const binding = { scope, binding_id: 'binding-one', configuration_id: 'config-one', revision: 2, generation: 2, state: 'ready', ownership: 'adp_created', connection_ref: reference,
   gaps: [], readiness: ['native_ui', 'investigation', 'prevention'].map(capability => ({ capability, state: 'ready', reason_codes: [], configuration_revision: 4, binding_generation: 2, valid_until: '2100-01-01T00:00:00Z' })) };
 const run = { scope, run_id: 'run-one', revision: 1, state: 'admitted', provider_state: 'pending', deadline_at: '2100-01-01T00:00:00Z', origin: 'adp_submitted' };
@@ -34,7 +41,7 @@ const prevention = { binding_id: 'binding-one', configuration_revision: 4, statu
 
 describe('DevOps operations', () => {
   beforeEach(() => {
-    vi.resetAllMocks();
+    vi.resetAllMocks(); sessionStorage.clear();
     vi.mocked(listDevOpsBindings).mockResolvedValue({ items: [binding] } as never);
     vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [run] } as never);
     vi.mocked(listDevOpsResults).mockResolvedValue({ items: [result] } as never);
@@ -42,7 +49,8 @@ describe('DevOps operations', () => {
     vi.mocked(listDevOpsEvents).mockResolvedValue({ items: [{ event_id: 'event-one', binding_id: 'binding-one', scope, origin: 'native_event', state: 'reconciled', received_at: '2026-01-01T00:00:00Z', result_ref: reference }] });
     vi.mocked(getDevOpsPrevention).mockResolvedValue(prevention as never);
     vi.mocked(checkInvestigationReadiness).mockImplementation(async () => investigation());
-    vi.mocked(startDevOpsBindingOperation).mockResolvedValue({ value: { operation_id: 'operation-one', state: 'accepted', action: 'create', revision: 1, gaps: [] }, etag: '"operation-one"' } as never);
+    vi.mocked(checkNativeEligibility).mockImplementation(async () => ({ ...investigation(), capability: 'native_ui' }));
+    vi.mocked(startDevOpsBindingOperation).mockImplementation(async (_product, _project, request) => ({ value: { operation_id: 'operation-one', state: 'accepted', action: request.action, revision: 1, gaps: [] }, etag: '"operation-one"' }));
     vi.mocked(submitDevOpsRun).mockResolvedValue({ value: run, etag: '"run-one"' } as never);
     vi.mocked(listDevOpsFindings).mockResolvedValue({ items: [{ finding_id: 'finding-one', claim: 'Needs review', validation: 'candidate', source_refs: [] }] } as never);
     vi.mocked(getDevOpsPublication).mockResolvedValue({ publication_id: 'publication-one', result_id: 'result-one', state: 'retry_wait' } as never);
@@ -71,6 +79,34 @@ describe('DevOps operations', () => {
     expect(screen.getByText(/investigation: blocked; stale or unverified/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
+  });
+
+  it('checks native access from real observations without synthetic native readiness or automatic launch', async () => {
+    vi.mocked(getDevOpsBinding).mockResolvedValue({ value: { ...binding, readiness: [{ kind: 'resource_access', observation: {} }] }, etag: '"binding-two"' } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    await selectBinding(false);
+    expect(checkNativeEligibility).not.toHaveBeenCalled();
+    expect(launchDevOpsBrowser).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
+    expect(checkNativeEligibility).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 4);
+    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeEnabled();
+    expect(launchDevOpsBrowser).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh DevOps readback' }));
+    await selectBinding(false);
+    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
+  });
+
+  it.each(['expired', 'wrong-binding', 'wrong-revision'])('rejects a %s native eligibility response', async mismatch => {
+    vi.mocked(checkNativeEligibility).mockImplementation(async () => ({ ...investigation(), capability: 'native_ui',
+      ...(mismatch === 'expired' ? { valid_until: new Date(Date.now() - 1_000).toISOString() }
+        : mismatch === 'wrong-binding' ? { binding_id: 'foreign' } : { configuration_revision: 5 }) }));
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    await selectBinding(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Native UI access could not be confirmed');
+    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
+    expect(launchDevOpsBrowser).not.toHaveBeenCalled();
   });
 
   it('checks real Investigation-only binding observations without requesting Prevention authority', async () => {
@@ -229,9 +265,81 @@ describe('DevOps operations', () => {
   it('shows results, native origin, finding and publication readback without claiming completion', async () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await screen.findByText(/Result result-one: partial coverage; origin native/);
-    await userEvent.click(screen.getByRole('button', { name: 'View findings and publication' }));
+    await userEvent.click(screen.getByRole('button', { name: 'View result' }));
     expect(await screen.findByText(/Needs review: candidate/)).toBeInTheDocument();
     expect(screen.getByText(/Context publication publication-one: retry_wait/)).toBeInTheDocument();
+  });
+
+  it.each(['success', 'denial'])('ignores a delayed publication retry %s after selecting another result', async outcome => {
+    const next = { ...result, result_id: 'result-two', publication_id: 'publication-two' };
+    vi.mocked(listDevOpsResults).mockResolvedValue({ items: [result, next] } as never);
+    vi.mocked(getDevOpsPublication).mockImplementation(async (_product, _project, id) => ({ publication_id: id,
+      result_id: id === 'publication-one' ? 'result-one' : 'result-two', state: 'retry_wait' }) as never);
+    let resolve!: (value: Awaited<ReturnType<typeof retryDevOpsPublication>>) => void;
+    let reject!: (error: unknown) => void;
+    const pending = new Promise<Awaited<ReturnType<typeof retryDevOpsPublication>>>((done, fail) => { resolve = done; reject = fail; });
+    vi.mocked(retryDevOpsPublication).mockReturnValue(pending);
+    const onAccessDenied = vi.fn();
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    const view = await screen.findAllByRole('button', { name: 'View result' });
+    await userEvent.click(view[0]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry publication' }));
+    expect(retryDevOpsPublication).toHaveBeenCalledWith('product-one', 'project-one', 'publication-one', 'Retry scoped Context publication');
+    await userEvent.click(view[1]);
+    await screen.findByText(/Context publication publication-two: retry_wait/);
+    await act(async () => {
+      if (outcome === 'success') resolve({ publication_id: 'publication-one', result_id: 'result-one', state: 'published' } as never);
+      else reject({ status: 403 });
+      await pending.catch(() => undefined);
+    });
+    expect(screen.getByText(/Context publication publication-two: retry_wait/)).toBeInTheDocument();
+    expect(screen.queryByText(/Context publication publication-one/)).not.toBeInTheDocument();
+    expect(onAccessDenied).not.toHaveBeenCalled();
+  });
+
+  it.each(['success', 'denial'])('ignores a delayed run refresh %s after changing project scope', async outcome => {
+    let resolve!: (value: Awaited<ReturnType<typeof getDevOpsRun>>) => void;
+    let reject!: (error: unknown) => void;
+    const pending = new Promise<Awaited<ReturnType<typeof getDevOpsRun>>>((done, fail) => { resolve = done; reject = fail; });
+    vi.mocked(getDevOpsRun).mockReturnValue(pending);
+    const onAccessDenied = vi.fn();
+    const { rerender } = render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Refresh run' }));
+    const next = JSON.parse(JSON.stringify(configuration));
+    next.value.scope = { ...scope, project_id: 'project-two' };
+    vi.mocked(listDevOpsBindings).mockResolvedValue({ items: [] } as never);
+    vi.mocked(listDevOpsResults).mockResolvedValue({ items: [] } as never);
+    vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [{ ...run, scope: next.value.scope, state: 'running' }] } as never);
+    rerender(<DevOpsOperations productId="product-one" projectId="project-two" configuration={next} onAccessDenied={onAccessDenied} />);
+    await screen.findByText(/Run run-one: running/);
+    await act(async () => {
+      if (outcome === 'success') resolve({ value: { ...run, state: 'succeeded', revision: 2 }, etag: '"2"' } as never);
+      else reject({ status: 403 });
+      await pending.catch(() => undefined);
+    });
+    expect(screen.getByText(/Run run-one: running/)).toBeInTheDocument();
+    expect(screen.queryByText(/Run run-one: succeeded/)).not.toBeInTheDocument();
+    expect(onAccessDenied).not.toHaveBeenCalled();
+  });
+
+  it.each(['publication_id', 'result_id'])('rejects a publication retry with a different %s', async field => {
+    vi.mocked(retryDevOpsPublication).mockResolvedValue({ publication_id: 'publication-one', result_id: 'result-one', state: 'published', [field]: 'foreign' } as never);
+    const onAccessDenied = vi.fn();
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry publication' }));
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalledOnce());
+    expect(screen.queryByText(/Context publication/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/foreign/)).not.toBeInTheDocument();
+  });
+
+  it('rejects a run refresh for a different run identity', async () => {
+    vi.mocked(getDevOpsRun).mockResolvedValue({ value: { ...run, run_id: 'another-run' }, etag: '"1"' } as never);
+    const onAccessDenied = vi.fn();
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Refresh run' }));
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalledOnce());
+    expect(screen.queryByText(/Run another-run/)).not.toBeInTheDocument();
   });
 
   it('separates setup, capability readiness, execution and evidence without losing run edits', async () => {
@@ -325,19 +433,22 @@ describe('DevOps operations', () => {
     const onAccessDenied = vi.fn();
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
     await selectBinding();
+    await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
     await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
-    await waitFor(() => expect(onAccessDenied).toHaveBeenCalled());
-    expect(screen.queryByText(/Binding binding-one: ready/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Native UI access could not be confirmed');
+    expect(onAccessDenied).not.toHaveBeenCalled();
+    expect(screen.getByText(/Binding binding-one: ready/)).toBeInTheDocument();
     expect(screen.queryByText(/SigninToken/)).not.toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent('access is unavailable');
+    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
   });
 
   it('rejects an invalid returned destination without displaying the ticket', async () => {
     vi.mocked(launchDevOpsBrowser).mockResolvedValue({ binding_id: 'binding-one', launch_url: 'https://example.invalid/?SigninToken=private-ticket', expires_at: '2100-01-01T00:00:00Z' });
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding();
+    await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
     await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Native launch is unavailable');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Native UI access could not be confirmed');
     expect(screen.queryByText(/private-ticket/)).not.toBeInTheDocument();
   });
   async function attachEvidence(subject: 'native_ui' | 'run_submission') {
@@ -369,8 +480,10 @@ describe('DevOps operations', () => {
     vi.mocked(launchDevOpsBrowser).mockRejectedValue(new Error('Lost response'));
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding(); await attachEvidence('native_ui');
+    await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
     await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Do not repeat an uncertain SSO launch');
+    await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
     await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
     expect(launchDevOpsBrowser).toHaveBeenCalledTimes(1);
     expect(launchDevOpsBrowser).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 4, 'challenge-original');
@@ -383,6 +496,7 @@ describe('DevOps operations', () => {
     vi.mocked(launchDevOpsBrowser).mockResolvedValue({ binding_id: 'binding-one', launch_url: launchUrl, expires_at: '2100-01-01T00:00:00Z', observation_receipt_id: 'issued' });
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding(); await attachEvidence('native_ui');
+    await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
     await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
     const continueLaunch = await screen.findByRole('button', { name: 'Continue with issued SSO launch' });
     expect(open).not.toHaveBeenCalled();
@@ -391,6 +505,147 @@ describe('DevOps operations', () => {
     expect(launchDevOpsBrowser).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/private-ticket/)).not.toBeInTheDocument();
     open.mockRestore();
+  });
+
+  it('appends all history pages without duplicates or replacing a newer run readback', async () => {
+    vi.mocked(listDevOpsRuns).mockResolvedValueOnce({ items: [run], next_cursor: 'run-page' } as never)
+      .mockResolvedValueOnce({ items: [run, { ...run, run_id: 'run-two' }] } as never);
+    vi.mocked(listDevOpsResults).mockResolvedValueOnce({ items: [result], next_cursor: 'result-page' } as never)
+      .mockResolvedValueOnce({ items: [result, { ...result, result_id: 'result-two' }] } as never);
+    vi.mocked(getDevOpsRun).mockResolvedValue({ value: { ...run, revision: 3, state: 'running' } } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Refresh run' }));
+    await screen.findByText(/Run run-one: running/);
+    await userEvent.click(screen.getByRole('button', { name: 'View result' }));
+    await screen.findByText(/Result result-one: 1 findings/);
+    await userEvent.click(screen.getByRole('button', { name: 'Load more DevOps runs' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Load more DevOps results' }));
+    await screen.findByText(/Run run-two:/);
+    await screen.findByText(/Result result-two:/);
+    expect(listDevOpsRuns).toHaveBeenLastCalledWith('product-one', 'project-one', 'run-page');
+    expect(listDevOpsResults).toHaveBeenLastCalledWith('product-one', 'project-one', 'result-page');
+    expect(screen.getAllByText(/Run run-one:/)).toHaveLength(1);
+    expect(screen.getByText(/Run run-one: running/)).toBeInTheDocument();
+    expect(screen.getByText(/Result result-one: 1 findings/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Load more DevOps/ })).not.toBeInTheDocument();
+  });
+
+  it('appends findings for the selected result and preserves its publication', async () => {
+    const finding = { finding_id: 'finding-one', claim: 'First finding', validation: 'candidate', source_refs: [] };
+    vi.mocked(listDevOpsFindings).mockResolvedValueOnce({ items: [finding], next_cursor: 'finding-page' } as never)
+      .mockResolvedValueOnce({ items: [finding, { ...finding, finding_id: 'finding-two', claim: 'Second finding' }] } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more DevOps findings' }));
+    await screen.findByText(/Result result-one: 2 findings/);
+    expect(listDevOpsFindings).toHaveBeenLastCalledWith('product-one', 'project-one', 'result-one', 'finding-page');
+    expect(screen.getAllByText('First finding: candidate')).toHaveLength(1);
+    expect(screen.getByText(/Context publication publication-one: retry_wait/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more DevOps findings' })).not.toBeInTheDocument();
+  });
+
+  it.each(['runs', 'results', 'findings'] as const)('clears private data and cursors when %s pagination loses access', async kind => {
+    const onAccessDenied = vi.fn();
+    vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [run], next_cursor: 'run-page' } as never);
+    vi.mocked(listDevOpsResults).mockResolvedValue({ items: [result], next_cursor: 'result-page' } as never);
+    vi.mocked(listDevOpsFindings).mockResolvedValue({ items: [], next_cursor: 'finding-page' } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
+    await screen.findByText(/Result result-one: 0 findings/);
+    const list = kind === 'runs' ? listDevOpsRuns : kind === 'results' ? listDevOpsResults : listDevOpsFindings;
+    vi.mocked(list).mockRejectedValueOnce({ status: 404 });
+    await userEvent.click(screen.getByRole('button', { name: `Load more DevOps ${kind}` }));
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Run run-one:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Result result-one:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Load more DevOps/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh DevOps readback' })).toBeEnabled();
+  });
+
+  it.each(['runs', 'results', 'findings'] as const)('rejects a foreign scope on the %s page', async kind => {
+    const onAccessDenied = vi.fn();
+    vi.mocked(listDevOpsRuns).mockResolvedValueOnce({ items: [run], next_cursor: 'next' } as never)
+      .mockResolvedValueOnce({ items: [{ ...run, scope: { ...scope, tenant_id: 'other' } }] } as never);
+    vi.mocked(listDevOpsResults).mockResolvedValueOnce({ items: [result], next_cursor: 'next' } as never)
+      .mockResolvedValueOnce({ items: [{ ...result, scope: { ...scope, relationship_revision: 'old' } }] } as never);
+    vi.mocked(listDevOpsFindings).mockResolvedValueOnce({ items: [], next_cursor: 'next' } as never)
+      .mockResolvedValueOnce({ items: [{ finding_id: 'foreign', claim: 'Foreign finding', source_refs: [{ ...reference, project_id: 'other' }] }] } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
+    await screen.findByText(/Result result-one: 0 findings/);
+    await userEvent.click(screen.getByRole('button', { name: `Load more DevOps ${kind}` }));
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Foreign finding/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Load more DevOps/ })).not.toBeInTheDocument();
+  });
+
+  it.each(['success', 'denied'] as const)('ignores late findings page %s after selecting another result', async outcome => {
+    let finish!: (value: never) => void;
+    let reject!: (reason: unknown) => void;
+    const onAccessDenied = vi.fn();
+    vi.mocked(listDevOpsResults).mockResolvedValue({ items: [result, { ...result, result_id: 'result-two', publication_id: undefined }] } as never);
+    vi.mocked(listDevOpsFindings).mockResolvedValueOnce({ items: [], next_cursor: 'old-page' } as never)
+      .mockImplementationOnce(() => new Promise((resolve, fail) => { finish = resolve; reject = fail; }))
+      .mockResolvedValueOnce({ items: [], next_cursor: 'new-page' } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'View result' })).toHaveLength(2));
+    await userEvent.click(screen.getAllByRole('button', { name: 'View result' })[0]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more DevOps findings' }));
+    await userEvent.click(screen.getAllByRole('button', { name: 'View result' })[1]);
+    await screen.findByText(/Result result-two: 0 findings/);
+    await act(async () => {
+      if (outcome === 'denied') reject({ status: 403 });
+      else finish({ items: [{ finding_id: 'stale', claim: 'Stale finding', source_refs: [] }] } as never);
+    });
+    expect(onAccessDenied).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Stale finding/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Result result-two: 0 findings/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load more DevOps findings' })).toBeEnabled();
+  });
+
+  it.each(['success', 'denied'] as const)('ignores a late run page %s after a refresh', async outcome => {
+    let finish!: (value: never) => void;
+    let reject!: (reason: unknown) => void;
+    const onAccessDenied = vi.fn();
+    vi.mocked(listDevOpsRuns).mockResolvedValueOnce({ items: [run], next_cursor: 'old-page' } as never)
+      .mockImplementationOnce(() => new Promise((resolve, fail) => { finish = resolve; reject = fail; }))
+      .mockResolvedValueOnce({ items: [{ ...run, run_id: 'current-run' }] } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more DevOps runs' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh DevOps readback' }));
+    await screen.findByText(/Run current-run:/);
+    await act(async () => {
+      if (outcome === 'denied') reject({ status: 403 });
+      else finish({ items: [{ ...run, run_id: 'stale-run' }], next_cursor: 'stale-next' } as never);
+    });
+    expect(onAccessDenied).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Run stale-run:/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Run current-run:/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more DevOps runs' })).not.toBeInTheDocument();
+  });
+
+  it('offers an explicit retained report read despite a publication outage', async () => {
+    vi.mocked(listDevOpsResults).mockResolvedValue({ items: [{ ...result, evidence_ref: { artifact_id: 'report-one', version: 'v1', sha256: 'a'.repeat(64), media_type: 'application/json', bytes: 42 } }] } as never);
+    vi.mocked(listDevOpsFindings).mockResolvedValue({ items: [] });
+    vi.mocked(getDevOpsPublication).mockRejectedValueOnce({ status: 503 });
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Retained findings and report access remain below');
+    expect(screen.getByRole('button', { name: 'Read investigation report' })).toBeEnabled();
+    expect(readDevOpsInvestigationReport).not.toHaveBeenCalled();
+    expect(screen.getByText(/Result result-one: 0 findings/)).toBeInTheDocument();
+  });
+
+  it('clears all private DevOps readbacks when the report loses authority', async () => {
+    const onAccessDenied = vi.fn();
+    vi.mocked(listDevOpsResults).mockResolvedValue({ items: [{ ...result, evidence_ref: { artifact_id: 'report-one', version: 'v1', sha256: 'a'.repeat(64), media_type: 'application/json', bytes: 42 } }] } as never);
+    vi.mocked(readDevOpsInvestigationReport).mockRejectedValueOnce({ status: 403 });
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Read investigation report' }));
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Run run-one:|Result result-one:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Read investigation report' })).not.toBeInTheDocument();
   });
 
 });

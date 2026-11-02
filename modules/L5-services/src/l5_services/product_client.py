@@ -1,6 +1,7 @@
 """Read Product data only through an authenticated Product API transport."""
 
 from collections.abc import AsyncIterator, Mapping
+from hashlib import sha256
 from typing import Any
 from urllib.parse import quote
 
@@ -77,12 +78,38 @@ class ProductClient:
         self, product_id: str, project_id: str, snapshot_id: str, request: Mapping[str, Any], kind: str
     ) -> AsyncIterator[bytes]:
         path = f"{self._snapshot_path(product_id, project_id)}/{quote(snapshot_id, safe='')}/{kind}"
-        async with self._transport.stream(
-            "POST", path, json=self._work_request(request), headers=self._headers(), follow_redirects=False
-        ) as response:
-            response.raise_for_status()
-            async for chunk in response.aiter_bytes():
-                yield chunk
+        receipt = await self.read_source(product_id, project_id, snapshot_id, request)
+        artifact = receipt["file_manifest" if kind == "manifest" else "content"]
+        total = artifact["bytes"]
+        limit = 64 * 1024 * 1024 if kind == "manifest" else 1024 * 1024 * 1024
+        if type(total) is not int or not 0 <= total <= limit:
+            raise ValueError("source artifact exceeds transfer limit")
+        digest = sha256()
+        for start in range(0, total, 1024 * 1024):
+            end = min(start + 1024 * 1024, total) - 1
+            async with self._transport.stream(
+                "POST", path, json=self._work_request(request),
+                headers=self._headers({"Range": f"bytes={start}-{end}"}), follow_redirects=False
+            ) as response:
+                response.raise_for_status()
+                if (response.status_code != 206
+                        or response.headers.get("Content-Range") != f"bytes {start}-{end}/{total}"
+                        or response.headers.get("X-Artifact-Sha256") != artifact["sha256"]
+                        or response.headers.get("X-Artifact-Version") != artifact["version"]
+                        or response.headers.get("X-Artifact-Size") != str(total)
+                        or response.headers.get("Content-Length") != str(end - start + 1)):
+                    raise ValueError("source artifact range identity mismatch")
+                received = 0
+                async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
+                    received += len(chunk)
+                    if received > end - start + 1:
+                        raise ValueError("source artifact range exceeds requested length")
+                    digest.update(chunk)
+                    yield chunk
+                if received != end - start + 1:
+                    raise ValueError("source artifact range is incomplete")
+        if digest.hexdigest() != artifact["sha256"]:
+            raise ValueError("source artifact digest mismatch")
 
     async def stream_source(
         self, product_id: str, project_id: str, snapshot_id: str, request: Mapping[str, Any]

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { productReceipt } from '@/services/products';
 import type { Versioned } from '@/services/l5Services';
 import {
-  consentScopeMatches, consentWorkers, devOpsSetupDraft, expiryValid, grantOwnerConsent, listConsentBindings, listOwnerGrants,
+  consentScopeMatches, consentWorkers, devOpsSetupDraft, devOpsSetupTarget, expiryValid, grantOwnerConsent, listConsentBindings, listOwnerGrants,
   matchesConsentReceipt, previewOwnerConsent, revokeOwnerConsent, sameConsentScope, validConsentPreview,
   type ConsentBinding, type ConsentConfiguration, type ConsentPreview, type ConsentReceipt,
   type ConsentScope, type ConsentSelection, type ConsentService, type OwnerGrant,
@@ -19,12 +19,14 @@ const errorMessage = (error: unknown) => {
   return typeof detail?.message === 'string' ? detail.message : 'Read the current consent and review its scope before trying again.';
 };
 function ScopeDetails({ scope }: { scope: ConsentScope }) {
+  const nativeTarget = scope.setup_action === 'link' ? scope.native_resource_ref as { record_id: string; source_connection_id: string } : null;
   return <div className="space-y-2">
     <p>Owner: {scope.created_by}. Configuration {scope.configuration_id}, revision {scope.configuration_revision}.</p>
     <p>Account: {scope.provider_account_id}; region: {scope.region}; role: {scope.provider_role_arn}.</p>
     <p>Binding: {scope.binding_id ?? 'initial setup without an existing binding'}; generation: {scope.binding_generation}.</p>
     <p>Capabilities: {scope.capabilities.join(', ') || 'none — setup only'}. Visibility: {scope.visibility}.</p>
     <p>Permitted operations: {scope.operations.join(', ')}.</p>
+    {nativeTarget && <p>Link existing DevOps space: {nativeTarget.record_id}; hosting connection: {nativeTarget.source_connection_id}. This reads and links the selected customer-owned space; it does not create a space or authorize execution.</p>}
     <ul aria-label="Consent source revisions">{scope.sources.map((source, index) => <li key={index}>
       {source.record_type}: {source.record_id}; revision {source.record_revision}; connection {source.source_connection_id}
     </li>)}</ul>
@@ -71,9 +73,11 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
   ])}` : null;
   const pending = receipt?.state === 'pending' ? receipt : null;
   const blocked = disabled || busy;
-  const active = grants?.some(grant => !grant.revoked_at && Date.parse(grant.expires_at) > Date.now()) ?? false;
+  const active = grants?.some(grant => !grant.revoked_at && Date.parse(grant.expires_at) > Date.now()
+    && !(service === 'devops' && grant.execution_scope?.purpose === 'devops_native_ui')) ?? false;
   const selectedBinding = bindings.find(binding => binding.binding_id === bindingId);
-  const setupEligible = service === 'devops' && devOpsSetupDraft(configuration.settings);
+  const setupEligible = service === 'devops' && devOpsSetupDraft(configuration.settings, configuration.scope);
+  const setupTarget = service === 'devops' ? devOpsSetupTarget(configuration.settings, configuration.scope) : null;
   const selection: ConsentSelection = mode === 'setup' ? { for_control: true, control_action: 'devops_setup' }
     : mode === 'initial' ? { for_control: false }
     : { binding_id: bindingId, for_control: mode === 'control' };
@@ -226,8 +230,9 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     {!configuration.settings.enabled && <p>Execution consent requires an enabled saved configuration. Complete its prerequisites and explicitly enable it before granting execution consent.</p>}
     {service === 'devops' && <>
-      <p>Choose new-space setup consent only for a saved disabled Investigation draft with Create space selected and integrations, triggers, prevention and native actions disabled. It permits one setup operation, without investigation or native UI authority.</p>
-      {!setupEligible && <p>This saved configuration does not match the new-space setup selection.</p>}
+      <p>Setup consent requires a saved disabled Investigation draft with integrations, triggers, prevention and native actions disabled. Select either creation of one new space or adoption of the exact saved existing space. It permits one setup operation, without investigation or native UI authority.</p>
+      {setupTarget?.action === 'link' && <p>Saved adoption target: {setupTarget.native_resource_ref.record_id}. Consent permits reading and linking this space through its saved hosting connection. The space remains customer-owned.</p>}
+      {!setupEligible && <p>This saved configuration does not match an eligible creation or adoption setup selection.</p>}
       <p>Use Verify resources and activate Investigation below to review resource-verification consent and activate the verified space. Then grant execution consent here for the new saved revision.</p>
     </>}
     {grants !== null && !accessDenied && <>
@@ -256,7 +261,8 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
           setMode(event.target.value); setBindingId(''); setPreview(null); setReviewed(false);
         }}><option value="">Choose a purpose</option>
           {service !== 'devops' && <option value="initial">Initial binding generation — setup and execution</option>}
-          {service === 'devops' && <option value="setup" disabled={!setupEligible}>Create one DevOps space — setup only</option>}
+          {service === 'devops' && <option value="setup" disabled={!setupEligible}>{configuration.settings.devops?.space_mode === 'adopt'
+            ? 'Link the saved existing DevOps space — setup only' : 'Create one DevOps space — setup only'}</option>}
           <option value="execution">Execution on an existing binding</option>
           <option value="control">Next binding generation — controls and execution</option>
         </select></label>

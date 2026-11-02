@@ -8,6 +8,11 @@ Terraform mock as a working runner or a successful CA access check.
 
 ## Private prerequisites and stop conditions
 
+- Provision the separate exporter identity from the module's
+  [CA-exporter Terraform root](runner-ca-exporter-infrastructure.md), or verify
+  its existing state ownership. Set the instance root's
+  `runner_ca_exporter_role_name` from that root's output. The instance root owns
+  its certificate/secret permissions; the exporter setup root owns role trust.
 - Obtain explicit authorization for the dev instance deployment and a private,
   **run-owned tenant-parent group**. Never test against a shared or existing
   tenant, and never use an instance runner. The module owner records the numeric

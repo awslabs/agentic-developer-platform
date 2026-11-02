@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+import json
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -12,6 +14,7 @@ from l5_services.models.configuration import Configuration
 from l5_services.models.event import EventReceipt, semantic_key
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
+from l5_services.models.preparation import AdmissionPreparation
 from l5_services.events.cron import matches
 
 
@@ -134,6 +137,42 @@ def _verify_receipt_scope(receipt, verified):
         raise HTTPException(404, detail={"code": "not_found"})
 
 
+async def _timely_security_preparation(session, receipt, scheduled_at, now):
+    """A timely frozen preparation may finish within its original deadline.
+
+    This relaxes only the occurrence-arrival window, never current authorization,
+    configuration checks or the immutable assessment deadline.
+    """
+    if receipt.service_id != "security" or (receipt.run_input or {}).get("capability") != "code_review":
+        return False
+    rows = (await session.scalars(select(AdmissionPreparation).where(
+        AdmissionPreparation.tenant_id == receipt.tenant_id,
+        AdmissionPreparation.product_id == receipt.product_id,
+        AdmissionPreparation.project_id == receipt.project_id,
+        AdmissionPreparation.service_id == "security",
+        AdmissionPreparation.operation == "submit",
+        AdmissionPreparation.idempotency_key == semantic_key(receipt),
+    ).limit(2))).all()
+    if len(rows) != 1:
+        return False
+    preparation = rows[0]
+    frozen = preparation.verified
+    duration = (frozen.get("limits") or {}).get("deadline_seconds")
+    if type(duration) is not int or not 60 <= duration <= 86400:
+        return False
+    deadline = preparation.deadline_at.replace(tzinfo=preparation.deadline_at.tzinfo or UTC)
+    started = deadline - timedelta(seconds=duration)
+    digest = sha256(json.dumps({"input": receipt.run_input, "event_id": receipt.event_id,
+                               "exclusions": frozen.get("exclusions", [])}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return (scheduled_at <= started <= scheduled_at + timedelta(minutes=5) and deadline > now
+            and preparation.request_hash == digest and frozen.get("actor_type") == "service"
+            and frozen.get("actor_id") == preparation.actor_id
+            and frozen.get("event_id") == receipt.event_id
+            and frozen.get("configuration_id") == receipt.configuration_id
+            and frozen.get("configuration_revision") == receipt.configuration_revision
+            and frozen.get("trigger", {}).get("trigger_id") == receipt.trigger_id)
+
+
 async def admit_source_receipt(session, sessions, receipt, verify_target, publish, *, now=None,
                                budget_guard=None):
     receipt = await session.get(EventReceipt, (
@@ -159,7 +198,8 @@ async def admit_source_receipt(session, sessions, receipt, verify_target, publis
                 due = False
             if not due:
                 raise HTTPException(409, detail={"code": "schedule_mismatch"})
-            if receipt.state == "pending" and (now or datetime.now(UTC)) > scheduled_at + timedelta(minutes=5):
+            if (receipt.state == "pending" and (now or datetime.now(UTC)) > scheduled_at + timedelta(minutes=5)
+                    and not await _timely_security_preparation(session, receipt, scheduled_at, now or datetime.now(UTC))):
                 raise HTTPException(409, detail={"code": "missed_tick"})
 
     key = semantic_key(receipt)

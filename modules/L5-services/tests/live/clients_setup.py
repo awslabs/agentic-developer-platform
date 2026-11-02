@@ -39,6 +39,11 @@ class CliOperationError(AssertionError):
 class McpOperationError(AssertionError):
     """A delivered MCP response rejected the operation, not a journal check."""
 
+    def __init__(self, status_code, code):
+        self.status_code = status_code
+        self.code = code
+        super().__init__(f"Selected MCP operation failed ({status_code}: {code}); inspect its original receipt")
+
 
 class LiveSetupDriver:
     def __init__(self, case, page, *, existing_journal=False):
@@ -179,7 +184,10 @@ class LiveSetupDriver:
         payload = response.json()
         detail = payload["structuredContent"]
         if payload.get("isError") or detail["http_status"] != status:
-            raise McpOperationError("selected MCP operation failed")
+            code = detail.get("error", {}).get("code")
+            if not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,127}", code):
+                code = "request_failed"
+            raise McpOperationError(detail["http_status"], code)
         return detail["data"]
 
     def mcp_submit(self, run_input, receipt):

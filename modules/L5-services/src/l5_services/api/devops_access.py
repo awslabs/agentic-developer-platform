@@ -56,11 +56,8 @@ def create_devops_access_router(backend_dependency):
             product_id, project_id, binding_id, body.configuration_revision,
             body.action, idempotency_key, if_match)
 
-    @router.post("/bindings/{binding_id}/browser-launch", operation_id="launchNativeBrowser")
-    async def launch_native_browser(product_id: str, project_id: str, service_id: str,
-                                    binding_id: str, request: Request, response: Response,
-                                    authorization: str | None = Header(None),
-                                    backend=Depends(backend_dependency)):
+    async def browser_request(product_id, project_id, service_id, binding_id, request, response,
+                              authorization, backend, *, check=False):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         if service_id != "devops":
@@ -76,7 +73,24 @@ def create_devops_access_router(backend_dependency):
             body = BrowserLaunchInput.model_validate_json(bytes(payload))
         except ValueError:
             raise HTTPException(422, detail={"code": "validation_error"}) from None
-        return await backend.launch_browser(product_id, project_id, binding_id, body.configuration_revision, request)
+        action = backend.check_browser_launch if check else backend.launch_browser
+        return await action(product_id, project_id, binding_id, body.configuration_revision, request)
+
+    @router.post("/bindings/{binding_id}/browser-launch/check", operation_id="checkNativeBrowserLaunch")
+    async def check_native_browser(product_id: str, project_id: str, service_id: str,
+                                   binding_id: str, request: Request, response: Response,
+                                   authorization: str | None = Header(None),
+                                   backend=Depends(backend_dependency)):
+        return await browser_request(product_id, project_id, service_id, binding_id, request, response,
+                                     authorization, backend, check=True)
+
+    @router.post("/bindings/{binding_id}/browser-launch", operation_id="launchNativeBrowser")
+    async def launch_native_browser(product_id: str, project_id: str, service_id: str,
+                                    binding_id: str, request: Request, response: Response,
+                                    authorization: str | None = Header(None),
+                                    backend=Depends(backend_dependency)):
+        return await browser_request(product_id, project_id, service_id, binding_id, request, response,
+                                     authorization, backend)
 
     @router.get("/bindings/{binding_id}/resources")
     async def resources(product_id: str, project_id: str, service_id: str, binding_id: str,

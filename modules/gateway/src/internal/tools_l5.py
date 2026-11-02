@@ -262,6 +262,10 @@ async def dispatch_l5(tool: str, arguments: dict, backend) -> dict:
             code = "not_found"
         elif response.status_code == 403:
             code = "forbidden"
+        elif response.status_code == 503 and code == "source_capture_preparing":
+            # Safe Product state, needed to follow the original durable receipt.
+            # Keep provider errors and all arbitrary detail fields private.
+            pass
         elif response.status_code >= 500:
             code = "service_unavailable"
         elif not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,127}", code):
@@ -270,7 +274,13 @@ async def dispatch_l5(tool: str, arguments: dict, backend) -> dict:
             "http_status": response.status_code,
             "error": {
                 "code": code,
-                "message": "Resource not found" if response.status_code == 404 else "Request failed",
+                "message": (
+                    "Repository source preparation is in progress; check the original request receipt."
+                    if response.status_code == 503 and code == "source_capture_preparing"
+                    else "Resource not found"
+                    if response.status_code == 404
+                    else "Request failed"
+                ),
                 "retryable": response.status_code not in {403, 404, 410, 412} and detail.get("retryable") is True,
                 "request_id": str(uuid4()),
             },

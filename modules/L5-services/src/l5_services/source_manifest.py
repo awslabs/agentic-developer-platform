@@ -4,6 +4,9 @@ import io
 import json
 import re
 import stat
+import struct
+import tempfile
+from pathlib import Path
 import zipfile
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -159,9 +162,197 @@ async def verify_provider_source_receipt(manifest, provider_reader):
     return {"provider_coverage": "verified", "provider_source_receipt": receipt}
 
 
+STREAM_CHUNK_BYTES = 64 * 1024
+
+
+def verify_archive_file(path, reference, limit):
+    """Hash a seekable artifact without allocating its contents."""
+    digest, size = sha256(), 0
+    with open(path, "rb") as content:
+        while chunk := content.read(STREAM_CHUNK_BYTES):
+            size += len(chunk)
+            if size > limit:
+                raise SourceIntegrityError("source exceeds byte limit")
+            digest.update(chunk)
+    if size != reference["bytes"] or digest.hexdigest() != reference["sha256"]:
+        raise SourceIntegrityError("source integrity mismatch")
+    return size, digest.hexdigest()
+
+
+def _bounded_zip_directory(path, max_entries):
+    """Bound directory allocation before ZipFile parses untrusted ZIP metadata."""
+    with open(path, "rb") as stream:
+        stream.seek(0, 2)
+        size = stream.tell()
+        stream.seek(max(0, size - 65557))
+        tail = stream.read(65557)
+        offset = tail.rfind(b"PK\x05\x06")
+        if offset < 0 or len(tail) - offset < 22:
+            raise SourceIntegrityError("invalid source archive")
+        record = struct.unpack("<4s4H2LH", tail[offset:offset + 22])
+        if record[1] or record[2] or offset + 22 + record[7] != len(tail):
+            raise SourceIntegrityError("unsupported ZIP directory")
+        count, directory_size, directory_offset = record[4], record[5], record[6]
+        if count == 65535 or directory_size == 4294967295 or directory_offset == 4294967295:
+            end_offset = size - len(tail) + offset
+            if end_offset < 20:
+                raise SourceIntegrityError("invalid ZIP64 directory")
+            stream.seek(end_offset - 20)
+            locator = struct.unpack("<4sLQL", stream.read(20))
+            if (locator[0] != b"PK\x06\x07" or locator[1] != 0 or locator[3] != 1
+                    or locator[2] > size - 56):
+                raise SourceIntegrityError("unsupported ZIP64 directory")
+            stream.seek(locator[2])
+            raw = stream.read(56)
+            if len(raw) != 56:
+                raise SourceIntegrityError("invalid ZIP64 directory")
+            extended = struct.unpack("<4sQ2H2L4Q", raw)
+            if extended[0] != b"PK\x06\x06" or extended[1] < 44 or extended[4] or extended[5]:
+                raise SourceIntegrityError("unsupported ZIP64 directory")
+            count, directory_size, directory_offset = extended[7], extended[8], extended[9]
+        if (count > max_entries or directory_size > min(256 * 1024 * 1024, max_entries * 1152)
+                or directory_offset + directory_size > size):
+            raise SourceIntegrityError("source archive has too many entries or oversized directory")
+
+
+async def _materialize_code_review(run, attempt, source_client, archive_store, now):
+    """Verify every pinned file while retaining source contents only on disk."""
+    from l5_services.source_archive import verify_review_selection
+
+    verify_review_selection(run)
+    if not callable(getattr(archive_store, "put_archive_file", None)):
+        raise SourceIntegrityError("code review requires a file-backed archive store")
+    admission, sources = run.admission, run.input["sources"]
+    snapshots = admission["source_snapshots"]
+    limits = run.capture_limits
+    if (not limits or not snapshots or len(snapshots) != len(sources)
+            or len({item["snapshot_id"] for item in snapshots}) != len(snapshots)):
+        raise SourceIntegrityError("admitted source identity mismatch")
+    max_files, max_bytes = limits["max_files"], limits["max_bytes"]
+    if (type(max_files) is not int or not 1 <= max_files <= 100000
+            or type(max_bytes) is not int or not 1 <= max_bytes <= 1024 * 1024 * 1024):
+        raise SourceIntegrityError("invalid source capture limits")
+    files, total_bytes = [], 0
+    with tempfile.TemporaryDirectory(prefix="l5-security-source-") as directory:
+        output = Path(directory) / "review.zip"
+        combined = zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) if len(sources) > 1 else None
+        try:
+            for index, (snapshot, source) in enumerate(zip(snapshots, sources, strict=True)):
+                expires_at = datetime.fromisoformat(snapshot["expires_at"].replace("Z", "+00:00"))
+                if (snapshot["source_ref"] != source or expires_at <= now
+                        or snapshot["exclusions"] != admission.get("exclusions", [])):
+                    raise SourceIntegrityError("admitted source identity mismatch")
+                request = {"delegation_id": admission["delegation_id"],
+                           "delegation_revision": admission["delegation_version"],
+                           "operation_id": run.run_id, "attempt_id": attempt.work_id,
+                           "lease_fence": attempt.fence, "lease_owner": getattr(attempt, "owner", None)}
+                args = (run.product_id, run.project_id, snapshot["snapshot_id"], request)
+                if await source_client.read_source(*args) != snapshot:
+                    raise SourceIntegrityError("snapshot receipt changed")
+                raw_manifest = await source_client.read_source_manifest(*args)
+                _verify_artifact(raw_manifest, snapshot["file_manifest"], 64 * 1024 * 1024)
+                inventory = json.loads(raw_manifest)
+                entries = inventory["files"]
+                del raw_manifest
+                if (inventory["source_ref"] != source
+                        or inventory["exclusions"] != admission.get("exclusions", [])
+                        or not entries or len(entries) != snapshot["file_count"] or len(files) + len(entries) > max_files):
+                    raise SourceIntegrityError("file manifest does not match admission")
+                expected = {}
+                for entry in entries:
+                    path = _safe_path(entry["path"])
+                    if (entry["source_ref"] != source or path in expected
+                            or entry.get("source_revision", source["record_revision"]) != source["record_revision"]
+                            or type(entry["bytes"]) is not int or entry["bytes"] < 0
+                            or any(path == excluded or path.startswith(excluded.rstrip("/") + "/")
+                                   for excluded in admission.get("exclusions", []))):
+                        raise SourceIntegrityError("source file identity mismatch")
+                    expected[path] = entry
+                source_path = Path(directory) / "snapshot.zip" if combined else output
+                digest, size = sha256(), 0
+                with source_path.open("wb") as target:
+                    async for chunk in source_client.stream_source(*args):
+                        size += len(chunk)
+                        if size > max_bytes:
+                            raise SourceIntegrityError("source exceeds byte limit")
+                        digest.update(chunk)
+                        target.write(chunk)
+                if size != snapshot["content"]["bytes"] or digest.hexdigest() != snapshot["content"]["sha256"]:
+                    raise SourceIntegrityError("source integrity mismatch")
+                seen = set()
+                _bounded_zip_directory(source_path, max_files * 2 + 32)
+                with zipfile.ZipFile(source_path) as archive:
+                    if len(archive.infolist()) > max_files * 2 + 32:
+                        raise SourceIntegrityError("source archive has too many entries")
+                    for item in archive.infolist():
+                        path = _safe_path(item.filename.removesuffix("/") if item.is_dir() else item.filename)
+                        mode = stat.S_IFMT(item.external_attr >> 16)
+                        if mode not in {0, stat.S_IFDIR, stat.S_IFREG}:
+                            raise SourceIntegrityError("unsupported archive entry type")
+                        if item.is_dir():
+                            if item.file_size or mode == stat.S_IFREG:
+                                raise SourceIntegrityError("unsupported archive directory")
+                            continue
+                        entry = expected.get(path)
+                        if (mode == stat.S_IFDIR or path in seen or entry is None
+                                or item.file_size != entry["bytes"] or item.file_size > max_bytes - total_bytes):
+                            raise SourceIntegrityError("source file coverage mismatch")
+                        seen.add(path)
+                        entry_digest, entry_size = sha256(), 0
+                        target = None
+                        if combined:
+                            info = zipfile.ZipInfo(f"{index}/{path}", date_time=(1980, 1, 1, 0, 0, 0))
+                            info.external_attr = (0o100755 if (item.external_attr >> 16) & 0o111 else 0o100644) << 16
+                            target = combined.open(info, "w")
+                        try:
+                            with archive.open(item) as data:
+                                while chunk := data.read(STREAM_CHUNK_BYTES):
+                                    entry_size += len(chunk)
+                                    if entry_size > entry["bytes"] or total_bytes + entry_size > max_bytes:
+                                        raise SourceIntegrityError("expanded content exceeds byte limit")
+                                    entry_digest.update(chunk)
+                                    if target:
+                                        target.write(chunk)
+                        finally:
+                            if target:
+                                target.close()
+                        if entry_size != entry["bytes"] or entry_digest.hexdigest() != entry["sha256"]:
+                            raise SourceIntegrityError("source integrity mismatch")
+                        total_bytes += entry_size
+                    if seen != set(expected):
+                        raise SourceIntegrityError("source file coverage mismatch")
+                files.extend(entries)
+                if combined:
+                    source_path.unlink()
+        except (zipfile.BadZipFile, RuntimeError) as error:
+            raise SourceIntegrityError("invalid source archive") from error
+        finally:
+            if combined:
+                combined.close()
+        limit = max_bytes + 64 * 1024 * 1024 if len(sources) > 1 else max_bytes
+        if output.stat().st_size > limit:
+            raise SourceIntegrityError("source archive exceeds byte limit")
+        archive_ref = await archive_store.put_archive_file(run.run_id, output)
+        verify_archive_file(output, archive_ref, limit)
+    manifest = {
+        "schema_version": "1.0", "scope": admission["scope"], "run_id": run.run_id,
+        "configuration_revision": run.configuration_revision,
+        "configuration_hash": admission["configuration_hash"], "binding_generation": run.binding_generation,
+        "profile_ref": admission["profile_ref"], "sources": sources, "files": files, "archive": archive_ref,
+        "coverage_mode": "full_snapshot", "exclusions": admission.get("exclusions", []),
+        "materializer_revision": "2", "adapter_revision": admission["adapter_revision"],
+        "sealed_at": now.isoformat().replace("+00:00", "Z"),
+        "admission_hash": _digest(json.dumps(admission, sort_keys=True, separators=(",", ":")).encode()),
+        "source_snapshot_ids": [snapshot["snapshot_id"] for snapshot in snapshots],
+    }
+    return manifest, []
+
+
 async def materialize_inputs(run, attempt, source_client, *, archive_store=None, now=None):
     """Return verified, bounded source bytes and a sealed manifest; never re-pin."""
     now = now or datetime.now(UTC)
+    if run.service_id == "security" and run.input.get("capability") == "code_review":
+        return await _materialize_code_review(run, attempt, source_client, archive_store, now)
     admission = run.admission
     snapshots = admission["source_snapshots"]
     if run.service_id == "devops" and run.input.get("capability") == "release_readiness":

@@ -461,7 +461,9 @@ async def test_original_selector_readback_and_partial_receipts(
     from src.agentauth import arc_model
     from src.l5_integration import GatewayConfigurationBackend
     from src.orchestration import operations_release_job
+    from src.products.models import ProductOperation
     from src.products.security_evidence_model import SecurityEvidenceEvent
+    from src.products.source_capture_jobs import claim_capture, run_capture
 
     c = original_setup
     async with c.factory() as db:
@@ -622,6 +624,20 @@ async def test_original_selector_readback_and_partial_receipts(
                 monkeypatch.setenv(name, value)
 
             processed = set()
+            completed_captures = []
+
+            async def capture_worker():
+                while True:
+                    identity = await claim_capture(c.factory)
+                    if identity is None:
+                        await asyncio.sleep(0.05)
+                        continue
+                    await run_capture(c.factory, identity)
+                    async with c.factory() as db:
+                        job = await db.get(ProductOperation, identity[:2])
+                        assert job.state == "succeeded", job.receipt
+                        assert job.attempt_count == 1 and job.lease_owner is None
+                        completed_captures.append(job)
 
             async def human_actions():
                 while True:
@@ -695,26 +711,40 @@ async def test_original_selector_readback_and_partial_receipts(
                     await asyncio.sleep(0.05)
 
             actor_task = asyncio.create_task(human_actions())
+            capture_task = asyncio.create_task(capture_worker())
             selector_task = asyncio.create_task(
                 asyncio.to_thread(run_security_live.run, "setup", job.source_revision, str(fixture_path), str(tmp_path), json.dumps(credentials))
             )
             try:
-                done, _ = await asyncio.wait((actor_task, selector_task), return_when=asyncio.FIRST_COMPLETED, timeout=190)
+                done, _ = await asyncio.wait((actor_task, capture_task, selector_task), return_when=asyncio.FIRST_COMPLETED, timeout=190)
                 assert done, "original selector exceeded the offline test deadline"
                 if actor_task in done:
                     await actor_task
+                if capture_task in done:
+                    await capture_task
                 assert await selector_task == 0
             finally:
                 actor_task.cancel()
+                capture_task.cancel()
                 for process in children:
                     if process.poll() is None:
                         process.terminate()
-                await asyncio.gather(actor_task, return_exceptions=True)
+                await asyncio.gather(actor_task, capture_task, return_exceptions=True)
                 await asyncio.gather(selector_task, return_exceptions=True)
             assert len(saves) == 2 and len(processed) == 6
             assert len(external_security_providers.captured) == 2
+            assert len(completed_captures) == 2
+            for capture_job, case in zip(completed_captures, fixture_cases):
+                assert capture_job.tenant_id == case["scope"]["tenant_id"]
+                assert capture_job.request["admission_key"] == case["mcp_receipt"]
+                assert capture_job.request["run_input"] == {**case["run_input"], "configuration_revision": 4}
             async with c.factory() as db:
                 assert await db.scalar(select(func.count()).select_from(Run)) == 2
+                for capture_job in completed_captures:
+                    run = await db.scalar(select(Run).where(Run.tenant_id == capture_job.tenant_id))
+                    assert run.input == capture_job.request["run_input"]
+                    assert run.deadline_at == capture_job.expires_at
+                    assert datetime.fromisoformat(capture_job.request["source_request"]["retain_until"]) == run.deadline_at.replace(tzinfo=UTC)
                 assert await db.scalar(select(func.count()).select_from(ConfigurationReceipt).where(ConfigurationReceipt.operation == "edit")) == 6
                 exports_before = await db.scalar(
                     select(func.count()).select_from(SecurityEvidenceEvent).where(SecurityEvidenceEvent.kind == "export")

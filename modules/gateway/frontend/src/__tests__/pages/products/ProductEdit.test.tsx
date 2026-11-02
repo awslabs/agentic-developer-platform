@@ -22,6 +22,7 @@ const latest: ProductProfile = { ...first, revision: 2, product: { ...first.prod
 async function renderOverview() {
   const view = render(<MemoryRouter initialEntries={['/products/one/projects/two']}><Routes>
     <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
+    <Route path="/products/:productId/projects/:projectId/services" element={<ProductOverview />} />
     <Route path="/products/:productId/projects/:projectId/services/security" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
   await userEvent.click(await screen.findByRole('button', { name: 'Profile setup' }));
@@ -48,12 +49,15 @@ describe('revision-aware information editing', () => {
     };
     vi.mocked(getProduct).mockReset().mockResolvedValue({ ...first, peer_availability: availability });
     await renderOverview();
-    await userEvent.click(screen.getByRole('button', { name: 'Context & services' }));
-    const section = await screen.findByRole('region', { name: 'Context and Services' });
+    await userEvent.click(screen.getByText('Product profile sharing', { selector: 'summary' }));
+    const section = screen.getByText('Product profile sharing', { selector: 'summary' }).closest('details')!;
     expect(within(section).getByText('Product Context: unavailable')).toBeInTheDocument();
-    expect(within(section).getByText('L5 services: unavailable')).toBeInTheDocument();
+    expect(within(section).getByText('Service profile sharing: unavailable')).toBeInTheDocument();
     expect(within(section).getByText(availability.context.message)).toBeInTheDocument();
     expect(within(section).getByText(availability.l5.message)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Services' }));
+    expect(await screen.findByRole('navigation', { name: 'Choose a Product service' })).toBeInTheDocument();
+    expect(within(section).getByText(availability.l5.message)).not.toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Profile setup' }));
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
   });

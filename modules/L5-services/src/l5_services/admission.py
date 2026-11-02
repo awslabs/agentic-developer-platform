@@ -5,6 +5,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import uuid4
+from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
@@ -419,6 +420,14 @@ async def admit_run(
             raise HTTPException(422, detail={"code": "verification_description_too_large"}) from None
         require_qualified_test_profile()
     sources = _exact_sources(run_input, scope)
+    if service_id == "security" and run_input.get("capability") == "code_review":
+        from l5_services.source_archive import verify_review_selection
+        from l5_services.source_manifest import SourceIntegrityError
+
+        try:
+            verify_review_selection(SimpleNamespace(input=run_input, tenant_id=tenant_id, project_id=project_id))
+        except SourceIntegrityError:
+            raise HTTPException(422, detail={"code": "immutable_source_required"}) from None
     if (run_input.get("configuration_revision") != verified["configuration_revision"]
             or run_input.get("binding_id") != verified["binding_id"]):
         raise HTTPException(409, detail={"code": "stale_revision"})

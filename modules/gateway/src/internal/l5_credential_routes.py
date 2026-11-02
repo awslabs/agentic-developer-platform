@@ -203,7 +203,7 @@ def _security_session_policy(binding: Binding, registration: dict, expires_at: d
             },
             {
                 "Effect": "Allow",
-                "Action": ["s3:PutObject", "s3:GetObject"],
+                "Action": ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"],
                 "Resource": f"arn:aws:s3:::{registration['bucket']}/security-agent/source/*",
                 "Condition": condition,
             },

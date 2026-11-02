@@ -240,7 +240,6 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
   }
 
   const setupContent = <>
-    <L5OwnerConsent service="well_architected" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={busy || conflicted || revoked} />
     <ProfileSetupSummary configuration={configuration?.value} productId={productId} projectId={projectId} />
     {options && !revoked ? <>
       {options.unavailable_reasons.length > 0 && <p>Unavailable: {options.unavailable_reasons.join(', ')}</p>}
@@ -285,7 +284,10 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
           <SecurityLimits value={limits} onChange={value => { setLimits(value); setLimitsTouched(true); }} />
         </fieldset>
         <label>Reason for explicit choices <input disabled={busy || conflicted} value={reason} onChange={event => setReason(event.target.value)} /></label>
+        <p>Save setup and the review pillars selected in Capabilities together before reviewing owner consent or setting up a binding. Schedule changes are saved separately in Runs &amp; schedules.</p>
+        <button type="submit" disabled={busy || validating || conflicted || !options.capabilities.includes('architecture_review') || !selectedSources.length || !selectedPillars.length}>Save review draft</button>
     </> : <p>{revoked ? 'Setup details are unavailable for this workspace.' : busy ? 'Loading authorized setup choices.' : 'Setup choices are unavailable. Refresh access to try again.'}</p>}
+    <L5OwnerConsent service="well_architected" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={busy || conflicted || revoked} />
   </>;
   const capabilitiesContent = <>
     <p>Review mode: source only. Reviews use selected documents and repository revisions.</p>
@@ -296,7 +298,7 @@ function ScopedWellArchitectedServiceTab({ productId, projectId, tenantId }: Pro
           <input type="checkbox" checked={selectedPillars.includes(pillar)} onChange={event => { invalidateProvider(); setSelectedPillars(current => event.target.checked ? [...current, pillar] : current.filter(item => item !== pillar)); }} />{pillar}
         </label>)}</fieldset>
         <p>Saved review goals: {configuration?.value.settings.well_architected.goal_refs.map(ref => `${ref.record_id} (${ref.record_revision})`).join(', ') || 'none selected'}.</p>
-        <button type="submit" disabled={busy || validating || conflicted || !options.capabilities.includes('architecture_review') || !selectedSources.length || !selectedPillars.length}>Save review draft</button>
+        <p>Save these selections with Save review draft in Setup.</p>
     </> : <p>Capability choices appear after authorized setup is loaded.</p>}
   </>;
   return <ServiceJourney service="well_architected">

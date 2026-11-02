@@ -21,11 +21,15 @@ two `grant_ids`, a timezone-qualified `cutoff` within the past 30 days, and opti
 applies across entity kinds for each source, including repository/board reads;
 insufficient coverage fails rather than advancing the checkpoint.
 
-The supported pair is a verified GitHub repository bound to an owned GitHub App
+**Current implementation limitation:** the supported pair is a verified GitHub repository bound to an owned GitHub App
 installation and a verified Jira Cloud board bound to an accessible `jira`
 `basic_auth` vault credential. Jira's existing secret contains `url`, `email`
 and `token`; only a root HTTPS Jira Cloud site is supported. The broker never
 returns these credentials to the worker. Unsupported connection kinds deny.
+This is not the required user setup: ADP already has Jira connections. The
+[connection-reuse refinement](existing-connection-reuse.md) requires the missing
+bridge to existing ADP adapters and current source authority before live launch.
+Do not register a second basic-auth credential to work around that gap.
 Both explicit, unexpired collection grants must select the same registered
 cell and consumer. One active job per cell prevents competing campaigns.
 

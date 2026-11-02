@@ -204,4 +204,106 @@ describe('Security results', () => {
     expect(screen.queryByText(/Review access to source/)).not.toBeInTheDocument();
   });
 
+  it.each([{ status: 503 }, new Error('connection lost')])('retains the result and findings when publication readback fails: %s', async (error) => {
+    vi.mocked(getSecurityPublication).mockRejectedValueOnce(error);
+    mount(); await selectResult();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The retained result and findings remain available');
+    expect(screen.getByText(/Reported finding count: 1/)).toBeInTheDocument();
+    expect(screen.getByText(/Publication state: unavailable/)).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Visible findings'), 'finding-one');
+    expect(await screen.findByText(/Candidate threat finding-one/)).toBeInTheDocument();
+  });
+
+  it('clears retained result details when publication readback denies access', async () => {
+    const onAccessDenied = vi.fn();
+    vi.mocked(getSecurityPublication).mockRejectedValueOnce({ status: 403 });
+    mount(onAccessDenied); await selectResult();
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalled());
+    expect(screen.queryByLabelText('Security result detail')).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /result-one/ })).not.toBeInTheDocument();
+  });
+
+  it('loads retained result and finding pages without duplicate choices', async () => {
+    vi.mocked(listSecurityResults).mockResolvedValueOnce({ items: [partial], next_cursor: 'results-next' })
+      .mockResolvedValueOnce({ items: [partial, { ...partial, result_id: 'result-two' }] });
+    vi.mocked(listSecurityFindings).mockResolvedValueOnce({ items: [finding], next_cursor: 'findings-next' })
+      .mockResolvedValueOnce({ items: [finding, { ...finding, finding_id: 'finding-two' }] });
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more results' }));
+    expect(listSecurityResults).toHaveBeenLastCalledWith('product-one', 'project-one', 'results-next');
+    const choices = screen.getByLabelText('Visible results');
+    expect(within(choices).getAllByRole('option')).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: 'Load more results' })).not.toBeInTheDocument();
+    await selectResult();
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more findings' }));
+    expect(listSecurityFindings).toHaveBeenLastCalledWith('product-one', 'project-one', 'result-one', 'findings-next');
+    expect(within(screen.getByLabelText('Visible findings')).getAllByRole('option')).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: 'Load more findings' })).not.toBeInTheDocument();
+  });
+
+  it('ignores a stale result page after refreshing the list', async () => {
+    let finish!: (value: Awaited<ReturnType<typeof listSecurityResults>>) => void;
+    const previous = new Promise<Awaited<ReturnType<typeof listSecurityResults>>>(resolve => { finish = resolve; });
+    vi.mocked(listSecurityResults).mockResolvedValueOnce({ items: [partial], next_cursor: 'results-next' })
+      .mockReturnValueOnce(previous).mockResolvedValueOnce({ items: [{ ...partial, result_id: 'current-result' }] });
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more results' }));
+    expect(screen.getByRole('button', { name: 'Load more results' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh Security results' }));
+    await screen.findByRole('option', { name: /current-result/ });
+    await act(async () => { finish({ items: [{ ...partial, result_id: 'old-result' }], next_cursor: 'obsolete' }); });
+    expect(screen.queryByRole('option', { name: /old-result/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more results' })).not.toBeInTheDocument();
+  });
+
+  it.each(['success', 'denial'])('ignores a previous result findings page %s after selecting another result', async (outcome) => {
+    let finish!: (value: Awaited<ReturnType<typeof listSecurityFindings>>) => void;
+    let reject!: (reason: unknown) => void;
+    const previous = new Promise<Awaited<ReturnType<typeof listSecurityFindings>>>((resolve, fail) => { finish = resolve; reject = fail; });
+    vi.mocked(getSecurityResult).mockImplementation(async (_product, _project, resultId) => ({ ...partial, result_id: resultId, publication_id: undefined }));
+    vi.mocked(listSecurityFindings).mockResolvedValueOnce({ items: [finding], next_cursor: 'findings-next' })
+      .mockReturnValueOnce(previous).mockResolvedValueOnce({ items: [{ ...finding, finding_id: 'current-finding' }] });
+    const onAccessDenied = vi.fn();
+    mount(onAccessDenied); await selectResult();
+    await userEvent.click(await screen.findByRole('button', { name: 'Load more findings' }));
+    await userEvent.selectOptions(screen.getByLabelText('Visible results'), 'baseline-one');
+    await screen.findByRole('option', { name: /current-finding/ });
+    await act(async () => {
+      if (outcome === 'denial') reject({ status: 403 });
+      else finish({ items: [{ ...finding, finding_id: 'old-finding' }], next_cursor: 'obsolete' });
+    });
+    expect(screen.queryByRole('option', { name: /old-finding/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /current-finding/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more findings' })).not.toBeInTheDocument();
+    expect(onAccessDenied).not.toHaveBeenCalled();
+  });
+
+  it.each(['result', 'baseline'])('ignores a comparison after changing the selected %s', async (selection) => {
+    let finish!: (value: Awaited<ReturnType<typeof compareSecurityResults>>) => void;
+    vi.mocked(compareSecurityResults).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    vi.mocked(getSecurityResult).mockImplementation(async (_product, _project, resultId) => ({ ...partial, result_id: resultId, publication_id: undefined }));
+    mount(); await selectResult();
+    await userEvent.selectOptions(await screen.findByLabelText('Baseline result'), 'baseline-one');
+    await userEvent.click(screen.getByRole('button', { name: 'Compare results' }));
+    await userEvent.selectOptions(screen.getByLabelText(selection === 'result' ? 'Visible results' : 'Baseline result'), selection === 'result' ? 'baseline-one' : '');
+    await act(async () => { finish({ comparability: 'partial', reasons: ['Previous comparison only'] }); });
+    expect(screen.queryByText(/Previous comparison only/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Result comparison')).not.toBeInTheDocument();
+  });
+
+  it('does not attach a late publication retry receipt to another result', async () => {
+    let finish!: (value: Awaited<ReturnType<typeof retrySecurityPublication>>) => void;
+    vi.mocked(retrySecurityPublication).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    vi.mocked(getSecurityResult).mockResolvedValueOnce(partial).mockResolvedValueOnce({ ...partial, result_id: 'baseline-one', publication_id: undefined });
+    mount(); await selectResult();
+    await userEvent.type(await screen.findByLabelText('Publication retry reason'), 'Recover delivery');
+    await userEvent.click(screen.getByRole('button', { name: 'Retry publication only' }));
+    await userEvent.selectOptions(screen.getByLabelText('Visible results'), 'baseline-one');
+    await screen.findByText(/Publication state: not requested/);
+    await act(async () => { finish({ ...publication, state: 'published', receipt_id: 'previous-receipt', consumer_revision: '9' }); });
+    expect(screen.queryByText(/previous-receipt/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Publication state: not requested/)).toBeInTheDocument();
+    expect(retrySecurityPublication).toHaveBeenCalledTimes(1);
+  });
+
 });

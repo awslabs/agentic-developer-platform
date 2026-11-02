@@ -188,6 +188,8 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
             <label className="block">Project access policy reference (revisioned JSON) <textarea value={accessPolicy} onChange={event => setAccessPolicy(event.target.value)} /></label>
             <label className="block">Accounts and workload references (JSON array) <textarea value={accounts} onChange={event => setAccounts(event.target.value)} /></label>
           </details>
+          <p>Save setup and the selections in Capabilities together before reviewing owner consent or requesting provider setup.</p>
+          <button type="submit" disabled={loading || saving || stale || !capabilities.length}>Save DevOps configuration</button>
         </>}
         <L5OwnerConsent service="devops" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={loading || saving || stale || revoked} />
         {operations?.setup}
@@ -211,7 +213,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
             <p>Supported integrations are GitHub repositories and CloudWatch telemetry. Keep selections explicit and scoped to this project; each requires current provider readback.</p>
             <label className="block">Integration choices (JSON array) <textarea value={integrations} onChange={event => setIntegrations(event.target.value)} /></label>
           </details>
-          <button type="submit" disabled={loading || saving || stale || !capabilities.length}>Save DevOps configuration</button>
+          <p>Save these selections with Save DevOps configuration in Setup.</p>
         </> : <p>Load an accessible project configuration to review available capabilities.</p>}
         {operations?.capabilities}
       </ServiceSection>

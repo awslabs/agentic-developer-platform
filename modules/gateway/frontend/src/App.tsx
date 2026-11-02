@@ -126,6 +126,7 @@ function App() {
               <Route path="/products/new" element={<FeatureGate feature="product_profile"><ProductCreate /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/flows" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
+              <Route path="/products/:productId/projects/:projectId/services" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/services/security" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/services/devops" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/services/finops" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />

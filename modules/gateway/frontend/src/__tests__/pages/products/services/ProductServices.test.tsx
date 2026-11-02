@@ -44,6 +44,10 @@ describe('Security configuration', () => {
     expect(setup.getByText('linked')).toBeInTheDocument();
     expect(setup.getByText('region, limits')).toBeInTheDocument();
     expect(setup.getByText(/Assessment limits are missing/)).toBeInTheDocument();
+    const save = setup.getByRole('button', { name: 'Save Security configuration' }) as HTMLButtonElement;
+    expect(screen.getAllByRole('button', { name: 'Save Security configuration' })).toHaveLength(1);
+    expect(save.form).toBe(setup.getByLabelText('AWS connection').closest('form'));
+    expect(save.compareDocumentPosition(setup.getByRole('region', { name: 'Security bindings' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const capabilities = within(screen.getByRole('region', { name: 'Capabilities' }));
     expect(capabilities.getByRole('checkbox', { name: 'threat model' })).toBeChecked();
     const penTesting = within(capabilities.getByRole('article', { name: 'Pen testing' }));

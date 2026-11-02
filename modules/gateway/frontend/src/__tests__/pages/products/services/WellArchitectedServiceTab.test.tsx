@@ -56,6 +56,10 @@ describe('Well-Architected Product tab', () => {
     const results = screen.getByRole('region', { name: 'Results' });
     expect(within(setup).getByRole('group', { name: 'Pinned review sources' })).toBeInTheDocument();
     expect(within(setup).getByRole('button', { name: 'Set up review binding' })).toBeInTheDocument();
+    const save = within(setup).getByRole('button', { name: 'Save review draft' }) as HTMLButtonElement;
+    expect(screen.getAllByRole('button', { name: 'Save review draft' })).toHaveLength(1);
+    expect(save.form).toBe(within(capabilities).getByRole('group', { name: 'Review pillars' }).closest('form'));
+    expect(save.compareDocumentPosition(within(setup).getByText('Owner consent')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(capabilities).getByRole('group', { name: 'Review pillars' })).toBeInTheDocument();
     expect(within(capabilities).getByText(/Review mode: source only/)).toBeInTheDocument();
     expect(within(capabilities).getByRole('article', { name: 'AWS resource inspection' })).toHaveTextContent('Not available yet');

@@ -12,7 +12,9 @@ from sqlalchemy import func, select, update
 
 from src import l5_source_preflight
 from src.products.models import ProductProjectBinding, ProductSourceBinding, ProductSourceSnapshot
-from src.products.source_capture_metadata import MAX_CONTENT, repository_capture_preflight
+from src.products.source_capture_metadata import REPOSITORY_MAX_BYTES as MAX_CONTENT
+from src.products.source_capture_metadata import REPOSITORY_MAX_FILES as MAX_FILES
+from src.products.source_capture_metadata import repository_capture_preflight
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation
 from tests.products.test_i05 import REQUEST
 from tests.products.test_l5_configuration_host import l5_owner  # noqa: F401
@@ -82,7 +84,7 @@ async def selected(test_client, test_engine, db_session, l5_owner, monkeypatch):
         "truncated": False,
         "tree": [{"path": "private-large.bin", "size": 7 * 1024 * 1024, "type": "blob", "mode": "100644", "sha": "d" * 40}],
     }
-    read = AsyncMock(return_value=repository_capture_preflight(metadata, "c" * 40, []))
+    read = AsyncMock(return_value=repository_capture_preflight(metadata, "c" * 40, [], max_bytes=MAX_CONTENT, max_files=MAX_FILES))
     monkeypatch.setattr(l5_source_preflight, "read_repository_preflight", read)
     return SimpleNamespace(
         path=f"/v1/products/{product}/projects/{project}/services/security/configuration/source-preflight",
@@ -103,9 +105,10 @@ async def test_mounted_source_preflight_is_saved_scoped_and_read_only(test_clien
     result = response.json()
     assert response.headers["Cache-Control"] == "no-store"
     assert result["configuration_id"] == selected.configuration_id and result["configuration_revision"] == 1
-    assert result["status"] == "exceeds_limits" and result["advisory_only"] and not result["content_captured"]
+    assert result["status"] == "within_limits" and result["advisory_only"] and not result["content_captured"]
     assert result["sources"][0]["source_ref"] == selected.source
-    assert result["sources"][0]["oversized_files"][0]["path"] == "private-large.bin"
+    assert result["sources"][0]["oversized_files"] == []
+    assert result["limits"] == {"max_bytes": MAX_CONTENT, "max_files": MAX_FILES}
     version = await db_session.get(ConfigurationVersion, (selected.tenant, selected.configuration_id, 1), populate_existing=True)
     assert version.settings == selected.settings and version.state == "disabled" and version.gaps == ["limits"]
     assert await db_session.scalar(select(func.count()).select_from(ConfigurationVersion)) == 1
@@ -196,14 +199,14 @@ async def test_combined_repositories_enforce_actual_cumulative_bounds(test_clien
         .values(settings={**selected.settings, "source_refs": [selected.source, second]})
     )
     await db_session.commit()
-    count = 900 if case == "files" else 1
-    size = 1 if case == "files" else 4 * 1024 * 1024 if case == "content" else MAX_CONTENT // 2 - 50
+    count = 60000 if case == "files" else 1
+    size = 1 if case == "files" else 600 * 1024 * 1024 if case == "content" else MAX_CONTENT // 2 - 50
     metadata = {
         "sha": "c" * 40,
         "truncated": False,
         "tree": [{"path": f"file-{index}", "size": size, "type": "blob", "mode": "100644", "sha": "d" * 40} for index in range(count)],
     }
-    each = repository_capture_preflight(metadata, "c" * 40, [])
+    each = repository_capture_preflight(metadata, "c" * 40, [], max_bytes=MAX_CONTENT, max_files=MAX_FILES)
     assert each["status"] == "within_limits"
     selected.read.return_value = each
     response = await test_client.get(selected.path, params={"configuration_revision": 1})

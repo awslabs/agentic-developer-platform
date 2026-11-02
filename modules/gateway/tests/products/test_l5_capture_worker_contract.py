@@ -109,8 +109,13 @@ async def test_product_capture_materializes_through_actual_worker(monkeypatch, k
         async def put_archive(self, run_id, content):
             return objects.put(content, "application/zip").model_dump()
 
+        async def put_archive_file(self, run_id, path):
+            with open(path, "rb") as content:
+                return objects.put(content.read(), "application/zip").model_dump()
+
     run = SimpleNamespace(
         service_id="security",
+        tenant_id="tenant",
         product_id="product",
         project_id="project",
         run_id="run",
@@ -144,7 +149,8 @@ async def test_product_capture_materializes_through_actual_worker(monkeypatch, k
         assert manifest["archive"]["media_type"] == "text/markdown"
         assert manifest["coverage_mode"] == "documents"
     else:
-        with zipfile.ZipFile(io.BytesIO(contents[0])) as archive:
+        assert contents == []
+        with zipfile.ZipFile(io.BytesIO(retained[manifest["archive"]["artifact_id"]])) as archive:
             assert archive.read("architecture.md") == original
         assert manifest["coverage_mode"] == "full_snapshot"
     assert retained

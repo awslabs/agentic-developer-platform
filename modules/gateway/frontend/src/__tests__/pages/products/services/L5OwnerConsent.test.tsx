@@ -103,6 +103,19 @@ describe('explicit owner consent', () => {
     render(panel({ ...configuration, settings: { enabled: false, capabilities: ['investigation'], devops: { space_mode: 'create', prevention_enabled: true } } }, 'devops'));
     await read(); expect(screen.getByRole('option', { name: /Create one DevOps space/ })).toBeDisabled();
   });
+  it('keeps separate DevOps native UI consent from blocking an execution grant', async () => {
+    const execution = { ...scope, service_id: 'l5-devops-worker', capabilities: ['investigation'] };
+    const native = { ...execution, purpose: 'devops_native_ui', control_action: 'devops_native_ui',
+      capabilities: [], operations: ['credential:session', 'browser:launch'] };
+    vi.mocked(consent.listOwnerGrants).mockResolvedValue({ items: [{ ...recorded(), service_id: 'l5-devops-worker', execution_scope: native }] });
+    vi.mocked(consent.previewOwnerConsent).mockResolvedValue({ ...preview, value: { ...preview.value, scope: execution } });
+    render(panel({ ...configuration, settings: { enabled: true, capabilities: ['investigation'] } }, 'devops'));
+    await read(); await review(); accept();
+    expect(screen.getByRole('button', { name: 'Grant reviewed consent' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Grant reviewed consent' }));
+    await screen.findByText(/Owner consent recorded/);
+    expect(vi.mocked(consent.grantOwnerConsent).mock.calls[0][3].scope).toEqual(execution);
+  });
   it('requires enabled saved configuration for ordinary execution consent', async () => {
     render(panel({ ...configuration, settings: { enabled: false } })); await read(); await review(); accept();
     expect(screen.getByRole('button', { name: 'Grant reviewed consent' })).toBeDisabled();

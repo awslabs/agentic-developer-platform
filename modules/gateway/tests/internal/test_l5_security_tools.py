@@ -610,7 +610,7 @@ async def test_tool_authority(monkeypatch):
     allowed = {("tenant-a", "registry-a", "product-a", "project-a"): ["grant-a"], ("tenant-b", "registry-b", "product-b", "project-b"): ["grant-b"]}
     queries = []
     selected = []
-    faults = {"status": None, "revoked_source": False}
+    faults = {"status": None, "code": "private_leak", "revoked_source": False}
 
     class ProductGrants:
         async def scalars(self, statement):
@@ -634,7 +634,7 @@ async def test_tool_authority(monkeypatch):
                 raise HTTPException(
                     faults["status"],
                     detail={
-                        "code": "private_leak",
+                        "code": faults["code"],
                         "message": "private-source.py",
                         "count": 17,
                         "retryable": faults["status"] == 503,
@@ -693,6 +693,12 @@ async def test_tool_authority(monkeypatch):
             assert_safe_error(await call(args), 403, "forbidden")
             faults["status"] = 503
             assert assert_safe_error(await call(args), 503, "service_unavailable")["retryable"] is True
+            faults["code"] = "source_capture_preparing"
+            pending = assert_safe_error(await call(args), 503, "source_capture_preparing")
+            assert pending["message"] == "Repository source preparation is in progress; check the original request receipt."
+            faults["status"] = 500
+            assert_safe_error(await call(args), 500, "service_unavailable")
+            faults["code"] = "private_leak"
             faults["status"] = None
             transport_request = httpx.ASGITransport.handle_async_request
 
@@ -724,7 +730,7 @@ async def test_tool_authority(monkeypatch):
             allowed[("tenant-a", "registry-a", "product-a", "project-a")] = []
             revoked = await call(args)
             assert revoked.status_code == 404
-            assert selected == ["grant-a"] * 5 + ["grant-b"]
+            assert selected == ["grant-a"] * 7 + ["grant-b"]
     finally:
         tools_l5.l5_tool_catalogue.cache_clear()
         tools_l5.l5_operations.cache_clear()

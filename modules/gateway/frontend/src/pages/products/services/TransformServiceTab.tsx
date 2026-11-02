@@ -193,6 +193,7 @@ export default function TransformServiceTab({ productId, projectId, tenantId }: 
       {options && !revoked ? <>
       {options.unavailable_reasons.length > 0 && <p>Unavailable inputs: {options.unavailable_reasons.join(', ')}</p>}
       {configuration && <div><p>Revision {configuration.value.revision}: {configuration.value.state}; gaps: {configuration.value.gaps.join(', ') || 'none'}; handoff: {configuration.value.handoff_state}</p>
+        {configuration.value.gaps.some(gap => ['executor_unqualified', 'executor_qualification_stale'].includes(gap)) && <p>Ask the Transform service operator to qualify the saved executor and test policy for this existing binding, then refresh configuration and run readiness. Saving the references again does not qualify the executor.</p>}
         <label>Configuration history <select aria-label="Configuration history" value={history?.revision ?? ''} onChange={event => event.target.value ? void showVersion(Number(event.target.value)) : setHistory(null)}>
           <option value="">Current revision</option>
           {Array.from({ length: configuration.value.revision }, (_, index) => index + 1).map(revision =>
@@ -214,10 +215,12 @@ export default function TransformServiceTab({ productId, projectId, tenantId }: 
         <label>Transform region <input value={typeof draftSettings?.region === 'string' ? draftSettings.region : ''} disabled={!draftSettings}
           onChange={event => updateDraftSettings({ region: event.target.value })} /></label>
         <label>Reason for explicit repository choice <input value={reason} onChange={event => setReason(event.target.value)} /></label>
+        <p>Save setup and the goal, capability and enablement choices in Capabilities together before reviewing owner consent.</p>
+        <button className="product-primary" type="submit" disabled={busy || conflicted || !capability || source === '' || connection === '' || upgradeTargetMissing}>Save Transform configuration</button>
       </> : <p>{revoked ? 'Setup details are unavailable for this workspace.' : busy ? 'Loading authorized setup choices.' : 'Setup choices are unavailable. Refresh access and configuration to try again.'}</p>}
       <L5OwnerConsent service="transform" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={busy || conflicted || revoked} />
     </ServiceSection>
-    <ServiceSection service="transform" step="capabilities" description="Choose a supported transformation and its goal, then save the configuration.">
+    <ServiceSection service="transform" step="capabilities" description="Choose a supported transformation and its goal, then save the configuration in Setup.">
       {options && !revoked ? <>
         <CapabilitySummary service="transform" capabilities={options.capabilities} selected={capability ? [capability] : []} />
         {options.readiness?.map(item => <p key={item.capability}>{item.capability}: {item.status} — {item.gaps.map(gap => gap.code).join(', ') || 'no reported gaps'}</p>)}
@@ -249,7 +252,7 @@ export default function TransformServiceTab({ productId, projectId, tenantId }: 
         </details>
         {!draftSettings && <p role="alert">Fix the JSON object in Advanced Transform settings to edit the region and goal.</p>}
         <label><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Enable configuration</label>
-        <button className="product-primary" type="submit" disabled={busy || conflicted || !capability || source === '' || connection === '' || upgradeTargetMissing}>Save Transform configuration</button>
+        <p>Save these selections with Save Transform configuration in Setup.</p>
       </> : <p>Capability choices appear after authorized setup is loaded.</p>}
     </ServiceSection>
     </form>

@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from hashlib import sha256
 
 import httpx
 from l5_services.product_client import ProductClient
@@ -13,10 +14,19 @@ class ProductClientTests(unittest.IsolatedAsyncioTestCase):
 
         def respond(request):
             observed.append(request)
-            if request.url.path.endswith("/manifest"):
-                return httpx.Response(200, content=b'{"files":[]}')
-            if request.url.path.endswith("/content"):
-                return httpx.Response(200, content=b"pinned bytes")
+            contents = {"content": b"pinned bytes", "file_manifest": b'{"files":[]}'}
+            artifacts = {name: {"bytes": len(value), "sha256": sha256(value).hexdigest(), "version": "v1"}
+                         for name, value in contents.items()}
+            if request.url.path.endswith("/read"):
+                return httpx.Response(200, json={"revision": 7, **artifacts})
+            kind = request.url.path.rsplit("/", 1)[-1]
+            if kind in {"content", "manifest"}:
+                value = contents["file_manifest" if kind == "manifest" else kind]
+                assert request.headers["Range"] == f"bytes=0-{len(value) - 1}"
+                return httpx.Response(206, content=value, headers={
+                    "Content-Range": f"bytes 0-{len(value) - 1}/{len(value)}",
+                    "X-Artifact-Sha256": sha256(value).hexdigest(), "X-Artifact-Version": "v1",
+                    "X-Artifact-Size": str(len(value))})
             return httpx.Response(200, json={"revision": 7})
 
         async with httpx.AsyncClient(base_url="https://product.example.test", transport=httpx.MockTransport(respond)) as http:
@@ -42,7 +52,7 @@ class ProductClientTests(unittest.IsolatedAsyncioTestCase):
             assert (await client.read_source("product-a", "project-a", "snapshot-a", read))["revision"] == 7
             assert b"".join([part async for part in client.stream_source("product-a", "project-a", "snapshot-a", read)]) == b"pinned bytes"
             assert await client.read_source_manifest("product-a", "project-a", "snapshot-a", read) == b'{"files":[]}'
-        self.assertEqual(len(observed), 9)
+        self.assertEqual(len(observed), 11)
         self.assertTrue(all(req.headers.get("x-l5-delegation-id") == "delegation-a" for req in observed))
         self.assertTrue(all("authorization" not in req.headers for req in observed))
         self.assertEqual(observed[0].url.path, "/internal/v1/products/product-a/projects/project-a")
@@ -50,8 +60,8 @@ class ProductClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observed[5].headers["idempotency-key"], "once")
         self.assertEqual(json.loads(observed[5].content), pin)
         self.assertEqual(json.loads(observed[6].content), read)
-        self.assertEqual([request.method for request in observed], ["GET"] * 5 + ["POST"] * 4)
-        self.assertEqual(observed[7].url.path, "/internal/v1/products/product-a/projects/project-a/source-snapshots/snapshot-a/content")
+        self.assertEqual([request.method for request in observed], ["GET"] * 5 + ["POST"] * 6)
+        self.assertEqual(observed[8].url.path, "/internal/v1/products/product-a/projects/project-a/source-snapshots/snapshot-a/content")
 
     async def test_denials_expiry_and_redirects_never_trigger_fallback(self):
         attempts = []

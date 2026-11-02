@@ -58,12 +58,16 @@ resource "aws_lambda_function" "worker" {
   runtime           = "python3.12"
   handler           = "l5_services.workers.execution.lambda_handler"
   role              = aws_iam_role.worker.arn
-  timeout           = 25
-  memory_size       = 512
+  timeout           = var.service_id == "security" ? 900 : 25
+  memory_size       = var.service_id == "security" ? 1536 : 512
   s3_bucket         = var.worker_artifact_bucket
   s3_key            = var.worker_artifact_key
   s3_object_version = var.worker_artifact_version
   source_code_hash  = var.worker_artifact_sha256
+
+  ephemeral_storage {
+    size = var.service_id == "security" ? 4096 : 512
+  }
 
   environment {
     variables = merge(var.worker_environment, {

@@ -248,6 +248,40 @@ def test_revoke_keeps_record_until_runner_absence_and_secret_deletion():
     assert store.deleted
 
 
+def test_async_manager_callbacks_are_awaited_before_any_unpause():
+    from types import SimpleNamespace
+
+    admin = begin_admin()
+    store = FakeStore()
+    manager = lifecycle(admin, store)
+    asyncio.run(manager.begin(OPERATION))
+    switch, uses = AsyncMock(), AsyncMock(return_value=False)
+    with pytest.raises(register_runner.RegistrationError, match="manager_not_qualified"):
+        asyncio.run(manager.qualify(OPERATION, SimpleNamespace(switch=switch, manager_uses=uses)))
+    switch.assert_awaited_once_with(9)
+    uses.assert_awaited_once_with(9)
+    assert store.record["phase"] == "promoted"
+    assert not any(call.args == ("PUT", "runners/9") for call in admin.request.call_args_list)
+    uses.return_value = True
+    admin.request.side_effect = [None, {"paused": False}]
+    assert asyncio.run(manager.qualify(OPERATION, SimpleNamespace(switch=switch, manager_uses=uses)))["phase"] == "finished"
+
+
+def test_previously_qualified_operation_requires_fresh_manager_evidence():
+    from types import SimpleNamespace
+
+    admin = begin_admin()
+    store = FakeStore()
+    manager = lifecycle(admin, store)
+    asyncio.run(manager.begin(OPERATION))
+    store.record["phase"] = "qualified"
+    uses = AsyncMock(return_value=False)
+    with pytest.raises(register_runner.RegistrationError, match="manager_not_qualified"):
+        asyncio.run(manager.qualify(OPERATION, SimpleNamespace(manager_uses=uses)))
+    uses.assert_awaited_once_with(9)
+    assert not any(call.args == ("PUT", "runners/9") for call in admin.request.call_args_list)
+
+
 def test_failed_runner_deletion_preserves_revocation_intent():
     admin = AsyncMock()
     admin.request.side_effect = [{"id": 5}, None, None, {"id": 5}]

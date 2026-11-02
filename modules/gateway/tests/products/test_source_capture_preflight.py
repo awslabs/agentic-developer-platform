@@ -91,7 +91,7 @@ async def test_github_preflight_uses_only_bounded_git_metadata(monkeypatch, fail
             return httpx.Response(403)
         if failure == "oversized_response":
             return httpx.Response(200, content=b" " * 1025)
-        return httpx.Response(200, json=tree(blob(size=MAX_CONTENT + 1), truncated=failure == "truncated"))
+        return httpx.Response(200, json=tree(blob(size=l5_source_preflight.MAX_CONTENT + 1), truncated=failure == "truncated"))
 
     client = httpx.AsyncClient(base_url="https://api.github.com", transport=httpx.MockTransport(handle))
 
@@ -124,6 +124,6 @@ async def test_github_preflight_uses_only_bounded_git_metadata(monkeypatch, fail
     else:
         result = await l5_source_preflight.read_repository_preflight(*args)
         assert result["status"] == "exceeds_limits"
-        assert result["oversized_files"] == [{"path": "app.py", "bytes": MAX_CONTENT + 1}]
+        assert result["oversized_files"] == [{"path": "app.py", "bytes": l5_source_preflight.MAX_CONTENT + 1}]
     assert all("/git/commits/" in path or "/git/trees/" in path for path in requested)
     assert len(requested) <= 2

@@ -180,3 +180,32 @@ run "transform_repair_adds_only_the_schedule_admission_path" {
     error_message = "Transform repair may request stored-event admission, without general credential or internal API access."
   }
 }
+
+run "security_full_repository_resource_bounds" {
+  command = plan
+  assert {
+    condition = (
+      aws_lambda_function.worker.timeout == 900 &&
+      aws_lambda_function.worker.memory_size == 1536 &&
+      aws_lambda_function.worker.ephemeral_storage[0].size == 4096 &&
+      aws_sqs_queue.work.visibility_timeout_seconds >= 6 * aws_lambda_function.worker.timeout &&
+      aws_lambda_function.repair.timeout == 25 &&
+      aws_lambda_event_source_mapping.work.enabled == false
+    )
+    error_message = "Security full repository preparation needs bounded scratch, memory and matching queue visibility; qualification remains required."
+  }
+}
+
+run "sibling_worker_resource_bounds_unchanged" {
+  command = plan
+  variables { service_id = "devops" }
+  assert {
+    condition = (
+      aws_lambda_function.worker.timeout == 25 &&
+      aws_lambda_function.worker.memory_size == 512 &&
+      aws_lambda_function.worker.ephemeral_storage[0].size == 512 &&
+      aws_sqs_queue.work.visibility_timeout_seconds == 180
+    )
+    error_message = "Security full repository settings must not alter other service workers."
+  }
+}

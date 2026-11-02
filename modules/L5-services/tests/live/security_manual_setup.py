@@ -320,26 +320,49 @@ class ManualSetupDriver(LiveSetupDriver):
         if receipt != self.case["mcp_receipt"]:
             raise ValueError("MCP receipt differs from the original fixture")
         input_hash = digest(run_input)
-        intents = [item for item in self.references if item.get("kind") in {"mcp_intent", "mcp_idempotent_replay"}]
+        intents = [item for item in self.references if item.get("kind") in {"mcp_intent", "mcp_idempotent_replay", "mcp_source_preparing"}]
         if any(item["receipt"] != receipt or item["input_sha256"] != input_hash for item in intents):
             raise ValueError("MCP input differs from the retained original intent")
         previous = self.journal.read() if self.journal.path.exists() else []
         acknowledged = next((item for item in previous if item["operation"] == "mcp_submit" and item["status"] == "acknowledged"), None)
         started = any(item["operation"] == "mcp_submit" for item in previous)
+        preparing = any(item.get("kind") == "mcp_source_preparing" for item in intents)
+
+        def submit_original():
+            nonlocal preparing
+            try:
+                return self.mcp_call("l5___submit_run", {**self._scope(), "input": run_input,
+                                                         "idempotency_key": receipt}, status=202)
+            except McpOperationError as error:
+                if error.status_code != 503 or error.code != "source_capture_preparing":
+                    raise
+                if not preparing:
+                    self.retain(kind="mcp_source_preparing", receipt=receipt, input_sha256=input_hash)
+                preparing = True
+                return None
+
+        def receipt_timeout():
+            try:
+                return self.remaining()
+            except AssertionError as error:
+                if preparing:
+                    raise AssertionError("Source preparation receipt did not appear before the original authorized deadline; "
+                                         "inspect source preparation for the original request and preserve its receipt key") from error
+                raise
+
         if not started:
             self.wait_for_execution_consent()
             # Admission/journal assertions must never fall through to replay.
             self.record(receipt, "mcp_submit", "prepared")
             self.retain(kind="mcp_intent", receipt=receipt, input_sha256=input_hash)
             try:
-                result = self.mcp_call("l5___submit_run", {**self._scope(), "input": run_input,
-                                                          "idempotency_key": receipt}, status=202)
-            except (httpx.HTTPError, McpOperationError):
+                result = submit_original()
+            except httpx.TransportError:
                 result = None
         else:
             result = None
-        response = self.mcp.get(self.path + "/runs/receipts/" + quote(receipt, safe=""), timeout=self.remaining())
-        if response.status_code == 404:
+        response = self.mcp.get(self.path + "/runs/receipts/" + quote(receipt, safe=""), timeout=receipt_timeout())
+        if response.status_code == 404 and not preparing:
             replays = sum(item.get("kind") == "mcp_idempotent_replay" for item in self.references)
             if replays >= self.case["max_attempts"]:
                 raise ValueError("original MCP receipt remains unavailable within the bounded reconciliation attempts")
@@ -347,9 +370,13 @@ class ManualSetupDriver(LiveSetupDriver):
             self.retain(kind="mcp_idempotent_replay", receipt=receipt, input_sha256=digest(run_input))
             # The Product idempotency key owns the initial run. Replaying that
             # exact request may create its missing receipt, never a second run.
-            result = self.mcp_call("l5___submit_run", {**self._scope(), "input": run_input,
-                                                       "idempotency_key": receipt}, status=202)
-            response = self.mcp.get(self.path + "/runs/receipts/" + quote(receipt, safe=""), timeout=self.remaining())
+            result = submit_original()
+            response = self.mcp.get(self.path + "/runs/receipts/" + quote(receipt, safe=""), timeout=receipt_timeout())
+        while response.status_code == 404 and preparing:
+            # Durable source preparation owns the original submission now.
+            # Poll only its receipt; restart cannot extend the original deadline.
+            time.sleep(min(2, receipt_timeout()))
+            response = self.mcp.get(self.path + "/runs/receipts/" + quote(receipt, safe=""), timeout=receipt_timeout())
         response.raise_for_status()
         recovered = response.json()
         run = self.read_api(self.path + "/runs/" + quote(recovered["run_id"], safe=""))

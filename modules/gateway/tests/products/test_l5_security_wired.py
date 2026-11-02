@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import zipfile
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -43,8 +44,9 @@ from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_credential_routes import ConnectionRef, CredentialSessionRequest, get_l5_work_authorizer
 from src.internal.sts_assume_service import AssumeRoleResult
 from src.l5_integration import GatewayConfigurationBackend
-from src.products.models import ProductProjectBinding, ProductSourceBinding, ProductSourceSnapshot
+from src.products.models import ProductOperation, ProductProjectBinding, ProductSourceBinding, ProductSourceSnapshot
 from src.products.source_capture import SnapshotObjects, get_snapshot_objects
+from src.products.source_capture_jobs import claim_capture, run_capture
 from src.products.source_snapshots import ArtifactRef, CapturedSource
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation, UserCredential
 from tests.products.test_i01 import HEADERS, REQUEST
@@ -414,9 +416,23 @@ async def test_mounted_security_code_review_admission(
         sha256=sha256(listing).hexdigest(),
     )
     objects = SnapshotObjects(MagicMock(), "fictional-snapshot-bucket")
-    objects.s3.get_object.side_effect = lambda **kwargs: {
-        "Body": io.BytesIO({content.artifact_id: source_bytes, manifest.artifact_id: listing}[kwargs["Key"]])
-    }
+
+    def snapshot_object(**kwargs):
+        artifact, payload = {
+            content.artifact_id: (content, source_bytes),
+            manifest.artifact_id: (manifest, listing),
+        }[kwargs["Key"]]
+        assert kwargs["Bucket"] == objects.bucket and kwargs["VersionId"] == artifact.version
+        response = {"VersionId": artifact.version, "Metadata": {"sha256": artifact.sha256}}
+        if "Range" in kwargs:
+            assert kwargs["Range"].startswith("bytes=")
+            start, end = map(int, kwargs["Range"].removeprefix("bytes=").split("-"))
+            assert 0 <= start <= end < len(payload) and end - start + 1 <= 1024 * 1024
+            response["ContentRange"] = f"bytes {start}-{end}/{len(payload)}"
+            payload = payload[start : end + 1]
+        return {**response, "Body": io.BytesIO(payload), "ContentLength": len(payload)}
+
+    objects.s3.get_object.side_effect = snapshot_object
     app.dependency_overrides[get_snapshot_objects] = lambda: objects
     capture = AsyncMock(
         side_effect=lambda selected, mapping, body, objects: CapturedSource(
@@ -430,7 +446,9 @@ async def test_mounted_security_code_review_admission(
     )
     monkeypatch.setattr("src.products.l5_admission_capture.capture_source", capture)
     monkeypatch.setattr("src.products.l5_admission_capture.get_snapshot_objects", lambda: objects)
-    backend = GatewayConfigurationBackend(db_session, source_member, publish=AsyncMock())
+    admission_publish = AsyncMock()
+    monkeypatch.setattr("src.l5_queue_registry.publisher", lambda service_id: admission_publish)
+    backend = GatewayConfigurationBackend(db_session, source_member, publish=admission_publish)
     run_input = {
         "service_id": "security",
         "configuration_revision": 1,
@@ -438,7 +456,33 @@ async def test_mounted_security_code_review_admission(
         "capability": trigger["capability"],
         "sources": [source],
     }
+    if not is_threat:
+        with pytest.raises(HTTPException) as preparing:
+            await backend.submit(product_id, project_id, "security", run_input, "review-once")
+        assert preparing.value.status_code == 503
+        assert preparing.value.detail["code"] == "source_capture_preparing"
+        preparation_id = preparing.value.detail["preparation_id"]
+        async with backend.sessions() as independent:
+            queued = await independent.get(ProductOperation, (tenant_id, preparation_id))
+            assert queued.state == "pending" and queued.receipt == {"stage": "queued"}
+            assert queued.request["admission_key"] == "review-once" and queued.request["run_input"] == run_input
+            assert await independent.scalar(select(Run).where(Run.product_id == product_id)) is None
+            assert await independent.scalar(select(Work)) is None
+        capture.assert_not_awaited()
+        admission_publish.assert_not_awaited()
+        capture_identity = await claim_capture(backend.sessions)
+        assert capture_identity[:2] == (tenant_id, preparation_id)
+        await run_capture(backend.sessions, capture_identity)
+        async with backend.sessions() as independent:
+            finished = await independent.get(ProductOperation, (tenant_id, preparation_id))
+            assert finished.state == "succeeded", finished.receipt
+            assert finished.attempt_count == 1 and finished.lease_owner is None and finished.lease_until is None
+            continued = await independent.get(RunReceipt, (tenant_id, product_id, project_id, "security", owner_id, "submit", "review-once"))
+            assert continued is not None
+        admission_publish.assert_awaited_once()
     run = await backend.submit(product_id, project_id, "security", run_input, "review-once")
+    capture.assert_awaited_once()
+    admission_publish.assert_awaited_once()
     async with backend.sessions() as independent:
         durable = await independent.get(Run, (tenant_id, run.run_id))
         work = await independent.scalar(select(Work).where(Work.run_id == run.run_id))
@@ -764,20 +808,29 @@ async def test_mounted_security_code_review_admission(
     class OfflineArchiveStore:
         content = None
 
-        async def put_archive(self, run_id, content):
-            assert run_id == run.run_id
-            self.content = content
+        async def put_archive(self, *_args):
+            raise AssertionError("code review must upload its archive from disk")
+
+        async def get_archive(self, *_args):
+            raise AssertionError("code review must read its archive from disk")
+
+        async def put_archive_file(self, run_id, path):
+            assert run_id == run.run_id and path.is_file()
+            self.content = path.read_bytes()
+            self.path = tmp_path / "retained-worker-archive.zip"
+            self.path.write_bytes(self.content)
             return {
                 "artifact_id": "offline-worker-archive",
                 "version": "v1",
-                "sha256": sha256(content).hexdigest(),
+                "sha256": sha256(self.content).hexdigest(),
                 "media_type": "application/zip",
-                "bytes": len(content),
+                "bytes": len(self.content),
             }
 
-        async def get_archive(self, run_id, reference):
+        @asynccontextmanager
+        async def get_archive_file(self, run_id, reference):
             assert run_id == run.run_id and reference["sha256"] == sha256(self.content).hexdigest()
-            return self.content
+            yield self.path
 
     archive_store = OfflineArchiveStore()
     materialized, inputs = await materialize_inputs(
@@ -787,7 +840,7 @@ async def test_mounted_security_code_review_admission(
         archive_store=archive_store,
         now=datetime.now(UTC),
     )
-    assert inputs == [source_bytes]
+    assert inputs == [] and archive_store.content == source_bytes
     assert materialized["source_snapshot_ids"] == [snapshot.id]
     assert materialized["files"][0]["sha256"] == sha256(source_file).hexdigest()
     followup = Work(
@@ -909,11 +962,17 @@ async def test_mounted_security_code_review_admission(
         content = None
 
         def put_object(self, **kwargs):
-            self.content = kwargs["Body"]
+            assert kwargs["IfNoneMatch"] == "*"
+            self.content = kwargs["Body"].read()
+            assert kwargs["ContentLength"] == len(self.content)
             self.digest = kwargs["Metadata"]["sha256"]
 
         def head_object(self, **kwargs):
-            return {"ContentLength": len(self.content), "Metadata": {"sha256": self.digest}}
+            return {"ContentLength": len(self.content), "Metadata": {"sha256": self.digest}, "VersionId": "staging-v1"}
+
+        def get_object(self, **kwargs):
+            assert kwargs["VersionId"] == "staging-v1"
+            return {"Body": io.BytesIO(self.content), "ContentLength": len(self.content), "VersionId": "staging-v1"}
 
     native, staging = OfflineReview(), OfflineStaging()
 

@@ -1,5 +1,9 @@
 # Story designs and implementation backlog
 
+The [S14 provider expansion](stories/s14.md) adds SonarQube, Jenkins and Argo CD
+after #9437 and before the live campaign. The 13-story tables below preserve the
+original baseline; S14 is an explicit supplement, not a renumbering.
+
 **Delivery amendment:** [The POC flow](delivery-flow/README.md) uses code-only handoffs and one coordinated release campaign. Its [file plans](delivery-flow/planned-files.md) and [44-pair acceptance map](delivery-flow/acceptance-mapping.json) preserve all original criteria. Implementation checkpoints are not per-story deployment barriers.
 
 This is the complete design backlog for the existing 13 stories, not newly filed or dispatched work. The [canonical architecture](architecture.md) governs every design. All existing EC/AC/SCN IDs and live completion boundaries remain; S02/S10/S11 add three criterion/scenario pairs for optional deployment (44 ACs/44 SCNs total); proposed selectors are not executed tests. The requesting owner authorized design merge on 2026-10-27 with the [review amendments](review-amendments.md); S01 unresolved prerequisites still block affected execution.

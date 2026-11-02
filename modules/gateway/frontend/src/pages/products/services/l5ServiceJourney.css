@@ -6,6 +6,12 @@
 .l5-journey-nav span { display: grid; place-items: center; width: 24px; height: 24px; flex-shrink: 0; background: #edf3ff; color: #245ac4; border-radius: 50%; }
 .l5-service-section { scroll-margin-top: 24px; overflow-wrap: anywhere; }
 .l5-service-section > * + *, .l5-service-section form > * + * { margin-top: 16px; }
+.l5-service-journey button { max-width: calc(100% - 8px); margin-block: 4px; margin-inline-end: 8px; vertical-align: middle; }
+.l5-service-journey button:not(.product-primary):not(.product-text-button) { min-height: 44px; padding: 8px 12px; border: 1px solid var(--product-line, #d7dfe9); border-radius: 6px; background: var(--color-white, white); color: var(--product-ink, #18263c); font-size: 13px; font-weight: 600; text-align: start; }
+.l5-service-journey button:not(.product-primary):not(.product-text-button):hover:not(:disabled) { border-color: #91ace1; background: #f2f6ff; }
+.l5-service-journey button:focus-visible { outline: 3px solid #6d9bea; outline-offset: 3px; }
+.l5-service-journey button:disabled { cursor: not-allowed; opacity: .6; }
+.l5-service-journey :is(p, li) > button { max-width: calc(100% - 16px); margin-inline-start: 8px; }
 .l5-service-section header { padding-bottom: 12px; border-bottom: 1px solid var(--product-line, #d7dfe9); }
 .l5-service-section h3 { font-size: 14px; font-weight: 650; }
 .l5-profile-summary > * + * { margin-top: 10px; }
@@ -23,4 +29,4 @@
 .l5-service-section details { border-top: 1px solid var(--product-line, #d7dfe9); padding-top: 12px; }
 .l5-service-section details > * + * { margin-top: 12px; }
 .l5-service-section pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow: auto; font-size: 12px; }
-@media (max-width: 650px) { .l5-journey-nav { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 650px) { .l5-journey-nav { grid-template-columns: repeat(2,minmax(0,1fr)); } .l5-service-journey button { min-height: 44px; } }

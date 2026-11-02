@@ -9,7 +9,7 @@ import os
 import re
 import stat
 import zipfile
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 import boto3
 import httpx
@@ -24,16 +24,20 @@ from src.products.source_capture_metadata import (
     MAX_CONTENT,
     MAX_FILES,
     MAX_TREE_BYTES,
+    REPOSITORY_MAX_BYTES,
     excluded_path,
     selected_repository_metadata,
     validate_exclusions,
 )
-from src.products.source_snapshots import ArtifactRef, CapturedSource, SourceSnapshotRequest
+from src.products.source_snapshots import MAX_MANIFEST_BYTES, ArtifactRef, CapturedSource, SourceSnapshotRequest
 from src.shared.models.base import new_uuid
 
 
 def refused(code: str, status: int = 422) -> HTTPException:
     return HTTPException(status, detail={"code": code})
+
+
+MAX_RANGE_BYTES = 1024 * 1024
 
 
 class SnapshotObjects:
@@ -64,6 +68,71 @@ class SnapshotObjects:
         except Exception as exc:
             raise refused("connector_unavailable", 503) from exc
         if len(data) != artifact.bytes or hashlib.sha256(data).hexdigest() != artifact.sha256:
+            raise refused("source_integrity_mismatch", 409)
+        return data
+
+    def put_file(self, path: Path, media_type: str) -> ArtifactRef:
+        """Upload a private seekable file without materializing it in memory."""
+        limit = {"application/json": MAX_MANIFEST_BYTES, "application/zip": REPOSITORY_MAX_BYTES}.get(media_type, MAX_CONTENT)
+        key = f"products/source-snapshots/{new_uuid()}"
+        digest, size = hashlib.sha256(), 0
+        try:
+            with Path(path).open("rb") as content:
+                if not stat.S_ISREG(os.fstat(content.fileno()).st_mode):
+                    raise refused("unsupported_source_snapshot")
+                while chunk := content.read(MAX_RANGE_BYTES):
+                    size += len(chunk)
+                    if size > limit:
+                        raise refused("unsupported_source_snapshot")
+                    digest.update(chunk)
+                content.seek(0)
+                result = self.s3.put_object(
+                    Bucket=self.bucket,
+                    Key=key,
+                    Body=content,
+                    ContentLength=size,
+                    ContentType=media_type,
+                    ChecksumSHA256=base64.b64encode(digest.digest()).decode("ascii"),
+                    Metadata={"sha256": digest.hexdigest()},
+                    IfNoneMatch="*",
+                )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise refused("connector_unavailable", 503) from exc
+        version = result.get("VersionId")
+        if not version or version == "null":
+            raise refused("connector_unavailable", 503)
+        return ArtifactRef(artifact_id=key, version=version, sha256=digest.hexdigest(), media_type=media_type, bytes=size)
+
+    def read_range(self, artifact: ArtifactRef, start: int, end: int) -> bytes:
+        """Read at most 1 MiB of the exact retained object version."""
+        if not artifact.artifact_id.startswith("products/source-snapshots/") or artifact.version == "null" or artifact.bytes > REPOSITORY_MAX_BYTES:
+            raise refused("source_integrity_mismatch", 409)
+        if type(start) is not int or type(end) is not int or start < 0 or end < start or end >= artifact.bytes or end - start + 1 > MAX_RANGE_BYTES:
+            raise refused("invalid_source_range", 416)
+        length = end - start + 1
+        try:
+            result = self.s3.get_object(Bucket=self.bucket, Key=artifact.artifact_id, VersionId=artifact.version, Range=f"bytes={start}-{end}")
+            stream = result["Body"]
+            try:
+                if (
+                    result.get("VersionId") != artifact.version
+                    or result.get("ContentLength") != length
+                    or result.get("ContentRange") != f"bytes {start}-{end}/{artifact.bytes}"
+                    or result.get("Metadata", {}).get("sha256", artifact.sha256) != artifact.sha256
+                ):
+                    raise refused("source_integrity_mismatch", 409)
+                data = stream.read(length)
+                if stream.read(1):
+                    raise refused("source_integrity_mismatch", 409)
+            finally:
+                stream.close()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise refused("connector_unavailable", 503) from exc
+        if len(data) != length:
             raise refused("source_integrity_mismatch", 409)
         return data
 
@@ -344,6 +413,10 @@ async def capture_source(binding, mapping, request: SourceSnapshotRequest, objec
         content, manifest, media_type = await github_document_capture(binding, mapping, request)
         file_count = 1
     elif binding.kind == "repository":
+        if request.max_bytes > MAX_CONTENT or request.max_files > MAX_FILES:
+            from src.products.source_capture_disk import capture_repository
+
+            return await capture_repository(binding, mapping, request, objects)
         content, manifest, file_count = await github_capture(binding, mapping, request)
         media_type = "application/zip"
     else:

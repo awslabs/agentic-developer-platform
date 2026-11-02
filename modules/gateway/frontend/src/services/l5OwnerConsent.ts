@@ -73,11 +73,30 @@ export const matchesConsentReceipt = (grant: OwnerGrant, receipt: ConsentReceipt
 export const consentScopeMatches = (scope: { tenant_id: string; product_id: string; project_id: string }, configuration: ConsentConfiguration) =>
   scope?.tenant_id === configuration.scope.tenant_id && scope.product_id === configuration.scope.product_id
   && scope.project_id === configuration.scope.project_id;
-export function devOpsSetupDraft(settings: ConsentConfiguration['settings']) {
+export type DevOpsSetupTarget = { action: 'create'; native_resource_ref?: never }
+  | { action: 'link'; native_resource_ref: RecordReference };
+// Build only from the saved selection; an adopted space is pinned to its hosting
+// connection and its exact ID, never a user-entered replacement during dispatch.
+export function devOpsSetupTarget(settings: ConsentConfiguration['settings'], scope?: ConsentConfiguration['scope']): DevOpsSetupTarget | null {
+  const selected = settings.devops;
+  if (selected?.space_mode === 'create' && !selected.existing_space_id) return { action: 'create' };
+  if (selected?.space_mode !== 'adopt' || typeof selected.existing_space_id !== 'string'
+    || !/^[A-Za-z0-9_-]{1,128}$/.test(selected.existing_space_id)) return null;
+  const connection = selected.hosting_connection_ref as RecordReference | undefined;
+  if (!connection || !sameConsentScope(Object.keys(connection).sort(),
+    ['tenant_id', 'project_id', 'source_connection_id', 'record_type', 'record_id', 'record_revision'].sort())
+    || !['tenant_id', 'project_id', 'source_connection_id', 'record_id', 'record_revision'].every(field =>
+    typeof connection[field as keyof RecordReference] === 'string' && connection[field as keyof RecordReference].trim().length > 0)
+    || connection.record_type !== 'connection' || connection.record_id !== connection.source_connection_id
+    || (scope && (connection.tenant_id !== scope.tenant_id || connection.project_id !== scope.project_id))) return null;
+  return { action: 'link', native_resource_ref: { ...connection, record_type: 'agent_space',
+    record_id: selected.existing_space_id, record_revision: selected.existing_space_id } };
+}
+export function devOpsSetupDraft(settings: ConsentConfiguration['settings'], scope?: ConsentConfiguration['scope']) {
   const selected = settings.devops;
   const empty = (value: unknown) => value === undefined || value === null || (Array.isArray(value) && value.length === 0);
   return settings.enabled === false && settings.capabilities?.length === 1 && settings.capabilities[0] === 'investigation'
-    && empty(settings.triggers) && selected?.space_mode === 'create' && !selected.existing_space_id
+    && empty(settings.triggers) && selected !== undefined && devOpsSetupTarget(settings, scope) !== null
     && empty(selected.integrations) && empty(selected.trigger_policies) && empty(selected.incident_sources)
     && !selected.prevention_enabled && !(selected.prevention_policy as { enabled?: boolean } | undefined)?.enabled
     && (!selected.browser_launch_policy || selected.browser_launch_policy === 'disabled') && empty(selected.permitted_native_actions);
@@ -85,9 +104,11 @@ export function devOpsSetupDraft(settings: ConsentConfiguration['settings']) {
 export function validConsentPreview(result: Versioned<ConsentPreview>, configuration: ConsentConfiguration,
   service: ConsentService, selection: ConsentSelection, binding?: ConsentBinding) {
   const scope = result.value?.scope;
+  const target = devOpsSetupTarget(configuration.settings, configuration.scope);
   const setup = service === 'devops' && selection.control_action === 'devops_setup' && selection.for_control
-    && !selection.binding_id && devOpsSetupDraft(configuration.settings);
+    && !selection.binding_id && devOpsSetupDraft(configuration.settings, configuration.scope);
   return Boolean(scope && consentScopeMatches(scope, configuration) && scope.service_id === consentWorkers[service]
+    && (!selection.control_action || setup)
     && Array.isArray(scope.capabilities) && Array.isArray(scope.sources)
     && scope.configuration_id === configuration.configuration_id && scope.configuration_revision === configuration.revision
     && scope.configuration_hash === configuration.hash && result.etag === `"${configuration.hash}"`
@@ -97,8 +118,13 @@ export function validConsentPreview(result: Versioned<ConsentPreview>, configura
     && scope.binding_id === (selection.binding_id ?? null)
     && scope.binding_generation === (binding ? binding.generation + Number(selection.for_control) : 1)
     && (setup ? scope.control_action === 'devops_setup' && scope.purpose === 'devops_setup'
-      && sameConsentScope(scope.operations, ['binding:create', 'credential:session'])
-      && scope.capabilities.length === 0 && scope.sources.length === 1 && scope.sources[0].record_type === 'credential'
+      && sameConsentScope(scope.operations, [`binding:${target!.action}`, 'credential:session'])
+      && scope.capabilities.length === 0 && scope.sources.length === 1 && scope.sources[0]?.record_type === 'credential'
+      && (target!.action === 'link' ? scope.setup_action === 'link'
+        && sameConsentScope(scope.native_resource_ref, target!.native_resource_ref)
+        && sameConsentScope(scope.sources[0], { ...(configuration.settings.devops!.hosting_connection_ref as RecordReference), record_type: 'credential' })
+        && scope.credential_id === target!.native_resource_ref.source_connection_id
+        : (scope.setup_action === undefined || scope.setup_action === 'create') && scope.native_resource_ref == null)
       : !scope.control_action && !scope.purpose)
     && Array.isArray(scope.capabilities) && (setup || scope.capabilities.length > 0) && scope.capabilities.every(item => typeof item === 'string')
     && Array.isArray(scope.operations) && scope.operations.length > 0 && scope.operations.every(item => typeof item === 'string')

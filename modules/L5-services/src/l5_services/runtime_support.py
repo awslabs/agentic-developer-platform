@@ -1,6 +1,10 @@
 """Installed L5 worker resources; envelopes and local configuration are not authority."""
 
 import asyncio
+import base64
+import tempfile
+from contextlib import asynccontextmanager
+from pathlib import Path
 import json
 import os
 import re
@@ -13,6 +17,7 @@ from urllib.parse import urlsplit
 import asyncpg
 import boto3
 import httpx
+from botocore.exceptions import ClientError
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -131,6 +136,73 @@ class ArchiveStore:
             raise ValueError("worker archive requires versioned storage")
         return {"artifact_id": key, "version": version, "sha256": digest,
                 "media_type": "application/zip", "bytes": len(content)}
+
+    async def put_archive_file(self, run_id, path):
+        if not re.fullmatch(r"[0-9a-f-]{36}", run_id):
+            raise ValueError("invalid run identity")
+        def upload():
+            digest, size = sha256(), 0
+            with open(path, "rb") as content:
+                while chunk := content.read(64 * 1024):
+                    size += len(chunk)
+                    if size > 1088 * 1024 * 1024:
+                        raise ValueError("worker archive exceeds size limit")
+                    digest.update(chunk)
+                key = f"l5/{self.service_id}/work/{run_id}/{digest.hexdigest()}.zip"
+                content.seek(0)
+                try:
+                    response = self.client.put_object(
+                        Bucket=self.bucket, Key=key, Body=content, ContentLength=size,
+                        Metadata={"sha256": digest.hexdigest()}, IfNoneMatch="*",
+                        ChecksumSHA256=base64.b64encode(digest.digest()).decode())
+                except ClientError as error:
+                    if error.response.get("Error", {}).get("Code") not in {"PreconditionFailed", "412"}:
+                        raise
+                    response = self.client.head_object(Bucket=self.bucket, Key=key)
+                version = response.get("VersionId")
+                if not version or version == "null":
+                    raise ValueError("worker archive requires versioned storage")
+                return {"artifact_id": key, "version": version, "sha256": digest.hexdigest(),
+                        "media_type": "application/zip", "bytes": size}
+        reference = await asyncio.to_thread(upload)
+        # The stored object, including a pre-existing conditional-write collision,
+        # must independently reproduce the sealed artifact before use.
+        async with self.get_archive_file(run_id, reference):
+            pass
+        return reference
+
+    @asynccontextmanager
+    async def get_archive_file(self, run_id, reference):
+        key = reference["artifact_id"]
+        if (not re.fullmatch(r"[0-9a-f-]{36}", run_id)
+                or not key.startswith(f"l5/{self.service_id}/work/{run_id}/")
+                or not key.endswith(f"/{reference['sha256']}.zip")
+                or type(reference["bytes"]) is not int or not 0 <= reference["bytes"] <= 1088 * 1024 * 1024
+                or not reference.get("version") or reference["version"] == "null"):
+            raise ValueError("archive belongs to another run or exceeds bounds")
+        with tempfile.TemporaryDirectory(prefix="l5-archive-") as directory:
+            path = Path(directory) / "archive.zip"
+            def download():
+                result = self.client.get_object(Bucket=self.bucket, Key=key, VersionId=reference["version"])
+                body = result["Body"]
+                try:
+                    if (result.get("VersionId") != reference["version"]
+                            or result.get("ContentLength") != reference["bytes"]):
+                        raise ValueError("worker archive version or size changed")
+                    digest, size = sha256(), 0
+                    with path.open("wb") as target:
+                        while chunk := body.read(64 * 1024):
+                            size += len(chunk)
+                            if size > reference["bytes"]:
+                                raise ValueError("worker archive content exceeds receipt")
+                            digest.update(chunk)
+                            target.write(chunk)
+                    if size != reference["bytes"] or digest.hexdigest() != reference["sha256"]:
+                        raise ValueError("worker archive content changed")
+                finally:
+                    body.close()
+            await asyncio.to_thread(download)
+            yield path
 
     async def get_archive(self, run_id, reference):
         key = reference["artifact_id"]

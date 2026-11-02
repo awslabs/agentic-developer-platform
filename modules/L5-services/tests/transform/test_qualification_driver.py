@@ -60,6 +60,7 @@ class NativeObserver:
 async def observations():
     source, manifest, work, _ = sealed_source()
     manifest = deepcopy(manifest)
+    manifest["archive"]["version"] = "v1"
     run, _, attempt = pinned()
     run.admission = deepcopy(run.admission)
     run.input = deepcopy(run.input)
@@ -106,13 +107,17 @@ async def observations():
         if resource == "read":
             return httpx.Response(200, json={"snapshot_id": "sealed-a", "source_ref": manifest["sources"][0],
                                               "content": manifest["archive"], "exclusions": [],
-                                              "file_manifest": {"bytes": len(inventory_bytes),
+                                              "file_manifest": {"bytes": len(inventory_bytes), "version": "v1",
                                                                 "sha256": sha256(inventory_bytes).hexdigest()},
                                               "file_count": 1})
-        if resource == "manifest":
-            return httpx.Response(200, content=inventory_bytes)
-        if resource == "content":
-            return httpx.Response(200, content=source_archive)
+        if resource in {"manifest", "content"}:
+            value = inventory_bytes if resource == "manifest" else source_archive
+            version = "v1" if resource == "manifest" else manifest["archive"]["version"]
+            assert request.headers["Range"] == f"bytes=0-{len(value) - 1}"
+            return httpx.Response(206, content=value, headers={
+                "Content-Range": f"bytes 0-{len(value) - 1}/{len(value)}",
+                "X-Artifact-Sha256": sha256(value).hexdigest(), "X-Artifact-Version": version,
+                "X-Artifact-Size": str(len(value))})
         return httpx.Response(404)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond), base_url="https://example.invalid") as client:
@@ -132,7 +137,7 @@ async def test_scoped_product_archive_and_independent_provider_patch_are_observe
     assert result["provider_pins"]["image_digest"] == run.admission["transform_qualification"]["image_digest"]
     assert len(result["source_tree"]) == 40
     assert native.calls == ["read", "collect", "patch"]
-    assert len(requests) == 3
+    assert len(requests) == 5
 
 
 @pytest.mark.asyncio

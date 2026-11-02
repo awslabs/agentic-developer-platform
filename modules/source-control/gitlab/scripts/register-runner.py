@@ -202,15 +202,23 @@ class RunnerLifecycle:
         return {"phase": "staged", "runner_id": record["new_runner_id"]}
 
     async def qualify(self, operation_id, integration):
+        import inspect
+
+        async def resolve(value):
+            return await value if inspect.isawaitable(value) else value
+
         record = self.store.read_record()
-        if not record or record.get("operation_id") != operation_id or record["phase"] not in ("staged", "switching", "promoted", "qualified"):
+        if (not record or record.get("operation_id") != operation_id or record.get("group_id") != self.group_id
+                or record["phase"] not in ("staged", "switching", "promoted", "qualified")):
             raise RegistrationError("operation_not_staged")
         new_id = record["new_runner_id"]
         old_id = record["old_runner_id"]
+        if type(new_id) is not int or new_id <= 0 or old_id is not None and (type(old_id) is not int or old_id <= 0 or old_id == new_id):
+            raise RegistrationError("operation_runner_ids_not_verified")
         if record["phase"] == "staged":
             if old_id is not None:
                 await self.admin.request("PUT", f"runners/{old_id}", json={"paused": True})
-                if not integration.drained(old_id):
+                if await resolve(integration.drained(old_id)) is not True:
                     raise RegistrationError("runner_not_drained")
             record["phase"] = "switching"
             self.store.write_record(record)
@@ -219,11 +227,14 @@ class RunnerLifecycle:
             record["phase"] = "promoted"
             self.store.write_record(record)
         if record["phase"] == "promoted":
-            integration.switch(new_id)
-            if not integration.manager_uses(new_id):
+            await resolve(integration.switch(new_id))
+            if await resolve(integration.manager_uses(new_id)) is not True:
                 raise RegistrationError("manager_not_qualified")
             record["phase"] = "qualified"
             self.store.write_record(record)
+        elif record["phase"] == "qualified":
+            if await resolve(integration.manager_uses(new_id)) is not True:
+                raise RegistrationError("manager_not_qualified")
         await self.admin.request("PUT", f"runners/{new_id}", json={"paused": False})
         details = await self.admin.request("GET", f"runners/{new_id}")
         if not isinstance(details, dict) or details.get("paused") is not False:
@@ -401,15 +412,19 @@ async def execute(argv=None, *, sdk=None, admin_factory=None, clock=None):
     parser.add_argument("--region", required=True)
     parser.add_argument("--config", required=True)
     parser.add_argument("--operation-id")
+    parser.add_argument("--manager-config", help="Private reviewed manager integration config; only with --qualify")
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--create", action="store_true")
     actions.add_argument("--rotate", action="store_true")
     actions.add_argument("--revoke", action="store_true")
     actions.add_argument("--reconcile", action="store_true")
+    actions.add_argument("--qualify", action="store_true")
     arguments = parser.parse_args(argv)
     operation_id = arguments.operation_id or str(uuid.uuid4())
-    if arguments.reconcile and not arguments.operation_id:
+    if (arguments.reconcile or arguments.qualify) and not arguments.operation_id:
         raise RegistrationError("operation_id_required")
+    if bool(arguments.manager_config) != arguments.qualify or arguments.qualify and arguments.environment != "dev":
+        raise RegistrationError("manager_config_required_for_dev_qualification_only")
     if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", operation_id):
         raise RegistrationError("invalid_operation_id")
     config_path = Path(arguments.config)
@@ -455,7 +470,19 @@ async def execute(argv=None, *, sdk=None, admin_factory=None, clock=None):
     async with admin_factory(config["instance_url"], admin_value, ca_file=config["ca_file"]) as admin:
         lifecycle = RunnerLifecycle(admin, store, config["tenant_id"], group_id,
                                     config["tag_list"], config["access_level"])
-        if arguments.create or arguments.rotate:
+        if arguments.qualify:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from manager_integration import ManagerIntegration, private_json
+            runner_root = Path(__file__).resolve().parents[1] / "runners"
+            release = json.loads((runner_root / "versions.lock.json").read_text())
+            integration = ManagerIntegration(private_json(arguments.manager_config), sdk, admin,
+                                             group_id=group_id, operation_id=operation_id,
+                                             region=arguments.region, runner_version=release["chart"]["runner_version"])
+            try:
+                result = await lifecycle.qualify(operation_id, integration)
+            finally:
+                integration.close()
+        elif arguments.create or arguments.rotate:
             result = await lifecycle.begin(operation_id, rotate=arguments.rotate)
         elif arguments.revoke:
             result = await lifecycle.revoke(operation_id)

@@ -2967,6 +2967,9 @@ async def test_verified_current_host_publishes_owner_lease_once(approved, run_st
         crew_model_id="us.anthropic.example-v1:0",
     )
     assert await reconcile_host_readiness(factory, ReadyProvider(), Readback(), run_store, instance.id, launch_template=template)
+    # #9455: the attested run is active before any owner-side resolution; the host's own routes
+    # must not wait for somebody to open the dashboard (dev 2026-11-01/02: 11–14 min of 403s).
+    assert run_store.read_run(run_id)["status"] == "active"
     monkeypatch.setattr("src.crew.host_lease.current_crew_store", lambda: run_store)
     resolver = OwnerTargetResolver(CrewExecutorInventory(factory), context_table, deployment_id="test-deployment")
     owner = CrewOwner("one", "alice")
@@ -2983,7 +2986,9 @@ async def test_verified_current_host_publishes_owner_lease_once(approved, run_st
         )
         with pytest.raises(CrewLeaseFencedError):
             await resolver.resolve(owner, now=now)
-        assert run_store.read_run(run_id)["status"] == "provisioning"
+        # The conflicting mirror still fences the owner's resolution; it no longer withholds the
+        # run's activation, which the controller completed at attestation.
+        assert run_store.read_run(run_id)["status"] == "active"
         return
     target = await resolver.resolve(owner, now=now)
     assert target.lease.generation == generation and target.lease.target_ref == "host-box"

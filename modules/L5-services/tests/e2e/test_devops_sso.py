@@ -48,9 +48,14 @@ async def offline_launch():
         return {"AssumedRoleUser": {"Arn": (
             f"arn:aws:sts::{account_id}:assumed-role/{role_arn.rsplit('/', 1)[-1]}/" + arguments["RoleSessionName"]
         )}, "Credentials": {"AccessKeyId": "offline-id", "SecretAccessKey": "offline-key",
-                          "SessionToken": "offline-session"}}
+                          "SessionToken": "offline-session", "Expiration": NOW + timedelta(minutes=15)}}
 
     sts_client = Mock(assume_role=Mock(side_effect=assume_role))
+    operator_client = Mock(
+        get_agent_space=Mock(return_value={"agentSpace": {"agentSpaceId": "space-one"}}),
+        get_operator_app=Mock(return_value={"iam": {"operatorAppRoleArn": "arn:aws:iam::123456789012:role/DevopsOperator"},
+                                            "operatorAppUrl": "https://space-one.aidevops.global.app.aws/"}),
+    )
     provider_requests = []
 
     def respond(request):
@@ -79,7 +84,7 @@ async def offline_launch():
                 launcher_role_arn="arn:aws:iam::123456789012:role/DevopsLauncher",
                 operator_role_arn="arn:aws:iam::123456789012:role/DevopsOperator",
                 user_id=request_actor.user_id, issuer="https://adp.example.invalid", sts_client=sts_client,
-                federation_client=provider_client, now=NOW,
+                federation_client=provider_client, operator_client=operator_client, now=NOW,
             )
 
     backend = Backend()
@@ -208,6 +213,11 @@ async def test_project_session_policy(offline_launch, two_project_configurations
             operator_role_arn=case.operator_role_arn, user_id=case.values["actor"].user_id,
             issuer="https://adp.example.invalid", sts_client=fixture.sts,
             federation_client=fixture.provider_client, now=NOW,
+            operator_client=Mock(
+                get_agent_space=Mock(return_value={"agentSpace": {"agentSpaceId": case.native_space_id}}),
+                get_operator_app=Mock(return_value={"iam": {"operatorAppRoleArn": case.operator_role_arn},
+                                                   "operatorAppUrl": f"https://{case.native_space_id}.aidevops.global.app.aws/"}),
+            ),
         )
         assert handoff["binding_id"] == case.selection.binding_id
         destination = parse_qs(urlsplit(handoff["launch_url"]).query)["Destination"][0]

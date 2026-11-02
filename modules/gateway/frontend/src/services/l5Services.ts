@@ -36,7 +36,7 @@ export interface SecurityLimits {
   policy_ref: RecordReference;
 }
 
-export interface SecurityScope { tenant_id: string; product_id: string; project_id: string; relationship_revision: string }
+export interface SecurityScope { tenant_id: string; product_id: string; project_id: string; relationship_revision: string; owner_id?: string }
 
 export const matchesSecurityScope = (scope: SecurityScope | undefined, expected: SecurityScope | undefined, productId: string, projectId: string) =>
   Boolean(scope && expected && scope.tenant_id === expected.tenant_id && scope.product_id === productId && scope.project_id === projectId
@@ -234,11 +234,13 @@ export const saveDevOpsConfiguration = (
 });
 
 export type DevOpsBinding = Omit<SecurityBinding, 'readiness'> & {
+  provider_identity?: { account_id: string; role_arn: string; region: string };
   assets?: { kind: string; status: string; reason?: string }[];
   readiness: (SecurityReadinessEntry & { configuration_revision?: number; binding_generation?: number; valid_until?: string })[];
 };
 export type DevOpsRun = Omit<SecurityRun, 'input'> & { origin?: 'adp_submitted' | 'native' };
-export type DevOpsResult = Omit<SecurityResult, 'provider_outcome'> & { origin?: 'adp_submitted' | 'native'; service_id?: string; native_event_ref?: RecordReference; provider_outcome?: 'completed' | 'failed' | 'stopped' | 'outcome_unknown' };
+export interface DevOpsReportArtifact { artifact_id: string; version: string; sha256: string; media_type: 'application/json'; bytes: number }
+export type DevOpsResult = Omit<SecurityResult, 'provider_outcome'> & { origin?: 'adp_submitted' | 'native'; service_id?: string; native_event_ref?: RecordReference; native_task_id?: string; evidence_ref?: DevOpsReportArtifact; provider_outcome?: 'completed' | 'failed' | 'stopped' | 'outcome_unknown' };
 export interface DevOpsEvent { event_id: string; scope: SecurityScope; binding_id: string; origin: 'native_event'; state: string; received_at: string; result_ref?: RecordReference }
 export interface DevOpsPrevention { binding_id: string; configuration_revision: number; status: 'ready' | 'blocked'; reason: string | null; desired: { enabled: boolean }; observed: unknown }
 
@@ -276,18 +278,18 @@ export interface DevOpsRunInput {
   capability: 'investigation' | 'release_readiness' | 'release_verification';
   devops_input: { kind: string; [key: string]: unknown };
 }
-export const listDevOpsRuns = (productId: string, projectId: string) =>
-  apiClient.get<{ items: DevOpsRun[] }>(`${devOpsPath(productId, projectId)}/runs`);
+export const listDevOpsRuns = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: DevOpsRun[]; next_cursor?: string }>(`${devOpsPath(productId, projectId)}/runs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const getDevOpsRun = (productId: string, projectId: string, runId: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
 export const submitDevOpsRun = (productId: string, projectId: string, input: DevOpsRunInput, receipt = productReceipt(), observationId?: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs`, {
     method: 'POST', headers: { 'Idempotency-Key': receipt, ...(observationId ? { 'X-ADP-Observation-Effect': observationId, 'X-ADP-Observation-Operation': 'submit' } : {}) }, body: input,
   });
-export const listDevOpsResults = (productId: string, projectId: string) =>
-  apiClient.get<{ items: DevOpsResult[] }>(`${devOpsPath(productId, projectId)}/results`);
-export const listDevOpsFindings = (productId: string, projectId: string, resultId: string) =>
-  apiClient.get<{ items: SecurityFinding[] }>(`${devOpsResultPath(productId, projectId, resultId)}/findings`);
+export const listDevOpsResults = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: DevOpsResult[]; next_cursor?: string }>(`${devOpsPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const listDevOpsFindings = (productId: string, projectId: string, resultId: string, cursor?: string) =>
+  apiClient.get<{ items: SecurityFinding[]; next_cursor?: string }>(`${devOpsResultPath(productId, projectId, resultId)}/findings${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const getDevOpsPublication = (productId: string, projectId: string, publicationId: string) =>
   apiClient.get<SecurityPublication>(`${devOpsPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}`);
 export const retryDevOpsPublication = (productId: string, projectId: string, publicationId: string, reason: string, receipt = productReceipt()) =>
@@ -496,15 +498,15 @@ export const getSecurityRun = (productId: string, projectId: string, runId: stri
   apiClient.requestWithEtag<SecurityRun>(`${securityPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
 
 export const submitSecurityRun = (
-  productId: string, projectId: string, input: SecurityRunInput, receipt = productReceipt(),
+  productId: string, projectId: string, input: SecurityRunInput, receipt = productReceipt(), signal?: AbortSignal,
 ) => apiClient.requestWithEtag<SecurityRun>(`${securityPath(productId, projectId)}/runs`, {
-  method: 'POST', headers: { 'Idempotency-Key': receipt }, body: input,
+  method: 'POST', headers: { 'Idempotency-Key': receipt }, body: input, ...(signal ? { signal } : {}),
 });
 
 export const mutateSecurityRun = (
-  productId: string, projectId: string, runId: string, action: 'cancel' | 'reconcile' | 'retry', reason: string, receipt = productReceipt(),
+  productId: string, projectId: string, runId: string, action: 'cancel' | 'reconcile' | 'retry', reason: string, receipt = productReceipt(), signal?: AbortSignal,
 ) => apiClient.requestWithEtag<SecurityRun>(`${securityPath(productId, projectId)}/runs/${encodeURIComponent(runId)}/${action}`, {
-  method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { reason },
+  method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { reason }, ...(signal ? { signal } : {}),
 });
 
 export interface SecurityResult {
@@ -663,7 +665,8 @@ export const getFinOpsNativeAnswer = (productId: string, projectId: string, resu
     `${finOpsPath(productId, projectId)}/results/${encodeURIComponent(resultId)}/native-answer?revision=${revision}`);
 export const getFinOpsPublication = (productId: string, projectId: string, publicationId: string) =>
   apiClient.get<SecurityPublication>(`${finOpsPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}`);
-export const listWellArchitectedRuns = (productId: string, projectId: string) => apiClient.get<{ items: SecurityRun[] }>(`${wellArchitectedPath(productId, projectId)}/runs`);
+export const listWellArchitectedRuns = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: SecurityRun[]; next_cursor?: string }>(`${wellArchitectedPath(productId, projectId)}/runs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const startWellArchitectedBinding = (productId: string, projectId: string, revision: number, receipt = productReceipt()) =>
   apiClient.requestWithEtag<SecurityBindingOperation>(`${wellArchitectedPath(productId, projectId)}/binding-operations`, {
     method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { action: 'create', configuration_revision: revision },
@@ -692,8 +695,8 @@ export interface WellArchitectedPublicationStatus {
   consumers: { destination: string; state: string; publication_id?: string; last_error?: string;
     projection_verified_on_ack: boolean; receipt_id?: string; consumer_revision?: string }[];
 }
-export const listWellArchitectedResults = (productId: string, projectId: string) =>
-  apiClient.get<{ items: WellArchitectedResult[] }>(`${wellArchitectedPath(productId, projectId)}/results`);
+export const listWellArchitectedResults = (productId: string, projectId: string, cursor?: string) =>
+  apiClient.get<{ items: WellArchitectedResult[]; next_cursor?: string }>(`${wellArchitectedPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const getWellArchitectedResult = (productId: string, projectId: string, resultId: string) =>
   apiClient.requestWithEtag<WellArchitectedResult>(`${wellArchitectedPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`);
 export interface WellArchitectedComparison {

@@ -2,7 +2,7 @@
 
 import re
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 
 from l5_services.api.availability import reject_unqualified_transform
 from l5_services.models.run import view_run
@@ -118,11 +118,15 @@ def create_runs_router(backend_dependency):
 
     @router.get("/runs/{run_id}/source-manifest", operation_id="getRunSourceManifest")
     async def source_manifest(product_id: str, project_id: str, service_id: str, run_id: str,
-                              response: Response, backend=Depends(backend_dependency)):
+                              response: Response, limit: int | None = Query(None, ge=1, le=1000),
+                              cursor: str | None = Query(None, min_length=1, max_length=128),
+                              backend=Depends(backend_dependency)):
         if service_id not in {"security", "devops", "finops", "well_architected", "transform"}:
             raise HTTPException(404, detail={"code": "not_found"})
         response.headers["Cache-Control"] = "no-store"
-        return await backend.source_manifest(product_id, project_id, service_id, run_id)
+        if limit is None and cursor is None:
+            return await backend.source_manifest(product_id, project_id, service_id, run_id)
+        return await backend.source_manifest(product_id, project_id, service_id, run_id, limit=limit, cursor=cursor)
 
     @router.get("/runs/{run_id}/source-snapshots/{snapshot_id}", operation_id="getRunSourceSnapshot")
     async def source_snapshot(product_id: str, project_id: str, service_id: str, run_id: str, snapshot_id: str,
@@ -134,10 +138,14 @@ def create_runs_router(backend_dependency):
 
     @router.get("/runs/{run_id}/source-snapshots/{snapshot_id}/{part}", operation_id="readRunSourceSnapshot")
     async def source_snapshot_bytes(product_id: str, project_id: str, service_id: str, run_id: str,
-                                    snapshot_id: str, part: str, backend=Depends(backend_dependency)):
+                                    snapshot_id: str, part: str, request: Request, backend=Depends(backend_dependency)):
         if service_id not in {"security", "devops", "finops", "well_architected", "transform"} or part not in {"content", "manifest"}:
             raise HTTPException(404, detail={"code": "not_found"})
-        return await backend.source_snapshot(product_id, project_id, service_id, run_id, snapshot_id, part)
+        values = request.headers.getlist("range")
+        if not values:
+            return await backend.source_snapshot(product_id, project_id, service_id, run_id, snapshot_id, part)
+        # Joining duplicates makes the backend reject them after checking access.
+        return await backend.source_snapshot(product_id, project_id, service_id, run_id, snapshot_id, part, range_header=",".join(values))
 
     @router.get("/runs/{run_id}/native-readback/{action}", operation_id="readSecurityNativeJob")
     async def native_readback(product_id: str, project_id: str, service_id: str, run_id: str,

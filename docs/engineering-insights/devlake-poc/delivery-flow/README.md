@@ -1,5 +1,22 @@
 # DevLake POC delivery flow — epic #8887
 
+## Current provider amendment (2026-11-01)
+
+The owner selected SonarQube, Jenkins and Argo CD and approved disposable
+instances. [The scope amendment](../provider-expansion.md) and
+[S14 implementation #9449](../stories/s14.md) add a code-only step after #9437 and
+before the existing release/qualify node. Keep the original 15 passed nodes,
+attempts, receipts, budget supplements and exposure holds. The accepted effective
+budget is $2,500 total/$300 per run; older authored limits below are historical.
+
+The authored proposal below is the original baseline, not a file to replay over
+the live flow. Apply this change to the current accepted plan through a native
+amendment. One coordinated campaign must consume the three-provider supplement
+as well as the original 44 criteria; both pilot and closure evaluators must reject
+missing/stale expansion evidence. S14 owns executable manifest/mapping/consumer
+updates before release. It does not reset old passes or imply live acceptance.
+
+
 **Prepare and merge the compatible code, then qualify one coordinated release.**
 There are no per-story deployment gates. Initial acceptance starts repository
 code work; private launch bindings remain mandatory before live operations.

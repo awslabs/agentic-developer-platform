@@ -50,6 +50,10 @@ describe('Transform configuration workspace', () => {
     const results = screen.getByRole('region', { name: 'Results' });
     expect(within(setup).getByLabelText('Repository commit')).toBeInTheDocument();
     expect(within(setup).getByLabelText('Transform region')).toHaveValue('example-region');
+    const save = within(setup).getByRole('button', { name: 'Save Transform configuration' }) as HTMLButtonElement;
+    expect(screen.getAllByRole('button', { name: 'Save Transform configuration' })).toHaveLength(1);
+    expect(save.form).toBe(within(capabilities).getByLabelText('Capability').closest('form'));
+    expect(save.compareDocumentPosition(within(setup).getByText('Owner consent')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(capabilities).getByLabelText('Capability')).toBeInTheDocument();
     expect(within(capabilities).getByRole('article', { name: 'Dependency upgrade' })).toHaveTextContent('Not enabled for this Product');
     expect(within(runs).getByRole('button', { name: 'Start Transform run' })).toBeDisabled();
