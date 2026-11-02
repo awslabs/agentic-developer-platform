@@ -118,6 +118,7 @@ PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
 
 INTERNAL_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
+        ("GET", "/internal/readers/{workspace_id}"),
         ("GET", "/internal/installation"),
         ("POST", "/internal/controller/reconcile"),
         ("GET", "/api/v1/workspaces/{workspace_id}/bootstrap-observation"),

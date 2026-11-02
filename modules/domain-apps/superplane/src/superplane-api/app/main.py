@@ -26,6 +26,7 @@ from app.routers.accounts import router as accounts_router
 from app.routers.auth import router as auth_router
 from app.routers.controller_management import router as controller_management_router
 from app.routers.bootstrap_observation import router as bootstrap_observation_router
+from app.routers.dedicated_readers import router as dedicated_readers_router
 from app.routers.controller_recovery import router as controller_recovery_router
 from app.routers.cost import router as cost_router
 from app.routers.events import router as events_router
@@ -253,6 +254,7 @@ app = FastAPI(
 app.state.domain_policy = build_domain_policy()
 app.include_router(controller_management_router)
 app.include_router(bootstrap_observation_router)
+app.include_router(dedicated_readers_router)
 app.include_router(controller_recovery_router)
 
 # Validate the browser origin allowlist at import, before serving requests.
