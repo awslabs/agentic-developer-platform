@@ -316,6 +316,98 @@ def bootstrap_no_effects(proof):
     )
 
 
+def bootstrap_recoverable(proof):
+    """A retained component retry is never described as a no-effects boundary.
+
+    Gateway independently validates the protected native journal and qualified
+    source. These receipt checks bind its complete plan and ownership to the
+    original settled call; they confer no new authority or attempt allowance.
+    """
+    kind = "bootstrap-management-components-revoked-v1"
+    if proof.get("evidence_kind") != kind:
+        return bootstrap_no_effects(proof)
+    from .settled_bootstrap import digest, validate
+
+    try:
+        owner = proof["owner_evidence"]
+        closure = validate(proof["settled_bootstrap"])
+        revoked = proof["revoked_bootstrap"]
+        if (
+            owner.get("evidence_kind") != kind
+            or owner.get("settled_bootstrap") != closure
+            or revoked != owner.get("revoked_bootstrap")
+            or set(revoked) != {"journals", "current_generation", "predecessor"}
+            or revoked["predecessor"] is not None
+            or len(revoked["journals"]) != 1
+            or any(
+                proof.get(k) is not True
+                for k in (
+                    "bootstrap_mutations_started",
+                    "bootstrap_grants_created",
+                    "bootstrap_journal_revoked",
+                    "bootstrap_components_started",
+                    "bootstrap_components_retained",
+                )
+            )
+            or proof.get("bootstrap_admission_started") is not False
+            or any(
+                {
+                    "attempt_extension",
+                    "denied_grant",
+                    "retained_revocation",
+                    "precomponent_failures",
+                }.intersection(v)
+                for v in (proof, owner)
+            )
+        ):
+            return False
+        journal = revoked["journals"][0]
+        plan, progress = journal["retained_plan"], journal["retained_progress"]
+        grants = plan["grants"]
+        if (
+            journal["generation"] != revoked["current_generation"]
+            or any(
+                journal[k] != owner[k] or owner[k] != closure["operation"][k]
+                for k in ("operation_id", "org_id", "workspace_id")
+            )
+            or owner["source_key"] != closure["call"]["idempotency_key"]
+            or owner["source_fence"] != closure["call"]["fence_token"]
+            or journal["plan_sha256"] != digest(plan)
+            or journal["revoked_progress_sha256"] != digest(progress)
+            or plan["version"] != 1
+            or len(grants) != 25
+            or progress["phase"] != "revoked"
+            or progress["complete"] is not True
+            or "retain_workspace" in progress
+            or progress["component_inventory_complete"] is not True
+            or progress["component_inventory_mode"] != "management"
+            or len(progress["components"]) != 5
+            or progress["workspace-namespace"]["phase"] != "granted"
+            or not progress["workspace-namespace"]["identity"]["uid"]
+            or any(
+                g["generation"] != journal["generation"]
+                or g["cluster_arn"] != journal["cluster_arn"]
+                for g in grants
+            )
+            or any(
+                progress[g["key"]]["phase"] != "revoked"
+                or not progress[g["key"]]["identity"]
+                for g in grants
+                if g["key"] != "workspace-namespace"
+            )
+            or any(
+                c["phase"] != "owned"
+                or not c["identity"]["uid"]
+                or c["creation"] != c["identity"]["creation"]
+                for c in progress["components"].values()
+            )
+        ):
+            return False
+        return True
+    except (KeyError, TypeError, ValueError, OperationRefused):
+        return False
+
+
 def bootstrap_journals(proof):
     """The exact immutable journal identities retained by a consumed receipt."""
     kind = proof.get("evidence_kind")
@@ -343,6 +435,7 @@ def bootstrap_journals(proof):
         "bootstrap-pre-namespace-revoked-v1",
         "bootstrap-retained-namespace-v1",
         "bootstrap-acquisition-revoked-v1",
+        "bootstrap-management-components-revoked-v1",
     }:
         return proof["revoked_bootstrap"]["journals"]
     raise OperationRefused("bootstrap journal history is unavailable")
@@ -353,9 +446,10 @@ def bootstrap_revoked_predecessor(proof, prior):
         "bootstrap-pre-namespace-revoked-v1",
         "bootstrap-retained-namespace-v1",
         "bootstrap-acquisition-revoked-v1",
+        "bootstrap-management-components-revoked-v1",
     }:
         return
-    if not bootstrap_no_effects(proof):
+    if not bootstrap_recoverable(proof):
         raise OperationRefused("bootstrap registrar revocation is unproven")
     revoked = proof["revoked_bootstrap"]
     previous = json.loads(prior["proof"]) if prior is not None else None
@@ -460,6 +554,17 @@ def _complete_acquisition_extension(owner):
         "cleanup-system-role",
         "cleanup-system-binding",
     )
+    if journal.get("reader_renewal") is True:
+        order = (
+            order[:3]
+            + (
+                "reader-issuer-cluster-role",
+                "reader-issuer-cluster-binding",
+                "reader-issuer-namespace-role",
+                "reader-issuer-namespace-binding",
+            )
+            + order[3:]
+        )
     return (
         tuple(g.get("key") for g in prefix) == order
         and all(g.get("generation") == generation for g in prefix)
@@ -491,7 +596,11 @@ def bootstrap_boundary_identity(proof):
         closure = validate(proof.get("settled_bootstrap"))
         if (
             closure != owner.get("settled_bootstrap")
-            or proof.get("evidence_kind") != "bootstrap-acquisition-revoked-v1"
+            or proof.get("evidence_kind")
+            not in {
+                "bootstrap-acquisition-revoked-v1",
+                "bootstrap-management-components-revoked-v1",
+            }
             or any(
                 closure["operation"][k] != owner.get(k)
                 for k in ("operation_id", "org_id", "workspace_id", "plan_digest")
@@ -545,7 +654,7 @@ def bootstrap_boundary_identity(proof):
         ):
             raise OperationRefused("bootstrap attempt extension is not owner-bound")
     if (
-        not bootstrap_no_effects(proof)
+        not bootstrap_recoverable(proof)
         or proof.get("original_authority_expired") is not True
         or proof.get("issued_sessions_expired") is not True
         or not proof.get("owner_evidence_id")
@@ -962,7 +1071,7 @@ async def recover_uncredentialed(
                     .get("offline_guard_passed")
                     is True
                     or recovery_scope == "unstarted-bootstrap"
-                    and bootstrap_no_effects(proof)
+                    and bootstrap_recoverable(proof)
                     and proof.get("issued_sessions_expired") is True
                     and proof.get("owner_evidence_id")
                     and proof.get("source_artifact_id") == step.target

@@ -287,7 +287,7 @@ async def recovered_delivery(binding, envelope, store):
             and proof.get("issued_sessions_expired") is True
             and proof.get("owner_evidence_id")
             or receipt["recovery_scope"] == "unstarted-bootstrap"
-            and harness("provider_retry").bootstrap_no_effects(proof)
+            and harness("provider_retry").bootstrap_recoverable(proof)
             and proof.get("issued_sessions_expired") is True
             and proof.get("owner_evidence_id")
             or proof.get("evidence_kind") == "partial-apply-state-v1"
