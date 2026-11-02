@@ -493,7 +493,8 @@ async def prove(db, store, binding, operation, lease, call, *, settled=False):
                 "bootstrap_components_started": evidence["evidence_kind"] in {NAMESPACE_KIND, ACQUISITION_KIND, COMPONENTS_KIND},
                 **(
                     {"bootstrap_components_retained": True, "bootstrap_admission_started": False}
-                    if evidence["evidence_kind"] == COMPONENTS_KIND else {}
+                    if evidence["evidence_kind"] == COMPONENTS_KIND
+                    else {}
                 ),
             }
             if registrar
