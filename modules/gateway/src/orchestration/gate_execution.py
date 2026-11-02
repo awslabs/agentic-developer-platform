@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from .compile import PolicyNotAcceptableError
 from .evaluation_acceptance import EvaluationAcceptanceRequest, accept_evaluation, preview_evaluation
-from .evaluation_plan import accepted_evaluation, latest_human_gate_evidence, legacy_worker_gate
+from .evaluation_plan import accepted_evaluation, human_evaluation, latest_human_gate_evidence, legacy_worker_gate
 from .execution_policy import Action
 from .models import OrchestrationEdge, OrchestrationFlow, OrchestrationNode
 from .policy_admission import load_in_force_policy
@@ -82,6 +82,17 @@ async def prepare_gate_execution(session, *, gate, actor, window_request=None):
                 problems.append(f"{child.title}: the plan needs an executable evaluation specification (workflow, target, limits and evidence).")
                 continue
             _, spec, _ = accepted
+            if (
+                spec.evidence_schema == "orchestration-evaluation/v1"
+                and inputs.policy is not None
+                and inputs.refusal is None
+                and await human_evaluation(session, child) is not None
+            ):
+                # The tick presents this accepted human review with predecessor
+                # evidence; it does not dispatch an evaluation. Requiring the
+                # automated action here would block a legitimate human gate.
+                # Workflow/repository producers retain their execution checks.
+                continue
             if spec.evidence_schema != "workflow-evaluation/v1":
                 # Existing machine evaluations retain their previously accepted
                 # authority. They must already be executable before this gate.
