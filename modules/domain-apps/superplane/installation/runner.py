@@ -714,6 +714,8 @@ class Installer:
             # credential used by the workspace controller and must not be loaded
             # when the workspace cluster has not yet been provisioned.
             required["workspace_access"] = {"kubeconfig"}
+        if self.env.get("dedicated_readers"):
+            required["observation"].add("skypilot-health-token")
         for kind, keys in required.items():
             require(
                 set(self.secret_values[kind]) == keys
@@ -723,6 +725,14 @@ class Installer:
                 f"Missing or unexpected fields in {kind} secret",
             )
         observation = self.secret_values["observation"]
+        if self.env.get("dedicated_readers"):
+            health_token = observation["skypilot-health-token"]
+            require(
+                48 <= len(health_token) <= 8192
+                and all(33 <= ord(character) <= 126 for character in health_token)
+                and health_token != observation["skypilot-token"],
+                "SkyPilot health credential must be distinct and bounded",
+            )
         require(
             len(observation["skypilot-token"]) >= 32,
             "SkyPilot service credential is too short",
@@ -1705,7 +1715,14 @@ class Installer:
                     "superplane-skypilot-auth",
                     namespace,
                     "observation",
-                    {"token": "skypilot-token"},
+                    {
+                        "token": "skypilot-token",
+                        **(
+                            {"health-token": "skypilot-health-token"}
+                            if self.env.get("dedicated_readers")
+                            else {}
+                        ),
+                    },
                 )
             )
         for name, namespace, kind, keys in mappings:

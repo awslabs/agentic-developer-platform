@@ -13,12 +13,29 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 func TestNativeManagerPublishesAuthenticatedObservationWithoutExecution(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		provider []ProviderObservation
+		want     string
+	}{
+		{"missing", nil, "degraded"},
+		{"healthy", []ProviderObservation{{SkyPilotHealthy: true, CheckedAt: time.Now()}}, "healthy"},
+		{"unhealthy", []ProviderObservation{{SkyPilotHealthy: false, CheckedAt: time.Now()}}, "degraded"},
+		{"expired", []ProviderObservation{{SkyPilotHealthy: true, CheckedAt: time.Now().Add(-time.Minute)}}, "degraded"},
+	} {
+		t.Run(test.name, func(t *testing.T) { nativeManagerObservation(t, test.provider, test.want) })
+	}
+}
+
+func nativeManagerObservation(t *testing.T, provider []ProviderObservation, want string) {
+	t.Helper()
 	const credential = "test-observation-credential-at-least-32-bytes"
 	const signingKey = "test-observation-signing-key-at-least-32-bytes"
 	observations := 0
@@ -49,10 +66,8 @@ func TestNativeManagerPublishesAuthenticatedObservationWithoutExecution(t *testi
 		if err := json.Unmarshal(body, &report); err != nil || report.Kind != "fleet_health" || report.Subject["workspace"] != workspaceID || report.Subject["cluster_id"] != orgID {
 			t.Error("observation names a different registered workspace")
 		}
-		// No provider-health observation was supplied. Publishing a heartbeat
-		// must preserve that degraded result, not manufacture readiness.
-		if report.Status != "degraded" {
-			t.Errorf("unverified provider health became %q", report.Status)
+		if report.Status != want {
+			t.Errorf("provider health produced %q, want %q", report.Status, want)
 		}
 		observations++
 		w.WriteHeader(http.StatusAccepted)
@@ -91,6 +106,7 @@ func TestNativeManagerPublishesAuthenticatedObservationWithoutExecution(t *testi
 
 	dir := t.TempDir()
 	target := Target{WorkspaceID: workspaceID, ClusterID: orgID, Namespace: "tenant-a", WorkspaceStatus: "Ready", ClusterStatus: "Ready", ClusterARN: "arn:aws:eks:us-east-1:123456789012:cluster/workspace", Endpoint: kube.URL}
+	target.ProviderObservations = provider
 	config := clientcmdapi.Config{
 		CurrentContext: target.ClusterARN,
 		Clusters:       map[string]*clientcmdapi.Cluster{"workspace": {Server: kube.URL, CertificateAuthorityData: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: kube.Certificate().Raw})}},
