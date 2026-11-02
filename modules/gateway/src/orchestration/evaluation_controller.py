@@ -557,8 +557,16 @@ class EvaluationController:
         if observation.kind is ObservationKind.BLOCKED:
             return HandlerDecision(DecisionKind.BLOCK, block=observation.block)
         if stage == "done":
+
+            async def complete(session, current):
+                from .story_acceptance import record_acceptance_completion
+
+                await record_acceptance_completion(session, current.execution, current.now)
+
             return HandlerDecision(
-                DecisionKind.CONCLUDE, progress_note="Delivery/evaluation handoff complete; explicit human gates remain authoritative."
+                DecisionKind.CONCLUDE,
+                settlement=complete,
+                progress_note="Delivery/evaluation handoff complete; explicit human gates remain authoritative.",
             )
         if stage == "admit":
 

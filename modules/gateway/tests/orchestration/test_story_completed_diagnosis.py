@@ -138,7 +138,8 @@ async def test_turn_limit_remains_primary_and_human_evidence_gets_fixed_safe_gui
     }
     await diagnose(session, b.execution, code="devops_human_evidence_required")
     result = await insight(session, b)
-    assert result.failure.code == "turn_limit" and "turn allowance" in result.failure.next_action
+    assert result.failure.code == "turn_limit" and result.failure.responsible == "engine"
+    assert "saved progress" in result.failure.next_action and "platform setting" in result.failure.next_action
     assert "attributed DevOps qualification evidence" in result.failure.reported_blocker
     assert "ADP SSO" in result.failure.suggested_fix and "automation disabled" in result.failure.suggested_fix
 

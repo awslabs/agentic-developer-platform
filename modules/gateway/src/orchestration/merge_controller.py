@@ -865,6 +865,9 @@ async def settle_merge(session, context, receipt, snapshot):
     if action is None:
         raise CycleBlockedError("merge_intent_missing")
     action.detail = {**(action.detail or {}), "merge_receipt": receipt.model_dump(mode="json")}
+    from .story_acceptance import record_merge_acceptance
+
+    await record_merge_acceptance(session, context, receipt, snapshot, action)
     session.add(
         OrchestrationDecision(
             org_id=node.org_id,
@@ -882,6 +885,10 @@ async def settle_merge(session, context, receipt, snapshot):
     node.state = NodeState.PASSED.value
     node.updated_at = datetime.now(UTC)
     await session.flush()
+    if snapshot.get("code_only") is True:
+        from .story_acceptance import record_acceptance_completion
+
+        await record_acceptance_completion(session, context.execution, node.updated_at)
 
 
 def handlers(factory):

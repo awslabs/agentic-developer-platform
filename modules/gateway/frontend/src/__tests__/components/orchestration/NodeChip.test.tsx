@@ -38,6 +38,23 @@ function journeyStep(stage: string) {
   return screen.getByRole('list', { name: 'Story journey' }).querySelector(`[data-stage="${stage}"]`)! as HTMLElement;
 }
 
+it('keeps post-merge acceptance visible while development history can be expanded', async () => {
+  render(card({ ...story, state: 'passed', delivery_progress: {
+    stage: 'deployment_pending', actor: 'engine', automation: 'engine', detail: 'Waiting for deployment evidence.', blockers: [],
+    acceptance: { status: 'in_progress', detail: 'Merge is complete; engine acceptance is still in progress.', checks: [
+      { id: 'merge', label: 'Merge verified', status: 'passed', detail: 'Verified merged revision.' },
+      { id: 'deployment', label: 'Deployment and runtime verified', status: 'waiting', detail: 'Waiting for deployment evidence.' },
+    ] },
+  } }));
+  expect(screen.getByRole('region', { name: 'Engine acceptance' })).toBeVisible();
+  expect(screen.getByText('Merge verified')).toBeVisible();
+  expect(screen.getByTestId('node-u1')).toHaveAttribute('data-display-state', 'in_progress');
+  expect(screen.getByRole('list', { name: 'Story journey' })).not.toBeVisible();
+  await userEvent.click(screen.getByText('Development and review history'));
+  expect(screen.getByRole('list', { name: 'Story journey' })).toBeVisible();
+  expect(screen.getByText('Code merged; engine acceptance continues.')).toBeVisible();
+});
+
 describe('planned story files', () => {
   const groups: NonNullable<GraphNode['file_groups']> = [
     { group: 'API and storage', purpose: 'Persist service configuration', create: ['modules/service/api.py'],

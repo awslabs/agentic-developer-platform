@@ -403,7 +403,7 @@ export function GraphView() {
         {(activeTab === 'Settings' || visitedTabs[tabKey('Settings')]) && <>
           <h2 className="text-lg font-semibold">Execution settings</h2>
         <ExecutionWindowControl key={`window-${flowId}`} flowId={flowId!} window={data.execution_window} />
-        {!data.archived_at && <FlowExecutionControl flowId={flowId!} paused={data.execution_paused} />}
+        {!data.archived_at && <FlowExecutionControl flowId={flowId!} paused={data.execution_paused} recoveryEnabled={data.recovery_enabled} />}
         <FlowArchiveControl flowId={flowId!} archived={Boolean(data.archived_at)} />
         <BudgetEnforcementControl key={`budget-${flowId}`} flowId={flowId} />
 

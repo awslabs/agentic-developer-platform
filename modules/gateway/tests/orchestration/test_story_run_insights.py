@@ -45,7 +45,9 @@ def row(**updates):
 def test_runtime_reason_and_report_survive_without_becoming_acceptance():
     result = project_insight(row(), may_read_board=True)
     assert result.failure.code == "turn_limit"
-    assert "remaining work" in result.failure.next_action
+    assert result.failure.responsible == "engine"
+    assert "saved progress" in result.failure.next_action
+    assert "platform setting" in result.failure.next_action
     assert "target access" in result.failure.report_text
     assert result.task_board.text == BOARD["text"]
     assert result.outcome == "failed"

@@ -269,7 +269,9 @@ async def current(session, *, org_id, node_id, request, actor_id, lock=False):
             "existing_merge_binding_changed",
         )
         allowed = {MERGE_KIND, DISPATCH_KIND, "review_evidence", "notify_execution_block", "merge_repair_request"}
-        require(all(row.kind in allowed for row in actions), "delivery_effect_requires_reconciliation")
+        from .story_acceptance import is_acceptance_observation
+
+        require(all(row.kind in allowed or is_acceptance_observation(row) for row in actions), "delivery_effect_requires_reconciliation")
     else:
         require(not merge_actions, "merge_action_requires_reconciliation")
     require(all(row.status in {"succeeded", "failed"} for row in actions), "pending_effect_requires_reconciliation")
@@ -528,6 +530,10 @@ async def request_recovery(session, *, org_id, node_id, actor_id, actor_role, re
         node.state = "running"
         await session.flush()
     await settle_merge(session, context, receipt, data)
+    from .story_acceptance import record_acceptance_completion
+
+    if settled.record is not None:
+        await record_acceptance_completion(session, settled.record, datetime.now(UTC))
     session.add(
         OrchestrationDecision(
             id=decision_id,

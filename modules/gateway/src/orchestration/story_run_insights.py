@@ -116,8 +116,9 @@ _FAILURES = {
 _OPERATIONS = {
     "turn_limit": (
         "The operations agent reached its turn limit before finishing.",
-        "flow owner",
-        "Review the saved task board; increase the permitted turn allowance or split the remaining work, then resume.",
+        "engine",
+        "The engine checks whether it can continue from saved progress within the approved attempt, time and budget limits. "
+        "The per-invocation turn limit is a platform setting; a platform operator must change it if needed.",
     ),
     "context_limit": (
         "The operations agent exhausted its model context.",

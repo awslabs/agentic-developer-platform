@@ -304,6 +304,11 @@ async def test_machine_receipt_accepts_eval_once_and_preserves_explicit_human_ga
             ).all()
         )
         assert len(decisions) == 1
+        from src.orchestration.story_acceptance import current_story_acceptance
+
+        source = await db.scalar(select(OrchestrationExecution).where(OrchestrationExecution.node_id == ctx.node.id))
+        records = await current_story_acceptance(db, org_id=source.org_id, executions={source.node_id: source})
+        assert source.status == "concluded" and records[source.id].completed_at is not None
     ctx.evaluation_runtime.verify.assert_awaited_once()
 
 

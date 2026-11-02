@@ -45,6 +45,16 @@ class FlowExecutionResponse(BaseModel):
     execution_paused: bool
 
 
+class FlowRecoveryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+
+
+class FlowRecoveryResponse(BaseModel):
+    flow_id: str
+    recovery_enabled: bool
+
+
 class FlowArchiveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: str = Field(min_length=8, max_length=4000)
@@ -228,3 +238,48 @@ async def set_flow_execution(
         )
     await db.commit()
     return FlowExecutionResponse(flow_id=flow.id, execution_paused=body.paused)
+
+
+@router.post("/flows/{flow_id}/recovery", response_model=FlowRecoveryResponse)
+async def set_flow_recovery(
+    flow_id: Annotated[str, Path(min_length=1, max_length=36)],
+    body: FlowRecoveryRequest,
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    from .recovery_control import DISABLED, ENABLED, automatic_recovery_enabled
+    from .routes import _resolve_actor_role
+
+    access = AccessControl(db)
+    await access.check_permission(current_user, Permission.PLAN_APPROVE, target_org_id=current_user.org_id)
+    try:
+        human = await authorize_human_session(current_user, db)
+    except BootstrapRefusedError:
+        raise HTTPException(403, "An authenticated human must change automatic recovery.") from None
+    flow = await db.scalar(
+        select(OrchestrationFlow)
+        .where(OrchestrationFlow.id == flow_id, OrchestrationFlow.org_id == human.tenant_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if flow is None:
+        raise HTTPException(404, "Flow not found")
+    if flow.archived_at is not None:
+        raise HTTPException(409, "Archived flows cannot change automatic recovery.")
+    if body.enabled != await automatic_recovery_enabled(db, org_id=flow.org_id, flow_id=flow.id):
+        flow.updated_at = datetime.now(UTC)
+        db.add(
+            OrchestrationDecision(
+                org_id=human.tenant_id,
+                flow_id=flow.id,
+                kind=ENABLED if body.enabled else DISABLED,
+                actor_id=human.user_id,
+                actor_kind="human",
+                actor_role=await _resolve_actor_role(access, current_user),
+                reason="Automatic retry recovery enabled within existing approved limits"
+                if body.enabled
+                else "Automatic retry recovery disabled; observation and work already started continue",
+            )
+        )
+    await db.commit()
+    return FlowRecoveryResponse(flow_id=flow.id, recovery_enabled=body.enabled)
