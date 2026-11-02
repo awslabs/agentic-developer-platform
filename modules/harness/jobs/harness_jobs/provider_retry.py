@@ -323,6 +323,10 @@ def bootstrap_recoverable(proof):
     source. These receipt checks bind its complete plan and ownership to the
     original settled call; they confer no new authority or attempt allowance.
     """
+    from . import settled_bootstrap_repeat as repeated
+
+    if proof.get("evidence_kind") == repeated.COMPONENTS_KIND:
+        return repeated.recoverable(proof)
     kind = "bootstrap-management-components-revoked-v1"
     if proof.get("evidence_kind") != kind:
         return bootstrap_no_effects(proof)
@@ -436,6 +440,7 @@ def bootstrap_journals(proof):
         "bootstrap-retained-namespace-v1",
         "bootstrap-acquisition-revoked-v1",
         "bootstrap-management-components-revoked-v1",
+        "bootstrap-reader-components-revoked-v1",
     }:
         return proof["revoked_bootstrap"]["journals"]
     raise OperationRefused("bootstrap journal history is unavailable")
@@ -447,6 +452,7 @@ def bootstrap_revoked_predecessor(proof, prior):
         "bootstrap-retained-namespace-v1",
         "bootstrap-acquisition-revoked-v1",
         "bootstrap-management-components-revoked-v1",
+        "bootstrap-reader-components-revoked-v1",
     }:
         return
     if not bootstrap_recoverable(proof):
@@ -589,7 +595,15 @@ def _complete_acquisition_extension(owner):
 
 
 def bootstrap_boundary_identity(proof):
+    from .bootstrap_provenance_assumption import validate_proof
+
     owner = proof.get("owner_evidence", {})
+    try:
+        validate_proof({**proof, "owner_evidence": owner})
+    except ValueError as error:
+        raise OperationRefused(
+            "bootstrap diagnostic assumption differs from its decision"
+        ) from error
     if "settled_bootstrap" in proof or "settled_bootstrap" in owner:
         from .settled_bootstrap import validate
 
@@ -600,6 +614,7 @@ def bootstrap_boundary_identity(proof):
             not in {
                 "bootstrap-acquisition-revoked-v1",
                 "bootstrap-management-components-revoked-v1",
+                "bootstrap-reader-components-revoked-v1",
             }
             or any(
                 closure["operation"][k] != owner.get(k)
