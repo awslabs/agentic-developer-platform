@@ -21,7 +21,10 @@ def _prerequisites(evidence, original, prefix, journal, require):
     marker = original["prerequisite_inventory"]
     inventory = inventory_from_mapping(marker)
     require(inventory.workspace_id == journal.target.workspace_id)
-    require(len(inventory.prerequisites) == 3 and len(prefix) == 25)
+    require(
+        len(inventory.prerequisites) == 3
+        and len(prefix) == (29 if evidence.get("reader_renewal") is True else 25)
+    )
     items = {item.kind: item for item in inventory.prerequisites}
     require(
         set(items)
@@ -148,7 +151,8 @@ def recover_acquisition(journal, registry, eks, kube, *, revalidate, verify_abse
             require(all(evidence.get(k) == v for k, v in expected.items()))
             prefix = evidence.get("acquisition_prefix", [])
             require(
-                len(plan["grants"]) in {17, 25}
+                len(plan["grants"])
+                in ({21, 29} if evidence.get("reader_renewal") is True else {17, 25})
                 and 4 <= len(prefix) <= len(plan["grants"])
                 and prefix == plan["grants"][: len(prefix)]
             )
