@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { listProducts, type ProductSummary } from '@/services/products';
 import { disconnectJiraSystemConnection, verifyJiraSystemConnection, listJiraSystemConnections, saveJiraSystemConnection, type JiraSystemConnection as Connection } from '@/services/jiraContext';
 import { startJiraForgePairing, updateJiraConnectionAccess, type ForgePairing } from '@/services/jiraContext';
@@ -21,6 +21,7 @@ export default function JiraSystemConnection({ productId, onChanged, initialSetu
   const [forgeAvailable, setForgeAvailable] = useState(false);
   const [method, setMethod] = useState<'service_account' | 'forge_app'>('service_account');
   const [pairing, setPairing] = useState<ForgePairing | null>(null);
+  const setupEdited = useRef(false);
 
   async function reload() {
     const page = await listJiraSystemConnections();
@@ -42,11 +43,14 @@ export default function JiraSystemConnection({ productId, onChanged, initialSetu
           cursor = products.next_cursor ?? undefined;
           if (!cursor) break;
         }
-        if (active) { setConnections(page.connections); setForgeAvailable(page.forge_available === true); setProducts(choices); setReady(true); }
+        if (active) {
+          setConnections(page.connections); setForgeAvailable(page.forge_available === true); setProducts(choices); setReady(true);
+          if (initialSetup && page.forge_available === true && !setupEdited.current) setMethod('forge_app');
+        }
       } catch { if (active) setMessage('Shared Jira setup is unavailable in this deployment.'); }
     })();
     return () => { active = false; };
-  }, [productId]);
+  }, [productId, initialSetup]);
 
   useEffect(() => {
     if (!pairing) return;
@@ -79,6 +83,14 @@ export default function JiraSystemConnection({ productId, onChanged, initialSetu
     setLabel(connection?.label ?? 'Shared Jira'); setSite(connection?.site_id ?? '');
     setAllowed(connection?.product_ids ?? (productId ? [productId] : [])); setExpiry('');
     setMethod(connection?.connection_method ?? (forgeAvailable ? 'forge_app' : 'service_account'));
+  }
+  async function copyPairingCode() {
+    if (!pairing) return;
+    try {
+      if (!navigator.clipboard) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(pairing.pairing_code);
+      setMessage('Connection code copied. Paste it into the ADP app in Jira.');
+    } catch { setMessage('Select the connection code and copy it manually.'); }
   }
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -166,15 +178,19 @@ export default function JiraSystemConnection({ productId, onChanged, initialSetu
     </details>}
     {pairing && <div className="mt-3 space-y-2 rounded border p-3">
       <a href={pairing.install_url} target="_blank" rel="noreferrer" className="underline">Install or open ADP app in Jira</a>
-      <label className="block">Connection code<input readOnly autoComplete="off" value={pairing.pairing_code} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
+      <label className="block">Connection code<input readOnly autoComplete="off" value={pairing.pairing_code} onFocus={event => event.target.select()} className="ml-2 rounded border p-1 dark:bg-gray-900" /></label>
+      <button type="button" className="underline" onClick={() => void copyPairingCode()}>Copy connection code</button>
       <p className="text-sm">Enter this code in the app’s Configure page. It expires at {new Date(pairing.expires_at).toLocaleTimeString()}. Waiting for Jira verification…</p>
       <button type="button" disabled={busy} className="underline" onClick={() => void disconnect(pairing.connection)}>Cancel setup</button>
     </div>}
     {ready && !editing && !pairing && <button type="button" disabled={busy} className="mt-3 rounded border px-3 py-1" onClick={() => edit(null)}>Set up shared Jira</button>}
-    {editing && <form onSubmit={save} className="mt-3 space-y-3">
-      {!selected && forgeAvailable && <fieldset><legend>Connection method</legend>
-        <label className="mr-4"><input type="radio" name="jira-method" checked={method === 'forge_app'} onChange={() => { setMethod('forge_app'); setKey(''); }} /> Install ADP app</label>
-        <label><input type="radio" name="jira-method" checked={method === 'service_account'} onChange={() => setMethod('service_account')} /> Connect service account</label>
+    {editing && <form onSubmit={save} onChange={() => { setupEdited.current = true; }} className="mt-3 space-y-3">
+      {!selected && <fieldset className="space-y-2"><legend>Connection method</legend>
+        <label className="block"><input type="radio" name="jira-method" checked={method === 'forge_app'} disabled={!ready || !forgeAvailable || busy} onChange={() => { setMethod('forge_app'); setKey(''); }} /> Install ADP app</label>
+        <p className="text-sm">Use the app's shared identity with automatically refreshed access. Product members do not supply Jira tokens.</p>
+        {!forgeAvailable && <p role="status" className="text-sm">{ready ? 'App setup needed: an ADP platform administrator must publish and activate the Jira app for this deployment. You can use a service account below while app setup is pending.' : 'Checking whether app installation is available…'}</p>}
+        <label className="block"><input type="radio" name="jira-method" checked={method === 'service_account'} disabled={!ready || busy} onChange={() => setMethod('service_account')} /> Connect service account</label>
+        <p className="text-sm">Use an organization-managed account. An administrator supplies its token and replaces it before expiry.</p>
       </fieldset>}
       {method === 'forge_app' ? <p className="text-sm">A Jira administrator installs the ADP app and approves its permissions. Jira supplies refreshed app tokens automatically.</p> : <>
       <p className="text-sm">An Atlassian organization admin must enable API token access to Rovo MCP and create a scoped service account token. <a className="underline" href="https://developer.atlassian.com/cloud/rovo-mcp/guides/configuring-authentication-via-api-token/" target="_blank" rel="noreferrer">Atlassian setup guide</a></p>

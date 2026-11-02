@@ -122,11 +122,37 @@ describe('Shared Jira', () => {
     expect(screen.getByRole('link', { name: /Install or open/ })).toHaveAttribute('href', 'https://developer.atlassian.com/console/install/example');
   });
 
-  it('does not offer an app installation that this deployment cannot serve', async () => {
+  it('explains pending app setup and prevents an unavailable installation from starting', async () => {
     render(<JiraSystemConnection />);
     fireEvent.click(await screen.findByText('Set up shared Jira'));
-    expect(screen.queryByRole('radio', { name: 'Install ADP app' })).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Install ADP app' })).toBeDisabled();
+    expect(screen.getByText(/App setup needed/)).toBeInTheDocument();
     expect(screen.getByLabelText('Service account token')).toBeInTheDocument();
+    expect(jira.startJiraForgePairing).not.toHaveBeenCalled();
+  });
+
+  it('defaults the Product setup form to the configured app without requiring a user token', async () => {
+    vi.mocked(jira.listJiraSystemConnections).mockResolvedValue({ connections: [], forge_available: true });
+    render(<JiraSystemConnection productId="product" initialSetup />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Install ADP app' })).toBeChecked());
+    expect(screen.queryByLabelText('Service account token')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create connection code' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('radio', { name: 'Connect service account' }));
+    expect(screen.getByLabelText('Service account token')).toBeInTheDocument();
+    expect(jira.startJiraForgePairing).not.toHaveBeenCalled();
+  });
+
+  it('does not change identity method or discard a token when app status arrives after typing', async () => {
+    let resolve!: (value: Awaited<ReturnType<typeof jira.listJiraSystemConnections>>) => void;
+    vi.mocked(jira.listJiraSystemConnections).mockReturnValue(new Promise(done => { resolve = done; }));
+    render(<JiraSystemConnection productId="product" initialSetup />);
+    fireEvent.change(screen.getByLabelText('Service account token'), { target: { value: 'draft-test-token' } });
+    await act(async () => resolve({ connections: [], forge_available: true }));
+    expect(screen.getByRole('radio', { name: 'Connect service account' })).toBeChecked();
+    expect(screen.getByLabelText('Service account token')).toHaveValue('draft-test-token');
+    fireEvent.click(screen.getByRole('radio', { name: 'Install ADP app' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Connect service account' }));
+    expect(screen.getByLabelText('Service account token')).toHaveValue('');
   });
 
   it('requires explicit Product sharing and reads a selected backlog through the saved source', async () => {

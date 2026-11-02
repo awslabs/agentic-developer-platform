@@ -7,7 +7,7 @@ inside the Product. Choose a service to open its controls in the same dialog:
 | --- | --- | --- |
 | GitHub | Use the existing GitHub App, register it if needed, and refresh repository access. | GitHub installation or app approval returns to the originating Product and reopens GitHub setup. |
 | AWS account | Enter account details, launch the access-role template, then verify and save without leaving the dialog. | Create the stack in the AWS console tab, then return to verify it. |
-| Jira | Administrators enter the shared service-account credentials directly or enable an existing shared connection. Select the Jira project and optional board in the dialog. | Atlassian issues the service-account token. Where Forge is configured, an administrator installs and approves the app. |
+| Jira | Administrators choose the configured ADP Forge app, service-account credentials, or an existing shared connection. Forge is the default when configured; a pending app is disabled with a setup explanation. Select the Jira project and optional board in the dialog. | A Jira administrator installs and approves the Forge app and enters ADP's connection code. Atlassian issues tokens for the service-account alternative. |
 | Slack | Administrators can create/register the app using a configuration token; users then connect their own accounts. | Slack consent returns to the originating Product and reopens Slack setup. |
 
 The dialog reports readiness from connection/source responses and keeps failures
