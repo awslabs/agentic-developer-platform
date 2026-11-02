@@ -265,8 +265,12 @@ job/helper digests with temporary authentication in `/run`, restarts Docker and
 checks its local image store, then bakes the host guard for enforcement before
 networking on subsequent boots. A builder-only shutdown service runs after the
 SSM agent stops and removes all SSM state, AWS/Docker credentials, provisioning
-and SSH host keys, and cloud-init state. This avoids a live SSM agent rewriting
-credentials after cleanup. SSM is masked in the candidate. Before accepting
+and SSH host keys, and cloud-init state. Keep the active SSM unit unmasked during
+provisioning so its shutdown ordering remains intact. Cleanup masks it without
+reloading systemd only after verifying that the agent has stopped, then removes
+the machine ID explicitly for compatibility with AL2023's cloud-init 22.2.
+This avoids a live SSM agent rewriting credentials after cleanup. SSM is masked
+in the candidate. Before accepting
 the AMI, independently verify the shutdown cleanup marker and the absence of
 these identities and caches on a new boot; a source test cannot prove that.
 The build retains package versions, source/digest tags and an

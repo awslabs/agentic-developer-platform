@@ -3,6 +3,9 @@ import copy
 import hashlib
 import importlib.util
 import json
+import shutil
+import subprocess
+import uuid
 from pathlib import Path
 import tempfile
 import unittest
@@ -161,6 +164,55 @@ class AmiBuildTests(unittest.TestCase):
         with self.assertRaises(builder.AmiBuildError):
             builder.verify_candidate(self.config, values, manifest, {**runtime, "image_check_after_docker_restart": False}, lambda *args: {"Images": [image]})
 
+
+
+class BuilderCleanupContainerTests(unittest.TestCase):
+    """Exercise real deletion in a disposable filesystem; service commands are fixtures."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("docker") or subprocess.run(
+                ["docker", "info"], capture_output=True, timeout=20).returncode:
+            raise unittest.SkipTest("An isolated Docker daemon is required for cleanup filesystem tests")
+        cls.image = json.loads((SCRIPT.parents[1] / "versions.lock.json").read_text())["bootstrap_python_image"]
+        if subprocess.run(["docker", "image", "inspect", cls.image], capture_output=True, timeout=20).returncode:
+            subprocess.run(["docker", "pull", cls.image], capture_output=True, check=True, timeout=120)
+
+    def run_cleanup(self, mode):
+        name = "adp-cleanup-test-" + uuid.uuid4().hex
+        script = SCRIPT.parents[1] / "image/scrub-builder.sh"
+        fixture = Path(__file__).parent / "fixtures/cleanup_container.py"
+        try:
+            result = subprocess.run([
+                "docker", "run", "--rm", "-i", "--name", name, "--network", "none",
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                "--entrypoint", "python3", self.image, "-", mode,
+            ], input="SCRUB_SOURCE = " + repr(script.read_text()) + "\n" + fixture.read_text(),
+                capture_output=True, text=True, check=True, timeout=60)
+            return json.loads(result.stdout)
+        finally:
+            # This unique name belongs only to this test's ephemeral container.
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=20)
+
+    def test_stopped_writer_cleanup_removes_identity_and_records_completion(self):
+        row = self.run_cleanup("inactive")
+        self.assertEqual(row["returncode"], 0)
+        self.assertEqual(row["remaining"], [])
+        self.assertTrue(row["marker"])
+        self.assertEqual(row["calls"], [
+            ["is-active", "--quiet", "amazon-ssm-agent.service"],
+            ["--no-reload", "mask", "amazon-ssm-agent.service"],
+            ["cloud-init", "clean", "--logs", "--seed"],
+        ])
+
+    def test_active_writer_missing_ownership_or_failed_mask_never_deletes_identity(self):
+        for mode in ("active", "no_marker", "mask_fails"):
+            with self.subTest(mode=mode):
+                row = self.run_cleanup(mode)
+                self.assertNotEqual(row["returncode"], 0)
+                self.assertEqual(len(row["remaining"]), 11)
+                self.assertFalse(row["marker"])
+                self.assertFalse(any(call[0] == "cloud-init" for call in row["calls"]))
 
 if __name__ == "__main__":
     unittest.main()

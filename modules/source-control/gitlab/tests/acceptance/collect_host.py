@@ -24,8 +24,19 @@ def parse_console(console_output, *, expected_hash=None):
     expected_hash = expected_hash or journal.source_hash()
     raw = console_output.encode()
     host.require(len(raw) <= 1024 * 1024, "console_output_too_large")
+    # EC2 console chunks can include UTC timestamps inside an otherwise intact
+    # line. Strip only complete, valid provider timestamps before decoding the
+    # envelope; preserve the original byte limit and all record validation.
+    def timestamp_chunk(match):
+        try:
+            datetime.fromisoformat(match[1].decode("ascii"))
+        except ValueError:
+            return match[0]
+        return b""
+
+    framed = re.sub(rb"\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6})\]", timestamp_chunk, raw)
     records = []
-    for line in raw.splitlines():
+    for line in framed.splitlines():
         if not line.startswith(journal.PREFIX.encode()):
             continue
         payload = base64.b64decode(line[len(journal.PREFIX):], validate=True)
