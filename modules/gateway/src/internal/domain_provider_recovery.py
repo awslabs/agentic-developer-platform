@@ -80,7 +80,7 @@ async def expired_execution_proof(store, binding, operation, lease, *, source_pr
     return checked
 
 
-async def prove_no_credentials(db, store, binding, operation, lease, call, *, unstarted=False, completion=False):
+async def prove_no_credentials(db, store, binding, operation, lease, call, *, unstarted=False, completion=False, interrupted=False):
     request = harness("identity").decode_payload(operation["request_payload"])
     steps = harness("execution_descriptors").parse_execution_steps(request.parameters.get("execution_steps", ""))
     lifecycle = json.loads(request.parameters.get("lifecycle_request", "{}"))
@@ -114,7 +114,7 @@ async def prove_no_credentials(db, store, binding, operation, lease, call, *, un
             )
         )
     mappings = await expired_execution_proof(store, binding, operation, lease)
-    if unstarted or completion:
+    if unstarted or completion or interrupted:
         from src.internal.domain_planning_recovery import prove_unstarted
 
         return await prove_unstarted(
@@ -129,6 +129,7 @@ async def prove_no_credentials(db, store, binding, operation, lease, call, *, un
             region=lifecycle["region"],
             mappings=mappings,
             completion=completion,
+            interrupted=interrupted,
         )
     # All prior grants are now proven expired. The issuing handler commits this
     # audit before returning credentials, and rechecks the grant after commit.
@@ -156,12 +157,16 @@ async def prove_no_credentials(db, store, binding, operation, lease, call, *, un
     }
 
 
-async def recover(binding, body, store, db, *, authorize_producer, unstarted=False, completion=False, bootstrap=False, settled=False):
-    require(binding.current_identity_enforced and sum((unstarted, completion, bootstrap)) <= 1)
+async def recover(
+    binding, body, store, db, *, authorize_producer, unstarted=False, completion=False, bootstrap=False, settled=False, interrupted=False
+):
+    require(binding.current_identity_enforced and sum((unstarted, completion, bootstrap, interrupted)) <= 1)
     require(not settled or bootstrap)
     scope = (
         "unstarted-bootstrap"
         if bootstrap
+        else "interrupted-planning"
+        if interrupted
         else "saved-plan-completion"
         if completion
         else "unstarted-planning"
@@ -206,7 +211,9 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
             if terms is not None:
                 proof.update(runtime_amendment=terms, runtime_authority_expires_at=deadline.isoformat())
             return proof
-        return await prove_no_credentials(db, store, binding, current, lease, call, unstarted=unstarted, completion=completion)
+        return await prove_no_credentials(
+            db, store, binding, current, lease, call, unstarted=unstarted, completion=completion, interrupted=interrupted
+        )
 
     async with operation_connect(binding) as connection:
         receipt = await harness("provider_retry").recover_uncredentialed(
@@ -271,6 +278,8 @@ async def recovered_delivery(binding, envelope, store):
             and proof.get("planning_started") is False
             and proof.get("issued_sessions_expired") is True
             and proof.get("owner_evidence_id")
+            or receipt["recovery_scope"] == "interrupted-planning"
+            and harness("interrupted_plan").valid_proof(proof)
             or proof.get("evidence_kind") == "saved-plan-finalization-v1"
             and receipt["recovery_scope"] == "saved-plan-completion"
             and proof.get("planning_started") is True

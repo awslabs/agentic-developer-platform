@@ -417,11 +417,23 @@
   ],
   [
     "POST",
+    "/workspaces/{workspace_id}/interrupted-planning-recovery/decision"
+  ],
+  [
+    "POST",
     "/workspaces/{workspace_id}/saved-plan-completion/resume"
   ],
   [
     "POST",
+    "/workspaces/{workspace_id}/interrupted-planning-recovery/resume"
+  ],
+  [
+    "POST",
     "/workspaces/{workspace_id}/saved-plan-completion/review"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/interrupted-planning-recovery/review"
   ],
   [
     "POST",

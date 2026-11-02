@@ -52,7 +52,9 @@ def _retained_saved_files(boundary, observation, value):
     return all(boundary.get("entries", {}).get("review/" + name) == {"kind": "file", "sha256": files[name]} for name in original)
 
 
-def validate(value, *, completion=False):
+def validate(value, *, completion=False, interrupted=False):
+    if completion and interrupted:
+        raise ValueError("planning scopes are distinct")
     if not isinstance(value, dict):
         raise ValueError("planning owner evidence unavailable")
     now = datetime.now(UTC)
@@ -60,8 +62,9 @@ def validate(value, *, completion=False):
     expiry = datetime.fromisoformat(value["expires_at"])
     if (
         value.get("version") != 1
-        or value.get("evidence_kind") != ("saved-plan-finalization-v1" if completion else "planning-start-barrier-v1")
-        or value.get("planning_started") is not completion
+        or value.get("evidence_kind")
+        != ("interrupted-read-only-plan-v1" if interrupted else "saved-plan-finalization-v1" if completion else "planning-start-barrier-v1")
+        or value.get("planning_started") is not (completion or interrupted)
         or value.get("record_id") != record_id(value)
         or checked.tzinfo is None
         or expiry.tzinfo is None
@@ -76,6 +79,10 @@ def validate(value, *, completion=False):
         or not value.get("source_image")
     ):
         raise ValueError("planning owner evidence invalid or expired")
+    if interrupted:
+        from src.shared.interrupted_plan_evidence import validate_boundary
+
+        validate_boundary(value)
     if completion:
         import re
 

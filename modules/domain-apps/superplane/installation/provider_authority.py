@@ -242,6 +242,54 @@ def repaired_inventory_read_policy(snapshot, previous, schema, version):
     return repaired
 
 
+def repaired_state_history_read_policy(snapshot, previous, schema, version):
+    """Add version listing only to the authenticated workspace state prefix."""
+    require(isinstance(snapshot, dict) and set(snapshot) == {"trust", "managed"})
+    require(schema.digest(snapshot) == previous["policy_sha256"])
+    require(set(snapshot["managed"]) == set(previous["managed_policy_arns"]))
+    arn = previous["role_arn"].replace(":role/", ":policy/") + "-state-validation"
+    shard = snapshot["managed"][arn]
+    require(isinstance(version, str) and re.fullmatch(r"v[1-9][0-9]*", version))
+    require(re.fullmatch(r"v[1-9][0-9]*", shard["version"]))
+    require(int(version[1:]) > int(shard["version"][1:]))
+    role = previous["role_arn"].rsplit("/", 1)[1]
+    environment = re.fullmatch(r"adp-([a-z][a-z0-9-]{0,19})-spp-[0-9a-f]{32}", role)
+    require(environment is not None)
+    prefix = (
+        f"{environment[1]}/modules/superplane-workspaces/v2/"
+        f"{previous['org_id']}/{previous['workspace_id']}"
+    )
+    statements = shard["document"]["Statement"]
+    matches = [
+        index
+        for index, statement in enumerate(statements)
+        if statement.get("Action") == ["s3:ListBucket"]
+    ]
+    require(len(matches) == 1)
+    index = matches[0]
+    require(
+        statements[index]
+        == {
+            "Effect": "Allow",
+            "Action": ["s3:ListBucket"],
+            "Resource": f"arn:aws:s3:::adp-terraform-state-{previous['account_id']}",
+            "Condition": {
+                "StringLike": {
+                    "s3:prefix": [
+                        prefix + "/terraform.tfstate",
+                        prefix + "/workspaces/*",
+                    ]
+                }
+            },
+        }
+    )
+    repaired = copy.deepcopy(snapshot)
+    shard = repaired["managed"][arn]
+    shard["version"] = version
+    shard["document"]["Statement"][index]["Action"].append("s3:ListBucketVersions")
+    return repaired
+
+
 def repaired_nodegroup_role_read_policy(snapshot, previous, schema, version):
     """Add only GetRole for the existing EKS managed-nodegroup service role."""
     require(isinstance(snapshot, dict) and set(snapshot) == {"trust", "managed"})
@@ -397,6 +445,7 @@ def enroll(
     repair_inventory_read_version=None,
     repair_access_inventory_version=None,
     repair_access_entry_tags_version=None,
+    repair_state_history_read_version=None,
 ):
     require(
         isinstance(document, dict)
@@ -495,6 +544,21 @@ def enroll(
             and repair_access_inventory_version is None
         )
     )
+    require(
+        repair_state_history_read_version is None
+        or (
+            previous_document is not None
+            and previous_tag_policy is not None
+            and not renew
+            and not revoke
+            and not repair_beneficiary_tag
+            and repair_network_reads_version is None
+            and repair_nodegroup_role_read_version is None
+            and repair_inventory_read_version is None
+            and repair_access_inventory_version is None
+            and repair_access_entry_tags_version is None
+        )
+    )
     previous = None
     if previous_document is not None:
         require(isinstance(previous_document, dict))
@@ -530,7 +594,14 @@ def enroll(
                 else repaired_session_tag_policy
             )
             repaired = (
-                repaired_access_entry_tags_policy(
+                repaired_state_history_read_policy(
+                    previous_tag_policy,
+                    previous,
+                    schema,
+                    repair_state_history_read_version,
+                )
+                if repair_state_history_read_version is not None
+                else repaired_access_entry_tags_policy(
                     previous_tag_policy,
                     previous,
                     schema,
@@ -850,6 +921,11 @@ def main():
         help="Permit tagged creation only for the enrolled workspace bootstrap actors",
     )
     mode.add_argument(
+        "--repair-state-history-read-from",
+        metavar="PREVIOUS_DOCUMENT",
+        help="Add only version listing on the existing workspace state prefix",
+    )
+    mode.add_argument(
         "--renew-from",
         metavar="PREVIOUS_DOCUMENT",
         help="Renew the exact active owner authority for at most 24 hours, preserving identity and permissions",
@@ -870,6 +946,7 @@ def main():
                 or args.repair_inventory_read_from
                 or args.repair_access_inventory_from
                 or args.repair_access_entry_tags_from
+                or args.repair_state_history_read_from
             )
             == bool(args.previous_policy_document)
         )
@@ -880,6 +957,7 @@ def main():
                 or args.repair_inventory_read_from
                 or args.repair_access_inventory_from
                 or args.repair_access_entry_tags_from
+                or args.repair_state_history_read_from
             )
             == bool(args.repaired_policy_version)
         )
@@ -892,6 +970,7 @@ def main():
             or args.repair_inventory_read_from
             or args.repair_access_inventory_from
             or args.repair_access_entry_tags_from
+            or args.repair_state_history_read_from
             or args.renew_from
         )
         result = enroll(
@@ -915,6 +994,9 @@ def main():
             else None,
             repair_access_entry_tags_version=args.repaired_policy_version
             if args.repair_access_entry_tags_from
+            else None,
+            repair_state_history_read_version=args.repaired_policy_version
+            if args.repair_state_history_read_from
             else None,
             previous_document=private_document(prior_path) if prior_path else None,
             previous_tag_policy=private_document(args.previous_policy_document)

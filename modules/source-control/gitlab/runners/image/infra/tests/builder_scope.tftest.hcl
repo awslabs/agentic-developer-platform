@@ -7,6 +7,7 @@ run "builder_can_connect_and_pull_only_qualified_images" {
   command = plan
   assert {
     condition = (
+      length(aws_security_group.image_builder) == 0 &&
       aws_iam_instance_profile.image_builder.role == aws_iam_role.image_builder.name &&
       jsondecode(aws_iam_role.image_builder.assume_role_policy).Statement[0].Principal.Service == "ec2.amazonaws.com" &&
       toset(flatten([for statement in jsondecode(aws_iam_role_policy.image_builder.policy).Statement : statement.Action])) == toset([

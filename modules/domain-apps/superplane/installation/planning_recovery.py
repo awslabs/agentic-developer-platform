@@ -66,6 +66,7 @@ def source_pod(
     historical_bootstrap=False,
     bootstrap_diagnostics=False,
     environment_history=None,
+    planning_diagnostics=None,
 ):
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,252}", name))
     # Only bootstrap's separately authenticated archived-history context selects
@@ -123,7 +124,7 @@ def source_pod(
         if ref.get("resource") != "pods":
             continue
         if ref.get("subresource") in {"exec", "attach", "ephemeralcontainers"}:
-            require(bootstrap_diagnostics)
+            require(bootstrap_diagnostics or planning_diagnostics is not None)
             continue
         pod = value.get("responseObject", {})
         if pod.get("metadata", {}).get("uid") != uid:
@@ -180,6 +181,18 @@ def source_pod(
         )
         if historical is not None:
             audit["historical_environment"] = historical
+    if planning_diagnostics is not None:
+        from .planning_diagnostics import qualify
+
+        audit["planning_diagnostics"] = qualify(
+            events,
+            cluster=cluster,
+            pod=pod,
+            terminals=terminals,
+            session=session,
+            management_region=management_region,
+            operator=planning_diagnostics,
+        )
     return pod, audit
 
 
@@ -196,8 +209,11 @@ def collect(
     completion=False,
     maintenance_receipt=None,
     partial_apply=False,
+    interrupted=False,
+    policy_extension=None,
 ):
-    require(not (completion and partial_apply))
+    require(sum((completion, partial_apply, interrupted)) <= 1)
+    require(policy_extension is None or (interrupted and maintenance_receipt is None))
     schema = contract()
     value = schema.validate(enrollment["authority"])
     region, account = value["region"], value["account_id"]
@@ -353,6 +369,17 @@ def collect(
         require(observation["source_files"] == descriptor["original_artifact_files"])
         require(observation["module_sha256"] == descriptor["original_module_sha256"])
         boundary = {"kind": "partial-apply-state-v1", "observation": observation}
+    elif interrupted:
+        from workspace_provisioning.interrupted_plan import verify_source
+
+        require(report["operation_directory_exists"])
+        require(not descriptor.get("attempt_extension"))
+        boundary = {
+            "kind": "interrupted-read-only-plan-v1",
+            "read_only_recipe": True,
+            "qualified_source": verify_source(root),
+            "entries": report["retained_entries"],
+        }
     elif completion:
         from workspace_provisioning.saved_plan_validation import (
             SAVED_PLAN_RUNTIME,
@@ -442,6 +469,16 @@ def collect(
         acquired_at=acquired,
         now=now,
         **(
+            {
+                "planning_diagnostics": {
+                    "arn": owner,
+                    "role_id": enrollment["operator_role_id"],
+                }
+            }
+            if interrupted
+            else {}
+        ),
+        **(
             {"management_region": management_region}
             if management_region != region
             else {}
@@ -497,6 +534,7 @@ def collect(
         "provider-socket-refusal-v1",
         "saved-plan-finalization-v1",
         "partial-apply-state-v1",
+        "interrupted-read-only-plan-v1",
     }:
         from workspace_provisioning.planning_boundary import (
             verify_incomplete_init,
@@ -504,6 +542,13 @@ def collect(
         )
 
         settings = original["environment"]["paid_worker"]
+        extension_uid = None
+        if policy_extension is not None:
+            from .planning_policy_receipt import extension_settings
+
+            settings, extension_uid = extension_settings(
+                policy_extension, original, container["image"], value["workspace_id"]
+            )
         if maintenance_receipt is not None:
             require(
                 maintenance_receipt.get("status") == "maintenance-complete"
@@ -546,10 +591,11 @@ def collect(
             and (
                 policy["metadata"]["uid"]
                 == original["lifecycle_foundations"]["ConfigMap"]["uid"]
-                if maintenance_receipt is None
+                if maintenance_receipt is None and policy_extension is None
                 else policy["metadata"]["creationTimestamp"]
                 <= pod["metadata"]["creationTimestamp"]
             )
+            and (extension_uid is None or policy["metadata"]["uid"] == extension_uid)
         )
         policy_mount = next(
             m for m in container["volumeMounts"] if m["mountPath"] == "/run/policy"
@@ -641,6 +687,10 @@ def collect(
                     ).items()
                 )
             )
+        elif interrupted:
+            from workspace_provisioning.interrupted_plan import verify_retained
+
+            verifier = verify_retained
         elif boundary["kind"] == "provider-lock-refusal-v1":
             verifier = verify_provider_lock_refusal
             boundary["provider_lock_refusal"] = report["provider_lock_refusal"]
@@ -668,9 +718,30 @@ def collect(
                 backend=config["backend"],
                 **extra,
             )
-            boundary["backend_observation"] = empty_initial_backend(
-                session, config["backend"], target
-            )
+            if interrupted:
+                from .interrupted_plan_backend import observe
+
+                live_pod = obj("pod", descriptor["source_pod_name"])
+                require(live_pod["metadata"]["uid"] == descriptor["workload_binding"])
+                statuses = live_pod["status"]["containerStatuses"]
+                require(len(statuses) == 1 and statuses[0]["state"].get("terminated"))
+                stopped = datetime.fromisoformat(
+                    statuses[0]["state"]["terminated"]["finishedAt"].replace(
+                        "Z", "+00:00"
+                    )
+                )
+                boundary["backend_observation"] = observe(
+                    session,
+                    config["backend"],
+                    target,
+                    pod_name=descriptor["source_pod_name"],
+                    acquired_at=acquired,
+                    stopped_at=stopped,
+                )
+            else:
+                boundary["backend_observation"] = empty_initial_backend(
+                    session, config["backend"], target
+                )
         boundary["lifecycle_policy_sha256"] = settings["lifecycle_policy_sha256"]
     # External audit/image reads take time. Refuse drift before returning a fact
     # that can be published under the installation owner's exclusive lock.
@@ -700,10 +771,12 @@ def collect(
         "record_id": ("sppa1:" if partial_apply else "sppr1:") + schema.digest(key),
         "evidence_kind": "partial-apply-state-v1"
         if partial_apply
+        else "interrupted-read-only-plan-v1"
+        if interrupted
         else "saved-plan-finalization-v1"
         if completion
         else "planning-start-barrier-v1",
-        "planning_started": completion or partial_apply,
+        "planning_started": completion or partial_apply or interrupted,
         **(
             {
                 "apply_started": True,
@@ -717,7 +790,7 @@ def collect(
             if partial_apply
             else {}
         ),
-        **({"apply_started": False} if completion else {}),
+        **({"apply_started": False} if completion or interrupted else {}),
         **({"preparation_boundary": boundary} if boundary else {}),
         **({"attempt_extension": extension} if extension else {}),
         "credential_id": value["credential_id"],
@@ -841,6 +914,8 @@ def record(
     maintenance_receipt=None,
     partial_apply=False,
     fresh_inspection=False,
+    interrupted=False,
+    policy_extension=None,
 ):
     require(not fresh_inspection or partial_apply)
     require(
@@ -857,6 +932,8 @@ def record(
         completion=completion,
         maintenance_receipt=maintenance_receipt,
         partial_apply=partial_apply,
+        interrupted=interrupted,
+        policy_extension=policy_extension,
     )
     if fresh_inspection:
         # A complete new collector run supplies a new one-hour proof. The prior

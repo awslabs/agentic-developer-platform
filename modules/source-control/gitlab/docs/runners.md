@@ -231,6 +231,22 @@ security group, profile and upstream AMI through AWS before Packer runs. It
 also checks that every image digest matches the reviewed immutable ECR tag,
 and refuses an existing operation AMI, active builder or provisioning key.
 
+Prepare builder networking in `runners/image/infra/` using its existing backend.
+Set the private `builder_network` input to the reviewed VPC ID and exact SSM,
+SSMMessages, ECR API and ECR registry interface endpoint IDs; EC2Messages is
+optional. Terraform resolves their current interfaces and adds an ingress-free
+builder security group with HTTPS egress only to those IPv4 addresses and the
+regional S3 prefix list. Omitting the input preserves an identity-only setup.
+Use the `builder_security_group_id` output in the private AMI configuration.
+
+Before applying, verify that the endpoint security groups already allow HTTPS
+from the builder subnet and that its route table reaches the regional S3
+endpoint. These remain shared platform prerequisites. Review the saved plan:
+adding networking to an existing builder identity should create only this
+module's security group, with no IAM or shared-network changes. Re-plan when
+endpoint interfaces change. Do not reuse a shared image-build group whose
+SSM-only egress prevents ECR authentication and pulls.
+
 ```bash
 python3 modules/source-control/gitlab/runners/scripts/prepare_ami_tools.py "$AMI_TOOLS"
 export PATH="$AMI_TOOLS:$PATH"

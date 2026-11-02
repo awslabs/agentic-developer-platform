@@ -116,6 +116,7 @@ async def _consumed_confirmation(domain_connect, budget, terms, original, receip
     # immutable provider-retry receipt identifies the recovery actually consumed.
     if receipt is None or receipt["recovery_scope"] not in {
         "unstarted-planning",
+        "interrupted-planning",
         "saved-plan-completion",
     }:
         return None
