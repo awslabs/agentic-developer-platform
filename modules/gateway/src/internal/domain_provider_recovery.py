@@ -245,7 +245,7 @@ async def recovered_delivery(binding, envelope, store):
     if not isinstance(envelope, dict) or "kind" in envelope:
         return False
     identity = envelope.get("domain_operation")
-    if not isinstance(identity, dict) or identity.get("mode") != "execution":
+    if not isinstance(identity, dict) or identity.get("mode") not in {"execution", "recovery"}:
         return False
     if (identity.get("domain"), identity.get("org_id"), envelope.get("tenant_id")) != (binding.domain, binding.org_id, binding.adp_org_id):
         return False
@@ -258,7 +258,7 @@ async def recovered_delivery(binding, envelope, store):
             return False
         operation = await paid_operation(binding, operation_id, connection=connection)
         expected = {key: operation[key] for key in ("operation_id", "job_id", "attempt_id", "org_id", "workspace_id")}
-        expected.update(domain=binding.domain, domain_org_id=binding.org_id, adp_org_id=binding.adp_org_id, mode="execution")
+        expected.update(domain=binding.domain, domain_org_id=binding.org_id, adp_org_id=binding.adp_org_id, mode=identity["mode"])
         if (
             identity != expected
             or receipt["original_approval_id"] != operation["approval_id"]
@@ -300,6 +300,20 @@ async def recovered_delivery(binding, envelope, store):
     ):
         return False
     matches = [item for item in proof.get("mappings", []) if item.get("principal") == invocation + "#1"]
+    if identity["mode"] == "recovery":
+        # Recovery deliveries have their own protected mappings. They cannot
+        # execute once the receipt has superseded their exact source fence and
+        # their grant has expired. Retire only the old queue delivery; preserve
+        # its execution, grant, pod binding and all operation/attempt history.
+        # Never scan or include the current/successor recovery generation.
+        matches = []
+        for retry in range(5):
+            digest = hashlib.sha256(canonical({**expected, "generation": receipt["source_fence"], "bootstrap_retry": retry}).encode()).hexdigest()
+            raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + digest)
+            if raw is not None:
+                mapping = json.loads(raw["mapping"]["S"])
+                if mapping.get("envelope") == envelope:
+                    matches.append({"mapping_digest": digest, "expired_at": mapping["not_after"]})
     if len(matches) != 1:
         return False
     evidence = matches[0]

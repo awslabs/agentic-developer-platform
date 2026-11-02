@@ -291,6 +291,108 @@ def original_envelope(paid):
     return json.loads(item["mapping"]["S"])["envelope"]
 
 
+async def obsolete_recovery_delivery(paid, *, bound):
+    response = await paid.post("/dispatch", {**paid.body, "mode": "recovery"}, role="producer")
+    assert response.status_code == 200, response.text
+    invocation = response.json()["invocation_id"]
+    items = paid.store.client.scan(TableName=paid.store.table)["Items"]
+    item = next(
+        row
+        for row in items
+        if row["sk"]["S"].startswith("DOMAIN_OPERATION#") and json.loads(row["mapping"]["S"])["envelope"]["message_id"] == invocation
+    )
+    mapping = json.loads(item["mapping"]["S"])
+    envelope = mapping["envelope"]
+    if bound:
+        from src.agentauth.bootstrap import envelope_digest
+
+        paid.kubernetes[1].update(uid="pod-old-recovery", token_uid="pod-old-recovery")
+        assert json.loads((await paid.post("/task/acquire")).json()["body"]) == envelope
+        response = await paid.post("/bootstrap", {"invocation_id": invocation, "envelope_digest": envelope_digest(envelope)})
+        assert response.status_code == 200, response.text
+    else:
+        # Isolated queue fixture: discard its first copy so the test below
+        # controls the exact redelivery. Never mutate live queue state in tests.
+        paid.sqs.purge_queue(QueueUrl=paid.queue)
+    expired = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    mapping["not_after"] = expired
+    item["mapping"]["S"] = json.dumps(mapping)
+    paid.store.client.put_item(TableName=paid.store.table, Item=item)
+    grant = paid.store._read("TENANT#tenant", "GRANT#" + invocation + "#1")
+    grant["expires_at"] = {"S": expired}
+    paid.store.client.put_item(TableName=paid.store.table, Item=grant)
+    return envelope, item
+
+
+@pytest.mark.parametrize("bound", [True, False])
+async def test_superseded_expired_recovery_delivery_drains_without_rewriting_history(interrupted, bound):
+    from src.internal.domain_operation_runtime import tasks
+    from src.internal.domain_operation_store import binding_for
+
+    paid, body, _, _, _ = interrupted
+    envelope, _ = await obsolete_recovery_delivery(paid, bound=bound)
+    assert (await paid.post("/recover-uncredentialed", body, role="producer")).status_code == 200
+    invocation = envelope["message_id"]
+    before_record = paid.store._read("TENANT#tenant", "EXEC#" + invocation)
+    before_grant = paid.store._read("TENANT#tenant", "GRANT#" + invocation + "#1")
+    async with paid.connect() as connection:
+        before_lease = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+        before_intent = dict(await connection.fetchrow("SELECT * FROM harness_provider_call_intent"))
+    paid.sqs.send_message(QueueUrl=paid.queue, MessageBody=json.dumps(envelope))
+    paid.kubernetes[1].update(uid="pod-obsolete-drain", token_uid="pod-obsolete-drain")
+    response = await paid.post("/task/acquire")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"body": None}
+    journal = tasks(paid.runtime, binding_for("superplane", ORG)).read("pod-obsolete-drain")
+    assert journal["state"] == "acknowledged" and journal["invocation_id"] == invocation
+    assert journal["sqs_http_status"] == 200 and journal["receipt_handle_sha256"]
+    assert paid.store._read("TENANT#tenant", "EXEC#" + invocation) == before_record
+    assert paid.store._read("TENANT#tenant", "GRANT#" + invocation + "#1") == before_grant
+    async with paid.connect() as connection:
+        assert dict(await connection.fetchrow("SELECT * FROM harness_operation_leases")) == before_lease
+        assert dict(await connection.fetchrow("SELECT * FROM harness_provider_call_intent")) == before_intent
+    paid.kubernetes[1].update(uid="pod-after-obsolete-drain", token_uid="pod-after-obsolete-drain")
+    dispatched, credential = await start(paid)
+    assert dispatched["invocation_id"] != invocation
+    assert (await paid.post("/lease", {"operation_id": "original-operation"}, credential=credential)).status_code == 200
+
+
+@pytest.mark.parametrize("mutation", ["missing-recovery", "live-grant", "live-mapping", "missing-mapping", "new-generation", "changed-envelope"])
+async def test_recovery_redelivery_requires_exact_expired_superseded_mapping(interrupted, mutation):
+    from src.internal.domain_operation_store import binding_for
+
+    paid, body, _, lease, _ = interrupted
+    envelope, item = await obsolete_recovery_delivery(paid, bound=True)
+    if mutation != "missing-recovery":
+        assert (await paid.post("/recover-uncredentialed", body, role="producer")).status_code == 200
+    future = (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if mutation == "live-grant":
+        grant = paid.store._read("TENANT#tenant", "GRANT#" + envelope["message_id"] + "#1")
+        grant["expires_at"] = {"S": future}
+        paid.store.client.put_item(TableName=paid.store.table, Item=grant)
+    elif mutation == "live-mapping":
+        mapping = json.loads(item["mapping"]["S"])
+        mapping["not_after"] = future
+        item["mapping"]["S"] = json.dumps(mapping)
+        paid.store.client.put_item(TableName=paid.store.table, Item=item)
+    elif mutation in {"missing-mapping", "new-generation"}:
+        paid.store.client.delete_item(TableName=paid.store.table, Key={key: item[key] for key in ("pk", "sk")})
+        if mutation == "new-generation":
+            import hashlib
+
+            from src.internal.domain_operation_dispatch import canonical
+
+            mapping = json.loads(item["mapping"]["S"])
+            digest = hashlib.sha256(
+                canonical({**mapping["identity"], "generation": lease.fence_token + 1, "bootstrap_retry": 0}).encode()
+            ).hexdigest()
+            item["sk"] = {"S": "DOMAIN_OPERATION#" + digest}
+            paid.store.client.put_item(TableName=paid.store.table, Item=item)
+    elif mutation == "changed-envelope":
+        envelope["arrived_at"] = future
+    assert await owner.recovered_delivery(binding_for("superplane", ORG), envelope, paid.store) is False
+
+
 async def test_recovered_expired_redelivery_is_journalled_without_consuming_retry(interrupted):
     from src.internal.domain_operation_runtime import tasks
     from src.internal.domain_operation_store import binding_for
