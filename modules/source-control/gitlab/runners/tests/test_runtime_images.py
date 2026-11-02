@@ -14,6 +14,16 @@ import build_runtime_images as builder
 import check_job_images as checker
 
 
+class CommittedBuildInputsTests(unittest.TestCase):
+    def test_checked_in_release_can_start_image_build_before_ami_production(self):
+        lock = json.loads((builder.ROOT / "versions.lock.json").read_text())
+        # Validate the real committed inputs; synthetic publication fixtures can
+        # otherwise hide a missing release pin until the first protected build.
+        with patch.object(builder, "command") as command:
+            self.assertEqual(builder.inputs(lock, builder.ROOT), lock["bootstrap_python_image"])
+        command.assert_not_called()
+
+
 class PublicationTests(unittest.TestCase):
     def setUp(self):
         self.images = {name: f"example/{name}:reviewed" for name in ("bootstrap", "helper", "job")}
