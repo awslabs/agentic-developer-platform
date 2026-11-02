@@ -269,6 +269,8 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
     original_thirteen = set(allowed)
     allowed.add(prefix + "recover-unstarted-bootstrap")
     original_fourteen = set(allowed)
+    allowed.add(prefix + "recover-settled-bootstrap")
+    original_fifteen = set(allowed)
     allowed.add(prefix + "recover-interrupted-planning")
     observed = set()
     for document in documents:
@@ -307,6 +309,7 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
             original_eleven,
             original_thirteen,
             original_fourteen,
+            original_fifteen,
         )
         if legacy_routes
         else observed == allowed,
