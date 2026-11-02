@@ -158,7 +158,7 @@ async def test_v17_upgrade_preserves_history_and_fences_each_claim(settlement):
         before = dict(
             await connection.fetchrow("SELECT * FROM harness_recovery_settlements")
         )
-        assert await apply(connection) == 17
+        assert await apply(connection, target=17) == 17
         assert (
             dict(
                 await connection.fetchrow("SELECT * FROM harness_recovery_settlements")
