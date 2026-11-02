@@ -108,7 +108,7 @@ def retained_identity(row):
     from src.shared.domain_bootstrap_denial import journal_identity as denied_identity
 
     progress = json.loads(row["progress_json"])
-    if "supervisor-entry" in progress:
+    if "supervisor-entry" in progress or "reader-issuer-cluster-role" in progress:
         from src.shared.domain_bootstrap_acquisition import journal_identity as acquisition_identity
 
         return acquisition_identity(row, complete=True)

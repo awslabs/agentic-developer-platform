@@ -40,8 +40,9 @@ from tests.test_lifecycle_api_postgres import pytestmark  # noqa: F401
     "fault", [None, "changed-closure", "changed-budget", "rejected"]
 )
 @pytest.mark.parametrize("legacy_terms", [False, True])
+@pytest.mark.parametrize("same_cap", [False, True])
 async def test_distinct_approver_restores_only_reviewed_budget(
-    recovery, fault, legacy_terms
+    recovery, fault, legacy_terms, same_cap
 ):
     context, _, workspace_id, initial, _ = recovery
     source = _record(initial)
@@ -82,6 +83,13 @@ async def test_distinct_approver_restores_only_reviewed_budget(
         )
 
     async with context.connections.connect() as db:
+        if same_cap:
+            for table in (
+                "operation_approvals",
+                "harness_approval_consumption",
+                "operation_budget_reservations",
+            ):
+                await db.execute("UPDATE " + table + " SET max_runtime_seconds=10800")
         for table in ("harness_operations", "operation_approvals"):
             await db.execute(
                 "UPDATE " + table + " SET request_payload=$1,plan_digest=$2",
@@ -176,6 +184,11 @@ async def test_distinct_approver_restores_only_reviewed_budget(
         )
         assert ticket["recovery_boundary"] == "settled-bootstrap-v1"
         assert ticket["effective_max_runtime_seconds"] == 10800
+        assert ticket["runtime_amendment"]["kind"] == (
+            "bootstrap-runtime-reauthorization-v1"
+            if same_cap
+            else "bootstrap-runtime-extension-v1"
+        )
         assert (
             ticket["envelope"]["max_runtime_seconds"] == original["max_runtime_seconds"]
         )
@@ -218,3 +231,19 @@ async def test_distinct_approver_restores_only_reviewed_budget(
                 assert after[key] == budget[key]
             assert ticket["reauthorization_id"] in after["reason"]
         assert not await db.fetchval("SELECT count(*) FROM harness_provider_retries")
+
+
+def test_same_cap_terms_cannot_authorize_an_ordinary_unstarted_bootstrap():
+    from types import SimpleNamespace
+    from app.services.provider_recovery import UnstartedBootstrapRecoveryService
+
+    terms = {
+        "version": 1,
+        "kind": "bootstrap-runtime-reauthorization-v1",
+        "original_max_runtime_seconds": 10800,
+        "max_runtime_seconds": 10800,
+    }
+    with pytest.raises(ApprovalDenied):
+        UnstartedBootstrapRecoveryService.authority_lifetime_seconds(
+            SimpleNamespace(max_runtime_seconds=10800), terms
+        )

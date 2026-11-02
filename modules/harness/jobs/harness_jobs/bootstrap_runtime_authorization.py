@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from .identity import OperationRefused
 
 MAX_BOOTSTRAP_RUNTIME_SECONDS = 10800
+SETTLED_REAUTHORIZATION_KIND = "bootstrap-runtime-reauthorization-v1"
 _FIELDS = {
     "version",
     "kind",
@@ -36,6 +37,29 @@ def runtime_amendment(terms, original_max_runtime_seconds) -> int:
     return terms["max_runtime_seconds"]
 
 
+def settled_runtime_amendment(terms, original_max_runtime_seconds) -> int:
+    """A closed three-hour bootstrap may receive a fresh, equal three-hour cap.
+
+    Callers must bind this distinct term to the original settled closure and a
+    fresh human decision. Ordinary unstarted-bootstrap extensions stay strict.
+    """
+    if not isinstance(terms, dict) or terms.get("kind") != SETTLED_REAUTHORIZATION_KIND:
+        return runtime_amendment(terms, original_max_runtime_seconds)
+    if (
+        set(terms) != _FIELDS
+        or type(terms.get("version")) is not int
+        or terms["version"] != 1
+        or type(original_max_runtime_seconds) is not int
+        or type(terms.get("original_max_runtime_seconds")) is not int
+        or type(terms.get("max_runtime_seconds")) is not int
+        or original_max_runtime_seconds != terms["original_max_runtime_seconds"]
+        or original_max_runtime_seconds != MAX_BOOTSTRAP_RUNTIME_SECONDS
+        or terms["max_runtime_seconds"] != MAX_BOOTSTRAP_RUNTIME_SECONDS
+    ):
+        raise OperationRefused("settled bootstrap runtime reauthorization refused")
+    return MAX_BOOTSTRAP_RUNTIME_SECONDS
+
+
 def runtime_authorization(proof, original_max_runtime_seconds, recovery_scope):
     """Read only the latest receipt's amendment; absence retains the original cap."""
     if not isinstance(proof, dict):
@@ -44,9 +68,14 @@ def runtime_authorization(proof, original_max_runtime_seconds, recovery_scope):
         return original_max_runtime_seconds, None
     if recovery_scope != "unstarted-bootstrap" or not _PROOF_FIELDS <= proof.keys():
         raise OperationRefused("bootstrap runtime authority has another scope")
-    seconds = runtime_amendment(
-        proof["runtime_amendment"], original_max_runtime_seconds
-    )
+    terms = proof["runtime_amendment"]
+    if isinstance(terms, dict) and terms.get("kind") == SETTLED_REAUTHORIZATION_KIND:
+        from .settled_bootstrap import validate
+
+        validate(proof.get("settled_bootstrap"))
+        seconds = settled_runtime_amendment(terms, original_max_runtime_seconds)
+    else:
+        seconds = runtime_amendment(terms, original_max_runtime_seconds)
     try:
         deadline = datetime.fromisoformat(proof["runtime_authority_expires_at"])
         if deadline.tzinfo is None or deadline <= datetime.now(UTC):
