@@ -220,7 +220,7 @@ def compile_grants(
         # reader itself never receives these rights. On unsuccessful bootstrap
         # these grants are revoked; successful registration retains them for
         # renewal independently of the completed execution lease.
-        reader_group = "superplane:workspace-reader:" + target.workspace_id
+        reader_group = "superplane:reader:" + target.workspace_id
         role_pair(
             "reader-issuer-cluster",
             [

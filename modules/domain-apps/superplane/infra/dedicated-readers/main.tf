@@ -69,8 +69,8 @@ resource "aws_eks_access_entry" "reader" {
   for_each          = var.workspace_clusters
   cluster_name      = each.value
   principal_arn     = aws_iam_role.reader.arn
-  kubernetes_groups = ["superplane:workspace-reader:${each.key}"]
-  user_name         = "superplane:workspace-reader:${each.key}:{{SessionName}}"
+  kubernetes_groups = ["superplane:reader:${each.key}"]
+  user_name         = "superplane:reader:${each.key}:{{SessionName}}"
   type              = "STANDARD"
   tags              = local.tags
   lifecycle {

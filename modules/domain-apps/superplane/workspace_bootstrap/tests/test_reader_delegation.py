@@ -52,11 +52,12 @@ def test_native_issuer_grants_are_exact_and_retained_only_on_success():
     ]
     for grant in reader:
         if grant["body"]["kind"].endswith("Binding"):
+            # EKS rejects a group longer than 63 characters before bootstrap.
+            assert len(grant["body"]["subjects"][0]["name"]) <= 63
             assert grant["body"]["subjects"] == [
                 {
                     "apiGroup": "rbac.authorization.k8s.io",
                     "kind": "Group",
-                    "name": "superplane:workspace-reader:"
-                    + journal.target.workspace_id,
+                    "name": "superplane:reader:" + journal.target.workspace_id,
                 }
             ]
