@@ -165,6 +165,7 @@ def bootstrap(
         controller="superplane-controller",
         enforce_version=config["enforce_version"],
         crds=tuple(WORKSPACE_CRDS),
+        reader_renewal=True,
     )
     artifact_root = Path(__file__).with_name("_data")
     crds = artifact_root / "crds.yaml"

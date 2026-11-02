@@ -511,6 +511,9 @@ class Installer:
             or (not missing and result.returncode == 0),
             "Production image lacks trusted capabilities: " + ", ".join(missing),
         )
+        from .reader_image import verify as verify_reader_image
+
+        verify_reader_image(self)
         controller = self.commands.call(
             [
                 "docker",
@@ -646,6 +649,9 @@ class Installer:
             )
             if self.env.get("api_adapters") or self.control_plane_only:
                 self.receipt["image_contract"] = observed
+            from .reader_image import verify as verify_reader_image
+
+            verify_reader_image(self, probe)
             controller = probe.run(
                 "superplane-controller",
                 [
@@ -754,7 +760,13 @@ class Installer:
                 # verify only that the credential pair exists and is non-empty.
                 require(
                     len(selected) == 1
-                    and selected[0].get("workspaces") == []
+                    and selected[0].get("workspaces")
+                    == sorted(
+                        w["workspace_id"]
+                        for w in self.env.get("dedicated_readers", {}).get(
+                            "workspaces", []
+                        )
+                    )
                     and selected[0].get("signing_key")
                     == observation[component + "-signing-key"],
                     f"Observation secret must contain the {component} credential pair",
@@ -836,6 +848,9 @@ class Installer:
         from .recovery_transport import load_material
 
         load_material(self)
+        from .dedicated_readers import load_material as load_reader_material
+
+        load_reader_material(self)
         self.receipt["secret_versions"] = self.secret_versions
         for doc in self.docs:
             if doc["kind"] == "Deployment":
@@ -1597,6 +1612,8 @@ class Installer:
                     "PodDisruptionBudget",
                     "ScaledJob",
                     "TriggerAuthentication",
+                    "Role",
+                    "RoleBinding",
                 }
             ]
         )
@@ -1631,6 +1648,30 @@ class Installer:
                     self.env["namespace"],
                     "recovery_tls",
                     {key: key for key in ("tls.crt", "tls.key")},
+                )
+            )
+        if self.env.get("dedicated_readers"):
+            mappings.append(
+                (
+                    "superplane-reader-auth",
+                    self.env["namespace"],
+                    "dedicated_reader_auth",
+                    {"credential": "credential"},
+                )
+            )
+            mappings.append(
+                (
+                    "superplane-workspace-observations",
+                    self.env["namespace"],
+                    "observation",
+                    {
+                        w["workspace_id"] + suffix: source
+                        for w in self.env["dedicated_readers"]["workspaces"]
+                        for suffix, source in (
+                            (".credential", "controller-credential"),
+                            (".signing-key", "controller-signing-key"),
+                        )
+                    },
                 )
             )
         if not self.control_plane_only:
