@@ -197,6 +197,21 @@ def check_plan(document, before, worker_digest):
     return desired
 
 
+def maintenance_override(before, worker_digest):
+    """Pin this maintenance plan to the observed shared configuration.
+
+    Ordinary deployment inputs may still refer to a retired initial provider.
+    Preserve the resource's ownership, dependencies and lifecycle checks while
+    replacing only its data expression for this saved binding plan. The native
+    plan guard and apply-time observation still enforce the exact digest change.
+    """
+    value = copy.deepcopy(PRESERVATION)
+    value["resource"]["kubernetes_config_map"] = {
+        "worker_gateway": {"data": revised_data(before["data"], worker_digest)}
+    }
+    return value
+
+
 def preservation_sources():
     """Refuse if future source adds lifecycle guards the override would replace."""
     result = {}
@@ -559,7 +574,10 @@ class Maintenance:
         ] = [self.lock["images"]["superplane-paid-worker"]]
         atomic(self.directory / "desired-inputs.tfvars.json", desired)
         override = WEBHOOK / OVERRIDE_NAME
-        raw = json.dumps(PRESERVATION, sort_keys=True).encode()
+        preservation = maintenance_override(
+            before["configmap"], self.lock["images"]["superplane-paid-worker"]
+        )
+        raw = json.dumps(preservation, sort_keys=True).encode()
         with override.open("xb") as stream:
             stream.write(raw)
         override.chmod(0o600)
@@ -612,7 +630,7 @@ class Maintenance:
             "inputs_sha256": digest(self.inputs),
             "desired_inputs_sha256": digest(desired),
             "source": source,
-            "override": PRESERVATION,
+            "override": preservation,
             "before": before,
             "plan_sha256": self.plan_hash(),
         }
@@ -647,7 +665,11 @@ class Maintenance:
             and receipt["desired_inputs_sha256"]
             == digest(load(self.directory / "desired-inputs.tfvars.json"))
             and receipt["source"] == self.source()
-            and receipt["override"] == PRESERVATION,
+            and receipt["override"]
+            == maintenance_override(
+                receipt["before"]["configmap"],
+                self.lock["images"]["superplane-paid-worker"],
+            ),
             "Maintenance inputs or source changed",
         )
         return receipt
