@@ -1,5 +1,13 @@
 # Superplane authoritative design
 
+An installed dedicated reader can receive an independently qualified image through
+`installation.dedicated_reader_runtime`. This image-only saved-plan maintenance
+uses the native installation lock while dispatch and workers are paused. It
+preserves API/worker images, credentials, IAM, registration and admission gates;
+success requires the owned reader pods to serve the exact image and become ready.
+The reader seeds its Kubernetes authentication entry before its first request,
+then rereads the projected management token for each authenticated request.
+
 An interrupted original initial Terraform plan with no saved proposal has a distinct
 `interrupted-planning` recovery scope. Qualified read-only source, original pod and
 protected audit, retained cache, unchanged storage and empty versioned backend must
