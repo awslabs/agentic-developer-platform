@@ -19,8 +19,10 @@ from .test_provider_retry_postgres import recover, source
 pytestmark = requires_postgres
 
 
-async def settled_source(pool):
-    record, original, step = await source(pool, bootstrap=True)
+async def settled_source(pool, max_runtime_seconds=3600):
+    record, original, step = await source(
+        pool, bootstrap=True, max_runtime_seconds=max_runtime_seconds
+    )
 
     async def retained(connection, lease, result):
         await connection.execute(
@@ -82,10 +84,15 @@ async def settled_source(pool):
         "undelivered",
         "exhausted",
         "missing-runtime",
+        "expired-runtime",
+        "wrong-runtime-kind",
     ],
 )
-async def test_only_exact_settlement_reopens_with_history_and_runtime(pool, fault):
-    record, original, step = await settled_source(pool)
+@pytest.mark.parametrize("original_runtime", [3600, 10800])
+async def test_only_exact_settlement_reopens_with_history_and_runtime(
+    pool, fault, original_runtime
+):
+    record, original, step = await settled_source(pool, original_runtime)
     deadline = datetime.now(UTC) + timedelta(hours=3)
 
     async def authorize(*args):
@@ -147,8 +154,12 @@ async def test_only_exact_settlement_reopens_with_history_and_runtime(pool, faul
             proof.update(
                 runtime_amendment={
                     "version": 1,
-                    "kind": "bootstrap-runtime-extension-v1",
-                    "original_max_runtime_seconds": 3600,
+                    "kind": (
+                        "bootstrap-runtime-reauthorization-v1"
+                        if original_runtime == 10800
+                        else "bootstrap-runtime-extension-v1"
+                    ),
+                    "original_max_runtime_seconds": original_runtime,
                     "max_runtime_seconds": 10800,
                 },
                 runtime_authority_expires_at=deadline.isoformat(),
@@ -166,6 +177,16 @@ async def test_only_exact_settlement_reopens_with_history_and_runtime(pool, faul
             elif fault == "missing-runtime":
                 proof.pop("runtime_amendment")
                 proof.pop("runtime_authority_expires_at")
+            elif fault == "expired-runtime":
+                proof["runtime_authority_expires_at"] = (
+                    datetime.now(UTC) - timedelta(seconds=1)
+                ).isoformat()
+            elif fault == "wrong-runtime-kind":
+                proof["runtime_amendment"]["kind"] = (
+                    "bootstrap-runtime-extension-v1"
+                    if original_runtime == 10800
+                    else "bootstrap-runtime-reauthorization-v1"
+                )
             return proof
 
         args = dict(

@@ -91,7 +91,8 @@ async def settled_bootstrap(denied_bootstrap, monkeypatch, request):
     plan["grants"][2]["body"].update(apiVersion="v1", metadata={"name": "superplane-system"})
     row["plan_json"] = json.dumps(plan)
     row = acquisition_row(row, complete=True)
-    components = getattr(request, "param", None) == "components"
+    same_cap = getattr(request, "param", None) == "components-same-cap"
+    components = getattr(request, "param", None) in {"components", "components-same-cap"}
     if components:
         row = management_components(row)
     monkeypatch.setattr(bootstrap, "operation_connect", paid.connect)
@@ -126,6 +127,9 @@ async def settled_bootstrap(denied_bootstrap, monkeypatch, request):
         )
 
     async with paid.connect() as connection:
+        if same_cap:
+            for table in ("harness_approval_consumption", "operation_approvals", "operation_budget_reservations"):
+                await connection.execute("UPDATE " + table + " SET max_runtime_seconds=10800")
         await connection.execute("DELETE FROM workspace_bootstrap_authority")
         await connection.execute(
             "INSERT INTO workspace_bootstrap_authority VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
@@ -170,7 +174,10 @@ async def settled_bootstrap(denied_bootstrap, monkeypatch, request):
         source_hashes=qualified["hashes"],
         revoked_bootstrap=observed["revoked_bootstrap"],
     )
-    await review(paid, review_terms(closure, amendment()))
+    terms = amendment()
+    if same_cap:
+        terms.update(kind="bootstrap-runtime-reauthorization-v1", original_max_runtime_seconds=10800)
+    await review(paid, review_terms(closure, terms))
     return paid, body, evidence
 
 
@@ -271,7 +278,7 @@ async def test_component_boundary_requires_exact_complete_original_ownership(set
         journal_identity(row)
 
 
-@pytest.mark.parametrize("settled_bootstrap", ["components"], indirect=True)
+@pytest.mark.parametrize("settled_bootstrap", ["components", "components-same-cap"], indirect=True)
 @pytest.mark.parametrize("fault", [None, "legacy-route", "changed-uid", "grant-survives", "admission-started", "unqualified-source"])
 async def test_retained_management_components_resume_only_from_the_same_settled_source(settled_bootstrap, fault):
     from harness_jobs.provider_retry import bootstrap_no_effects, bootstrap_recoverable
@@ -313,6 +320,35 @@ async def test_retained_management_components_resume_only_from_the_same_settled_
         assert proof["settled_bootstrap"] == evidence["settled_bootstrap"]
         assert dict(await connection.fetchrow("SELECT * FROM workspace_bootstrap_authority")) == original
         assert await connection.fetchval("SELECT max_attempts FROM harness_operation_leases") == closed["max_attempts"]
+
+
+@pytest.mark.parametrize("settled_bootstrap", ["components-same-cap"], indirect=True)
+@pytest.mark.parametrize("fault", ["unwrapped", "extension-kind", "changed-cap", "expired", "foreign-closure", "undecided"])
+async def test_same_cap_requires_exact_fresh_settled_review(settled_bootstrap, fault):
+    paid, body, _ = settled_bootstrap
+    async with paid.connect() as connection:
+        before = {table: dict(await connection.fetchrow("SELECT * FROM " + table)) for table in (
+            "harness_operations", "harness_operation_leases", "harness_approval_consumption", "operation_approvals",
+        )}
+        terms = json.loads(await connection.fetchval("SELECT amendment_json FROM operation_reauthorizations"))
+        if fault == "unwrapped":
+            terms = terms["runtime_amendment"]
+        elif fault == "extension-kind":
+            terms["runtime_amendment"]["kind"] = "bootstrap-runtime-extension-v1"
+        elif fault == "changed-cap":
+            terms["runtime_amendment"]["max_runtime_seconds"] = 10801
+        elif fault == "foreign-closure":
+            terms["closure_sha256"] = "0" * 64
+        elif fault == "expired":
+            await connection.execute("UPDATE operation_reauthorizations SET expires_at=clock_timestamp()-interval '1 second'")
+        elif fault == "undecided":
+            await connection.execute("UPDATE operation_reauthorizations SET result=NULL,decided_at=NULL")
+        await connection.execute("UPDATE operation_reauthorizations SET amendment_json=$1", json.dumps(terms))
+    result = await paid.post("/recover-settled-bootstrap", body, role="producer")
+    assert result.status_code == (409 if fault == "foreign-closure" else 403), result.text
+    async with paid.connect() as connection:
+        assert not await connection.fetchval("SELECT count(*) FROM harness_provider_retries")
+        assert {table: dict(await connection.fetchrow("SELECT * FROM " + table)) for table in before} == before
 
 
 @pytest.mark.parametrize("fault", [None, "legacy-route", "foreign-closure", "changed-journal", "different-review", "original-phase"])
