@@ -64,6 +64,11 @@ class Settings(BaseSettings):
 
     controller_status_url: str = ""
     controller_registry_credential: str = ""
+    # An installation-scoped health-only proxy credential, never provider access.
+    superplane_provider_health_url: str = ""
+    superplane_provider_health_token: str = ""
+    superplane_provider_health_org_id: str = ""
+    superplane_provider_health_workspace_ids: list[str] = []
 
     # AWS
     aws_region: str = "us-east-1"

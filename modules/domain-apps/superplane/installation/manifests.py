@@ -271,6 +271,30 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
     ]
     if control_plane_only:
         api_env.append(variable("SUPERPLANE_MANAGEMENT_ONLY", "true"))
+    if env.get("dedicated_readers"):
+        api_env.extend(
+            [
+                variable(
+                    "SUPERPLANE_PROVIDER_HEALTH_URL",
+                    f"http://skypilot-api.{sky_ns}.svc.cluster.local:46580",
+                ),
+                variable("SUPERPLANE_PROVIDER_HEALTH_ORG_ID", env["org_id"]),
+                variable(
+                    "SUPERPLANE_PROVIDER_HEALTH_WORKSPACE_IDS",
+                    json.dumps(
+                        sorted(
+                            w["workspace_id"]
+                            for w in env["dedicated_readers"]["workspaces"]
+                        )
+                    ),
+                ),
+                secret(
+                    "SUPERPLANE_PROVIDER_HEALTH_TOKEN",
+                    "superplane-skypilot-auth",
+                    "health-token",
+                ),
+            ]
+        )
     api_pod = deployment("superplane-api", ns, 8000, "/health", api_env)
     from .controller_profiles import DIRECTORY, FILENAME, PATH, projection
 
@@ -522,7 +546,18 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                                 "SKYPILOT_SERVICE_TOKEN",
                                 "superplane-skypilot-auth",
                                 "token",
-                            )
+                            ),
+                            *(
+                                [
+                                    secret(
+                                        "SKYPILOT_HEALTH_TOKEN",
+                                        "superplane-skypilot-auth",
+                                        "health-token",
+                                    )
+                                ]
+                                if env.get("dedicated_readers")
+                                else []
+                            ),
                         ],
                         "resources": {
                             "requests": {"cpu": "100m", "memory": "128Mi"},
