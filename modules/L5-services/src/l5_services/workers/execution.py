@@ -436,7 +436,10 @@ class ExecutionService:
                         except SourceIntegrityError:
                             if run.input.get("capability") != "code_review":
                                 raise
-                            return {"state": "blocked", "provider_state": "not_started"}
+                            return {"state": "blocked", "provider_state": "not_started", "poll_error": {
+                                "code": "repository_snapshot_integrity_failed",
+                                "message": "The full repository snapshot could not be verified. Check source access and capture limits; no code scan was submitted.",
+                            }}
                         if run.service_id == "devops":
                             files = manifest["files"]
                             base, head = manifest["sources"]
@@ -775,6 +778,20 @@ class ExecutionService:
             from l5_services.models.run import Run
             from l5_services.work_store import renew_work_lease
 
+            if (self.service_id == "security" and claim.run_input.get("capability") == "code_review"
+                    and claim.kind in {"execute", "submit"}):
+                active_claim = claim
+                if not await renew_work_lease(self.sessions, claim, now=self.clock(), lease_seconds=960):
+                    raise AuthorityRevoked("Security repository work lease changed")
+                try:
+                    return await asyncio.wait_for(transition(claim), timeout=840)
+                except TimeoutError:
+                    if claim.kind != "execute":
+                        raise
+                    return {"state": "blocked", "provider_state": "not_started", "poll_error": {
+                        "code": "repository_transfer_timed_out",
+                        "message": "Preparing the complete repository exceeded the transfer window. No code scan was submitted. Check Product source connectivity before retrying this run.",
+                    }}
             if self.transform_adapter is None or claim.kind not in {"submit", "collect"}:
                 return await transition(claim)
             async with self.sessions() as session:

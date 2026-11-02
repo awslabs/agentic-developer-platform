@@ -1,7 +1,7 @@
 # Security worker runtime
 
-The installed Security worker uses `l5_services.runtime:factory`. The gateway's
-L5 infrastructure module supplies the selected regional API Gateway stage,
+The installed Security worker uses `l5_services.runtime:factory`. The Security
+L5 infrastructure root supplies the selected regional API Gateway stage,
 RDS IAM database identity, versioned private archive bucket and owned work
 queue. It registers the worker's exact IAM role as the internal `l5-worker`
 service, with only `l5:credential-session` as its credential capability. The
@@ -40,3 +40,43 @@ To check code changes locally, run the Gateway mounted Security fixture, the
 L5 runtime and deployment tests, and the mocked Terraform scope test. These
 checks substitute offline STS, native provider, storage and Gateway transport
 boundaries; installation and live qualification remain separate release work.
+
+## Full repository code scanning
+
+Security code scanning captures the complete selected Git commit into one ZIP.
+Saved exclusions remain explicit; the capture never drops files to fit a limit.
+ADP permits up to 1 GiB and 100,000 files, subject to complete Git-tree metadata,
+archive overhead and the original assessment deadline. These are ADP limits,
+not a published provider quota. Threat modeling retains its separate pinned
+architecture-document input and 6 MiB boundary.
+
+Product admission first records the immutable request and its authorization.
+Repository capture runs as durable Product work, with a database lease, at most
+three bounded capture attempts and no deadline extension. Gateway replicas
+recover interrupted work. The original submission key is reused to complete
+admission after capture, including when the initiating page has closed. HTTP
+`503` with `source_capture_preparing` and `Retry-After` indicates preparation;
+clients retain the same input and key. It does not indicate native failure.
+Scheduled preparation must have begun in the original five-minute arrival
+window and still satisfy current consent and the original deadline.
+
+Capture checks every path, size and Git blob hash against the pinned tree.
+Archives and file manifests are written to private temporary files and immutable
+versioned storage. Worker transfers use authenticated ranges of at most 1 MiB,
+with authorization rechecked for each range and the final digest verified. Code
+scanning verifies and packages files on disk instead of retaining all source
+contents in memory. Native staging uses a conditional write and byte readback;
+a conflicting object is rejected.
+
+The Security worker has a 900-second timeout, 1,536 MiB memory and 4,096 MiB
+temporary storage; its queue visibility is 5,400 seconds. Materialization and
+submission hold a 960-second fenced work lease and finish within an 840-second
+application bound. The separate repair worker keeps its ordinary resource
+limits. Install the reviewed Security infrastructure changes before qualifying
+large scans; publishing code alone does not update these resources.
+
+Complete submitted snapshot coverage is distinct from provider-reported
+analysis coverage. An upload, accepted native job or green local test does not
+prove every file was analyzed. Retain provider results and coverage evidence
+from the authorized qualification run. Native validation and remediation remain
+disabled for code review.

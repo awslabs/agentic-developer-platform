@@ -263,8 +263,8 @@ async def current_selection(backend, receipt):
         "causal_origin": "schedule",
         "exclusions": settings.get("exclusions", []),
         "monitoring_policy": effective_monitoring(settings),
-        "max_bytes": 6 * 1024 * 1024,
-        "max_files": 1000,
+        "max_bytes": 1024 * 1024 * 1024 if receipt.run_input["capability"] == "code_review" else 6 * 1024 * 1024,
+        "max_files": 100000 if receipt.run_input["capability"] == "code_review" else 1000,
     }
     return configuration, version, binding, credential, parent, verified
 
@@ -416,5 +416,5 @@ async def schedule_authority(backend, receipt):
     _verify_security_schedule(receipt, verified)
     await backend.db.flush()
     return verified, GatewayAdmissionSourceClient(
-        backend.db, backend.actor, child.id, verified, "submit", receipt.idempotency_key, service_id="security"
+        backend.db, backend.actor, child.id, verified, "submit", receipt.idempotency_key, service_id="security", run_input=receipt.run_input
     )

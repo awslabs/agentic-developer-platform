@@ -32,6 +32,8 @@ async def test_installed_factory_runs_durable_source_baseline_provider_candidate
     client, manifest, _, _ = source_fixture()
     receipt = await client.read_source(None, None, None, None)
     receipt["expires_at"] = (now + timedelta(hours=1)).isoformat()
+    receipt["content"] = {**receipt["content"], "version": "source-content-v1"}
+    receipt["file_manifest"] = {**receipt["file_manifest"], "version": "source-manifest-v1"}
     inventory = await client.read_source_manifest(None, None, None, None)
     archive = b"".join([chunk async for chunk in client.stream_source(None, None, None, None)])
     run_fixture, _, _ = admitted()
@@ -63,19 +65,38 @@ async def test_installed_factory_runs_durable_source_baseline_provider_candidate
                          step=0, due_at=now))
         await session.commit()
     requests = []
+    source_ranges = []
 
     def respond(request):
         body = json.loads(request.content)
         requests.append(request.url.path)
+        assert request.method == "POST"
         assert body["operation_id"] == "run-a" and body["lease_fence"] >= 1
         if request.url.path == "/internal/v1/l5/credential-session":
             return httpx.Response(200, json={"operation_id": body["operation_id"], "attempt_id": body["attempt_id"],
                 "delegation_revision": 1, "provider_identity": identity,
                 "expires_at": (now + timedelta(minutes=30)).isoformat(),
                 "access_key_id": "fixture-access", "secret_access_key": "fixture-secret", "session_token": "fixture-token"})
-        if request.url.path.endswith("/read"):
+        expected = "/internal/v1/products/product-a/projects/project-a/source-snapshots/sealed-a/"
+        assert request.url.path.startswith(expected)
+        assert request.headers["X-L5-Delegation-ID"] == body["delegation_id"] == "grant-a"
+        resource = request.url.path.removeprefix(expected)
+        if resource == "read":
+            assert "Range" not in request.headers
             return httpx.Response(200, json=receipt)
-        return httpx.Response(200, content=inventory if request.url.path.endswith("/manifest") else archive)
+        assert resource in {"manifest", "content"}
+        artifact = receipt["file_manifest" if resource == "manifest" else "content"]
+        contents = inventory if resource == "manifest" else archive
+        selected = request.headers["Range"]
+        assert selected.startswith("bytes=")
+        start, end = map(int, selected.removeprefix("bytes=").split("-"))
+        assert 0 <= start <= end < artifact["bytes"] == len(contents)
+        assert end - start + 1 <= 1024 * 1024
+        source_ranges.append((resource, start, end))
+        return httpx.Response(206, content=contents[start:end + 1], headers={
+            "Content-Range": f"bytes {start}-{end}/{artifact['bytes']}",
+            "X-Artifact-Sha256": artifact["sha256"], "X-Artifact-Version": artifact["version"],
+            "X-Artifact-Size": str(artifact["bytes"]), "Content-Length": str(end - start + 1)})
 
     transport = httpx.AsyncClient(base_url="https://example.invalid", transport=httpx.MockTransport(respond))
     api, s3 = KubernetesBoundary(), S3Boundary()
@@ -147,6 +168,7 @@ async def test_installed_factory_runs_durable_source_baseline_provider_candidate
         launches = [call for call in api.calls if call[0] == "POST" and call[1] == "/api/v1/namespaces/transform-provider/pods"]
         assert len(launches) == 1
         assert published and "/internal/v1/l5/credential-session" in requests
+        assert {resource for resource, _, _ in source_ranges} == {"manifest", "content"}
         assert any(value["Body"] == patch for value in s3.objects.values())
     finally:
         await transport.aclose()

@@ -5,6 +5,10 @@ import re
 MAX_CONTENT = 6 * 1024 * 1024
 MAX_ARCHIVE = 12 * 1024 * 1024
 MAX_FILES = 1000
+# Only callers with approved repository capture authority opt into these limits.
+# Documents and callers that omit limits retain the existing small bounds.
+REPOSITORY_MAX_BYTES = 1024 * 1024 * 1024
+REPOSITORY_MAX_FILES = 100000
 MAX_TREE_BYTES = 16 * 1024 * 1024
 MAX_TREE_ENTRIES = 100000
 MAX_DIAGNOSTIC_PATHS = 20
@@ -81,15 +85,20 @@ def selected_repository_metadata(tree, tree_sha, exclusions):
     return selected, excluded_count
 
 
+def canonical_archive_bytes(selected):
+    """Exact ZIP_STORED size, including ZIP64 records for large file counts."""
+    return 22 + (76 if len(selected) > 65535 else 0) + sum(item["size"] + 76 + 2 * len(item["path"].encode("utf-8")) for item in selected)
+
+
 def repository_capture_preflight(tree, tree_sha, exclusions, *, max_bytes=MAX_CONTENT, max_files=MAX_FILES):
     """Describe capture feasibility, never scan coverage or execution readiness."""
-    byte_limit, file_limit = min(max_bytes, MAX_CONTENT), min(max_files, MAX_FILES)
-    if type(byte_limit) is not int or type(file_limit) is not int or byte_limit < 1 or file_limit < 1:
+    if type(max_bytes) is not int or type(max_files) is not int or max_bytes < 1 or max_files < 1:
         raise ValueError("invalid_capture_limits")
+    byte_limit, file_limit = min(max_bytes, REPOSITORY_MAX_BYTES), min(max_files, REPOSITORY_MAX_FILES)
     selected, excluded_count = selected_repository_metadata(tree, tree_sha, exclusions)
     total_bytes = sum(item["size"] for item in selected)
     # canonical_repository writes a seekable ZIP_STORED archive with no extras.
-    archive_bytes = 22 + sum(item["size"] + 76 + 2 * len(item["path"].encode("utf-8")) for item in selected)
+    archive_bytes = canonical_archive_bytes(selected)
     oversized = sorted(
         (
             {"path": item["path"], "bytes": item["size"]}

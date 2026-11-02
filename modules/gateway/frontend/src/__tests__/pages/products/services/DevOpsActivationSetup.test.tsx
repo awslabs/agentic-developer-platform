@@ -76,6 +76,16 @@ describe('explicit DevOps resource and activation setup', () => {
       action: 'check', configuration_revision: 3, binding_id: 'binding', resource_selection: selection } }));
     expect(api.activateInvestigation).not.toHaveBeenCalled();
   });
+  it('permits separate resource consent while native UI consent remains active', async () => {
+    vi.mocked(listOwnerGrants).mockResolvedValue({ items: [{ ...grant, delegation_id: 'native-grant', execution_scope: {
+      ...consent.scope, purpose: 'devops_native_ui', control_action: 'devops_native_ui', operations: ['credential:session', 'browser:launch'],
+    } }] });
+    renderSetup(); await prepareConsent();
+    expect(screen.getByRole('button', { name: 'Grant resource-verification consent' })).toBeEnabled();
+    await click('Grant resource-verification consent');
+    expect(api.grantResourceConsent).toHaveBeenCalledOnce();
+    expect(api.verifyResource).not.toHaveBeenCalled();
+  });
   it('reconciles lost consent responses and reuses the original key, expiry and reviewed scope', async () => {
     vi.mocked(api.grantResourceConsent).mockRejectedValueOnce({ status: 503 });
     renderSetup(); await prepareConsent(); await click('Grant resource-verification consent');

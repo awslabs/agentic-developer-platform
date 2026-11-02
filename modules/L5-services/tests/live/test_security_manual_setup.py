@@ -13,7 +13,7 @@ import pytest
 
 import security_manual_setup as manual
 from evidence import AttemptJournal
-from clients_setup import CliOperationError
+from clients_setup import CliOperationError, McpOperationError
 
 
 @pytest.fixture
@@ -65,6 +65,94 @@ def test_initial_mcp_receipt_reconciliation_keeps_same_key_body_and_one_run(driv
         assert len(driver.journal.read()) == 2
         driver.mcp_submit(run_input, driver.case["mcp_receipt"])
         assert len(submitted) == (2 if delivery == "not_delivered" else 1)
+
+
+@pytest.mark.parametrize("delivery", ["preparing", "not_delivered", "restart"])
+def test_mcp_preparation_polls_only_original_receipt_until_worker_continues(driver, monkeypatch, delivery):
+    run_input = {"configuration_revision": 3, "binding_id": "binding"}
+    run = {"run_id": "run", "input": run_input}
+    calls = []
+    reads = []
+    if delivery == "restart":
+        driver.record(driver.case["mcp_receipt"], "mcp_submit", "prepared")
+        driver.references.append({"kind": "mcp_source_preparing", "receipt": driver.case["mcp_receipt"],
+                                  "input_sha256": manual.digest(run_input)})
+
+    def transport(request):
+        if request.method == "POST":
+            calls.append(json.loads(request.content))
+            assert calls[-1]["arguments"]["idempotency_key"] == driver.case["mcp_receipt"]
+            assert calls[-1]["arguments"]["input"] == run_input
+            if len(calls) == 1 and delivery == "not_delivered":
+                raise httpx.ConnectError("offline request not delivered", request=request)
+            return httpx.Response(200, json={"isError": True, "structuredContent": {
+                "http_status": 503, "error": {"code": "source_capture_preparing"}}})
+        reads.append(request.url.path)
+        assert request.url.path == driver.path + "/runs/receipts/" + driver.case["mcp_receipt"]
+        return httpx.Response(200, json=run) if len(reads) >= 4 else httpx.Response(404)
+
+    deadline = driver.deadline
+    monkeypatch.setattr(manual.time, "sleep", lambda _: None)
+    with httpx.Client(base_url="https://offline.invalid", transport=httpx.MockTransport(transport)) as client:
+        driver.mcp = client
+        driver.read_api = lambda path: copy.deepcopy(run)
+        assert driver.mcp_submit(run_input, driver.case["mcp_receipt"]) == run
+        assert len(calls) == {"preparing": 1, "not_delivered": 2, "restart": 0}[delivery]
+        if len(calls) == 2:
+            assert calls[0] == calls[1]
+        assert len(driver.journal.read()) == 2
+        assert driver.deadline == deadline
+        # A resumed selector reuses the acknowledged run, without a new submit.
+        driver.mcp_submit(run_input, driver.case["mcp_receipt"])
+        assert len(calls) == {"preparing": 1, "not_delivered": 2, "restart": 0}[delivery]
+
+
+@pytest.mark.parametrize("status,code", [(403, "forbidden"), (409, "idempotency_conflict"),
+                                        (503, "service_unavailable"), (500, "source_capture_preparing")])
+def test_mcp_delivered_denial_never_replays_or_polls(driver, status, code):
+    calls = []
+
+    def transport(request):
+        calls.append(request.method)
+        assert request.method == "POST"
+        return httpx.Response(200, json={"isError": True, "structuredContent": {
+            "http_status": status, "error": {"code": code}}})
+
+    with httpx.Client(base_url="https://offline.invalid", transport=httpx.MockTransport(transport)) as client:
+        driver.mcp = client
+        with pytest.raises(McpOperationError) as failed:
+            driver.mcp_submit({"configuration_revision": 3}, driver.case["mcp_receipt"])
+        assert (failed.value.status_code, failed.value.code) == (status, code)
+        assert calls == ["POST"]
+
+
+@pytest.mark.parametrize("stop", ["deadline", "authorization"])
+def test_mcp_preparation_polling_preserves_deadline_and_stops_on_denial(driver, monkeypatch, stop):
+    calls = []
+    deadline = driver.deadline
+
+    def transport(request):
+        calls.append(request.method)
+        if request.method == "POST":
+            return httpx.Response(200, json={"isError": True, "structuredContent": {
+                "http_status": 503, "error": {"code": "source_capture_preparing"}}})
+        return httpx.Response(403 if stop == "authorization" else 404)
+
+    def sleep(_):
+        assert driver.deadline == deadline
+        monkeypatch.setattr(manual.time, "monotonic", lambda: deadline + 1)
+
+    monkeypatch.setattr(manual.time, "sleep", sleep)
+    with httpx.Client(base_url="https://offline.invalid", transport=httpx.MockTransport(transport)) as client:
+        driver.mcp = client
+        error = AssertionError if stop == "deadline" else httpx.HTTPStatusError
+        with pytest.raises(error) as failed:
+            driver.mcp_submit({"configuration_revision": 3}, driver.case["mcp_receipt"])
+        if stop == "deadline":
+            assert "Source preparation receipt did not appear before the original authorized deadline" in str(failed.value)
+    assert calls == ["POST", "GET"]
+    assert driver.deadline == deadline
+    assert len(driver.journal.read()) == 1
 
 
 @pytest.mark.parametrize("status,replay", [(404, True), (403, False), (503, False)])

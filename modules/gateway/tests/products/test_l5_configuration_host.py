@@ -2109,11 +2109,22 @@ async def test_selected_binding_mints_browser_handoff(
         launcher_assume = Mock(
             side_effect=lambda **kwargs: {
                 "AssumedRoleUser": {"Arn": f"arn:aws:sts::123456789012:assumed-role/launch/{kwargs['RoleSessionName']}"},
-                "Credentials": {"AccessKeyId": "temporary-id", "SecretAccessKey": "temporary-secret", "SessionToken": "temporary-token"},
+                "Credentials": {
+                    "AccessKeyId": "temporary-id",
+                    "SecretAccessKey": "temporary-secret",
+                    "SessionToken": "temporary-token",
+                    "Expiration": datetime.now(UTC) + timedelta(minutes=15),
+                },
             }
         )
         aws_session = Mock()
-        aws_session.client.return_value = Mock(assume_role=launcher_assume)
+        aws_session.client.return_value = Mock(
+            assume_role=launcher_assume,
+            get_agent_space=Mock(return_value={"agentSpace": {"agentSpaceId": "native-space"}}),
+            get_operator_app=Mock(
+                return_value={"iam": {"operatorAppRoleArn": operator}, "operatorAppUrl": "https://native-space.aidevops.global.app.aws/"}
+            ),
+        )
         monkeypatch.setattr(l5_integration.boto3, "Session", Mock(return_value=aws_session))
         seen = []
 

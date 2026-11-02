@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { activateInvestigation, activationMatches, buildActivation, grantResourceConsent, previewResourceConsent,
+import { activateInvestigation, activationMatches, bindingMatches, buildActivation, grantResourceConsent, previewResourceConsent,
   readDevOpsConfigurationVersion, resourceSelection, validResourcePreview, verifyResource, type ActivationReceipt, type ResourceCheckReceipt } from '@/services/devOpsActivation';
 import { binding, configuration, consent, limits, policy, resources, selection } from '../fixtures/devOpsActivation';
 
@@ -63,6 +63,28 @@ describe('resource verification and activation contracts', () => {
         resource_refs: resources.resource_refs, telemetry_refs: resources.telemetry_refs }] } });
     expect(result.devops.accounts).toEqual([{ account_id: '123456789012', environments: [{ environment_ref: configuration.settings.source_refs[0], resource_refs: resources.resource_refs }] }]);
     expect(configuration.settings.enabled).toBe(false);
+  });
+  it('verifies and activates the exact saved adopted space while preserving its ownership selection', () => {
+    const adopted = { ...configuration, settings: { ...configuration.settings, devops: { ...configuration.settings.devops,
+      space_mode: 'adopt' as const, existing_space_id: 'native-space' } } };
+    const linked = { ...binding, ownership: 'customer_linked', native_resource_ref: {
+      ...binding.native_resource_ref!, record_revision: 'native-space' } };
+    expect(bindingMatches(linked, adopted)).toBe(true);
+    expect(resourceSelection(adopted, linked, selection.role_arn, selection.resource_arn, selection.telemetry_arn)).toEqual(selection);
+    expect(validResourcePreview({ value: { scope: consent.scope, scope_digest: consent.body.scope_digest, maximum_lifetime_seconds: 86400 },
+      etag: consent.etag }, adopted, linked, selection)).toBe(true);
+    const activation = buildActivation(adopted, linked, resources, policy, limits, now);
+    expect(activation.devops).toMatchObject({ space_mode: 'adopt', existing_space_id: 'native-space' });
+    expect(activation.devops.trigger_policies).toEqual([expect.objectContaining({ binding_id: linked.binding_id, capability: 'investigation', enabled: true })]);
+    expect(linked.ownership).toBe('customer_linked');
+    for (const changed of [{ ...linked, ownership: 'adp_created' },
+      { ...linked, native_resource_ref: { ...linked.native_resource_ref, record_id: 'another-space' } },
+      { ...linked, native_resource_ref: { ...linked.native_resource_ref, record_revision: 'stale' } },
+      { ...linked, connection_ref: { ...linked.connection_ref, record_revision: 'stale' } }]) {
+      expect(bindingMatches(changed, adopted)).toBe(false);
+      expect(() => buildActivation(adopted, changed, resources, policy, limits, now)).toThrow();
+    }
+    expect(bindingMatches(linked, configuration)).toBe(false);
   });
   it('rejects expired observations, stale bindings, changed environments and excessive limits', () => {
     expect(() => buildActivation(configuration, binding, resources, policy, limits, Date.parse(policy.document.resource_observation.expires_at))).toThrow(/fresh verified resources/);

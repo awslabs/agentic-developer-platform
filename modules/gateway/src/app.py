@@ -455,6 +455,10 @@ async def lifespan(app: FastAPI):
     from src.agentauth.chat_notifications import maintain_chat_notifications
 
     notifications_task = asyncio.create_task(maintain_chat_notifications(), name="chat_notification_recovery")
+    from src.products.source_capture_jobs import maintain_source_captures
+    from src.shared.database import get_session_factory
+
+    source_capture_task = asyncio.create_task(maintain_source_captures(get_session_factory()), name="product_source_capture_recovery")
     from src.admin.request_log_queue import create_request_log_queue
 
     try:
@@ -494,6 +498,9 @@ async def lifespan(app: FastAPI):
         notifications_task.cancel()
         with suppress(asyncio.CancelledError):
             await notifications_task
+        source_capture_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await source_capture_task
         pricing_task.cancel()
         with suppress(asyncio.CancelledError):
             await pricing_task

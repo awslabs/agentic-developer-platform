@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException
 from l5_services.models.event import EventReceipt, semantic_key
+from l5_services.models.preparation import AdmissionPreparation
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
@@ -108,11 +109,40 @@ async def issue_l5_work_delegation(
     if any(not any(source_ref_authorized(source_authority, item, source) for item in visible) for source in sources):
         raise denied
     expiry = template.expires_at.replace(tzinfo=UTC) if template.expires_at.tzinfo is None else template.expires_at
-    if expiry <= datetime.now(UTC) + timedelta(seconds=deadline_seconds):
-        raise denied
     identity = (template.tenant_id, template.product_id, template.project_id, actor.user_id, operation, idempotency_key)
     grant_id = previous_id or str(uuid5(NAMESPACE_URL, ":".join(identity if binding.service_id == "security" else (*identity, template.service_id))))
     existing = await db.get(CredentialServiceDelegation, grant_id, populate_existing=True)
+    required_until = datetime.now(UTC) + timedelta(seconds=deadline_seconds)
+    if existing is not None and binding.service_id == "security" and capability == "code_review":
+        preparation = await db.get(
+            AdmissionPreparation,
+            (
+                template.tenant_id,
+                template.product_id,
+                template.project_id,
+                "security",
+                actor.user_id,
+                operation,
+                idempotency_key,
+            ),
+            populate_existing=True,
+        )
+        if preparation is not None:
+            frozen = preparation.verified
+            deadline = preparation.deadline_at.replace(tzinfo=preparation.deadline_at.tzinfo or UTC)
+            if (
+                frozen.get("delegation_id") != existing.id
+                or frozen.get("delegation_version") != existing.revision
+                or frozen.get("binding_generation") != binding.generation
+                or frozen.get("limits", {}).get("deadline_seconds") != deadline_seconds
+                or frozen.get("trigger", {}).get("source_refs") != sources
+                or deadline <= datetime.now(UTC)
+                or deadline > existing.expires_at.replace(tzinfo=existing.expires_at.tzinfo or UTC)
+            ):
+                raise denied
+            required_until = deadline
+    if expiry <= required_until:
+        raise denied
     if existing is not None:
         if (
             existing.parent_delegation_id != template.id

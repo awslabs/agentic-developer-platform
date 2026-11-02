@@ -56,7 +56,7 @@ describe('Security assessment lifecycle', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Start Security assessment' }));
     await waitFor(() => expect(submitSecurityRun).toHaveBeenCalledWith('product-one', 'project-one', {
       configuration_revision: 4, binding_id: 'binding-one', capability: 'threat_model', sources: [documentRef],
-    }, expect.any(String)));
+    }, expect.any(String), expect.any(AbortSignal)));
     expect(await screen.findByText(/Local run state: partial/)).toBeInTheDocument();
     expect(submitSecurityRun).toHaveBeenCalledTimes(1);
     expect(mutateSecurityRun).not.toHaveBeenCalled();
@@ -74,7 +74,37 @@ describe('Security assessment lifecycle', () => {
     await userEvent.click(screen.getByLabelText(/example-repository \(revision commit-one\)/));
     await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
     await userEvent.click(screen.getByRole('button', { name: 'Start Security assessment' }));
-    await waitFor(() => expect(submitSecurityRun).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ capability: 'code_review', sources: [source] }), expect.any(String)));
+    await waitFor(() => expect(submitSecurityRun).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({ capability: 'code_review', sources: [source] }), expect.any(String), expect.any(AbortSignal)));
+  });
+
+  it('shows preparation progress without a generic failure and keeps original work visible after source edits', async () => {
+    const source = { ...documentRef, record_type: 'repository_commit', record_id: 'example-repository', record_revision: 'commit-one' };
+    const configured = { value: { ...configuration.value, scope: { ...configuration.value.scope, owner_id: 'owner-one' }, settings: { ...configuration.value.settings, capabilities: ['code_review'], source_refs: [source], triggers: [
+      { trigger_id: 'trigger-code', kind: 'manual', enabled: true, capability: 'code_review', binding_id: 'binding-one', source_refs: [source], debounce_seconds: 0 },
+    ] } }, etag: '"config-four"' } as never;
+    vi.mocked(getSecurityConfiguration).mockResolvedValue(configured);
+    const readyBinding = { ...binding, scope: { ...binding.scope, owner_id: 'owner-one' }, readiness: [registration] };
+    vi.mocked(getSecurityBinding).mockResolvedValue({ value: readyBinding, etag: '"binding-two"' });
+    vi.mocked(listSecurityBindings).mockResolvedValue({ items: [readyBinding] });
+    vi.mocked(submitSecurityRun).mockRejectedValue({ status: 503, detail: { code: 'source_capture_preparing', stage: 'capturing', retry_after_seconds: 5, message: 'private capture failure text' } });
+    const view = mount(configured);
+    await userEvent.selectOptions(await screen.findByLabelText('Assessment capability'), 'code_review');
+    await userEvent.selectOptions(screen.getByLabelText('Assessment binding'), 'binding-one');
+    await userEvent.click(screen.getByLabelText(/example-repository \(revision commit-one\)/));
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Start Security assessment' }));
+    expect(await screen.findByText('Preparing the full repository snapshot…')).toBeInTheDocument();
+    expect(screen.getByText('Capturing the pinned repository revision.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('private capture failure text')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry original assessment receipt' })).toBeDisabled();
+    await userEvent.click(screen.getByLabelText(/example-repository \(revision commit-one\)/));
+    expect(screen.getByText(/Automatic checks stopped because the assessment context changed/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Retry original assessment receipt' })).toBeEnabled();
+    view.rerender(<SecurityRuns productId="product-other" projectId="project-one" configuration={null} />);
+    expect(screen.queryByRole('button', { name: 'Retry original assessment receipt' })).not.toBeInTheDocument();
+    sessionStorage.clear();
   });
 
   async function chooseAssessment() {
@@ -82,6 +112,17 @@ describe('Security assessment lifecycle', () => {
     await userEvent.selectOptions(screen.getByLabelText('Assessment binding'), 'binding-one');
     await userEvent.click(screen.getByLabelText(/security-strategy \(revision 17\)/));
   }
+
+  it('keeps the directly confirmed active assessment visible while the history list catches up', async () => {
+    vi.mocked(getSecurityRun).mockResolvedValue({ value: { ...observed, state: 'admitted', provider_state: 'not_started' }, etag: '"run-one"' });
+    mount(); await chooseAssessment();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Start Security assessment' }));
+    expect(await screen.findByRole('option', { name: 'run-one — admitted' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Check Security readiness' }));
+    expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
+    expect(screen.getAllByRole('option', { name: 'run-one — admitted' })).toHaveLength(1);
+  });
 
   it.each([
     ['work_queue_unavailable', 'Ask the platform administrator to restore the Security worker'],
@@ -262,7 +303,7 @@ describe('Security assessment lifecycle', () => {
     const original = vi.mocked(submitSecurityRun).mock.calls[0];
     await userEvent.click(screen.getByRole('button', { name: 'Retry original assessment receipt' }));
     await waitFor(() => expect(submitSecurityRun).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(submitSecurityRun).mock.calls[1]).toEqual(original);
+    expect(vi.mocked(submitSecurityRun).mock.calls[1].slice(0, 4)).toEqual(original.slice(0, 4));
   });
 
   it('denies admission without a trigger or when source coverage is unknown', async () => {

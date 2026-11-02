@@ -1,6 +1,8 @@
 """Mounted retained-source reads preserve current run visibility after work ends."""
 
+import hashlib
 import io
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -15,7 +17,7 @@ from sqlalchemy import select
 
 from src import l5_integration
 from src.products.models import ProductProjectBinding, ProductSourceBinding, ProductSourceSnapshot
-from src.products.source_capture import SnapshotObjects
+from src.products.source_capture import MAX_RANGE_BYTES, SnapshotObjects
 from src.products.source_snapshots import store_snapshot
 from tests.products.test_l5_snapshots import snapshot_fixture
 
@@ -223,3 +225,202 @@ async def test_source_revocation_during_read_suppresses_bytes(test_client, retai
     response = await test_client.get(retained.path + "/source-snapshots/" + retained.receipt.snapshot_id + "/content")
     assert response.status_code == 404, response.text
     assert b"original document bytes" not in response.content
+
+
+async def large_artifact(db_session, retained, part):
+    data = b"retained-original-" * (450_000 if part == "content" else 400_000)
+    row = await db_session.get(ProductSourceSnapshot, (retained.grant.tenant_id, retained.receipt.snapshot_id))
+    field = "content" if part == "content" else "file_manifest"
+    artifact = {**row.receipt[field], "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    row.receipt = {**row.receipt, field: artifact}
+    await db_session.commit()
+
+    def read(**kwargs):
+        start, end = map(int, kwargs["Range"].removeprefix("bytes=").split("-"))
+        return {
+            "VersionId": artifact["version"],
+            "ContentLength": end - start + 1,
+            "ContentRange": f"bytes {start}-{end}/{len(data)}",
+            "Metadata": {"sha256": artifact["sha256"]},
+            "Body": io.BytesIO(data[start : end + 1]),
+        }
+
+    retained.s3.get_object.side_effect = read
+    return data, artifact
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("part", ["content", "manifest"])
+async def test_large_public_artifacts_require_ranges_and_reassemble_exactly(test_client, db_session, retained, part):
+    data, artifact = await large_artifact(db_session, retained, part)
+    path = retained.path + "/source-snapshots/" + retained.receipt.snapshot_id + "/" + part
+    whole = await test_client.get(path)
+    assert whole.status_code == 416
+    assert whole.json()["detail"]["code"] == "source_range_required"
+    assert whole.headers["content-range"] == f"bytes */{len(data)}"
+    assert whole.headers["accept-ranges"] == "bytes"
+    retained.s3.get_object.assert_not_called()
+    chunks = []
+    for start in range(0, len(data), MAX_RANGE_BYTES):
+        end = min(start + MAX_RANGE_BYTES, len(data)) - 1
+        response = await test_client.get(path, headers={"Range": f"bytes={start}-{end}"})
+        assert response.status_code == 206, response.text
+        assert len(response.content) <= MAX_RANGE_BYTES
+        assert response.headers["content-range"] == f"bytes {start}-{end}/{len(data)}"
+        assert response.headers["x-artifact-size"] == str(len(data))
+        assert response.headers["x-artifact-sha256"] == artifact["sha256"]
+        assert response.headers["x-artifact-version"] == artifact["version"]
+        assert response.headers["etag"] == '"' + artifact["sha256"] + '"'
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["x-content-type-options"] == "nosniff"
+        chunks.append(response.content)
+    assert b"".join(chunks) == data
+    assert hashlib.sha256(b"".join(chunks)).hexdigest() == artifact["sha256"]
+    assert all(call.kwargs["VersionId"] == artifact["version"] for call in retained.s3.get_object.call_args_list)
+    await db_session.refresh(retained.work)
+    assert retained.work.completed_at is not None and retained.work.lease_owner is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("header", ["bytes=0-", "bytes=-10", "bytes=1-0", "bytes=0-23", "bytes=0-1,3-4", "items=0-1", "bytes=0-1000000000000"])
+async def test_invalid_public_ranges_do_not_reach_storage(test_client, retained, header):
+    response = await test_client.get(retained.path + "/source-snapshots/" + retained.receipt.snapshot_id + "/content", headers={"Range": header})
+    assert response.status_code == 416
+    assert response.json()["detail"]["code"] == "invalid_source_range"
+    assert response.headers["content-range"] == "bytes */23"
+    retained.s3.get_object.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_oversized_and_duplicate_public_ranges_do_not_reach_storage(test_client, db_session, retained):
+    await large_artifact(db_session, retained, "content")
+    path = retained.path + "/source-snapshots/" + retained.receipt.snapshot_id + "/content"
+    for headers in ({"Range": f"bytes=0-{MAX_RANGE_BYTES}"}, [("Range", "bytes=0-1"), ("Range", "bytes=2-3")]):
+        response = await test_client.get(path, headers=headers)
+        assert response.status_code == 416
+    retained.s3.get_object.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["VersionId", "ContentRange", "ContentLength", "Metadata"])
+async def test_public_ranges_reject_changed_storage_identity(test_client, db_session, retained, fault):
+    await large_artifact(db_session, retained, "content")
+    original = retained.s3.get_object.side_effect
+
+    def corrupt(**kwargs):
+        result = original(**kwargs)
+        result[fault] = {"sha256": "b" * 64} if fault == "Metadata" else "changed"
+        return result
+
+    retained.s3.get_object.side_effect = corrupt
+    response = await test_client.get(retained.path + "/source-snapshots/" + retained.receipt.snapshot_id + "/content", headers={"Range": "bytes=0-9"})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "source_integrity_mismatch"
+
+
+@pytest.mark.asyncio
+async def test_public_range_revocation_during_read_suppresses_bytes(test_client, db_session, retained, monkeypatch):
+    await large_artifact(db_session, retained, "content")
+    allowed, original = l5_integration.permitted_source_refs, retained.s3.get_object.side_effect
+    revoked = {"value": False}
+
+    async def rights(*args):
+        return set() if revoked["value"] else await allowed(*args)
+
+    def read(**kwargs):
+        revoked["value"] = True
+        return original(**kwargs)
+
+    monkeypatch.setattr(l5_integration, "permitted_source_refs", rights)
+    retained.s3.get_object.side_effect = read
+    path = retained.path + "/source-snapshots/" + retained.receipt.snapshot_id + "/content"
+    response = await test_client.get(path, headers={"Range": "bytes=0-9"})
+    assert response.status_code == 404
+    assert b"retained-o" not in response.content
+
+
+@pytest.mark.asyncio
+async def test_large_run_manifest_pages_preserve_every_file_and_the_full_digest(test_client, db_session, retained):
+    files = [{"path": f"directory/{index:05d}/" + "a" * 700, "sha256": "a" * 64, "bytes": index} for index in range(14_000)]
+    retained.run.manifest = {**retained.run.manifest, "files": files}
+    original = json.loads(json.dumps(retained.run.manifest))
+    await db_session.commit()
+    path = retained.path + "/source-manifest"
+    response = await test_client.get(path)
+    assert response.status_code == 413
+    detail = response.json()["detail"]
+    assert detail["code"] == "source_manifest_pagination_required"
+    assert detail["file_count"] == len(files)
+    assert detail["source_snapshot_ids"] == [retained.receipt.snapshot_id]
+    digest = hashlib.sha256(json.dumps(original, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+    assert detail["manifest_sha256"] == digest
+    assert detail["manifest_bytes"] > 10 * 1024 * 1024
+    page_path, collected, offset = detail["next_page"], [], 0
+    while page_path:
+        page = await test_client.get(page_path)
+        assert page.status_code == 200, page.text
+        assert len(page.content) <= MAX_RANGE_BYTES
+        body = page.json()
+        assert body["file_count"] == len(files)
+        assert body["manifest_sha256"] == digest
+        assert body["offset"] == offset
+        assert body["manifest"]["source_snapshot_ids"] == original["source_snapshot_ids"]
+        collected.extend(body["manifest"]["files"])
+        offset = len(collected)
+        page_path = path + "?limit=1000&cursor=" + body["next_cursor"] if body["next_cursor"] else None
+    assert {**body["manifest"], "files": collected} == original
+    retained.s3.get_object.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_manifest_cursor_cannot_cross_identity_and_revocation_still_applies(test_client, db_session, retained):
+    retained.run.manifest = {**retained.run.manifest, "files": [{"path": "one"}, {"path": "two"}]}
+    await db_session.commit()
+    path = retained.path + "/source-manifest"
+    first = await test_client.get(path + "?limit=1")
+    assert first.status_code == 200, first.text
+    cursor = first.json()["next_cursor"]
+    retained.run.manifest = {**retained.run.manifest, "files": [{"path": "changed"}, {"path": "two"}]}
+    await db_session.commit()
+    changed = await test_client.get(path, params={"cursor": cursor})
+    assert changed.status_code == 409
+    assert changed.json()["detail"]["code"] == "source_manifest_changed"
+    binding = await db_session.scalar(select(ProductSourceBinding).where(ProductSourceBinding.project_id == retained.run.project_id))
+    binding.status = "revoked"
+    await db_session.commit()
+    denied = await test_client.get(path + "?limit=1")
+    assert denied.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_manifest_rechecks_current_access_after_serialization(test_client, retained, monkeypatch):
+    from src.products import l5_retained_sources
+
+    allowed, original = l5_integration.permitted_source_refs, l5_retained_sources.manifest_identity
+    revoked = {"value": False}
+
+    async def rights(*args):
+        return set() if revoked["value"] else await allowed(*args)
+
+    def digest(manifest):
+        result = original(manifest)
+        revoked["value"] = True
+        return result
+
+    monkeypatch.setattr(l5_integration, "permitted_source_refs", rights)
+    monkeypatch.setattr(l5_retained_sources, "manifest_identity", digest)
+    response = await test_client.get(retained.path + "/source-manifest?limit=1")
+    assert response.status_code == 404
+    assert "source_snapshot_ids" not in response.text
+
+
+def test_manifest_page_byte_ceiling_can_reduce_the_requested_file_count():
+    from src.products.l5_retained_sources import manifest_page
+
+    files = [{"path": "a" * 1024, "sha256": "a" * 64, "bytes": index} for index in range(1000)]
+    raw = manifest_page({"files": files, "source_snapshot_ids": ["snapshot-one"]}, "a" * 64, 1000, None)
+    body = json.loads(raw)
+    assert len(raw) <= MAX_RANGE_BYTES
+    assert 0 < len(body["manifest"]["files"]) < 1000
+    assert body["file_count"] == 1000
+    assert body["next_cursor"] == "a" * 64 + "." + str(len(body["manifest"]["files"]))

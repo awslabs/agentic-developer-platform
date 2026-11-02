@@ -18,7 +18,7 @@ const options = (projectId: string) => ({
   regions: [], capabilities: ['investigation' as const], unavailable_reasons: ['region_options_unavailable'],
 });
 const configuration = (projectId: string) => ({ value: {
-  scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: projectId, relationship_revision: '3' },
+  scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: projectId, relationship_revision: '3', owner_id: 'owner-one' },
   configuration_id: 'config-one', revision: 2, state: 'needs_input' as const, handoff_state: 'pending', hash: 'hash',
   inherited_fields: ['purpose', 'source_refs'], gaps: ['investigation.needs_space'],
   settings: { service_id: 'devops' as const, profile_ref: reference(projectId, 'product'), source_refs: options(projectId).sources,
@@ -117,6 +117,10 @@ describe('DevOps project configuration', () => {
     expect(setup.id).not.toBe('');
     expect(capabilities.id).not.toBe('');
     expect(within(setup).getByRole('button', { name: 'Create provider binding' })).toBeInTheDocument();
+    const save = within(setup).getByRole('button', { name: 'Save DevOps configuration' }) as HTMLButtonElement;
+    expect(screen.getAllByRole('button', { name: 'Save DevOps configuration' })).toHaveLength(1);
+    expect(save.form).toBe(region.closest('form'));
+    expect(save.compareDocumentPosition(within(setup).getByRole('button', { name: 'Create provider binding' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(setup).queryByRole('group', { name: 'DevOps capabilities' })).not.toBeInTheDocument();
     await userEvent.clear(region);
     await userEvent.type(region, 'us-west-2');

@@ -12,7 +12,16 @@ from sqlalchemy import select
 from src.admin.connections.github_client import GitHubAppClient, github_account_id
 from src.products.l5_branch_sources import branch_binding_identity, repository_owned_by_mapping
 from src.products.models import ProductSourceBinding
-from src.products.source_capture_metadata import MAX_CONTENT, MAX_FILES, MAX_TREE_BYTES, repository_capture_preflight
+from src.products.source_capture_metadata import (
+    MAX_TREE_BYTES,
+    repository_capture_preflight,
+)
+from src.products.source_capture_metadata import (
+    REPOSITORY_MAX_BYTES as MAX_CONTENT,
+)
+from src.products.source_capture_metadata import (
+    REPOSITORY_MAX_FILES as MAX_FILES,
+)
 from src.products.source_routes import connection_access
 
 MAX_SOURCES = 20
@@ -73,7 +82,7 @@ async def read_repository_preflight(binding, mapping, reference, exclusions):
             tree = await metadata_json(
                 client._http_client, f"/repos/{name}/git/trees/{tree_sha}", headers, limit=MAX_TREE_BYTES, params={"recursive": "1"}
             )
-            return repository_capture_preflight(tree, tree_sha, exclusions)
+            return repository_capture_preflight(tree, tree_sha, exclusions, max_bytes=MAX_CONTENT, max_files=MAX_FILES)
     except httpx.HTTPStatusError as error:
         if error.response.status_code in {401, 403, 404}:
             raise denied() from None

@@ -6,6 +6,8 @@ provider effect; installed scheduling evidence requires the live service.
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+import json
+from hashlib import sha256
 
 import pytest
 from fastapi import HTTPException
@@ -20,6 +22,7 @@ from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.event import EventReceipt
 from l5_services.models.run import Run
 from l5_services.models.work import Work
+from l5_services.models.preparation import AdmissionPreparation
 
 
 DOCUMENT = {"tenant_id": "tenant-a", "project_id": "project-a", "source_connection_id": "connection-a",
@@ -226,3 +229,46 @@ def test_unverified_security_schedules_are_refused(receipt_changes, verified_cha
         _verify_security_schedule(_receipt(**receipt_changes), _verified(**verified_changes))
     assert refused.value.status_code == 409
     assert refused.value.detail["code"] == "binding_or_delegation_unavailable"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [None, "late_start", "expired", "changed_input", "other_occurrence", "human"])
+async def test_only_timely_frozen_repository_preparation_can_finish_after_arrival_window(tmp_path, change):
+    from l5_services.events.sources import _timely_security_preparation
+    from l5_services.models.event import semantic_key
+
+    engine, sessions = await _sessions(tmp_path, "capture-continuation.db", _fixture())
+    try:
+        async with sessions() as session:
+            receipt = await _tick(session, "nightly-code-review")
+            await session.commit()
+            frozen = {
+                "actor_id": "owner-a", "actor_type": "service", "event_id": receipt.event_id,
+                "configuration_id": receipt.configuration_id, "configuration_revision": receipt.configuration_revision,
+                "trigger": {"trigger_id": receipt.trigger_id}, "limits": {"deadline_seconds": 3600}, "exclusions": [],
+            }
+            request_hash = sha256(json.dumps({"input": receipt.run_input, "event_id": receipt.event_id, "exclusions": []},
+                                             sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            deadline = TICK + timedelta(minutes=61)
+            if change == "late_start":
+                deadline = TICK + timedelta(minutes=66)
+            elif change == "expired":
+                deadline = TICK + timedelta(minutes=10)
+            elif change == "other_occurrence":
+                frozen["event_id"] = "schedule:another-instant"
+            elif change == "human":
+                frozen["actor_type"] = "human"
+            elif change == "changed_input":
+                request_hash = "0" * 64
+            preparation = AdmissionPreparation(
+                tenant_id=receipt.tenant_id, product_id=receipt.product_id, project_id=receipt.project_id,
+                service_id="security", actor_id="owner-a", operation="submit", idempotency_key=semantic_key(receipt),
+                verified=frozen, request_hash=request_hash, deadline_at=deadline,
+            )
+            session.add(preparation)
+            await session.commit()
+            result = await _timely_security_preparation(session, receipt, TICK, TICK + timedelta(minutes=11))
+            assert result is (change is None)
+            assert preparation.deadline_at == deadline
+    finally:
+        await engine.dispose()

@@ -26,7 +26,7 @@ def _aware(value):
 
 
 class GatewayAdmissionSourceClient:
-    def __init__(self, db, actor, grant_id, verified, operation, admission_key, *, service_id):
+    def __init__(self, db, actor, grant_id, verified, operation, admission_key, *, service_id, run_input=None, capture_fence=None):
         self.db = db
         self.actor = actor
         self.grant_id = grant_id
@@ -34,6 +34,9 @@ class GatewayAdmissionSourceClient:
         self.operation = operation
         self.admission_key = admission_key
         self.service_id = service_id
+        self.run_input = run_input
+        self.capture_fence = capture_fence
+        self.retry_context = None
 
     @property
     def tenant_id(self):
@@ -178,6 +181,12 @@ class GatewayAdmissionSourceClient:
             if _aware(previous.expires_at) <= now:
                 raise HTTPException(410, detail={"code": "snapshot_expired"})
             return stored_receipt(previous).model_dump(mode="json")
+        if self.service_id == "security" and body.source_ref.record_type == "repository_commit" and self.capture_fence is None:
+            from src.products.source_capture_jobs import prepare_capture
+
+            return await prepare_capture(self, body, binding, preparation, idempotency_key)
+        if self.capture_fence is not None:
+            await self.capture_fence(self.db, seal=False)
         mapping = await self.db.get(ChannelTenantMap, binding.installation_id) if binding.installation_id else None
         selected_state = (binding.revision, binding.generation, binding.status, binding.desired, binding.observed)
         captured = await capture_source(binding, mapping, body, get_snapshot_objects())
@@ -199,6 +208,8 @@ class GatewayAdmissionSourceClient:
             raise denied
         if not await current_l5_parent(self.db, grant):
             raise denied
+        if self.capture_fence is not None:
+            await self.capture_fence(self.db, seal=True)
         receipt, _ = await store_snapshot(self.db, grant, body, captured, idempotency_key)
         return receipt.model_dump(mode="json")
 

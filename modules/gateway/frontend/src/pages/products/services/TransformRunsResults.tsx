@@ -178,6 +178,7 @@ export default function TransformRunsResults({ productId, projectId, tenantId, c
     {runError && <p role="alert">Runs: {runError}</p>}
     {executionError && <p role="alert">Execution: {executionError}</p>}
     {readiness && <p>Current configuration readiness: {readiness.ready ? 'ready' : 'not ready'}; gaps: {readiness.gaps.join(', ') || 'none'}.</p>}
+    {readiness?.gaps.some(gap => ['executor_unqualified', 'executor_qualification_stale'].includes(gap)) && <p>Ask the Transform service operator to qualify the saved executor and test policy for this existing binding, then choose Refresh Transform status. Saving the references again does not qualify the executor.</p>}
     <form onSubmit={event => void submit(event)}>
       <label>Ready Transform binding <select value={bindingId} onChange={event => setBindingId(event.target.value)}>
         <option value="">Choose a ready binding</option>

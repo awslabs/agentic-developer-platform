@@ -14,7 +14,7 @@ from l5_services.adapters.transform.qualification_evaluator import TransformQual
 from l5_services.adapters.transform.provenance import _file_tree
 from l5_services.api.results import create_results_router
 from l5_services.workers.execution import AuthorityRevoked
-from test_qualification_driver import observations
+from test_qualification_driver import observations  # noqa: F401
 
 
 NOW = datetime(2026, 10, 29, tzinfo=UTC)
@@ -50,7 +50,7 @@ def receipt(stage, tree, policy, command, logs):
 
 
 @pytest.fixture
-async def published(observations):
+async def published(observations):  # noqa: F811
     collector, run, attempt, reference, authority, native, requests = observations
     attempt = replace(attempt, started_at=datetime(2026, 10, 29, 1, tzinfo=UTC))
     observed = await collector.collect(run, attempt, reference, authority)
@@ -140,7 +140,10 @@ async def test_scoped_result_and_native_evaluator_emit_sanitized_observation(pub
                       "source_tree": result["source_trees"]["base_tree"],
                       "original_patch_sha256": reference["sha256"], "blockers": []}
     assert sorted(logs.calls) == ["stderr", "stderr", "stdout-after", "stdout-before"]
-    assert len(requests) == 9
+    # Fixture observation, independent evaluation and patch reconstruction each
+    # reread the receipt before their bounded manifest and content transfers.
+    assert [request.url.path.rsplit("/", 1)[-1] for request in requests] == [
+        "read", "read", "manifest", "read", "content"] * 3
     assert run.run_id not in str(report) and "tenant-a" not in str(report)
 
 

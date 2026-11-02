@@ -1,6 +1,6 @@
 import { apiClient } from './api';
 import { devOpsPath, type DevOpsConfiguration, type DevOpsSettings, type SecurityBindingOperation, type Versioned } from './l5Services';
-import { consentScopeMatches, devOpsSetupDraft, sameConsentScope, type ConsentPreview, type ConsentScope, type OwnerGrant } from './l5OwnerConsent';
+import { consentScopeMatches, devOpsSetupDraft, devOpsSetupTarget, sameConsentScope, type ConsentPreview, type ConsentScope, type OwnerGrant } from './l5OwnerConsent';
 import type { RecordReference } from './products';
 
 export type SetupConfiguration = DevOpsConfiguration & { scope: DevOpsConfiguration['scope'] & { owner_id?: string } };
@@ -76,16 +76,19 @@ export function referenceValid(value: unknown, configuration: SetupConfiguration
     && ref.tenant_id === configuration.scope.tenant_id && ref.project_id === configuration.scope.project_id && (!kind || ref.record_type === kind);
 }
 export function bindingMatches(binding: ResourceBinding, configuration: SetupConfiguration) {
+  const target = devOpsSetupTarget(configuration.settings, configuration.scope);
   return sameConsentScope(binding.scope, configuration.scope) && Boolean(configuration.scope.owner_id?.trim())
-    && binding.configuration_id === configuration.configuration_id && binding.ownership === 'adp_created'
+    && binding.configuration_id === configuration.configuration_id && target !== null
+    && (target.action === 'create' ? binding.ownership === 'adp_created' : binding.ownership === 'customer_linked'
+      && sameConsentScope(binding.native_resource_ref, target.native_resource_ref))
     && ['ready', 'blocked', 'checking'].includes(binding.state) && Number.isInteger(binding.generation) && binding.generation > 0
     && sameConsentScope(binding.connection_ref, configuration.settings.devops.hosting_connection_ref)
     && binding.provider_identity?.region === configuration.settings.devops.region;
 }
 export function resourceSelection(configuration: SetupConfiguration, binding: ResourceBinding, role: string, lambda: string, logs: string): ResourceSelection {
   const identity = binding.provider_identity;
-  if (!devOpsSetupDraft(configuration.settings) || !bindingMatches(binding, configuration) || !identity
-    || !/^\d{12}$/.test(identity.account_id)) throw new Error('Read an ADP-created binding for the saved disabled Investigation draft.');
+  if (!devOpsSetupDraft(configuration.settings, configuration.scope) || !bindingMatches(binding, configuration) || !identity
+    || !/^\d{12}$/.test(identity.account_id)) throw new Error('Read the created or adopted binding matching the saved disabled Investigation draft and exact space selection.');
   const rolePattern = new RegExp(`^arn:aws:iam::${identity.account_id}:role/[A-Za-z0-9+=,.@_/-]+$`);
   const functionPrefix = `arn:aws:lambda:${identity.region}:${identity.account_id}:function:`;
   const logsPrefix = `arn:aws:logs:${identity.region}:${identity.account_id}:log-group:`;
@@ -100,7 +103,7 @@ export function resourceSelection(configuration: SetupConfiguration, binding: Re
 }
 export function validResourcePreview(result: Versioned<ConsentPreview>, config: SetupConfiguration, binding: ResourceBinding, selection: ResourceSelection) {
   const scope = result.value?.scope;
-  return Boolean(scope && devOpsSetupDraft(config.settings) && bindingMatches(binding, config) && consentScopeMatches(scope, config)
+  return Boolean(scope && devOpsSetupDraft(config.settings, config.scope) && bindingMatches(binding, config) && consentScopeMatches(scope, config)
     && config.scope.owner_id?.trim() && scope.created_by === config.scope.owner_id && scope.service_id === 'l5-devops-worker'
     && scope.configuration_id === config.configuration_id && scope.configuration_revision === config.revision
     && scope.configuration_hash === config.hash && result.etag === `"${config.hash}"`
@@ -118,7 +121,7 @@ export const resourceGrantMatches = (grant: OwnerGrant, receipt: ResourceConsent
 export function validateResourceReadback(config: SetupConfiguration, binding: ResourceBinding, resources: ResourceReadback,
   policy: AccessPolicyReadback, now = Date.now()) {
   const observed = policy.document.resource_observation;
-  if (!devOpsSetupDraft(config.settings) || !bindingMatches(binding, config) || binding.state !== 'ready' || binding.gaps.length
+  if (!devOpsSetupDraft(config.settings, config.scope) || !bindingMatches(binding, config) || binding.state !== 'ready' || binding.gaps.length
     || !referenceValid(binding.native_resource_ref, config, 'agent_space')
     || binding.native_resource_ref.source_connection_id !== binding.connection_ref.source_connection_id
     || policy.document.native_space_id !== binding.native_resource_ref.record_id

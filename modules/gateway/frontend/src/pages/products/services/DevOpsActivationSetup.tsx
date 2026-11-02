@@ -22,7 +22,8 @@ function explanation(error: unknown) {
   if (detail?.code) return `Reason: ${detail.code}.`;
   return error instanceof Error ? error.message : '';
 }
-const active = (grant: OwnerGrant) => !grant.revoked_at && Date.parse(grant.expires_at) > Date.now();
+const active = (grant: OwnerGrant) => !grant.revoked_at && Date.parse(grant.expires_at) > Date.now()
+  && grant.execution_scope?.purpose !== 'devops_native_ui';
 
 export default function DevOpsActivationSetup(props: Props) {
   const config = props.configuration.value;
@@ -79,7 +80,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const pendingActivation = journal.activation?.state === 'pending' ? journal.activation : null;
   const pending = Boolean(pendingConsent || pendingCheck || pendingActivation);
   const verificationRunning = Boolean(journal.check?.operation && !['succeeded', 'blocked', 'failed'].includes(journal.check.operation.state));
-  const setupEligible = devOpsSetupDraft(config.settings);
+  const setupEligible = devOpsSetupDraft(config.settings, config.scope);
 
   function retain(next: SetupJournal) {
     if (!storageKey) throw new Error('Reload a configuration with its current owner before retaining a request.');
@@ -326,13 +327,13 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const changeLimits = () => { setActivation(null); setActivationReviewed(false); };
   return <div className="space-y-3">
     <ol><li>Read the saved setup and existing consent.</li><li>Grant resource consent and verify one Lambda and log group.</li><li>Read verified references, review limits, and activate manual Investigation.</li><li>Review execution consent for the new revision, then start a run separately.</li></ol>
-    {!setupEligible && <p>Resource setup requires a saved disabled Investigation draft, one account and environment, an ADP-created space, and native automation disabled.</p>}
+    {!setupEligible && <p>Resource setup requires a saved disabled Investigation draft, one account and environment, a created or adopted space matching that saved selection, and native automation disabled.</p>}
     {!owner?.trim() && <p>Reload the configuration with its owner identity before making setup requests.</p>}
     <button type="button" disabled={blocked} onClick={() => void readSetup()}>Read resource setup and recover receipts</button>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     {readBack && !accessDenied && <>
       <label className="block">Resource verification binding <select value={bindingId} disabled={blocked || pending} onChange={event => { setBindingId(event.target.value); changeSelection(); }}>
-        <option value="">Choose an ADP-created binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} — {item.state}</option>)}
+        <option value="">Choose the created or adopted binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} — {item.state}</option>)}
       </select></label>
       {grants?.some(active) && <p>An owner grant is active. Review and explicitly revoke it in Owner consent before granting a different resource scope. Existing matching consent can be used for verification.</p>}
       <fieldset disabled={blocked || pending || !setupEligible}><legend>Selected Lambda workload</legend>

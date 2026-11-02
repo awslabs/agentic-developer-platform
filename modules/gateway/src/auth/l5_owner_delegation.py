@@ -51,17 +51,21 @@ class GrantRequest(BaseModel):
     expires_at: AwareDatetime
     binding_id: str | None = Field(default=None, min_length=1, max_length=36)
     for_control: bool = False
-    control_action: Literal["cleanup", "devops_setup", "devops_resource_verification", "devops_knowledge_publication"] | None = None
+    control_action: Literal["cleanup", "devops_setup", "devops_resource_verification", "devops_knowledge_publication", "devops_native_ui"] | None = (
+        None
+    )
 
     resource_selection: dict | None = None
+    native_ui_policy: dict | None = None
 
 
 class ScopeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     binding_id: str
     for_control: Literal[True] = True
-    control_action: Literal["devops_resource_verification"]
-    resource_selection: dict
+    control_action: Literal["devops_resource_verification", "devops_native_ui"]
+    resource_selection: dict | None = None
+    native_ui_policy: dict | None = None
 
 
 async def _owner(backend, product_id, project_id, service_id, *, active=True):
@@ -101,9 +105,25 @@ async def _owner(backend, product_id, project_id, service_id, *, active=True):
 
 
 async def delegation_scope(
-    backend, product_id, project_id, service_id, binding_id=None, for_control=False, control_action=None, resource_selection=None
+    backend,
+    product_id,
+    project_id,
+    service_id,
+    binding_id=None,
+    for_control=False,
+    control_action=None,
+    resource_selection=None,
+    native_ui_policy=None,
 ):
     configuration, version = await _owner(backend, product_id, project_id, service_id)
+    if control_action == "devops_native_ui":
+        from src.auth.l5_devops_native_scope import preview
+
+        if service_id != "devops" or not for_control or not binding_id or resource_selection is not None:
+            raise _error(422, "native_ui_scope_invalid", "Select the exact DevOps binding and native UI policy.")
+        return await preview(backend, configuration, version, binding_id, native_ui_policy)
+    if native_ui_policy is not None:
+        raise _error(422, "native_ui_scope_invalid", "Native UI policy requires separate native UI consent.")
     cleanup = control_action == "cleanup"
     setup = control_action == "devops_setup"
     resource = control_action == "devops_resource_verification"
@@ -304,13 +324,22 @@ def _view(grant):
 
 async def authorize(backend, product_id, project_id, service_id, body, key, etag):
     preview = await delegation_scope(
-        backend, product_id, project_id, service_id, body.binding_id, body.for_control, body.control_action, body.resource_selection
+        backend,
+        product_id,
+        project_id,
+        service_id,
+        body.binding_id,
+        body.for_control,
+        body.control_action,
+        body.resource_selection,
+        body.native_ui_policy,
     )
     scope, now = preview["scope"], datetime.now(UTC)
     if etag != f'"{scope["configuration_hash"]}"' or body.scope_digest != preview["scope_digest"]:
         raise _error(412, "delegation_scope_changed", "Read delegation-scope again and review the current configuration before authorizing.")
-    if not now + timedelta(seconds=60) < body.expires_at <= now + timedelta(days=1):
-        raise _error(422, "delegation_expiry_invalid", "Choose an explicit expiry between one minute and 24 hours from now.")
+    minimum_seconds = 60
+    if not now + timedelta(seconds=minimum_seconds) < body.expires_at <= now + timedelta(days=1):
+        raise _error(422, "delegation_expiry_invalid", "Choose an explicit expiry more than 1 minute and no more than 24 hours from now.")
     # Serialize all grants for this Product service against configuration edits.
     # No external/provider I/O occurs while holding this lock.
     configuration = await backend.db.scalar(
@@ -330,6 +359,7 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
         "devops_setup",
         "devops_resource_verification",
         "devops_knowledge_publication",
+        "devops_native_ui",
     }:
         raise _error(
             409,
@@ -340,9 +370,17 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
     verified_connection_evidence(credential)
     if credential.aws_verified_version_id != scope["sources"][0]["record_revision"]:
         raise _error(412, "delegation_scope_changed", "The connection changed. Read delegation-scope again.")
-    if body.control_action in {"cleanup", "devops_setup", "devops_resource_verification", "devops_knowledge_publication"}:
+    if body.control_action in {"cleanup", "devops_setup", "devops_resource_verification", "devops_knowledge_publication", "devops_native_ui"}:
         current = await delegation_scope(
-            backend, product_id, project_id, service_id, body.binding_id, body.for_control, body.control_action, body.resource_selection
+            backend,
+            product_id,
+            project_id,
+            service_id,
+            body.binding_id,
+            body.for_control,
+            body.control_action,
+            body.resource_selection,
+            body.native_ui_policy,
         )
         if current["scope"] != scope:
             raise _error(412, "delegation_scope_changed", "The selected control scope changed. Review its consent again.")
@@ -365,14 +403,18 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
         if existing.revoked_at is not None or _aware(existing.expires_at) <= now:
             raise _error(409, "delegation_inactive", "This grant is revoked or expired. Review the scope and authorize with a new key.")
         return _view(existing)
-    active = await backend.db.scalar(
-        _query(backend, product_id, project_id, service_id)
-        .where(
-            CredentialServiceDelegation.revoked_at.is_(None),
-            CredentialServiceDelegation.expires_at > now,
-        )
-        .limit(1)
+    active_query = _query(backend, product_id, project_id, service_id).where(
+        CredentialServiceDelegation.revoked_at.is_(None),
+        CredentialServiceDelegation.expires_at > now,
     )
+    # Human UI authority can coexist with agent work; it can never satisfy its scope.
+    native_purpose = CredentialServiceDelegation.execution_scope["purpose"].as_string()
+    active_query = active_query.where(
+        native_purpose == "devops_native_ui"
+        if body.control_action == "devops_native_ui"
+        else (native_purpose.is_(None) | (native_purpose != "devops_native_ui"))
+    )
+    active = await backend.db.scalar(active_query.limit(1))
     if active is not None:
         raise _error(
             409,
@@ -436,7 +478,8 @@ def create_owner_delegation_router(backend_dependency):
         response: Response,
         binding_id: str | None = None,
         for_control: bool = False,
-        control_action: Literal["cleanup", "devops_setup", "devops_resource_verification", "devops_knowledge_publication"] | None = None,
+        control_action: Literal["cleanup", "devops_setup", "devops_resource_verification", "devops_knowledge_publication", "devops_native_ui"]
+        | None = None,
         backend=Depends(backend_dependency),
     ):
         result = await delegation_scope(backend, product_id, project_id, service_id, binding_id, for_control, control_action)
@@ -448,7 +491,15 @@ def create_owner_delegation_router(backend_dependency):
         product_id: str, project_id: str, service_id: str, body: ScopeRequest, response: Response, backend=Depends(backend_dependency)
     ):
         result = await delegation_scope(
-            backend, product_id, project_id, service_id, body.binding_id, body.for_control, body.control_action, body.resource_selection
+            backend,
+            product_id,
+            project_id,
+            service_id,
+            body.binding_id,
+            body.for_control,
+            body.control_action,
+            body.resource_selection,
+            body.native_ui_policy,
         )
         response.headers.update({"Cache-Control": "no-store", "ETag": f'"{result["scope"]["configuration_hash"]}"'})
         return result

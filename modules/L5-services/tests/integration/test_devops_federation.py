@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -25,7 +25,7 @@ def federation_fixture():
         return {"AssumedRoleUser": {"Arn": (
             "arn:aws:sts::123456789012:assumed-role/DevopsLauncher/" + arguments["RoleSessionName"]
         )}, "Credentials": {"AccessKeyId": "offline-id", "SecretAccessKey": "offline-key",
-                            "SessionToken": "offline-session"}}
+                            "SessionToken": "offline-session", "Expiration": NOW + timedelta(minutes=15)}}
 
     sts = Mock(assume_role=Mock(side_effect=assume_role))
     requests = []
@@ -35,9 +35,14 @@ def federation_fixture():
         return httpx.Response(200, json={"SigninToken": "offline-ticket"})
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    operator = Mock(
+        get_agent_space=Mock(return_value={"agentSpace": {"agentSpaceId": "space-one"}}),
+        get_operator_app=Mock(return_value={"operatorAppUrl": "https://space-one.aidevops.global.app.aws/",
+                                           "iam": {"operatorAppRoleArn": OPERATOR, "createdAt": NOW}}),
+    )
     inputs = dict(selection=SELECTION, native_space_id="space-one", launcher_role_arn=LAUNCHER,
                   operator_role_arn=OPERATOR, issuer="https://adp.example.invalid",
-                  sts_client=sts, federation_client=client, now=NOW)
+                  sts_client=sts, federation_client=client, operator_client=operator, now=NOW)
     return inputs, calls, requests
 
 

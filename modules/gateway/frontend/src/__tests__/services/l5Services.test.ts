@@ -96,6 +96,15 @@ describe('Security configuration transport', () => {
     expect(fetchMock.mock.calls[3][1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'Idempotency-Key': 'fixed_receipt_654321' }), body: '{"reason":"User cancelled assessment"}' });
   });
 
+  it('preserves asynchronous Security preparation details and sends a cancellable original receipt', async () => {
+    const controller = new AbortController();
+    const detail = { code: 'source_capture_preparing', stage: 'capturing', retry_after_seconds: 5 };
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail }), { status: 503, headers: { 'Retry-After': '5' } }));
+    await expect(submitSecurityRun('product', 'project', { configuration_revision: 4, binding_id: 'binding-one', capability: 'code_review', sources: [] },
+      'fixed_receipt_123456', controller.signal)).rejects.toMatchObject({ status: 503, detail });
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ signal: controller.signal, headers: expect.objectContaining({ 'Idempotency-Key': 'fixed_receipt_123456' }) });
+  });
+
   it('preserves response status on conflict and reads only authorized options', async () => {
     fetchMock.mockResolvedValueOnce(new Response('{"detail":{"code":"stale_revision"}}', { status: 412 }))
       .mockResolvedValueOnce(new Response('{"connections":[],"sources":[],"regions":[],"capabilities":[],"unavailable_reasons":[]}'));
@@ -396,5 +405,34 @@ describe('Well-Architected provider selection', () => {
     expect(await validateWellArchitectedProviderSelection('product/one', 'project/one', input)).toEqual(response);
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/products/product%2Fone/projects/project%2Fone/services/well_architected/configuration/provider-selection'),
       expect.objectContaining({ method: 'POST', redirect: 'error', body: JSON.stringify(input) }));
+  });
+});
+
+describe('DevOps and Well-Architected paged readback transport', () => {
+  beforeEach(() => { vi.clearAllMocks(); vi.stubGlobal('fetch', fetchMock); });
+  it('preserves opaque cursors and encodes them within each exact service scope', async () => {
+    const api = await import('@/services/l5Services');
+    const cursor = 'page/next+cursor=';
+    const lists = [
+      [api.listDevOpsRuns, 'devops/runs'],
+      [api.listDevOpsResults, 'devops/results'],
+      [api.listWellArchitectedRuns, 'well_architected/runs'],
+      [api.listWellArchitectedResults, 'well_architected/results'],
+    ] as const;
+    for (const [list, path] of lists) {
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ items: [], next_cursor: cursor })));
+      const first = await list('product/a', 'project/b');
+      expect(first.next_cursor).toBe(cursor);
+      fetchMock.mockResolvedValueOnce(new Response('{"items":[]}'));
+      await list('product/a', 'project/b', first.next_cursor);
+      expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining(
+        `/products/product%2Fa/projects/project%2Fb/services/${path}?cursor=page%2Fnext%2Bcursor%3D`), expect.anything());
+    }
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ items: [], next_cursor: cursor })));
+    expect((await api.listDevOpsFindings('product/a', 'project/b', 'result/a')).next_cursor).toBe(cursor);
+    fetchMock.mockResolvedValueOnce(new Response('{"items":[]}'));
+    await api.listDevOpsFindings('product/a', 'project/b', 'result/a', cursor);
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringContaining(
+      '/products/product%2Fa/projects/project%2Fb/services/devops/results/result%2Fa/findings?cursor=page%2Fnext%2Bcursor%3D'), expect.anything());
   });
 });

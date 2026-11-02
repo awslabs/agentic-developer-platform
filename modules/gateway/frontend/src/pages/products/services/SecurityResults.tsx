@@ -24,41 +24,46 @@ export default function SecurityResults({ productId, projectId, configuration, o
   const [publicationReason, setPublicationReason] = useState('');
   const [pending, setPending] = useState<{ reason: string; receipt: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadingResults, setLoadingResults] = useState(false);
+  const [loadingFindings, setLoadingFindings] = useState(false);
   const [error, setError] = useState('');
   const revoked = useRef(false);
+  const listGeneration = useRef(0);
   const resultGeneration = useRef(0);
   const triageGeneration = useRef(0);
+  const comparisonGeneration = useRef(0);
 
   const clearDetail = useCallback(() => {
-    resultGeneration.current++; triageGeneration.current++;
-    setResult(null); setFindings([]); setFindingCursor(null); setFindingId(''); setTriage(null);
+    resultGeneration.current++; triageGeneration.current++; comparisonGeneration.current++;
+    setResult(null); setFindings([]); setFindingCursor(null); setFindingId(''); setTriage(null); setLoadingFindings(false);
     setComparison(null); setPublication(null); setPending(null); setBaselineId('');
   }, []);
   const revoke = useCallback(() => {
-    revoked.current = true; clearDetail(); setResults([]); setResultCursor(null); setSelectedId(''); onAccessDenied?.();
+    revoked.current = true; listGeneration.current++; clearDetail(); setResults([]); setResultCursor(null); setSelectedId(''); setLoadingResults(false); onAccessDenied?.();
   }, [clearDetail, onAccessDenied]);
   const matchesScope = (item: SecurityResult) => matchesSecurityScope(item.scope, configuration?.value.scope, productId, projectId);
   const matchesFindings = (items: SecurityFinding[]) => items.every(item => item.source_refs.every(source =>
     source.tenant_id === configuration?.value.scope.tenant_id && source.project_id === projectId));
   const refresh = useCallback(async () => {
     if (revoked.current) return;
+    const generation = ++listGeneration.current;
+    setLoadingResults(false);
     clearDetail(); setSelectedId(''); setResults([]); setResultCursor(null);
-    const generation = resultGeneration.current;
     if (!configuration) return;
     try {
       const page = await listSecurityResults(productId, projectId);
-      if (revoked.current || generation !== resultGeneration.current) return;
+      if (revoked.current || generation !== listGeneration.current) return;
       if (page.items.some(item => !matchesSecurityScope(item.scope, configuration.value.scope, productId, projectId))) throw { status: 403 };
       setResults(page.items); setResultCursor(page.next_cursor ?? null); setError('');
     } catch (readError) {
-      if (revoked.current || generation !== resultGeneration.current) return;
+      if (revoked.current || generation !== listGeneration.current) return;
       if (denied(readError)) revoke();
       setError('Security results are unavailable for this workspace. No finding count or coverage is confirmed.');
     }
   }, [productId, projectId, configuration, clearDetail, revoke]);
   useEffect(() => {
     void refresh();
-    return () => { resultGeneration.current += 1; triageGeneration.current += 1; };
+    return () => { listGeneration.current += 1; resultGeneration.current += 1; triageGeneration.current += 1; comparisonGeneration.current += 1; };
   }, [refresh]);
 
   async function inspect(id: string) {
@@ -72,15 +77,56 @@ export default function SecurityResults({ productId, projectId, configuration, o
       const page = await listSecurityFindings(productId, projectId, id);
       if (revoked.current || generation !== resultGeneration.current) return;
       if (!matchesFindings(page.items)) throw { status: 403 };
-      const nextPublication = current.publication_id ? await getSecurityPublication(productId, projectId, current.publication_id) : null;
-      if (revoked.current || generation !== resultGeneration.current) return;
-      if (nextPublication && nextPublication.result_id !== current.result_id) throw { status: 403 };
-      setResult(current); setFindings(page.items); setFindingCursor(page.next_cursor ?? null); setPublication(nextPublication); setError('');
+      setResult(current); setFindings(page.items); setFindingCursor(page.next_cursor ?? null); setError('');
+      try {
+        const nextPublication = current.publication_id ? await getSecurityPublication(productId, projectId, current.publication_id) : null;
+        if (revoked.current || generation !== resultGeneration.current) return;
+        if (nextPublication && nextPublication.result_id !== current.result_id) throw { status: 403 };
+        setPublication(nextPublication);
+      } catch (readError) {
+        if (revoked.current || generation !== resultGeneration.current) return;
+        if (denied(readError)) throw readError;
+        setError('Publication status could not be read. The retained result and findings remain available. Refresh Security results and select this result again to retry publication readback.');
+      }
     } catch (readError) {
       if (revoked.current || generation !== resultGeneration.current) return;
       clearDetail(); setSelectedId(''); if (denied(readError)) revoke();
       setError('Result, findings or publication are unavailable. Refresh before inspecting coverage or counts.');
     }
+  }
+
+  async function loadMoreResults() {
+    if (!resultCursor || loadingResults || revoked.current) return;
+    const generation = listGeneration.current;
+    setLoadingResults(true);
+    try {
+      const page = await listSecurityResults(productId, projectId, resultCursor);
+      if (revoked.current || generation !== listGeneration.current) return;
+      if (page.items.some(item => !matchesScope(item))) throw { status: 403 };
+      setResults(current => [...current.filter(item => !page.items.some(next => next.result_id === item.result_id)), ...page.items]);
+      setResultCursor(page.next_cursor ?? null);
+    } catch (readError) {
+      if (revoked.current || generation !== listGeneration.current) return;
+      if (denied(readError)) revoke();
+      setError('More results could not be read. Retry loading this page or refresh Security results.');
+    } finally { if (generation === listGeneration.current) setLoadingResults(false); }
+  }
+
+  async function loadMoreFindings() {
+    if (!result || !findingCursor || loadingFindings || revoked.current) return;
+    const generation = resultGeneration.current;
+    setLoadingFindings(true);
+    try {
+      const page = await listSecurityFindings(productId, projectId, result.result_id, findingCursor);
+      if (revoked.current || generation !== resultGeneration.current) return;
+      if (!matchesFindings(page.items)) throw { status: 403 };
+      setFindings(current => [...current.filter(item => !page.items.some(next => next.finding_id === item.finding_id)), ...page.items]);
+      setFindingCursor(page.next_cursor ?? null);
+    } catch (readError) {
+      if (revoked.current || generation !== resultGeneration.current) return;
+      if (denied(readError)) revoke();
+      setError('More findings could not be read. Retry loading this page or refresh Security results.');
+    } finally { if (generation === resultGeneration.current) setLoadingFindings(false); }
   }
 
   async function inspectFinding(id: string) {
@@ -124,22 +170,33 @@ export default function SecurityResults({ productId, projectId, configuration, o
 
   async function compare() {
     if (!result || !baselineId || baselineId === result.result_id || busy) return;
+    const generation = ++comparisonGeneration.current;
     setBusy(true); setComparison(null);
-    try { setComparison(await compareSecurityResults(productId, projectId, baselineId, result.result_id)); setError(''); }
-    catch (readError) { if (denied(readError)) revoke(); setError('Comparison is unavailable; no resolved findings are confirmed.'); }
+    try {
+      const read = await compareSecurityResults(productId, projectId, baselineId, result.result_id);
+      if (revoked.current || generation !== comparisonGeneration.current) return;
+      setComparison(read); setError('');
+    }
+    catch (readError) {
+      if (revoked.current || generation !== comparisonGeneration.current) return;
+      if (denied(readError)) revoke();
+      setError('Comparison is unavailable; no resolved findings are confirmed.');
+    }
     finally { setBusy(false); }
   }
 
   async function retry(reason: string, receipt: string) {
     if (!publication || busy) return;
+    const generation = resultGeneration.current;
     setBusy(true);
     try {
       const updated = await retrySecurityPublication(productId, projectId, publication.publication_id, reason, receipt);
-      if (revoked.current) return;
+      if (revoked.current || generation !== resultGeneration.current) return;
       if (updated.result_id !== result?.result_id) throw { status: 403 };
       setPublication(updated);
       setPending(null); setPublicationReason(''); setError('');
     } catch (writeError) {
+      if (revoked.current || generation !== resultGeneration.current) return;
       if (denied(writeError)) revoke(); else setPending({ reason, receipt });
       setError('Publication retry was not confirmed. Keep the original receipt; the assessment is not restarted.');
     } finally { setBusy(false); }
@@ -157,15 +214,7 @@ export default function SecurityResults({ productId, projectId, configuration, o
         <option value="">Select a result</option>{results.map(item => <option key={item.result_id} value={item.result_id}>{item.result_id} — run {item.run_id}</option>)}
       </select></label>
       {!results.length && <p>No Security results are visible. This does not establish a completed or passed scan.</p>}
-      {resultCursor && <button type="button" disabled={busy} onClick={async () => {
-        try {
-          const page = await listSecurityResults(productId, projectId, resultCursor);
-          if (revoked.current) return;
-          if (page.items.some(item => !matchesScope(item))) throw { status: 403 };
-          setResults(current => [...current, ...page.items]); setResultCursor(page.next_cursor ?? null);
-        }
-        catch (readError) { if (denied(readError)) revoke(); setError('More results are unavailable.'); }
-      }}>Load more results</button>}
+      {resultCursor && <button type="button" disabled={busy || loadingResults} onClick={() => void loadMoreResults()}>Load more results</button>}
       {result && <div aria-label="Security result detail" className="space-y-3">
         <p>Result {result.result_id}, revision {result.revision}; run {result.run_id}; native job {label(result.native_job_ref)}</p>
         <p>Observed {result.observed_at}; coverage {result.coverage} ({result.coverage_mode}); provider outcome {result.provider_outcome ?? 'unknown'}.</p>
@@ -181,7 +230,7 @@ export default function SecurityResults({ productId, projectId, configuration, o
             void retry(attempt.reason, attempt.receipt);
           }}>{pending ? 'Retry original publication receipt' : 'Retry publication only'}</button>
         </div>}
-        <label className="block">Baseline result <select value={baselineId} onChange={event => { setBaselineId(event.target.value); setComparison(null); }}>
+        <label className="block">Baseline result <select value={baselineId} onChange={event => { comparisonGeneration.current++; setBaselineId(event.target.value); setComparison(null); }}>
           <option value="">Select a previous result</option>{results.filter(item => item.result_id !== result.result_id).map(item =>
             <option key={item.result_id} value={item.result_id}>{item.result_id}</option>)}
         </select></label>
@@ -198,15 +247,7 @@ export default function SecurityResults({ productId, projectId, configuration, o
           <option value="">Select a finding</option>{findings.map(item => <option key={item.finding_id} value={item.finding_id}>{item.finding_id} — {item.provider_severity}</option>)}
         </select></label>
         {!findings.length && <p>No findings returned in this page. Zero findings does not prove a passed scan.</p>}
-        {findingCursor && <button type="button" disabled={busy} onClick={async () => {
-          try {
-            const page = await listSecurityFindings(productId, projectId, result.result_id, findingCursor);
-            if (revoked.current) return;
-            if (!matchesFindings(page.items)) throw { status: 403 };
-            setFindings(current => [...current, ...page.items]); setFindingCursor(page.next_cursor ?? null);
-          }
-          catch (readError) { if (denied(readError)) revoke(); setError('More findings are unavailable.'); }
-        }}>Load more findings</button>}
+        {findingCursor && <button type="button" disabled={busy || loadingFindings} onClick={() => void loadMoreFindings()}>Load more findings</button>}
         {finding && <div aria-label="Finding detail" className="space-y-2">
           <p>{finding.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} {finding.finding_id} (native {finding.native_id}): {finding.claim}</p>
           <p>Provider severity: {finding.provider_severity}; validation: {finding.validation}; human triage: {latestTriage?.decision.decision ?? 'not recorded'}.</p>

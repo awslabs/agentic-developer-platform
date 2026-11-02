@@ -4,6 +4,9 @@ import io
 import json
 import stat
 import zipfile
+import tempfile
+from contextlib import asynccontextmanager
+from pathlib import Path
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
@@ -22,6 +25,18 @@ NOW = datetime(2026, 1, 1, tzinfo=UTC)
 def artifact(content):
     return {"artifact_id": "artifact", "version": "1", "sha256": sha256(content).hexdigest(),
             "media_type": "application/zip", "bytes": len(content)}
+
+
+class FileArchiveFixture:
+    async def put_archive_file(self, run_id, path):
+        return await self.put_archive(run_id, Path(path).read_bytes())
+
+    @asynccontextmanager
+    async def get_archive_file(self, run_id, reference):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "archive.zip"
+            path.write_bytes(await self.get_archive(run_id, reference))
+            yield path
 
 
 @pytest.mark.parametrize("revisions", [("base-commit", "head-commit"), ("one-commit",)])
@@ -60,9 +75,12 @@ async def test_review_selection_seals_exact_archive(revisions):
         async def stream_source(self, _, __, snapshot_id, request):
             yield contents[snapshot_id]
 
-    class ArchiveStore:
+    staged = []
+
+    class ArchiveStore(FileArchiveFixture):
         async def put_archive(self, run_id, content):
             assert run_id == "run-one"
+            staged.append(content)
             return artifact(content)
 
     run = SimpleNamespace(service_id="security", tenant_id="tenant-one", product_id="product-one", project_id="project-one",
@@ -79,7 +97,13 @@ async def test_review_selection_seals_exact_archive(revisions):
     verify_review_selection(run)
     manifest, uploaded = await materialize_inputs(run, attempt, SourceClient(),
                                                   archive_store=ArchiveStore(), now=NOW)
-    assert uploaded == [contents[snapshot["snapshot_id"]] for snapshot in snapshots]
+    assert uploaded == []
+    with zipfile.ZipFile(io.BytesIO(staged[0])) as archive:
+        assert {item.filename for item in archive.infolist() if not item.is_dir()} == {
+            (f"{index}/" if len(sources) > 1 else "") + "src/main.py" for index in range(len(sources))}
+        for index in range(len(sources)):
+            name = (f"{index}/" if len(sources) > 1 else "") + "src/main.py"
+            assert archive.read(name) == f"revision-{index}".encode()
     assert manifest["sources"] == sources
     assert manifest["source_snapshot_ids"] == [snapshot["snapshot_id"] for snapshot in snapshots]
     assert [entry["sha256"] for entry in manifest["files"]] == [
@@ -144,7 +168,7 @@ async def test_native_job_scoped_findings_and_zero_finding_coverage(denied, tamp
                              event_source_ref=({**source, "record_id": "unselected-repo"}
                                                if event_case == "forged" else source))
 
-    class ArchiveStore:
+    class ArchiveStore(FileArchiveFixture):
         async def get_archive(self, run_id, archive_ref):
             assert (run_id, archive_ref) == ("run-one", run.manifest["archive"])
             return content + b"changed" if tampered else content
@@ -153,11 +177,15 @@ async def test_native_job_scoped_findings_and_zero_finding_coverage(denied, tamp
         objects = []
 
         def put_object(self, **kwargs):
+            kwargs["Body"] = kwargs["Body"].read()
             self.objects.append(kwargs)
 
         def head_object(self, **kwargs):
             assert kwargs["Bucket"] == "fictional-archive"
-            return {"ContentLength": len(content), "Metadata": {"sha256": sha256(content).hexdigest()}}
+            return {"ContentLength": len(content), "ETag": "fixture-etag", "Metadata": {"sha256": sha256(content).hexdigest()}}
+
+        def get_object(self, **kwargs):
+            return {"ContentLength": len(content), "Body": io.BytesIO(content)}
 
     class Provider:
         requests = []
@@ -346,7 +374,7 @@ async def _exercise_exact_source_scan(tmp_path, *, incomplete=False):
         async def stream_source(self, product, project, snapshot_id, request):
             yield snapshots[snapshot_id[-1]][2]
 
-    class ArchiveStore:
+    class ArchiveStore(FileArchiveFixture):
         async def put_archive(self, run_id, content):
             archives[run_id] = content
             return artifact(content)
@@ -358,11 +386,16 @@ async def _exercise_exact_source_scan(tmp_path, *, incomplete=False):
         stored = {}
 
         def put_object(self, **kwargs):
+            kwargs["Body"] = kwargs["Body"].read()
             self.stored[kwargs["Key"]] = kwargs
 
         def head_object(self, **kwargs):
             value = self.stored[kwargs["Key"]]
-            return {"ContentLength": len(value["Body"]), "Metadata": value["Metadata"]}
+            return {"ContentLength": len(value["Body"]), "ETag": "fixture-etag", "Metadata": value["Metadata"]}
+
+        def get_object(self, **kwargs):
+            value = self.stored[kwargs["Key"]]
+            return {"ContentLength": len(value["Body"]), "Body": io.BytesIO(value["Body"])}
 
     class Provider:
         fail_next_job_read = False
@@ -689,12 +722,12 @@ async def test_untrusted_archives_rejected_before_submission(fault):
         async def stream_source(self, *args):
             yield archived + b"tampered" if fault == "changed" else archived
 
-    class Store:
+    class Store(FileArchiveFixture):
         async def put_archive(self, *args):
             pytest.fail("unverified bytes must not be staged")
 
     expected = {"changed": "source integrity mismatch", "unsafe": "unsafe source path",
-                "expansion": "unsupported or oversized", "too_many": "too many entries",
+                "expansion": "source file coverage mismatch", "too_many": "too many entries",
                 "device": "unsupported archive entry type"}
     with pytest.raises(SourceIntegrityError, match=expected[fault]):
         await materialize_inputs(run, SimpleNamespace(work_id="work", fence=1), SourceClient(),
@@ -819,7 +852,7 @@ async def _exercise_rejected_source(tmp_path, fault, *, two_tenants=False):
                 return
             yield content + b"tampered" if fault == "changed" else content
 
-    class Store:
+    class Store(FileArchiveFixture):
         contents = {}
 
         async def put_archive(self, run_id, value):

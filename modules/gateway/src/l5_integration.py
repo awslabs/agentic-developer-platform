@@ -5,7 +5,7 @@ import json
 import os
 import re
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from inspect import getattr_static
 from types import SimpleNamespace
@@ -78,6 +78,7 @@ from src.products import routes as product_routes
 from src.products.l5_admission_capture import GatewayAdmissionSourceClient
 from src.products.models import ProductProjectBinding
 from src.products.security_evidence_routes import create_router as create_security_evidence_router
+from src.products.source_capture_metadata import REPOSITORY_MAX_BYTES, REPOSITORY_MAX_FILES
 from src.products.source_routes import permitted_source_refs, service_visible_bindings
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -308,6 +309,10 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.created_by == configuration.owner_id,
                 CredentialServiceDelegation.service_id == worker_id("devops"),
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                (
+                    CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
+                    | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
+                ),
                 CredentialServiceDelegation.revoked_at.is_(None),
                 CredentialServiceDelegation.expires_at > datetime.now(UTC),
             )
@@ -492,6 +497,10 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.service_id == worker_id(service_id),
                 CredentialServiceDelegation.created_by == self.actor.user_id,
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                (
+                    CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
+                    | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
+                ),
                 CredentialServiceDelegation.revoked_at.is_(None),
                 CredentialServiceDelegation.expires_at > datetime.now(UTC),
             )
@@ -588,6 +597,10 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.created_by == self.actor.user_id,
                 CredentialServiceDelegation.service_id == worker_id(service_id),
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                (
+                    CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
+                    | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
+                ),
                 CredentialServiceDelegation.revoked_at.is_(None),
                 CredentialServiceDelegation.expires_at > datetime.now(UTC),
             )
@@ -862,7 +875,7 @@ class GatewayConfigurationBackend:
             result = {**result, "observation_receipt_id": await observation.finish(status=200)}
         return result
 
-    async def _launch_browser(self, product_id, project_id, binding_id, configuration_revision, request, observation=None):
+    async def _browser_launch_authority(self, product_id, project_id, binding_id, configuration_revision, request, *, consume_rate_limit=True):
         if (
             self.actor.account_type != "human"
             or self.actor.auth_source != "jwt"
@@ -872,15 +885,16 @@ class GatewayConfigurationBackend:
         ):
             raise HTTPException(401, detail={"code": "session_required"})
         await require_native_launch_session(request.headers.get("Authorization", ""))
-        try:
-            limit = await request.app.state.ratelimit_service.consume_tool_rate_limit(
-                self.actor,
-                "l5-devops-browser-launch",
-            )
-        except Exception:
-            raise HTTPException(503, detail={"code": "rate_limit_unavailable"}) from None
-        if not limit.allowed:
-            raise HTTPException(429, detail={"code": "rate_limited"}, headers={"Retry-After": str(max(1, limit.retry_after_seconds or 1))})
+        if consume_rate_limit:
+            try:
+                limit = await request.app.state.ratelimit_service.consume_tool_rate_limit(
+                    self.actor,
+                    "l5-devops-browser-launch",
+                )
+            except Exception:
+                raise HTTPException(503, detail={"code": "rate_limit_unavailable"}) from None
+            if not limit.allowed:
+                raise HTTPException(429, detail={"code": "rate_limited"}, headers={"Retry-After": str(max(1, limit.retry_after_seconds or 1))})
         origin = request.headers.get("origin")
         allowed_origins = os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:5173").split(",")
         if origin is not None and origin not in [value.strip() for value in allowed_origins]:
@@ -893,24 +907,46 @@ class GatewayConfigurationBackend:
                 project_id,
             )
         )
+        from src.products.models import Product
+        from src.shared.identity.product_scope import owner_scope, product_member
+
+        member = await product_member(self.db, user_id=self.actor.user_id, org_id=self.actor.org_id)
+        if member is None or not await self.db.scalar(select(Product.id).where(Product.id == product_id, owner_scope(member, self.actor.org_id))):
+            raise HTTPException(404, detail={"code": "not_found"})
         await self.db.refresh(product)
         await self.db.refresh(project)
         if product.archived_at is not None or project.archived_at is not None:
             raise HTTPException(404, detail={"code": "not_found"})
         configuration, version = await self.store.current(product_id, project_id, "devops")
+        if configuration is None or version is None:
+            raise HTTPException(404, detail={"code": "not_found"})
         await self.db.refresh(configuration)
         await self.db.refresh(version)
+        owner = await product_member(self.db, user_id=configuration.owner_id, org_id=self.actor.org_id)
+        if (
+            owner is None
+            or product.owner_user_id != configuration.owner_id
+            or not await self.db.scalar(select(Product.id).where(Product.id == product_id, owner_scope(owner, self.actor.org_id)))
+        ):
+            raise HTTPException(404, detail={"code": "not_found"})
         relationship = await self.relationship(product_id, project_id)
         if relationship is not None:
             await self.db.refresh(relationship)
         if relationship is None or relationship.valid_to is not None:
             raise HTTPException(404, detail={"code": "not_found"})
+        from src.auth.l5_devops_native_scope import current_grant
+
+        binding = await BindingStore(self.db, self.actor.org_id, product_id, project_id, "devops").binding(binding_id)
+        native_grant = await current_grant(self, configuration, version, binding)
+        native_policy = native_grant.execution_scope["native_ui_policy"] if native_grant is not None else None
         receipts = (
             await self.db.scalars(
                 select(DevopsSpaceIntent)
                 .where(
                     DevopsSpaceIntent.tenant_id == self.actor.org_id,
-                    DevopsSpaceIntent.configuration_revision == configuration_revision,
+                    (DevopsSpaceIntent.operation_id == native_policy["setup_operation_id"])
+                    if native_grant is not None
+                    else DevopsSpaceIntent.configuration_revision == configuration_revision,
                     DevopsSpaceIntent.selection["binding_id"].as_string() == binding_id,
                 )
                 .execution_options(populate_existing=True)
@@ -931,9 +967,9 @@ class GatewayConfigurationBackend:
             configuration_revision=configuration_revision,
             relationship_revision=relationship.relationship_revision,
             action_allowed=product.owner_user_id == member.id or version.settings.get("visibility") == "product_team",
+            owner_native_policy=native_policy,
         )
-        binding = await BindingStore(self.db, self.actor.org_id, product_id, project_id, "devops").binding(binding_id)
-        devops = version.settings.get("devops") or {}
+        devops = {**(version.settings.get("devops") or {}), **(native_policy or {})}
         connection = devops.get("hosting_connection_ref")
         identity = binding.provider_identity or {}
         native = binding.native_resource_ref or {}
@@ -983,7 +1019,7 @@ class GatewayConfigurationBackend:
             raise HTTPException(503, detail={"code": "selected_connection_unavailable"}) from None
         if connection != verified_reference:
             raise HTTPException(404, detail={"code": "not_found"})
-        grant = await self.db.scalar(
+        grant = native_grant or await self.db.scalar(
             select(CredentialServiceDelegation)
             .where(
                 CredentialServiceDelegation.tenant_id == self.actor.org_id,
@@ -1006,7 +1042,8 @@ class GatewayConfigurationBackend:
         ):
             raise HTTPException(403, detail={"code": "delegation_denied"})
         issuer = get_settings().gateway_base_url
-        await require_execution_scope(self.db, grant, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
+        if native_grant is None:
+            await require_execution_scope(self.db, grant, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
         try:
             parsed_issuer = urlsplit(issuer)
         except (TypeError, ValueError):
@@ -1023,20 +1060,100 @@ class GatewayConfigurationBackend:
             or re.fullmatch(r"[A-Za-z0-9-]{3,128}", receipt.native_space_id) is None
         ):
             raise HTTPException(503, detail={"code": "launch_configuration_unavailable"})
+        return SimpleNamespace(
+            configuration=configuration,
+            version=version,
+            binding=binding,
+            grant=grant,
+            credential=credential,
+            selection=selection,
+            receipt=receipt,
+            issuer=issuer,
+            launcher_role=launcher_role,
+            operator_role=operator_role,
+        )
+
+    @staticmethod
+    def _browser_launch_stamp(current):
+        return hashlib.sha256(
+            json.dumps(
+                {
+                    "configuration": [current.configuration.configuration_id, current.version.revision, current.version.hash],
+                    "binding": [
+                        current.binding.binding_id,
+                        current.binding.revision,
+                        current.binding.generation,
+                        current.binding.native_resource_ref,
+                    ],
+                    "grant": [current.grant.id, current.grant.revision, current.grant.execution_scope, str(current.grant.expires_at)],
+                    "roles": [current.launcher_role, current.operator_role],
+                    "connection": current.binding.connection_ref,
+                    "receipt": current.receipt.operation_id,
+                },
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
+
+    async def check_browser_launch(self, product_id, project_id, binding_id, configuration_revision, request):
+        """Check current human launch authority without minting a session or recording arrival."""
+        current = await self._browser_launch_authority(product_id, project_id, binding_id, configuration_revision, request)
+        stamp = self._browser_launch_stamp(current)
+        session = await self._devops_connection_session(
+            current.credential, current.selection, current.receipt.operation_id, purpose="browser-access-check"
+        )
+        await federation.verify_operator_app(session.client("devops-agent"), current.receipt.native_space_id, current.operator_role)
+        current = await self._browser_launch_authority(product_id, project_id, binding_id, configuration_revision, request, consume_rate_limit=False)
+        if self._browser_launch_stamp(current) != stamp:
+            raise HTTPException(403, detail={"code": "native_ui_consent_changed"})
+        now = datetime.now(UTC)
+        grant_expiry = current.grant.expires_at
+        if grant_expiry.tzinfo is None:
+            grant_expiry = grant_expiry.replace(tzinfo=UTC)
+        return {
+            "ready": True,
+            "gaps": [],
+            "capability": "native_ui",
+            "scope": view(current.configuration, current.version)["scope"],
+            "configuration_id": current.configuration.configuration_id,
+            "configuration_revision": current.version.revision,
+            "configuration_hash": current.version.hash,
+            "binding_id": current.binding.binding_id,
+            "binding_generation": current.binding.generation,
+            "binding_revision": current.binding.revision,
+            "checked_at": now.isoformat(),
+            "valid_until": min(now + timedelta(seconds=60), self.actor.expires_at, grant_expiry).isoformat(),
+        }
+
+    async def _launch_browser(self, product_id, project_id, binding_id, configuration_revision, request, observation=None):
+        current = await self._browser_launch_authority(product_id, project_id, binding_id, configuration_revision, request)
+        stamp = self._browser_launch_stamp(current)
         if observation is not None:
             await observation.before_provider()
-        session = await self._devops_connection_session(credential, selection, receipt.operation_id, purpose="browser-launch")
+        session = await self._devops_connection_session(current.credential, current.selection, current.receipt.operation_id, purpose="browser-launch")
         async with httpx.AsyncClient() as client:
-            return await federation.mint_browser_launch(
-                selection,
-                native_space_id=receipt.native_space_id,
-                launcher_role_arn=launcher_role,
-                operator_role_arn=operator_role,
+            result = await federation.mint_browser_launch(
+                current.selection,
+                native_space_id=current.receipt.native_space_id,
+                launcher_role_arn=current.launcher_role,
+                operator_role_arn=current.operator_role,
                 user_id=self.actor.user_id,
-                issuer=issuer,
+                issuer=current.issuer,
                 sts_client=session.client("sts"),
+                operator_client=session.client("devops-agent"),
+                expires_at=min(
+                    self.actor.expires_at,
+                    current.grant.expires_at.replace(tzinfo=UTC)
+                    if current.grant.expires_at.tzinfo is None
+                    else current.grant.expires_at.astimezone(UTC),
+                ),
                 federation_client=client,
             )
+        refreshed = await self._browser_launch_authority(
+            product_id, project_id, binding_id, configuration_revision, request, consume_rate_limit=False
+        )
+        if self._browser_launch_stamp(refreshed) != stamp:
+            raise HTTPException(403, detail={"code": "native_ui_consent_changed"})
+        return result
 
     @staticmethod
     def _require_execution_inputs(settings, configuration):
@@ -1160,6 +1277,10 @@ class GatewayConfigurationBackend:
                     CredentialServiceDelegation.created_by == configuration.owner_id,
                     CredentialServiceDelegation.service_id == worker_id(service_id),
                     CredentialServiceDelegation.parent_delegation_id.is_(None),
+                    (
+                        CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
+                        | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
+                    ),
                     CredentialServiceDelegation.revoked_at.is_(None),
                     CredentialServiceDelegation.expires_at > datetime.now(UTC),
                 )
@@ -1220,8 +1341,8 @@ class GatewayConfigurationBackend:
             "causal_origin": "manual",
             "exclusions": settings.get("exclusions", []),
             "monitoring_policy": effective_monitoring(settings),
-            "max_bytes": 6 * 1024 * 1024,
-            "max_files": 1000,
+            "max_bytes": REPOSITORY_MAX_BYTES if service_id == "security" and run_input["capability"] == "code_review" else 6 * 1024 * 1024,
+            "max_files": REPOSITORY_MAX_FILES if service_id == "security" and run_input["capability"] == "code_review" else 1000,
             **(
                 {
                     "native_space_ref": binding.native_resource_ref,
@@ -1243,6 +1364,7 @@ class GatewayConfigurationBackend:
                 self.admission_operation,
                 self.admission_key,
                 service_id=service_id,
+                run_input=run_input,
             )
         if service_id == "security":
             try:
@@ -1652,6 +1774,10 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.created_by == configuration.owner_id,
                 CredentialServiceDelegation.service_id == worker_id("devops"),
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                (
+                    CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
+                    | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
+                ),
                 CredentialServiceDelegation.revoked_at.is_(None),
                 CredentialServiceDelegation.expires_at > datetime.now(UTC),
             )
@@ -2025,15 +2151,15 @@ class GatewayConfigurationBackend:
 
         return await read_cleanup_observations(WellArchitectedService(self), product_id, project_id, run_id)
 
-    async def source_manifest(self, product_id, project_id, service_id, run_id):
+    async def source_manifest(self, product_id, project_id, service_id, run_id, *, limit=None, cursor=None):
         from src.products.l5_retained_sources import manifest_response
 
-        return await manifest_response(self, product_id, project_id, service_id, run_id)
+        return await manifest_response(self, product_id, project_id, service_id, run_id, limit=limit, cursor=cursor)
 
-    async def source_snapshot(self, product_id, project_id, service_id, run_id, snapshot_id, part):
+    async def source_snapshot(self, product_id, project_id, service_id, run_id, snapshot_id, part, *, range_header=None):
         from src.products.l5_retained_sources import snapshot_response
 
-        return await snapshot_response(self, product_id, project_id, service_id, run_id, snapshot_id, part)
+        return await snapshot_response(self, product_id, project_id, service_id, run_id, snapshot_id, part, range_header=range_header)
 
     async def native_security_readback(self, product_id, project_id, run_id, action, *, owned_binding_id=None):
         from src.products.l5_security_readback import read_native
@@ -2216,6 +2342,8 @@ class GatewayConfigurationBackend:
         self.admission_operation = "retry"
         self.previous_delegation_id = original.admission.get("delegation_id") if service_id in {"security", "devops", "finops"} else None
         verified, source_client = await self.admission_authority(product_id, project_id, service_id, original.input)
+        if isinstance(source_client, GatewayAdmissionSourceClient):
+            source_client.retry_context = {"run_id": run_id, "reason": reason}
         return await retry_and_dispatch(
             self.db,
             self.sessions,
@@ -3047,6 +3175,10 @@ async def call_l5_mcp_tool(
                     CredentialServiceDelegation.service_id == actor.agent_registry_id,
                     CredentialServiceDelegation.product_id == arguments.get("product_id"),
                     CredentialServiceDelegation.project_id == arguments.get("project_id"),
+                    (
+                        CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
+                        | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
+                    ),
                     CredentialServiceDelegation.revoked_at.is_(None),
                     CredentialServiceDelegation.expires_at > datetime.now(UTC),
                 )
