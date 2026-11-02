@@ -467,6 +467,7 @@ def archive_preparation(root, identity, receipt):
         return
     if boundary.get("kind") not in {
         "before-terraform-init-v1",
+        "interrupted-read-only-plan-v1",
         "incomplete-provider-install-v1",
         "provider-lock-refusal-v1",
         "provider-socket-refusal-v1",

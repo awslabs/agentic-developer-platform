@@ -622,7 +622,8 @@ def test_backend_observation_does_not_convert_uncertainty_to_absence(
 
 @pytest.mark.parametrize("maintenance", [False, True])
 @pytest.mark.parametrize(
-    "lock_refusal", [False, True, "socket", "saved", "saved-pricing", "saved-retry"]
+    "lock_refusal",
+    [False, True, "socket", "saved", "saved-pricing", "saved-retry", "interrupted"],
 )
 def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
     collection, tmp_path, monkeypatch, lock_refusal, maintenance
@@ -829,6 +830,34 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
                 run_id="a" * 16,
                 completion=True,
             )["spec"]
+        if lock_refusal == "interrupted":
+            from workspace_provisioning import interrupted_plan
+
+            kwargs["interrupted"] = True
+            del c.report["provider_lock_refusal"]
+            # Source-pin refusal is tested independently; this exercises the
+            # complete owner join against retained files and the stopped pod.
+            monkeypatch.setattr(
+                interrupted_plan, "verify_source", lambda _: {"runtime.py": "a" * 64}
+            )
+            c.pod["metadata"] = {"uid": "pod-uid"}
+            c.pod["status"] = {
+                "containerStatuses": [
+                    {
+                        "state": {
+                            "terminated": {
+                                "finishedAt": (
+                                    datetime.fromisoformat(
+                                        c.descriptor["source_acquired_at"]
+                                    )
+                                    + timedelta(minutes=5)
+                                ).isoformat()
+                            }
+                        }
+                    }
+                ]
+            }
+            c.objects["pod"] = c.pod
         kwargs["source_root"] = historical / "workspace_provisioning"
         monkeypatch.setattr(
             owner.subprocess, "check_output", lambda *args, **kw: "same-revision"
@@ -839,7 +868,7 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
         c.original["release_id"] = "original-release"
         for key in ("account_id", "region", "cluster", "org_id", "adp_org_id"):
             c.original["environment"][key] = "original-" + key
-        c.pod["metadata"] = {"creationTimestamp": "2026-01-02T00:00:00Z"}
+        c.pod.setdefault("metadata", {})["creationTimestamp"] = "2026-01-02T00:00:00Z"
         c.objects["configmap"]["metadata"]["creationTimestamp"] = "2026-01-01T00:00:00Z"
         release = {
             "images": {"superplane-paid-worker": container["image"].rsplit("@", 1)[-1]}
@@ -863,10 +892,21 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
         return {"versions_absent": True}
 
     monkeypatch.setattr(owner, "empty_initial_backend", observe)
+    if lock_refusal == "interrupted":
+        from installation import interrupted_plan_backend
+
+        def interrupted_observe(session, backend, selected, **kw):
+            assert kw["pod_name"] == c.descriptor["source_pod_name"]
+            assert kw["acquired_at"] < kw["stopped_at"]
+            return observe(session, backend, selected)
+
+        monkeypatch.setattr(interrupted_plan_backend, "observe", interrupted_observe)
     proof = c.run(**kwargs)
     assert checked == [True]
     assert proof["preparation_boundary"]["kind"] == (
-        "saved-plan-finalization-v1"
+        "interrupted-read-only-plan-v1"
+        if lock_refusal == "interrupted"
+        else "saved-plan-finalization-v1"
         if str(lock_refusal).startswith("saved")
         else "provider-socket-refusal-v1"
         if lock_refusal == "socket"
@@ -875,7 +915,9 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
         else "incomplete-provider-install-v1"
     )
     assert proof["preparation_boundary"]["entries"] == snapshot(directory)
-    assert proof["planning_started"] is (str(lock_refusal).startswith("saved"))
+    assert proof["planning_started"] is (
+        str(lock_refusal).startswith("saved") or lock_refusal == "interrupted"
+    )
     if str(lock_refusal).startswith("saved"):
         assert proof["apply_started"] is False
     if maintenance:

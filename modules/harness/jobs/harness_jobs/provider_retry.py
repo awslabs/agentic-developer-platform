@@ -692,6 +692,7 @@ async def recover_uncredentialed(
     """
     from .execution import CallOutcome, audit, reconcile
     from .execution_plan import admitted_steps
+    from .interrupted_plan import valid_proof as valid_interrupted_plan
     from .store import _record
 
     if (
@@ -699,6 +700,7 @@ async def recover_uncredentialed(
         not in {
             "uncredentialed-planning",
             "unstarted-planning",
+            "interrupted-planning",
             "saved-plan-completion",
             "partial-apply-repair",
             "unstarted-bootstrap",
@@ -818,6 +820,10 @@ async def recover_uncredentialed(
                 closure = await read(connection, operation, lease, call)
             elif recovery_scope in {"partial-apply-repair", "unstarted-bootstrap"}:
                 await verify_partial_source_claim(connection, lease, call)
+            if recovery_scope == "interrupted-planning":
+                from .interrupted_plan import require_initial_step
+
+                require_initial_step(record, step, receipts)
             if recovery_scope == "unstarted-bootstrap" and (
                 record.action != "provision"
                 or step.provider != "superplane-lifecycle"
@@ -941,6 +947,8 @@ async def recover_uncredentialed(
                     and proof.get("planning_started") is False
                     and proof.get("issued_sessions_expired") is True
                     and proof.get("owner_evidence_id")
+                    or recovery_scope == "interrupted-planning"
+                    and valid_interrupted_plan(proof)
                     or recovery_scope == "saved-plan-completion"
                     and proof.get("evidence_kind") == "saved-plan-finalization-v1"
                     and proof.get("planning_started") is True
@@ -1122,6 +1130,9 @@ async def recover_uncredentialed(
                         else "Protected owner verified the retained initial proposal; "
                         "only final validation remains"
                         if recovery_scope == "saved-plan-completion"
+                        else "Protected owner qualified interrupted read-only planning;"
+                        "retained files and the abandoned lock are bound to this retry"
+                        if recovery_scope == "interrupted-planning"
                         else "Protected owner proved initial planning did not start "
                         "before source authority expired"
                     ),

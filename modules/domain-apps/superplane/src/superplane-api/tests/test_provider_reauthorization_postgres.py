@@ -13,6 +13,7 @@ from app.services.operation_approvals import ApprovalDenied
 from app.services.provider_recovery import (
     ProviderRecoveryService,
     SavedPlanCompletionService,
+    InterruptedPlanningRecoveryService,
     UnstartedPlanningRecoveryService,
     UnstartedBootstrapRecoveryService,
 )
@@ -227,7 +228,12 @@ async def test_retry_review_and_decision_preserve_old_approval(planning_recovery
 
 
 @pytest.mark.parametrize(
-    "service_type", [UnstartedPlanningRecoveryService, SavedPlanCompletionService]
+    "service_type",
+    [
+        UnstartedPlanningRecoveryService,
+        SavedPlanCompletionService,
+        InterruptedPlanningRecoveryService,
+    ],
 )
 async def test_start_barrier_decision_is_separate_and_retains_original(
     planning_recovery,
@@ -245,6 +251,8 @@ async def test_start_barrier_decision_is_separate_and_retains_original(
         assert (
             "issued AWS sessions expired"
             if service_type is UnstartedPlanningRecoveryService
+            else "recorded abandoned plan lock"
+            if service_type is InterruptedPlanningRecoveryService
             else "No Terraform plan or apply is replayed"
         ) in ticket["recovery_scope"]
         assert ticket["result"] == "pending"

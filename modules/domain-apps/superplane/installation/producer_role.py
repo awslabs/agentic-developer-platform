@@ -134,6 +134,7 @@ def documents(env, oidc):
                     prefix + "repair-partial-apply",
                     prefix + "recover-unstarted-bootstrap",
                     prefix + "recover-settled-bootstrap",
+                    prefix + "recover-interrupted-planning",
                 ],
             }
         ],

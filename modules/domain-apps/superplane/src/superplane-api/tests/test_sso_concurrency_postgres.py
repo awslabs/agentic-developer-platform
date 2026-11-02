@@ -133,9 +133,7 @@ async def test_two_orgs_wait_on_real_shared_client_lock_and_retain_settings(
     second = None
     try:
         await asyncio.wait_for(first_locked.wait(), 10)
-        second = asyncio.create_task(
-            patch(second_id, "https://other.example.test")
-        )
+        second = asyncio.create_task(patch(second_id, "https://other.example.test"))
         await asyncio.wait_for(second_attempted.wait(), 10)
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(asyncio.shield(second), 0.2)
@@ -159,7 +157,10 @@ async def test_two_orgs_wait_on_real_shared_client_lock_and_retain_settings(
         first_org = await session.get(Organization, first_id)
         second_org = await session.get(Organization, second_id)
         assert first_org.sso_enabled and second_org.sso_enabled
-        assert {first_org.sso_cognito_provider_name, second_org.sso_cognito_provider_name} == names
+        assert {
+            first_org.sso_cognito_provider_name,
+            second_org.sso_cognito_provider_name,
+        } == names
 
 
 @pytest.mark.parametrize("failure", ["applied_then_raised", "unverified_write"])
@@ -171,6 +172,7 @@ async def test_partial_sdk_write_keeps_binding_guarded_and_retries_safely(
     provider_name = f"org-{first_id}"
 
     if failure == "applied_then_raised":
+
         def partial_update(**kwargs):
             client.reconcile_update(**kwargs)
             raise ClientError(
@@ -197,9 +199,13 @@ async def test_partial_sdk_write_keeps_binding_guarded_and_retries_safely(
 
     assert_guarded_downgrade(url, schema)
     async with sessions() as session:
-        revision = (await session.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-        assert revision == "057_bootstrap_recovery_terms"
-        assert (await session.get(Organization, first_id)).sso_cognito_provider_name == provider_name
+        revision = (
+            await session.execute(text("SELECT version_num FROM alembic_version"))
+        ).scalar_one()
+        assert revision == "058_interrupted_planning"
+        assert (
+            await session.get(Organization, first_id)
+        ).sso_cognito_provider_name == provider_name
     migrate(url, schema, "head")
 
     client.update_user_pool_client.side_effect = client.reconcile_update
@@ -208,7 +214,10 @@ async def test_partial_sdk_write_keeps_binding_guarded_and_retries_safely(
     assert retried.json()["cognito_idp_identifier"] == provider_name
     assert client.create_identity_provider.call_count == 1
     assert client.update_identity_provider.call_count == 1
-    assert client.client_state["SupportedIdentityProviders"] == ["COGNITO", provider_name]
+    assert client.client_state["SupportedIdentityProviders"] == [
+        "COGNITO",
+        provider_name,
+    ]
     for key, value in initial.items():
         if key != "SupportedIdentityProviders":
             assert client.client_state[key] == value
