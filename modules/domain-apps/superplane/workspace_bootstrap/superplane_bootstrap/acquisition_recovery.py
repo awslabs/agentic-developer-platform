@@ -49,7 +49,8 @@ def recover_acquisition(journal, registry, eks, kube, *, revalidate, verify_abse
             require(all(evidence.get(k) == v for k, v in expected.items()))
             prefix = evidence.get("acquisition_prefix", [])
             require(
-                len(plan["grants"]) in {17, 25}
+                len(plan["grants"])
+                in ({21, 29} if evidence.get("reader_renewal") is True else {17, 25})
                 and 4 <= len(prefix) <= len(plan["grants"])
                 and prefix == plan["grants"][: len(prefix)]
             )

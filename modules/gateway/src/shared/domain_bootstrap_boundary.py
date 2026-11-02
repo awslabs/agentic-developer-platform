@@ -228,6 +228,24 @@ QUALIFIED_SOURCES["sha256:dbbf2eb4b51c61e387e6e4d13a2b141625ade8fa265d1d293fa6fc
 
 def qualified_source(image):
     image_digest = image.rsplit("@", 1)[-1]
+    if image_digest == "sha256:845ce1dc5c4d3a1379c548e48d8fd269b1977118793738fc02a6883413fd6117":
+        import hashlib
+        import json
+        from pathlib import Path
+
+        here = Path(__file__).resolve()
+        path = here.parents[2] / "contracts/superplane-bootstrap-management-qualification.json"
+        if not path.is_file():
+            path = here.parents[4] / "modules/domain-apps/superplane/installation/evidence/bootstrap-management-worker-0025522e.json"
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != "92b2be8ad3fd8f542dc064a9f84f5fd3340a3b953abd440619f81ed63505ad49":
+            raise ValueError("management bootstrap source qualification changed")
+        evidence = json.loads(raw)
+        if evidence["image_digest"] != image_digest or evidence["revision"] != "0025522e4a21c5373aa24aa3f0473ccbef4d5f66":
+            raise ValueError("management bootstrap source identity changed")
+        # This source is qualified only for the distinct, fully revoked original
+        # management-component boundary; it does not widen acquisition readers.
+        return {"revision": evidence["revision"], "hashes": evidence["hashes"], "management_components_revoked": True}
     if image_digest != "sha256:9fd2a13be7c5e147fe00cf5433fcd792ab751d27cd5ce86206c1d9bc326212bb":
         return QUALIFIED_SOURCES.get(image_digest)
     # App-owned offline evidence ships through stage-contracts into the image.

@@ -17,17 +17,30 @@ from .test_registry_postgres import database, loop, schema_ddl, server  # noqa: 
 
 
 @pytest.fixture(
-    params=[(14, "grant_intent"), (25, "grant_intent"), (25, "revoke_intent")]
+    params=[
+        (14, "grant_intent"),
+        (25, "grant_intent"),
+        (25, "revoke_intent"),
+        (18, "grant_intent", True),
+        (21, "revoke_intent", True),
+        (29, "revoke_intent", True),
+    ]
 )
 def acquisition(authority, request):  # noqa: F811
     journal, registry, _ = authority
-    count, interrupted_phase = request.param
-    if count > 17:
+    count, interrupted_phase = request.param[:2]
+    reader = len(request.param) == 3 and request.param[2]
+    if count > (21 if reader else 17):
         journal = replace(journal, original_allocation_id="original-managed-allocation")
     plan = compile_grants(
         journal,
         BootstrapRelease(
-            "workspace", "worker", "controller", "v1.35", ("jobs.example.com",)
+            "workspace",
+            "superplane-controller" if reader else "worker",
+            "controller",
+            "v1.35",
+            ("jobs.example.com",),
+            reader_renewal=reader,
         ),
         {
             a: f"arn:aws:iam::{journal.target.account_id}:role/{a}"
@@ -209,6 +222,55 @@ def test_native_acquisition_recovery_retains_namespace_and_history(acquisition, 
         )
         with pytest.raises(BootstrapRefused, match="stale"):
             run()
+
+
+@pytest.mark.parametrize(
+    "acquisition",
+    [(21, "revoke_intent", True), (29, "revoke_intent", True)],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    "fault",
+    [None, "old-source", "rules", "subject", "lifetime", "namespace", "account-name"],
+)
+def test_reader_issuer_acquisition_requires_exact_plan_and_separate_source(
+    acquisition, fault
+):
+    *_, row = acquisition
+    row = copy.deepcopy(row)
+    plan = json.loads(row["plan_json"])
+    source = {
+        "acquisition_prefix": True,
+        "cleanup_acquisition_prefix": True,
+        "reader_renewal_acquisition": fault != "old-source",
+        "hashes": {
+            "workspace_bootstrap/superplane_bootstrap/grant_plan.py": "a" * 64,
+            "workspace_bootstrap/superplane_bootstrap/retirement_fence.py": "b" * 64,
+        },
+    }
+    if fault == "rules":
+        plan["grants"][3]["body"]["rules"][0]["verbs"].append("create")
+    elif fault == "subject":
+        plan["grants"][4]["body"]["subjects"][0]["name"] = "foreign"
+    elif fault == "lifetime":
+        plan["grants"][3]["lifetime"] = "temporary"
+    elif fault == "namespace":
+        plan["grants"][5]["body"]["metadata"]["namespace"] = "foreign"
+    elif fault == "account-name":
+        plan["grants"][5]["body"]["rules"][0]["resourceNames"] = ["foreign"]
+    row["plan_json"] = json.dumps(plan)
+
+    def validate():
+        contract = acquisition_contract()
+        identity = contract.journal_identity(row, complete=False)
+        contract.validate_source_prefix(source, identity)
+        return identity
+
+    if fault:
+        with pytest.raises(ValueError):
+            validate()
+    else:
+        assert validate()["reader_renewal"] is True
 
 
 @pytest.mark.parametrize(

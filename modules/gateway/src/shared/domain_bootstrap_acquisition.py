@@ -38,6 +38,17 @@ CLEANUP_PREFIX = (
     "cleanup-system-role",
     "cleanup-system-binding",
 )
+READER_PREFIX = (
+    "reader-issuer-cluster-role",
+    "reader-issuer-cluster-binding",
+    "reader-issuer-namespace-role",
+    "reader-issuer-namespace-binding",
+)
+
+
+def acquisition_order(*, reader_renewal=False, cleanup=False):
+    prefix = PREFIX[:3] + READER_PREFIX + PREFIX[3:] if reader_renewal else PREFIX
+    return prefix + CLEANUP_PREFIX if cleanup else prefix
 
 
 def digest(value):
@@ -52,7 +63,11 @@ def require(value):
 def validate_source_prefix(source, identity):
     """Earlier image qualifications stop before the retirement grant compiler."""
     require(source.get("acquisition_prefix") is True)
-    if len(identity.get("acquisition_prefix", [])) > len(PREFIX):
+    reader = identity.get("reader_renewal") is True
+    if reader:
+        require(source.get("reader_renewal_acquisition") is True)
+        require("workspace_bootstrap/superplane_bootstrap/grant_plan.py" in source["hashes"])
+    if len(identity.get("acquisition_prefix", [])) > len(acquisition_order(reader_renewal=reader)):
         require(source.get("cleanup_acquisition_prefix") is True)
         require("workspace_bootstrap/superplane_bootstrap/retirement_fence.py" in source["hashes"])
 
@@ -68,7 +83,7 @@ def extension_boundary(value):
     journal = current[0]
     require(re.fullmatch(r"[a-f0-9]{64}", journal.get("revoked_progress_sha256", "")))
     prefix = journal.get("acquisition_prefix", [])
-    require(tuple(g.get("key") for g in prefix) == PREFIX + CLEANUP_PREFIX)
+    require(tuple(g.get("key") for g in prefix) == acquisition_order(reader_renewal=journal.get("reader_renewal") is True, cleanup=True))
     require(all(g.get("generation") == generation for g in prefix))
     require(journal.get("retained_namespace", {}).get("progress", {}).get("identity", {}).get("uid"))
     return journal
@@ -80,7 +95,9 @@ def journal_identity(row, *, complete):
     # Managed workspaces install their dormant retirement fence and cleanup
     # RBAC in this same acquisition loop. They are grants, not components.
     # Only these two complete, source-qualified plans are understood here.
-    order = PREFIX + CLEANUP_PREFIX if len(grants) == 25 else PREFIX
+    reader = len(grants) in {21, 29}
+    prefix_order = acquisition_order(reader_renewal=reader)
+    order = acquisition_order(reader_renewal=reader, cleanup=len(grants) in {25, 29})
     require(plan.get("version") == 1 and len(grants) == len(order))
     require(tuple(g.get("key") for g in grants) == order)
     require(len({g.get("key") for g in grants}) == len(grants))
@@ -105,10 +122,50 @@ def journal_identity(row, *, complete):
     require(ns.get("body", {}).get("kind") == "Namespace" and ns["body"].get("apiVersion") == "v1")
     require(ns["body"].get("metadata", {}).get("labels", {}).get("superplane.aws-e/bootstrap-owner") == row["workspace_id"])
     stem = "sp-bootstrap-" + row["generation"][:24]
-    if len(order) > len(PREFIX):
-        allocation = grants[len(PREFIX)].get("original_allocation_id")
+    if reader:
+        reader_group = "superplane:workspace-reader:" + row["workspace_id"]
+        for spec in grants[3:7]:
+            key = spec["key"]
+            cluster = key.startswith("reader-issuer-cluster-")
+            kind = "ClusterRole" if cluster else "Role"
+            name = stem + ("-reader-issuer-cluster" if cluster else "-reader-issuer-namespace")
+            metadata = {"name": name, "annotations": {"superplane.aws-e/authority-generation": row["generation"]}}
+            if not cluster:
+                metadata["namespace"] = ns["body"]["metadata"]["name"]
+            if key.endswith("role"):
+                contents = {
+                    "rules": [
+                        {"apiGroups": [""], "resources": ["namespaces"], "verbs": ["get"], "resourceNames": [ns["body"]["metadata"]["name"]]},
+                        {"apiGroups": [""], "resources": ["namespaces"], "verbs": ["list"]},
+                    ]
+                    if cluster
+                    else [
+                        {"apiGroups": [""], "resources": ["serviceaccounts"], "verbs": ["get"], "resourceNames": ["superplane-controller"]},
+                        {"apiGroups": [""], "resources": ["serviceaccounts/token"], "verbs": ["create"], "resourceNames": ["superplane-controller"]},
+                    ]
+                }
+            else:
+                contents = {
+                    "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": kind, "name": name},
+                    "subjects": [{"apiGroup": "rbac.authorization.k8s.io", "kind": "Group", "name": reader_group}],
+                }
+                kind += "Binding"
+            require(
+                spec
+                == {
+                    "key": key,
+                    "kind": "kubernetes",
+                    "actor": "registrar",
+                    "lifetime": "workspace",
+                    "generation": row["generation"],
+                    "cluster_arn": row["cluster_arn"],
+                    "body": {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": kind, "metadata": metadata, **contents},
+                }
+            )
+    if len(order) > len(prefix_order):
+        allocation = grants[len(prefix_order)].get("original_allocation_id")
         require(isinstance(allocation, str) and bool(allocation))
-        for spec in grants[len(PREFIX) :]:
+        for spec in grants[len(prefix_order) :]:
             require(spec.get("actor") == "registrar" and spec.get("lifetime") == "workspace")
             require(spec.get("kind") == "kubernetes" and spec.get("original_allocation_id") == allocation)
             body = spec.get("body", {})
@@ -138,7 +195,7 @@ def journal_identity(row, *, complete):
                 require(body.get("kind") == ("ClusterRole" if scope == "cluster" else "Role") + ("Binding" if kind == "binding" else ""))
                 require(metadata.get("name") == stem + "-cleanup-" + scope)
                 require(metadata.get("namespace", "") == {"cluster": "", "namespace": ns["body"]["metadata"]["name"], "system": "kube-system"}[scope])
-    entries = {g["actor"]: g for g in grants[: len(PREFIX)] if g.get("kind") == "eks-entry"}
+    entries = {g["actor"]: g for g in grants[: len(prefix_order)] if g.get("kind") == "eks-entry"}
     require(set(entries) == {"registrar", "supervisor", "installer"})
     for actor, entry in entries.items():
         require(entry["key"] == actor + "-entry" and entry.get("groups") == [stem + ":" + actor])
@@ -195,6 +252,7 @@ def journal_identity(row, *, complete):
         **{k: row[k] for k in ("operation_id", "org_id", "workspace_id", "cluster_arn", "generation", "claim")},
         "plan_sha256": digest(plan),
         "acquisition_prefix": grants[: len(keys)],
+        **({"reader_renewal": True} if reader else {}),
         "retained_namespace": {"grant": ns, "progress": namespace},
         **({"revoked_progress_sha256": digest(progress)} if complete else {"acquiring_progress_sha256": digest(progress)}),
     }

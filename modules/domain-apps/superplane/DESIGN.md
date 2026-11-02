@@ -20,6 +20,15 @@ required. Existing organization-backed policy hashes are unchanged.
 
 ## Recovery after an unknown bootstrap settlement
 
+An independently qualified original management bootstrap may also retain its
+five installed reader components through `bootstrap-management-components-revoked-v1`.
+This distinct proof requires complete failed-path revocation of its 25 grants,
+the original namespace/component ownership, and the durable pre-admission source
+barrier. It preserves the same unknown/retain closure and original-human fresh
+review below. A new grant generation revalidates and reuses the exact objects;
+it never rewrites the old journal or presents installed components as no effects.
+See [the component boundary](docs/bootstrap-start-recovery.md#completed-management-components-before-admission).
+
 A stopped original dedicated bootstrap can be explicitly reauthorized through the
 `settled-bootstrap-v1` boundary after native acquisition cleanup. The new review
 binds the exact unknown operation version, closed recovery claim, original intent,

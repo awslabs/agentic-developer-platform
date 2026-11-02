@@ -6,6 +6,9 @@ from datetime import UTC, datetime, timedelta
 from src.shared.domain_bootstrap_acquisition import KIND as ACQUISITION_KIND
 from src.shared.domain_bootstrap_acquisition import extension_boundary, validate_source_prefix
 from src.shared.domain_bootstrap_boundary import qualified_source, validate_attempt_extension
+from src.shared.domain_bootstrap_components import KIND as COMPONENTS_KIND
+from src.shared.domain_bootstrap_components import validate as validate_components
+from src.shared.domain_bootstrap_components import validate_source as validate_components_source
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import validate_denial
 from src.shared.domain_bootstrap_retained import KIND as RETAINED_KIND
@@ -27,7 +30,7 @@ def validate(value):
     expiry = datetime.fromisoformat(value["expires_at"])
     if (
         value.get("version") != 1
-        or value.get("evidence_kind") not in {"bootstrap-journal-barrier-v1", DENIED_KIND, RETAINED_KIND, *REVOKED_KINDS}
+        or value.get("evidence_kind") not in {"bootstrap-journal-barrier-v1", DENIED_KIND, RETAINED_KIND, COMPONENTS_KIND, *REVOKED_KINDS}
         or value.get("record_id") != record_id(value)
         or checked.tzinfo is None
         or expiry.tzinfo is None
@@ -58,7 +61,10 @@ def validate(value):
         )
     ):
         raise ValueError("bootstrap source boundary is unavailable or expired")
-    if value["evidence_kind"] in REVOKED_KINDS:
+    if value["evidence_kind"] == COMPONENTS_KIND:
+        validate_components_source(source)
+        validate_components(value)
+    elif value["evidence_kind"] in REVOKED_KINDS:
         if source.get("registrar_prefix") is not True:
             raise ValueError("source lacks registrar prefix qualification")
         if value["evidence_kind"] == NAMESPACE_KIND and source.get("namespace_prefix") is not True:
@@ -70,18 +76,6 @@ def validate(value):
             for journal in value["revoked_bootstrap"]["journals"]:
                 if "acquisition_prefix" in journal:
                     validate_source_prefix(source, journal)
-        if "settled_bootstrap" in value:
-            from src.internal.domain_operation_store import harness
-
-            closure = harness("settled_bootstrap").validate(value["settled_bootstrap"])
-            if (
-                value["evidence_kind"] != ACQUISITION_KIND
-                or any(closure["operation"][k] != value[k] for k in ("operation_id", "org_id", "workspace_id", "plan_digest"))
-                or closure["call"]["idempotency_key"] != value["source_key"]
-                or closure["call"]["fence_token"] != value["source_fence"]
-                or closure["source_audit"]["recorded_at"] != value["source_acquired_at"]
-            ):
-                raise ValueError("settled bootstrap source differs from closure")
     elif "revoked_bootstrap" in value:
         raise ValueError("revoked bootstrap grants require their distinct boundary")
     elif value["evidence_kind"] == RETAINED_KIND:
@@ -92,6 +86,18 @@ def validate(value):
         validate_denial(value)
     elif "denied_grant" in value or "denial_source_hashes" in value:
         raise ValueError("denied grant cannot be presented as an absent journal")
+    if "settled_bootstrap" in value:
+        from src.internal.domain_operation_store import harness
+
+        closure = harness("settled_bootstrap").validate(value["settled_bootstrap"])
+        if (
+            value["evidence_kind"] not in {ACQUISITION_KIND, COMPONENTS_KIND}
+            or any(closure["operation"][k] != value[k] for k in ("operation_id", "org_id", "workspace_id", "plan_digest"))
+            or closure["call"]["idempotency_key"] != value["source_key"]
+            or closure["call"]["fence_token"] != value["source_fence"]
+            or closure["source_audit"]["recorded_at"] != value["source_acquired_at"]
+        ):
+            raise ValueError("settled bootstrap source differs from closure")
     if "attempt_extension" in value:
         acquisition = value["evidence_kind"] == ACQUISITION_KIND
         if acquisition:

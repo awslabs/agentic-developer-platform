@@ -14,6 +14,8 @@ from src.internal.domain_provider_session import sealed_target
 from src.shared.domain_bootstrap_acquisition import KIND as ACQUISITION_KIND
 from src.shared.domain_bootstrap_acquisition import journal_identity as acquisition_identity
 from src.shared.domain_bootstrap_boundary import validate_attempt_extension
+from src.shared.domain_bootstrap_components import KIND as COMPONENTS_KIND
+from src.shared.domain_bootstrap_components import journal_identity as components_identity
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import journal_identity, match_revoked
 from src.shared.domain_bootstrap_recovery import IDENTITY, record_id, validate
@@ -156,7 +158,9 @@ def read_evidence(identity):
     return value
 
 
-async def registrar_snapshot(binding, operation, source_key, source_fence, *, complete=True, retained_namespace=False, acquisition=False):
+async def registrar_snapshot(
+    binding, operation, source_key, source_fence, *, complete=True, retained_namespace=False, acquisition=False, components=False
+):
     """Account for every retained journal and at most one new registrar prefix."""
     request = harness("identity").decode_payload(operation["request_payload"])
     async with operation_connect(binding) as connection:
@@ -164,6 +168,8 @@ async def registrar_snapshot(binding, operation, source_key, source_fence, *, co
         await retry.active_call_rows(connection, operation["operation_id"], [])
         history = await retry.receipts_for(connection, operation["operation_id"])
     previous = dict(history[-1]) if history else None
+    if components:
+        require(complete and not retained_namespace and not acquisition and previous is None and operation["state"] == "unknown")
     baseline, predecessor = [], None
     if previous is not None:
         proof = json.loads(previous["proof"])
@@ -191,6 +197,7 @@ async def registrar_snapshot(binding, operation, source_key, source_fence, *, co
                 for r in await connection.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", operation["workspace_id"])
             ]
             require(1 <= len(rows) <= 20 and len({r["generation"] for r in rows}) == len(rows))
+            require(not components or len(rows) == 1)
             artifact = await connection.fetchrow(
                 "SELECT * FROM workspace_lifecycle_artifacts WHERE artifact_id=$1 AND org_id=$2 AND workspace_id=$3",
                 request.parameters["lifecycle_artifact_id"],
@@ -214,7 +221,9 @@ async def registrar_snapshot(binding, operation, source_key, source_fence, *, co
                     require(identity == old[row["generation"]])
                 else:
                     identity = (
-                        acquisition_identity(row, complete=complete)
+                        components_identity(row)
+                        if components
+                        else acquisition_identity(row, complete=complete)
                         if acquisition
                         else registrar_identity(row, complete=complete, retained_namespace=retained_namespace)
                     )
@@ -304,7 +313,7 @@ async def untouched(binding, operation, request, evidence=None):
         # positively revoked journal independently qualified by the owner.
         denied = evidence is not None and evidence["evidence_kind"] == DENIED_KIND
         retained = evidence is not None and evidence["evidence_kind"] == RETAINED_KIND
-        registrar = evidence is not None and evidence["evidence_kind"] in REVOKED_KINDS
+        registrar = evidence is not None and evidence["evidence_kind"] in {*REVOKED_KINDS, COMPONENTS_KIND}
         if registrar:
             snapshot = await registrar_snapshot(
                 binding,
@@ -313,6 +322,7 @@ async def untouched(binding, operation, request, evidence=None):
                 evidence["source_fence"],
                 retained_namespace=evidence["evidence_kind"] == NAMESPACE_KIND,
                 acquisition=evidence["evidence_kind"] == ACQUISITION_KIND,
+                components=evidence["evidence_kind"] == COMPONENTS_KIND,
             )
             require(snapshot["revoked_bootstrap"] == evidence["revoked_bootstrap"])
         elif denied or retained:
@@ -389,7 +399,7 @@ async def prove(db, store, binding, operation, lease, call, *, settled=False):
     if settled:
         async with operation_connect(binding) as connection:
             closure = await harness("settled_bootstrap").read(connection, operation, lease, call)
-        require(evidence["evidence_kind"] == ACQUISITION_KIND)
+        require(evidence["evidence_kind"] in {ACQUISITION_KIND, COMPONENTS_KIND})
     require(evidence.get("settled_bootstrap") == closure)
     authority = await run_in_threadpool(read_authority, credential[0])
     if "attempt_extension" in evidence:
@@ -463,7 +473,7 @@ async def prove(db, store, binding, operation, lease, call, *, settled=False):
     require(await run_in_threadpool(read_authority, credential[0]) == authority)
     require(await untouched(binding, operation, request, evidence) == artifact_digest)
     denied = evidence["evidence_kind"] == DENIED_KIND
-    registrar = evidence["evidence_kind"] in REVOKED_KINDS
+    registrar = evidence["evidence_kind"] in {*REVOKED_KINDS, COMPONENTS_KIND}
     created = registrar and evidence["revoked_bootstrap"]["current_generation"] is not None
     return {
         "evidence_kind": evidence["evidence_kind"],
@@ -477,7 +487,11 @@ async def prove(db, store, binding, operation, lease, call, *, settled=False):
                 "revoked_bootstrap": evidence["revoked_bootstrap"],
                 "bootstrap_grants_created": created,
                 "bootstrap_journal_revoked": True,
-                "bootstrap_components_started": evidence["evidence_kind"] in {NAMESPACE_KIND, ACQUISITION_KIND},
+                "bootstrap_components_started": evidence["evidence_kind"] in {NAMESPACE_KIND, ACQUISITION_KIND, COMPONENTS_KIND},
+                **(
+                    {"bootstrap_components_retained": True, "bootstrap_admission_started": False}
+                    if evidence["evidence_kind"] == COMPONENTS_KIND else {}
+                ),
             }
             if registrar
             else {}
