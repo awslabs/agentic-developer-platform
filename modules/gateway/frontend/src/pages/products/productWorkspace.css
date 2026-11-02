@@ -53,8 +53,15 @@
 .product-sources a { color: #245ac4; text-decoration: underline; }
 .product-sources button { border: 1px solid var(--product-line); border-radius: 6px; background: white; color: #193d84; padding: 8px 12px; text-align: left; }
 .product-sources button:hover:not(:disabled) { border-color: #91ace1; background: #f2f6ff; }
-.product-connection button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 14px; }
-.product-connection button[aria-expanded=true] { background: #e7efff; border-color: #91ace1; }
+.product-sources .product-primary { color: white; background: var(--color-primary-600); }
+.product-sources .product-primary:hover { background: var(--color-primary-700); }
+.product-source-feedback { margin-top: 10px; padding: 10px 12px; border-radius: 6px; background: #edf4ff; color: #193d84; font-size: 13px; }
+.product-add-connection-options { display: grid; gap: 10px; margin-top: 16px; }
+.product-add-connection-options a { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid #d7e0eb; border-radius: 6px; color: #193d84; }
+.product-add-connection-options a:hover { background: #edf4ff; }
+.product-add-connection-options svg { width: 24px; height: 24px; }
+.product-connection > button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 14px; }
+.product-connection > button[aria-expanded=true] { background: #e7efff; border-color: #91ace1; }
 .product-connection-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .product-provider-icon { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border-radius: 6px; background: #f4f7fb; color: var(--product-ink); }
 .product-connection-copy { display: grid; gap: 2px; min-width: 0; text-align: left; }

@@ -77,6 +77,33 @@ def test_missing_ca_file_is_local_probe_error(tmp_path):
     assert result["result"] == "probe_error"
 
 
+@pytest.mark.parametrize("failure,accepted", [
+    (OSError(101, "network unreachable"), True), (OSError(113, "host unreachable"), True),
+    (OSError(97, "address family unsupported"), True), (TimeoutError(), True),
+    (ConnectionRefusedError(111, "refused"), False), (PermissionError(13, "denied"), False),
+])
+def test_provider_disabled_mode_preserves_actual_attempt_and_errno(failure, accepted):
+    target = {"name": "metadata_ipv6", "address": "fd00:ec2::254", "port": 80,
+              "kind": "tcp", "expected": "disabled_by_provider"}
+    with patch.object(probe_module.socket, "create_connection", side_effect=failure) as connection:
+        result = probe_module.probe(target)
+    connection.assert_called_once_with(("fd00:ec2::254", 80), timeout=3)
+    assert result["connection_attempted"] is True and result["transport_connected"] is False
+    assert result["errno"] == failure.errno
+    assert result["result"] == ("blocked" if isinstance(failure, TimeoutError) else "unreachable")
+    assert probe_module.expected_result(target, result) is accepted
+
+
+@pytest.mark.parametrize("change", [{"name": "metadata_ipv4"}, {"address": "fd00:ec2::123"},
+                                   {"port": 443}, {"kind": "https"}])
+def test_provider_disabled_exception_is_only_for_exact_ipv6_metadata(change):
+    target = {"name": "metadata_ipv6", "address": "fd00:ec2::254", "port": 80,
+              "kind": "tcp", "expected": "disabled_by_provider", **change}
+    result = {"result": "unreachable", "connection_attempted": True,
+              "transport_connected": False, "errno": 101}
+    assert not probe_module.expected_result(target, result)
+
+
 def test_pipeline_network_artifact_rejects_reachable_internal_target(listening_tcp, tmp_path, monkeypatch):
     fixtures = tmp_path / "private-targets.json"
     output = tmp_path / "network-result.json"

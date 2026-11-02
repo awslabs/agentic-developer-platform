@@ -290,8 +290,9 @@ def test_host_order_cannot_be_hidden_inside_one_iso_microsecond(sample):
         verifier.verify(fixtures, evidence, now=NOW)
 
 
-def test_lifecycle_job_and_failed_instance_are_checked_from_provider(sample):
-    fixtures, evidence = sample
+@pytest.mark.parametrize('fixture_name', ['sample', 'ipv4_only_sample'])
+def test_lifecycle_job_and_failed_instance_are_checked_from_provider(request, fixture_name):
+    fixtures, evidence = request.getfixturevalue(fixture_name)
     start, end = evidence["started_at"], evidence["completed_at"]
     attempts = evidence["cold_starts"] + [evidence["daemon_restart"]]
     jobs = {row["job_id"]: {"id": row["job_id"], "name": "network-isolation", "status": "success",
@@ -794,4 +795,100 @@ def test_protocol_and_local_failures_cannot_pass_network_denial(sample, result, 
     scope, evidence = sample
     evidence["probes"][0].update(result=result, transport_connected=connected)
     with pytest.raises(verifier.IncompleteEvidence, match="denied_destination_reachable"):
+        verifier.verify(scope, evidence, now=NOW)
+
+
+@pytest.fixture
+def ipv4_only_sample(sample):
+    scope, evidence = sample
+    next(row for row in scope['network_targets'] if row['name'] == 'metadata_ipv6')['expected'] = 'disabled_by_provider'
+    next(row for row in evidence['probes'] if row['name'] == 'metadata_ipv6').update(
+        result='unreachable', errno=101, error_kind='OSError', connection_attempted=True)
+    next(row for row in evidence['independent_target_controls'] if row['name'] == 'metadata_ipv6').update(
+        reachable=False, source='ec2_and_autoscaling_api', result='disabled_by_provider')
+    for row in evidence['cold_starts'] + [evidence['daemon_restart']]:
+        row['metadata_ipv6_result'] = 'disabled_by_provider'
+    # The network suite has its own instance and independently retained console.
+    network = copy.deepcopy(evidence['host_histories'][0])
+    network['scope']['instance']['instance_id'] = 'i-5'
+    for record in network['records']:
+        if 'job_id' in record['data']:
+            record['data']['job_id'] = evidence['network_job_id']
+    evidence['host_histories'].append(network)
+    evidence['hosts'].append({**evidence['hosts'][0], 'instance_id': 'i-5'})
+    guard_sha = hashlib.sha256((ROOT.parents[1] / 'runners/templates/job-user-data.sh.tftpl').read_bytes()).hexdigest()
+    for history in evidence['host_histories']:
+        for record in history['records']:
+            if 'host_enforcement' in record['data']:
+                record['data']['host_enforcement'].update(guard_sha256=guard_sha, policy_sha256='b' * 64)
+        for snapshot in history['snapshots']:
+            snapshot['record_sha256s'] = record_hashes(history['records'])
+            snapshot['ipv6_metadata'] = {
+                'source': 'ec2_and_autoscaling_api', 'result': 'disabled_by_provider',
+                **{key: scope[key] for key in ('run_id', 'source_revision', 'account_id')},
+                'started_at': snapshot['provider_timestamp'], 'observed_at': snapshot['observed_at'],
+                'aws_request_ids': {key: 'synthetic-request' for key in ('ec2_instance', 'asg_membership', 'ec2_launch_template')},
+                'instance': {'instance_id': history['scope']['instance']['instance_id'], 'ami_id': scope['ami_id'],
+                             'vpc_id': scope['vpc_id'], 'subnet_id': scope['private_subnet_ids'][0],
+                             'metadata_ipv6': 'disabled', 'metadata_state': 'applied', 'http_tokens': 'required',
+                             'instance_profile': None, 'interfaces': [{'id': 'eni-a', 'ipv6_addresses': []}]},
+                'asg_name': scope['asg_names'][0],
+                'launch_template': {'id': 'lt-a', 'version': 1, 'ami_id': scope['ami_id'],
+                                    'metadata_ipv6': 'disabled', 'http_tokens': 'required', 'instance_profile': None},
+            }
+    return scope, evidence
+
+
+def test_ipv4_only_mode_requires_distinct_executed_provider_result(ipv4_only_sample):
+    scope, evidence = ipv4_only_sample
+    result = verifier.verify(scope, evidence, now=NOW)
+    assert result['verdict'] == 'pass' and result['metadata_ipv6'] == 'disabled_by_provider'
+    assert result['network_cases'] == 15
+    assert next(row for row in evidence['probes'] if row['name'] == 'metadata_ipv6')['result'] == 'unreachable'
+
+
+@pytest.mark.parametrize('mutation,reason', [
+    (lambda e: e['host_histories'][0]['snapshots'][0].pop('ipv6_metadata'), 'ipv6_provider_receipt_missing'),
+    (lambda e: e['host_histories'][0]['snapshots'][0]['ipv6_metadata']['instance'].update(metadata_ipv6='enabled'), 'ipv6_provider_receipt_invalid'),
+    (lambda e: e['host_histories'][0]['snapshots'][0]['ipv6_metadata']['instance'].update(metadata_state='pending'), 'ipv6_provider_receipt_invalid'),
+    (lambda e: e['host_histories'][0]['snapshots'][0]['ipv6_metadata']['instance'].update(instance_id='i-b'), 'ipv6_provider_receipt_invalid'),
+    (lambda e: e['host_histories'][0]['snapshots'][0]['ipv6_metadata']['instance'].update(instance_profile='unexpected'), 'ipv6_provider_receipt_invalid'),
+    (lambda e: e['host_histories'][0]['snapshots'][0]['ipv6_metadata']['instance']['interfaces'][0].update(ipv6_addresses=['2001:db8::1']), 'ipv6_provider_receipt_invalid'),
+    (lambda e: e['host_histories'][0]['snapshots'][0]['ipv6_metadata']['launch_template'].update(metadata_ipv6='enabled'), 'ipv6_provider_receipt_invalid'),
+    (lambda e: e['host_histories'][0]['snapshots'][0]['ipv6_metadata']['launch_template'].update(version='$Latest'), 'ipv6_provider_receipt_invalid'),
+    (lambda e: e['host_histories'][0]['snapshots'][0]['ipv6_metadata'].update(run_id='other'), 'ipv6_provider_receipt_invalid'),
+    (lambda e: e['host_histories'][0]['snapshots'][0]['ipv6_metadata'].update(started_at='2025-01-01T00:00:00Z'), 'ipv6_provider_receipt_invalid'),
+    (lambda e: e['host_histories'][0]['snapshots'][0]['ipv6_metadata']['aws_request_ids'].pop('ec2_launch_template'), 'ipv6_provider_receipt_invalid'),
+    (lambda e: e['host_histories'][0]['records'][0]['data']['host_enforcement'].update(guard_sha256='f'*64), 'ipv6_host_enforcement_unverified'),
+    (lambda e: e['daemon_restart'].pop('metadata_ipv6_result'), 'ipv6_lifecycle_result_missing'),
+    (lambda e: e['host_histories'].pop(), 'host_histories_missing'),
+])
+def test_ipv4_only_metadata_counterexamples_fail_closed(ipv4_only_sample, mutation, reason):
+    scope, evidence = ipv4_only_sample
+    mutation(evidence)
+    for history in evidence['host_histories']:
+        history['snapshots'][0]['record_sha256s'] = record_hashes(history['records'])
+    with pytest.raises(verifier.IncompleteEvidence, match=reason):
+        verifier.verify(scope, evidence, now=NOW)
+
+
+@pytest.mark.parametrize('change', [
+    {'connection_attempted': False}, {'transport_connected': True}, {'result': 'allowed'},
+    {'result': 'skipped'}, {'result': 'blocked', 'error_kind': 'OSError'}, {'errno': 111},
+])
+def test_ipv4_only_probe_still_must_execute_without_connection(ipv4_only_sample, change):
+    scope, evidence = ipv4_only_sample
+    next(row for row in evidence['probes'] if row['name'] == 'metadata_ipv6').update(change)
+    with pytest.raises(verifier.IncompleteEvidence, match='denied_destination_reachable'):
+        verifier.verify(scope, evidence, now=NOW)
+
+
+@pytest.mark.parametrize('name', ['metadata_ipv4', 'cluster_api', 'internet'])
+def test_ipv4_only_exception_cannot_hide_other_missing_controls(ipv4_only_sample, name):
+    scope, evidence = ipv4_only_sample
+    next(row for row in evidence['independent_target_controls'] if row['name'] == name)['reachable'] = False
+    with pytest.raises(verifier.IncompleteEvidence, match='negative_destination_not_listening'):
+        verifier.verify(scope, evidence, now=NOW)
+    next(row for row in scope['network_targets'] if row['name'] == name)['expected'] = 'disabled_by_provider'
+    with pytest.raises(verifier.IncompleteEvidence, match='fixture_schema_invalid'):
         verifier.verify(scope, evidence, now=NOW)

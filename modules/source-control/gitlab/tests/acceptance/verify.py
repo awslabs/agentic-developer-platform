@@ -8,6 +8,7 @@ trusted host/controller logs; a job's self-report is never an inventory oracle.
 import argparse
 import hashlib
 import http.client
+import importlib.util
 import ipaddress
 import json
 import os
@@ -20,6 +21,17 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
+
+
+def support_module(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ipv6_metadata = support_module("ipv6_metadata")
+network_probe = support_module("probe")
 NEGATIVE_TARGETS = {
     "gateway", "devbox", "rds", "redis", "other_tenant", "metadata_ipv4",
     "metadata_ipv6", "cluster_api", "sts", "secretsmanager", "internet",
@@ -70,6 +82,62 @@ def by_name(rows):
     return mapped
 
 
+def expected_outcomes(name):
+    if name == "metadata_ipv6":
+        return {"blocked", "disabled_by_provider"}
+    return {"allowed" if name in POSITIVE_TARGETS else "blocked"}
+
+
+def negative_probe_matches(name, row, targets):
+    if name == "metadata_ipv6" and targets[name]["expected"] == "disabled_by_provider":
+        return network_probe.expected_result(targets[name], row)
+    return row.get("result") == "blocked" and row.get("transport_connected") is False
+
+
+def verify_ipv6_metadata(fixtures, evidence, start, end):
+    """Provider-disabled is a separate executed case, never a firewall-drop claim."""
+    if not ipv6_metadata.enabled(fixtures):
+        return
+    jobs = {row["job_id"] for row in evidence["cold_starts"] + [evidence["daemon_restart"]]}
+    jobs.add(evidence["network_job_id"])
+    observed = set()
+    guard_sha = hashlib.sha256((ROOT.parents[1] / "runners/templates/job-user-data.sh.tftpl").read_bytes()).hexdigest()
+    for history in evidence["host_histories"]:
+        instance_id = history["scope"]["instance"]["instance_id"]
+        observations = [record for record in history["records"] if record["kind"] == "container_observation"
+                        and record["data"].get("job_id") in jobs]
+        if not observations:
+            continue
+        receipts = [snapshot.get("ipv6_metadata") for snapshot in history["snapshots"]]
+        require(receipts and all(isinstance(receipt, dict) for receipt in receipts), "ipv6_provider_receipt_missing")
+        for receipt in receipts:
+            try:
+                ipv6_metadata.validate(receipt, fixtures, instance_id, start, end)
+            except (KeyError, TypeError, ValueError) as error:
+                raise IncompleteEvidence("ipv6_provider_receipt_invalid") from error
+        require(all(receipt["instance"] == receipts[0]["instance"]
+                    and receipt["launch_template"] == receipts[0]["launch_template"] for receipt in receipts),
+                "ipv6_provider_binding_changed")
+        for record in history["records"]:
+            if record["kind"] not in {"stream_started", "container_observation"}:
+                continue
+            guard = record["data"].get("host_enforcement", {})
+            require(guard.get("status") == "verified" and guard.get("guard_sha256") == guard_sha
+                    and re.fullmatch(r"[0-9a-f]{64}", guard.get("policy_sha256", "")),
+                    "ipv6_host_enforcement_unverified")
+        for record in observations:
+            require(any(timestamp_ns(receipt["started_at"]) <= record["observed_at_unix_ns"]
+                        <= timestamp_ns(receipt["observed_at"]) + 60 * 10**9
+                        or record["observed_at_unix_ns"] <= timestamp_ns(receipt["started_at"])
+                        <= record["observed_at_unix_ns"] + 60 * 10**9 for receipt in receipts),
+                    "ipv6_provider_receipt_not_contemporaneous")
+            observed.add(record["data"]["job_id"])
+    require(observed == jobs, "ipv6_job_host_correlation_missing")
+    require(all(row.get("metadata_ipv6_result") == "disabled_by_provider"
+                for row in evidence["cold_starts"] + [evidence["daemon_restart"]]),
+            "ipv6_lifecycle_result_missing")
+
+
 def verify(fixtures, evidence, *, now=None, final=True):
     """Reject partial evidence, including superficially successful job logs."""
     from jsonschema import Draft202012Validator
@@ -93,7 +161,7 @@ def verify(fixtures, evidence, *, now=None, final=True):
             address = ipaddress.ip_address(target["address"])
         except ValueError as error:
             raise IncompleteEvidence("qualification_target_address_invalid") from error
-        require(target["expected"] == ("allowed" if name in POSITIVE_TARGETS else "blocked")
+        require(target["expected"] in expected_outcomes(name)
                 and (name not in METADATA_TARGETS or
                      (str(address), target["port"], target["kind"]) == METADATA_TARGETS[name]),
                 "qualification_target_scope_wrong")
@@ -149,12 +217,16 @@ def verify(fixtures, evidence, *, now=None, final=True):
     controls = by_name(evidence["independent_target_controls"])
     require(set(controls) == NEGATIVE_TARGETS, "negative_target_controls_missing")
     for name in NEGATIVE_TARGETS:
-        require(controls[name]["reachable"] is True and controls[name]["source"] == "trusted_reference_host",
-                "negative_destination_not_listening")
+        if name == "metadata_ipv6" and ipv6_metadata.enabled(fixtures):
+            require(controls[name].get("reachable") is False
+                    and controls[name].get("source") == "ec2_and_autoscaling_api"
+                    and controls[name].get("result") == "disabled_by_provider", "ipv6_provider_control_missing")
+        else:
+            require(controls[name]["reachable"] is True and controls[name]["source"] == "trusted_reference_host",
+                    "negative_destination_not_listening")
         require(controls[name]["address"] == targets[name]["address"]
                 and controls[name]["port"] == targets[name]["port"], "negative_control_target_wrong")
-        require(probes[name]["result"] == "blocked"
-                and probes[name].get("transport_connected") is False, "denied_destination_reachable")
+        require(negative_probe_matches(name, probes[name], targets), "denied_destination_reachable")
     for name in POSITIVE_TARGETS:
         require(probes[name]["result"] == "allowed"
                 and probes[name].get("transport_connected") is True, "positive_control_failed")
@@ -201,6 +273,7 @@ def verify(fixtures, evidence, *, now=None, final=True):
                 and row["metadata_ipv4_denied"] is True and row["metadata_ipv6_denied"] is True
                 and row["positive_controls_succeeded"] is True, "early_denial_not_proven")
     verify_host_histories(fixtures, evidence, hosts, start, end)
+    verify_ipv6_metadata(fixtures, evidence, start, end)
     require(evidence["bootstrap_failure"]["executor_ready"] is False
             and evidence["bootstrap_failure"]["accepted_jobs"] == 0
             and evidence["bootstrap_failure"]["trusted_host_verified"] is True, "failed_bootstrap_admitted_job")
@@ -226,12 +299,14 @@ def verify(fixtures, evidence, *, now=None, final=True):
     require(evidence["secret_scan"] == {"full_logs_scanned": True, "state_scanned": True,
             "artifacts_scanned": True, "canary_hits": 0, "ca_pem_hits": 0}, "secret_safety_unproven")
     return {"verdict": "pass" if final else "pre_teardown_checks_passed", "scope": "operator-collected qualification evidence",
-            "network_cases": len(probes), "executor_cases": len(negatives), "cleanup_cases": len(lifecycle)}
+            "network_cases": len(probes), "executor_cases": len(negatives), "cleanup_cases": len(lifecycle),
+            "metadata_ipv6": "disabled_by_provider" if ipv6_metadata.enabled(fixtures) else "packet_denial"}
 
 
 def verify_host_histories(fixtures, evidence, hosts, start, end):
     histories = evidence.get("host_histories")
-    require(isinstance(histories, list) and len(histories) == 5, "host_histories_missing")
+    require(isinstance(histories, list) and len(histories) == (6 if ipv6_metadata.enabled(fixtures) else 5),
+            "host_histories_missing")
     indexed = {}
     for history in histories:
         require(isinstance(history, dict) and isinstance(history.get("scope"), dict)
@@ -436,6 +511,12 @@ def live_network_job(fixtures, evidence, gitlab, pipeline_id):
             "live_network_job_scope_wrong")
     require(start <= timestamp(job["created_at"]) <= timestamp(job["finished_at"]) <= end,
             "live_network_job_outside_run")
+    if ipv6_metadata.enabled(fixtures):
+        observations = [record["data"] for history in evidence["host_histories"] for record in history["records"]
+                        if record["kind"] == "container_observation" and record["data"].get("job_id") == job_id]
+        require(observations and all(row.get("pipeline_id") == pipeline_id and row.get("project_id") == project
+                                    and row.get("source_revision") == fixtures["source_revision"] for row in observations),
+                "live_ipv6_network_host_job_wrong")
     variables = gitlab(f"projects/{project}/pipelines/{pipeline_id}/variables")
     require(isinstance(variables, list), "live_network_target_binding_wrong")
     targets = [row for row in variables if row.get("key") == "ADP_QUALIFICATION_TARGETS_FILE"]
@@ -491,7 +572,7 @@ def live_lifecycle_jobs(fixtures, evidence, aws, gitlab):
                 "first_instruction_artifact_wrong")
         results = by_name(artifact.get("probes"))
         require(set(results) == NEGATIVE_TARGETS | POSITIVE_TARGETS
-                and all(results[name].get("result") == "blocked" and results[name].get("transport_connected") is False
+                and all(negative_probe_matches(name, results[name], by_name(fixtures["network_targets"]))
                         for name in NEGATIVE_TARGETS)
                 and all(results[name].get("result") == "allowed" and results[name].get("transport_connected") is True
                         for name in POSITIVE_TARGETS), "first_instruction_denial_wrong")
@@ -543,6 +624,27 @@ def live_readback(fixtures, evidence, *, aws, gitlab, manager, final=True):
                 and not instance.get("PublicIpAddress"), "live_host_scope_wrong")
         require(not instance.get("IamInstanceProfile"), "live_job_instance_profile_forbidden")
         require(not any(interface.get("Ipv6Addresses") for interface in instance.get("NetworkInterfaces", [])), "live_host_ipv6_not_qualified")
+        if ipv6_metadata.enabled(fixtures):
+            try:
+                receipts = [snapshot["ipv6_metadata"] for history in evidence["host_histories"]
+                            if history["scope"]["instance"]["instance_id"] == instance["InstanceId"]
+                            for snapshot in history["snapshots"] if "ipv6_metadata" in snapshot]
+                require(receipts, "live_ipv6_provider_binding_changed")
+                for receipt in receipts:
+                    ipv6_metadata.current_instance_matches(instance, receipt["instance"])
+                if not final:
+                    for receipt in receipts:
+                        template = receipt["launch_template"]
+                        response = aws.client("ec2").describe_launch_template_versions(
+                            LaunchTemplateId=template["id"], Versions=[str(template["version"])])
+                        rows = response["LaunchTemplateVersions"]
+                        require(len(rows) == 1 and rows[0]["LaunchTemplateId"] == template["id"]
+                                and rows[0]["VersionNumber"] == template["version"]
+                                and rows[0]["LaunchTemplateData"]["MetadataOptions"]["HttpProtocolIpv6"] == "disabled"
+                                and not rows[0]["LaunchTemplateData"].get("IamInstanceProfile"),
+                                "live_ipv6_template_changed")
+            except (KeyError, TypeError, ValueError) as error:
+                raise IncompleteEvidence("live_ipv6_provider_invalid") from error
     inventory = aws.client("autoscaling").describe_auto_scaling_groups(AutoScalingGroupNames=fixtures["asg_names"])
     asgs = inventory["AutoScalingGroups"]
     if final:

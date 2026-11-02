@@ -17,6 +17,7 @@ import stat
 
 import host_journal as journal
 import host_observation as host
+import ipv6_metadata
 
 
 def parse_console(console_output, *, expected_hash=None):
@@ -103,6 +104,8 @@ def collect(fixtures, instance_id, session, previous=None):
     scope = {"run_id": fixtures["run_id"], "source_revision": fixtures["source_revision"],
              "account_id": fixtures["account_id"], "instance": instance, "observer_sha256": journal.source_hash()}
     host.require(previous is None or previous.get("scope") == scope, "retained_host_scope_changed")
+    metadata = (ipv6_metadata.collect(fixtures, instance_id, ec2, session.client("autoscaling"))
+                if ipv6_metadata.enabled(fixtures) else None)
     result = ec2.get_console_output(InstanceId=instance_id, Latest=True)
     host.require(result.get("InstanceId") == instance_id and isinstance(result.get("Output"), str),
                  "provider_console_not_available")
@@ -124,6 +127,8 @@ def collect(fixtures, instance_id, session, previous=None):
                 "record_sha256s": [hashlib.sha256(json.dumps(record, sort_keys=True,
                                     separators=(",", ":")).encode()).hexdigest() for record in incoming],
                 "problems": problems}
+    if metadata is not None:
+        snapshot["ipv6_metadata"] = metadata
     host.require(snapshot["aws_request_id"], "provider_request_identity_missing")
     return {"scope": scope, "records": records,
             "snapshots": (previous or {}).get("snapshots", []) + [snapshot],

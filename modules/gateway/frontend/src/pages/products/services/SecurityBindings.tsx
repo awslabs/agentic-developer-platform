@@ -117,7 +117,7 @@ export default function SecurityBindings({ productId, projectId, configuration, 
   return <section aria-label="Security bindings" className="blueprint-card product-card space-y-4">
     <h3>Provider binding</h3>
     <p>Configuration is separate from provider setup. Create or link only when the selected AWS connection, region and delegation are ready.</p>
-    <p>Provider setup consent must be granted through the supported owner-consent API or CLI. This panel does not grant or renew it.</p>
+    <p>Before creating or linking a binding, use Owner consent in Setup to review and authorize the saved configuration. Consent and provider setup are separate actions.</p>
     {error && <p role="alert">{error}</p>}
     {uncertain && <button type="button" disabled={busy} onClick={() => void submit(uncertain.request, uncertain.etag, uncertain.receipt)}>Retry original receipt</button>}
     {!configuration && <p>Save a Security configuration before managing bindings.</p>}

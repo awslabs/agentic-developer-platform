@@ -108,7 +108,7 @@ The same stable acceptance/scenario IDs now use these observation sources:
 | Stable IDs | Required behavior and independent evidence |
 |---|---|
 | #9276 AC-01; #9285 AC-01; EC-02 | GitLab A job reports its expected group runner; identical-tag B stays pending for five minutes while A works, then cancel B. Correlate GitLab job ID with manager logs and owned EC2 instance ID; job output is not its own sole oracle. |
-| #9276 AC-02; #9285 AC-02; EC-03 | Actual Docker job cannot reach gateway, Dev Box, RDS/Redis, other tenants, metadata IPv4/IPv6, cluster API/STS/SM, arbitrary internet/proxy or DNS bypass. Confirm listening negative targets independently and successful GitLab/cache controls. Verify container inspect/configuration and attempted privilege/host/socket/identity/image overrides through the real executor. |
+| #9276 AC-02; #9285 AC-02; EC-03 | Actual Docker job cannot reach gateway, Dev Box, RDS/Redis, other tenants, metadata IPv4/IPv6, cluster API/STS/SM, arbitrary internet/proxy or DNS bypass. Confirm listening negative targets independently and successful GitLab/cache controls; the approved IPv4-only metadata amendment below is the sole exception to the listening IPv6 reference target. Verify container inspect/configuration and attempted privilege/host/socket/identity/image overrides through the real executor. |
 | #9276 AC-03; #9285 AC-01; EC-02 | Within 15 minutes of legal/failed/cancelled jobs, every owned ASG has zero desired/current/pending/terminating job instances and EC2 inventory has no owned nonterminated instance; manager Deployment stays READY 1/1. Include manager-loss cleanup. Empty Kubernetes job namespaces are not EC2 lifecycle evidence. |
 | #9276 AC-04; EC-04 | Post-S1 instance plans at fixed source/private inputs are no-op with runners absent, present and after authorized teardown; inspect state/resource ownership and revoke runner tokens before cleanup. |
 | #9276 AC-05; EC-04 | Real loader/manager/helper wrong or missing CA fails, correct-root/name succeeds, cross-origin redirect and insecure settings fail; waited apply fails readiness and never activates the runner. |
@@ -141,3 +141,22 @@ can preserve the active assignment. No direct database edits or gate bypass.
 Agent-run and flow spending limits remain unchanged. They do not cover or approve
 EC2 infrastructure spending. Live target/fixtures, exact IAM handoff, reviewed
 saved plans and full qualification remain outstanding before activation.
+
+
+## IPv4-only metadata qualification amendment
+
+For an existing IPv4-only VPC, IPv6 metadata qualification may use the explicit
+`disabled_by_provider` mode. Terraform disables `http_protocol_ipv6`; fresh EC2
+instance and exact ASG launch-template-version observations must both confirm
+that setting, no job IPv6 interfaces and no job IAM profile. Each observation
+is tied to the same run, source, instance and AWS request identity. The trusted
+host must verify the pinned IPv6-deny policy before admission and after the
+required Docker/firewall restart. The actual job still executes its IPv6
+metadata connection attempt and retains the real outcome and errno. The
+verifier rejects stale/missing/mismatched observations and reachable transports.
+
+This is a distinct provider-disabled result, never a skip, N/A or an invented
+firewall timeout. Every other target retains its listening control and packet
+denial requirements. Cold starts, restart, bootstrap failure, identity, cleanup,
+instance independence, deployment and teardown gates remain required. See the
+module runner runbook for the concrete evidence fields and collection order.

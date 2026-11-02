@@ -156,6 +156,19 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
                     await self.operation.dispatch()
         self.assertNotIn(("POST", "projects/17/pipeline"), self.admin.calls)
 
+    async def test_ipv4_only_mode_is_bound_to_the_exact_pipeline_target(self):
+        payload = json.loads(self.targets.read_text())
+        next(row for row in payload['targets'] if row['name'] == 'metadata_ipv6')['expected'] = 'disabled_by_provider'
+        self.targets.write_text(json.dumps(payload))
+        self.operation = dispatch.Qualification(self.config, self.lock, self.admin, self.journal)
+        await self.operation.dispatch()
+        bound = next(row for row in self.admin.pipelines[0]['variables'] if row['key'] == 'ADP_QUALIFICATION_TARGETS_FILE')
+        self.assertEqual(json.loads(bound['value']), payload)
+        next(row for row in payload['targets'] if row['name'] == 'metadata_ipv4')['expected'] = 'disabled_by_provider'
+        self.targets.write_text(json.dumps(payload))
+        with self.assertRaisesRegex(dispatch.DispatchError, 'qualification_targets_invalid'):
+            dispatch.target_payload(self.config)
+
     async def test_pipeline_file_binding_cannot_be_replaced_with_environment_variable(self):
         await self.operation.dispatch()
         variables = self.admin.pipelines[0]["variables"]

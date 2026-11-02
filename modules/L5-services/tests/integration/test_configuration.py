@@ -681,10 +681,13 @@ async def test_transform_gateway_binding_scope_denial(transform_binding_scenario
         grant.revision += 1
         await session.commit()
     assert (await client.get(product["path"])).status_code == 200
-    for response in (await client.get(path + "/binding-operations/" + operation_id),
-                     await client.get(path + "/bindings"),
-                     await client.get(path + "/bindings/fictional-binding"),
-                     await client.post(path + "/binding-operations", json=body, headers=headers),
+    # Revoking execution consent leaves authorized setup metadata visible.
+    operation = await client.get(path + "/binding-operations/" + operation_id)
+    assert operation.status_code == 200 and operation.json()["operation_id"] == operation_id
+    bindings = await client.get(path + "/bindings")
+    assert bindings.status_code == 200 and bindings.json() == {"items": []}
+    assert (await client.get(path + "/bindings/fictional-binding")).status_code == 404
+    for response in (await client.post(path + "/binding-operations", json=body, headers=headers),
                      await client.post(path + "/binding-operations/" + operation_id + "/reconcile",
                                        json={"reason": "Replay"}, headers={"Idempotency-Key": "transform_reconcile_replay_01"})):
         assert response.status_code == 403, response.text

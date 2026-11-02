@@ -41,6 +41,9 @@ def test_operator_examples_supply_every_required_private_collection_argument():
     assert "--prepare" in dispatch[0] and "--dispatch" in dispatch[1]
     assert "--job-id" in next(block for block in blocks if "tests/acceptance/poll_pending.py" in block)
     assert "--stage pre-teardown" in next(block for block in blocks if "tests/acceptance/verify.py" in block)
+    example = next(block for block in blocks if "tests/acceptance/verify.py" in block)
+    assert set(re.findall(r'--host-history "\$(HOST_[A-Z_0-9]+)"', example)) == {
+        "HOST_COLD_1", "HOST_COLD_2", "HOST_COLD_3", "HOST_FAILED", "HOST_RESTART", "HOST_NETWORK"}
     assert "`targets_file`" in RUNBOOK.read_text()
     assert "`run_id`/`targets` JSON" in RUNBOOK.read_text()
 
@@ -77,7 +80,8 @@ def test_network_scope_and_refusal_instructions_match_checked_source():
     assert "another address in the same IP family is not" in contents
     assert "only 0 allowed" in contents and "services_limit=0" not in contents
     assert "runner_system_failure" in contents and "no build container" in contents
-    assert "stop and request an" in contents and "approved evidence amendment" in contents
+    assert "disabled_by_provider" in contents and "exact launch-template-version" in contents
+    assert "no IAM profile" in contents and "a job report cannot" in contents.replace("\n", " ")
 
 
 def test_bounded_private_evidence_and_lifecycle_stay_explicit():

@@ -1,6 +1,72 @@
 import { test, expect, type Page } from '@playwright/test';
 
 for (const width of [390, 1440]) {
+  test(`product connections at ${width}px show actions and feedback beside the source`, async ({ page }, testInfo) => {
+    const api = await installFixture(page);
+    const scope = '/api/v1/products/product-1/projects/project-1';
+    api.profiles.set('product-1', {
+      tenant_id: 'tenant-a', product_id: 'product-1', project_id: 'project-1', revision: 1, configuration: {},
+      product: { name: 'Release Planner', purpose: 'Plan releases', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'actor-a' } },
+    });
+    const connections = Array.from({ length: 8 }, (_, index) => ({
+      connection_ref: { kind: 'github_installation', id: `connection-${index}` }, provider: 'github',
+      label: `GitHub ${index + 1}`, health: 'healthy', coverage: 'complete', capabilities: ['repository'],
+    }));
+    const resources = Array.from({ length: 10 }, (_, index) => ({
+      kind: 'repository', namespace: 'example-org', native_id: `repo-${index}`, name: `repository-${index}`, source_revision: 'revision-1',
+    }));
+    let releaseDiscovery!: () => void;
+    const discovery = new Promise<void>(resolve => { releaseDiscovery = resolve; });
+    let releaseSelection!: () => void;
+    const selection = new Promise<void>(resolve => { releaseSelection = resolve; });
+    const binding = { id: 'binding-1', project_id: 'project-1', status: 'healthy' };
+    let selected = false;
+    await page.route('**/api/**', async route => {
+      const url = new URL(route.request().url());
+      const respond = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+      if (url.pathname === `${scope}/sources`) {
+        if (!url.searchParams.has('connection_id')) return respond({ items: connections, next_cursor: null });
+        await discovery;
+        return respond({ items: [{ ...connections[0], resources }] });
+      }
+      if (url.pathname === `${scope}/bindings`) {
+        if (route.request().method() === 'GET') return respond({ items: selected ? [binding] : [] });
+        expect(route.request().postDataJSON()).toMatchObject({ kind: 'repository', native_id: 'repo-0', connection_ref: connections[0].connection_ref });
+        await selection;
+        selected = true;
+        return respond(binding);
+      }
+      return route.fallback();
+    });
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto('/products/product-1/projects/project-1');
+    await page.getByRole('button', { name: /^Connect your tools/ }).click();
+    const sources = page.getByRole('region', { name: 'Project sources', exact: true });
+    await sources.getByRole('button', { name: 'Add connection', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add connection', exact: true });
+    await expect(dialog.getByRole('link', { name: 'AWS account' })).toHaveAttribute('href', '/settings/credentials/aws/connect');
+    await dialog.getByRole('button', { name: 'Close modal' }).click();
+    const inspect = sources.getByRole('button', { name: /Inspect GitHub 1/ });
+    await inspect.click();
+    await expect(sources.getByText('Loading sources…', { exact: true })).toBeInViewport();
+    await expect(inspect).toBeDisabled();
+    releaseDiscovery();
+    const resource = sources.getByRole('group', { name: 'repository: repository-0', exact: true });
+    await resource.getByRole('button', { name: 'Select repository', exact: true }).click();
+    await expect(resource.getByRole('status')).toHaveText('Selecting repository…');
+    await expect(resource.getByRole('status')).toBeInViewport();
+    releaseSelection();
+    await expect(resource.getByRole('status')).toHaveText('Selected repository for this Project.');
+    await expect(resource.getByRole('status')).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`connections-${width}.png`) });
+    await sources.getByRole('button', { name: 'Add connection', exact: true }).click();
+    await dialog.getByRole('link', { name: 'GitHub', exact: true }).click();
+    await expect(page).toHaveURL(/\/settings\/connections$/);
+  });
+}
+
+for (const width of [390, 1440]) {
   test(`financial planning at ${width}px updates workspace progress`, async ({ page }, testInfo) => {
     const api = await installFixture(page);
     const scope = '/api/v1/products/product-1/projects/project-1';
