@@ -14,6 +14,7 @@ from decimal import Decimal
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select, update
 
+from src.agentauth.chat_crew_run import CrewRunConflictError
 from src.cloud_desktop.host_identity import current_host, ec2_crew_allowed, store_host_fingerprint
 from src.shared.models.crew_checkpoint import CrewCheckpoint
 from src.shared.models.crew_executor import CrewExecutor
@@ -945,7 +946,52 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
         instance.readiness_class = "crew_ready"
         instance.error_class = None
         await db.commit()
+        # #9455: the gateway refuses every host route (403) while the run is still `provisioning`,
+        # and until now the only path that activated it was the owner's own target resolution
+        # (publish_host_lease behind GET /crew/target or the Crew dashboard). The host cannot reach
+        # that path, so a plain start left Kiro Crew and the owner shell dead for 11–14 minutes on
+        # dev (2026-11-01 20:44–20:58, 2026-11-02 06:19–06:31) until somebody opened the dashboard.
+        # Activate here, immediately after the attestation that proves the host is ready.
+        await activate_attested_run(store, box=box, instance=instance, run_id=access.provider_session_ref)
         return True
+
+
+async def activate_attested_run(store, *, box, instance, run_id) -> bool:
+    """Move the attested host run from ``provisioning`` to ``active`` so its own routes are admitted.
+
+    Idempotent: a run another path already activated (the owner opened the dashboard first) is
+    reported as success. A refused activation is logged and leaves the lazy owner-side path as the
+    fallback; readiness itself is already committed by the caller.
+    """
+    if store is None or not getattr(store, "host_role_arn", None) or not run_id:
+        return False
+    now = int(datetime.now(UTC).timestamp())
+    try:
+        await asyncio.to_thread(
+            store.activate_for_host,
+            run_id=run_id, tenant_id=box.org_id, user_id=box.user_id, session_id=box.id,
+            lease_generation=box.machine_generation, target_ref=instance.provider_instance_id,
+            deployment_id=box.deployment_id, now=now,
+        )
+    except CrewRunConflictError as error:
+        current = await asyncio.to_thread(store.read_run, run_id)
+        if current is not None and current.get("status") == "active":
+            logger.info("dev-box host run already active: box=%s run=%s", box.id, run_id)
+            return True
+        logger.warning(
+            "dev-box host run activation refused after readiness: box=%s instance=%s run=%s generation=%s status=%s reason=%s",
+            box.id, instance.provider_instance_id, run_id, box.machine_generation,
+            current.get("status") if current else None, error,
+        )
+        return False
+    except (ClientError, BotoCoreError) as error:
+        logger.warning("dev-box host run activation failed after readiness: box=%s run=%s error=%s", box.id, run_id, error)
+        return False
+    logger.info(
+        "dev-box host run activated after readiness: box=%s instance=%s run=%s generation=%s",
+        box.id, instance.provider_instance_id, run_id, box.machine_generation,
+    )
+    return True
 
 
 async def deliver_sealed_enrollment(db, ec2, ssm, box, instance, device, ciphertext, *, launch_template):

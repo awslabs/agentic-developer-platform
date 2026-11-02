@@ -225,6 +225,15 @@ async def set_agent_run_id_from_header(request: Request) -> str | None:
                 or row.get("is_human_rooted") is not True
                 or row.get("root_human_id") != row.get("user_id")
             ):
+                if row.get("status") == "provisioning":
+                    # #9455: a host attested ready but never activated looked like a silent outage
+                    # (every route 403, nothing logged anywhere). Name it.
+                    logger.warning(
+                        "host run %s is still provisioning; refusing host route %s for instance %s",
+                        str(agent_run_id)[:8],
+                        route.path if route is not None else request.url.path,
+                        row.get("target_ref"),
+                    )
                 raise HTTPException(403, "Host run is not authorized")
             caller = verified_caller_identity(request)
             instance_id = caller.rsplit("/", 1)[-1] if caller else None
