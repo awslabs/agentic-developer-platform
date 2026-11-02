@@ -118,7 +118,11 @@ func (m *Manager) inspectTarget(ctx context.Context, target Target) string {
 	if target.Provisional {
 		return "observed_execution_unavailable"
 	}
-	if m.config.EnableExecution {
+	// Health reporting uses its own scoped credential. Native lifecycle workers
+	// execute outside this manager and do not configure its execution socket.
+	// Keep the provisional return above: bootstrap discovery must never publish
+	// a heartbeat for a workspace that has not completed registration.
+	if m.config.EnableExecution || m.config.ObservationCredentialsDir != "" {
 		if m.config.ObservationCredentialsDir == "" {
 			return "observation_credential_unavailable"
 		}
