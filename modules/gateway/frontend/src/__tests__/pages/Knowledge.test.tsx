@@ -1,5 +1,5 @@
 /**
- * Component tests for the Knowledge management page.
+ * Component tests for the Context page.
  *
  * Issue #1794 (Story E of E10 #1736).
  */
@@ -99,7 +99,7 @@ function renderKnowledge(productId?: string) {
   );
 }
 
-describe('Knowledge Page', () => {
+describe('Context page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListAssets.mockResolvedValue(mockListResponse);
@@ -118,7 +118,7 @@ describe('Knowledge Page', () => {
   it('renders the page title and description', async () => {
     renderKnowledge();
 
-    expect(screen.getByText('Knowledge')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Context', exact: true })).toBeInTheDocument();
     expect(
       screen.getByText('Your personal information, available only to you.'),
     ).toBeInTheDocument();
@@ -294,16 +294,16 @@ describe('Knowledge Page', () => {
     expect(await screen.findByRole('heading', { name: 'acme/my-service' })).toBeInTheDocument();
   });
 
-  it('opens personal knowledge without sharing or category controls', async () => {
+  it('opens personal context without sharing or category controls', async () => {
     renderKnowledge();
     await screen.findByText('API Docs');
     expect(mockListAssets).toHaveBeenCalledWith(expect.objectContaining({ scope: 'personal', productId: undefined }));
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
-    expect(screen.getByRole('searchbox', { name: 'Search knowledge' })).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'Search context' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Bulk Upload' })).not.toBeInTheDocument();
   });
 
-  it('requests product knowledge using Product identity', async () => {
+  it('requests product context using Product identity', async () => {
     renderKnowledge('product-123');
     await screen.findByText('API Docs');
     expect(mockListAssets).toHaveBeenCalledWith({ scope: 'product', productId: 'product-123', search: undefined, page: 1, pageSize: 20 });
@@ -481,7 +481,7 @@ describe('Knowledge Page', () => {
     const view = render(<Knowledge productId="old-product" />);
     await screen.findByText('API Docs');
     await userEvent.type(screen.getByRole('searchbox'), 'API{Enter}');
-    expect(await screen.findByRole('status')).toHaveAttribute('aria-label', 'Searching knowledge');
+    expect(await screen.findByRole('status')).toHaveAttribute('aria-label', 'Searching context');
     view.rerender(<Knowledge productId="new-product" />);
     await screen.findByText('API Docs');
     await act(async () => finish({ items: [{ asset: mockAsset1, excerpt: 'Old product confidential snippet', heading: '' }], query: 'API' }));

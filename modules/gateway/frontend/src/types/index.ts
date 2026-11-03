@@ -696,6 +696,8 @@ export interface AssetCreateRequest {
   metadata?: Record<string, unknown>;
   scope: 'personal' | 'tenant' | 'product';
   product_id?: string;
+  source_binding_id?: string;
+  keep_updated?: boolean;
 }
 
 /** A GitHub repo from the picker API. */

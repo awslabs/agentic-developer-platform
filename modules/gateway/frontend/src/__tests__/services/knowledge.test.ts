@@ -100,7 +100,7 @@ describe('knowledge service', () => {
     ])('does not present unconfirmed ownership as shared Product information: %j', async (ownership) => {
       mockGet.mockResolvedValue({ items: [{ ...mockApiAsset, ...ownership }], total: 1 });
       await expect(listAssets({ scope: 'product', productId: 'product-one' })).rejects.toThrow(
-        "Could not confirm this Product's knowledge",
+        "Could not confirm this Product's context",
       );
     });
 

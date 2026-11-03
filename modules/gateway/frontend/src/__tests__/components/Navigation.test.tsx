@@ -307,7 +307,7 @@ describe('optional menu entries', () => {
     mockUsePermissions.mockReturnValue(permissions({ isPlatformAdmin: () => true }));
     mockUseFeatures.mockReturnValue({ tenant_org_links: enabled, knowledge: enabled, indexing: enabled });
     renderNavigation();
-    for (const label of ['Tenant Org Links', 'Knowledge', 'Indexing Status']) {
+    for (const label of ['Tenant Org Links', 'Context', 'Indexing Status']) {
       if (enabled) expect(screen.getByText(label)).toBeInTheDocument();
       else expect(screen.queryByText(label)).not.toBeInTheDocument();
     }

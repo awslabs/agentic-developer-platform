@@ -1,5 +1,5 @@
 /**
- * Knowledge Management Page — responsive asset list and detail cards.
+ * Context page — responsive asset list and detail cards.
  */
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
@@ -11,6 +11,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { AddAssetDialog } from '@/components/knowledge/AddAssetDialog';
 import { AssetStatusChips } from '@/components/knowledge/AssetStatusChips';
 import { AssetTypeIcon } from '@/components/knowledge/AssetTypeIcon';
+import { ProductSourcesPanel } from '@/components/knowledge/ProductSourcesPanel';
 import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
 import { useToast } from '@/contexts/ToastContext';
 import type { KnowledgeAsset } from '@/types';
@@ -227,16 +228,19 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       {/* Page header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          {productId ? <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Knowledge</h2>
-            : <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Knowledge</h1>}
+          {productId ? <h2 className="text-xl font-semibold text-gray-900 dark:text-white">Product Context</h2>
+            : <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Context</h1>}
           <p className="text-gray-600 dark:text-gray-400">
-            {productId ? 'Shared with the Product team and platform admins.' : 'Your personal information, available only to you.'}
+            {productId ? 'Shared product information, evidence, and insights for your team and agents.' : 'Your personal information, available only to you.'}
           </p>
+          {productId && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Shared with the Product team and platform admins.</p>}
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
           <Button onClick={() => setShowAddDialog(true)}>Add information</Button>
         </div>
       </div>
+
+      {productId && <ProductSourcesPanel key={productId} productId={productId} onChanged={() => void loadAssets()} />}
 
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section aria-label="Information" className={`min-w-0 ${selectedAssetId ? 'hidden xl:block' : ''}`}>
@@ -248,7 +252,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
               if (nextQuery === query) void loadAssets();
               else setQuery(nextQuery);
             }}>
-              <Input id="knowledge-search" type="search" label="Search knowledge" value={search}
+              <Input id="knowledge-search" type="search" label="Search context" value={search}
                 placeholder="Ask a question or enter a phrase" maxLength={4096}
                 onChange={(event) => {
                   setSearch(event.target.value);
@@ -267,7 +271,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
             {/* Asset list */}
             <div className="max-h-[32rem] overflow-y-auto">
               {isLoading && (
-                <div role="status" aria-label={query ? 'Searching knowledge' : 'Loading information'} className="flex justify-center py-8">
+                <div role="status" aria-label={query ? 'Searching context' : 'Loading information'} className="flex justify-center py-8">
                   <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary-600" />
                 </div>
               )}

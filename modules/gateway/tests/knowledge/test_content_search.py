@@ -104,7 +104,7 @@ async def test_search_respects_existing_login_subject_budgets_before_door(conten
         with pytest.raises(HTTPException) as error:
             await call(content)
     assert error.value.status_code == 429
-    assert error.value.detail == "Knowledge search budget is exhausted"
+    assert error.value.detail == "Context search budget is exhausted"
     content[3].assert_not_awaited()
     activity.record_tool_call.assert_not_called()
 

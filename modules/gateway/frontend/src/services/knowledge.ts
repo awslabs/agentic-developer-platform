@@ -63,7 +63,7 @@ export async function listAssets(params?: {
   if (params?.scope === 'product' && (!params.productId || items.some(
     (item) => item.product_id !== params.productId || item.owner_sub || item.project_id,
   ))) {
-    throw new Error("Could not confirm this Product's knowledge. Please refresh and try again.");
+    throw new Error("Could not confirm this Product's context. Please refresh and try again.");
   }
   return {
     items: items.map(transformAsset),
@@ -122,6 +122,49 @@ export async function getAssetDetail(assetId: string): Promise<KnowledgeAsset> {
 export async function createAsset(body: AssetCreateRequest): Promise<KnowledgeAsset> {
   const response = await apiClient.post<RawAsset>('/api/agent-context/assets', body);
   return transformAsset(response);
+}
+
+export interface ProductKnowledgeSource {
+  binding_id: string;
+  name?: string;
+  source_ref?: string;
+  connection_name?: string;
+  connection_id?: string;
+  project_id?: string;
+  project_name?: string;
+  included: boolean;
+  eligible: boolean;
+  needs_reconnect?: boolean;
+  can_manage: boolean;
+  asset_id?: string;
+  status?: string;
+  keep_updated?: boolean;
+  revision?: number;
+  last_refreshed_at?: string | null;
+  error?: string | null;
+}
+
+export async function listProductKnowledgeSources(productId: string, after?: string) {
+  const result = await apiClient.get<{ product_id: string; items: ProductKnowledgeSource[]; after: string | null }>(
+    `/agent-context/products/${encodeURIComponent(productId)}/sources${buildQueryString({ after })}`,
+  );
+  if (result.product_id !== productId || !Array.isArray(result.items)) throw new Error('Could not confirm Product sources.');
+  return result;
+}
+
+export async function updateKnowledgeRefresh(assetId: string, enabled: boolean, revision: number) {
+  return apiClient.patch<{ enabled: boolean; revision: number }>(
+    `/agent-context/assets/${encodeURIComponent(assetId)}/refresh`, { enabled, revision },
+  );
+}
+
+export async function includeProductKnowledgeSource(productId: string, bindingId: string, sourceRef: string, keepUpdated: boolean) {
+  const result = await apiClient.post<RawAsset>(
+    `/agent-context/products/${encodeURIComponent(productId)}/sources/${encodeURIComponent(bindingId)}`,
+    { source_ref: sourceRef, keep_updated: keepUpdated },
+  );
+  if (result.product_id !== productId || result.owner_sub || result.project_id) throw new Error('Could not confirm Product source registration.');
+  return transformAsset(result);
 }
 
 /** Soft-delete an asset. */

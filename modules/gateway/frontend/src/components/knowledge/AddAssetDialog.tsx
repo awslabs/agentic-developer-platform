@@ -110,7 +110,7 @@ function AddInformationForm({ onClose, onAssetAdded, scope, productId }: AddAsse
   return <Modal isOpen onClose={() => { if (!isSubmitting) onClose(); }} title="Add information" size="lg">
     <form onSubmit={(event) => { event.preventDefault(); void handleSubmit(); }} className="space-y-4">
       <p className="text-sm text-gray-600 dark:text-gray-400">
-        {scope === 'product' ? 'Your Product team and platform admins can access information added here.' : 'Information added here stays in your personal Knowledge.'}
+        {scope === 'product' ? 'Your Product team and platform admins can access information added here.' : 'Information added here stays in your personal Context.'}
       </p>
       <Input id="knowledge-source" label="Link" value={source} onChange={(event) => setSource(event.target.value)}
         placeholder="Paste a web link, GitHub URL, or s3:// URI" disabled={isSubmitting}

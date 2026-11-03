@@ -23,6 +23,7 @@ from src.knowledge.ingestion_catalog import catalog_command, repository
 from src.knowledge.ingestion_storage import client, object_command, vector_command
 from src.knowledge.source_admission import admit_source
 from src.knowledge.source_policy.repo_acl import derive_acl_from_github
+from src.shared.database import get_db
 from src.shared.database_agent_context import get_agent_context_db
 
 router = APIRouter(prefix="/internal/v1/knowledge-assets", tags=["ingestion-control"])
@@ -57,10 +58,15 @@ def unseal_receipt(authority, ticket):
         raise deny() from None
 
 
-async def prepare_source(db, authority):
+async def prepare_source(db, authority, gateway_db=None):
     await admit_source(authority.asset_type, authority.source_ref, authority.tenant_id, authority.owner_sub, product_id=authority.product_id)
     result = {"github_token": None, "allowed_principals": []}
     if authority.asset_type != "repo":
+        return result
+    if authority.product_source:
+        from src.knowledge.product_sources import source_token
+
+        result["github_token"] = await source_token(gateway_db, authority)
         return result
     acl_token = ""
     if authority.installation_id:
@@ -118,8 +124,12 @@ async def prepare_source(db, authority):
 
 
 @router.post("/ingestion-control")
-async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(get_agent_context_db)):
+async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(get_agent_context_db), gateway_db: AsyncSession = Depends(get_db)):
     authority = await authorize_ingestion(body.callback_grant, db, terminal=body.operation == "ack")
+    if authority.product_source and body.operation != "ack":
+        from src.knowledge.product_sources import current_grant
+
+        await current_grant(gateway_db, authority.tenant_id, authority.product_id, authority.product_source)
     if len(json.dumps(body.arguments)) > 8 * 1024 * 1024:
         raise HTTPException(413, "Ingestion command is too large")
     op, args = body.operation, body.arguments
@@ -129,7 +139,7 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
         if op == "bootstrap":
             if set(args) != {"receipt_handle"}:
                 raise deny()
-            source = await prepare_source(db, authority)
+            source = await prepare_source(db, authority, gateway_db) if authority.product_source else await prepare_source(db, authority)
             result = {
                 **authority.envelope(),
                 **source,
@@ -145,6 +155,13 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
             result = None
         elif op.startswith("catalog."):
             result = await catalog_command(db, authority, op.removeprefix("catalog."), args)
+            if authority.product_source and op == "catalog.complete_index_run":
+                await db.execute(
+                    text("""UPDATE knowledge_assets SET last_refreshed_at=NOW(),refresh_error=NULL
+                    WHERE id=CAST(:asset AS uuid) AND ingestion_attempt_id=CAST(:attempt AS uuid)
+                    AND EXISTS (SELECT 1 FROM index_runs WHERE id=CAST(:run AS uuid) AND status='complete')"""),
+                    {"asset": authority.asset_id, "attempt": authority.attempt_id, "run": authority.run_id},
+                )
         elif op.startswith("object."):
             result = await asyncio.to_thread(object_command, authority, op.removeprefix("object."), args)
         elif op.startswith("vectors."):

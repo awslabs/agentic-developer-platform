@@ -42,6 +42,7 @@ from src.knowledge.dispatch import (
     extract_source_identifier,
 )
 from src.knowledge.product_access import ProductAccess, require_product_access
+from src.knowledge.product_source_routes import router as product_source_router
 from src.knowledge.schemas import (
     AssetCreateRequest,
     AssetDetailResponse,
@@ -119,7 +120,21 @@ async def register_asset(
     # --- Register-time accessibility validation (Issue #2087) ---
     # For repos: determine public/private, resolve installation, verify ownership.
     accessibility: AccessibilityResult | None = None
-    if body.asset_type == "repo":
+    product_source = None
+    if body.source_binding_id:
+        from src.knowledge.product_source_routes import require_source_storage
+        from src.knowledge.product_sources import grant_source
+
+        access = await require_product_access(gateway_db, current_user, body.product_id, write=True, lock=True)
+        await _require_product_storage(db)
+        await require_source_storage(db)
+        product_source = await grant_source(gateway_db, current_user.org_id, body.product_id, body.source_binding_id, access.member_id)
+        if body.source_ref.casefold() != product_source["source_ref"].casefold():
+            raise HTTPException(409, detail="The repository changed. Refresh Product sources before adding it.")
+        product_source["configuration_revision"] = 1
+        product_source["refresh_updated_by"] = access.member_id
+        body.source_ref = product_source["source_ref"]
+    elif body.asset_type == "repo":
         accessibility = await validate_repo_accessibility(
             body.source_ref,
             current_user.org_id or "",
@@ -137,7 +152,7 @@ async def register_asset(
     tenant_id = current_user.org_id or None
     owner_sub: str | None = None
     scope_key = body.scope
-    installation_id = accessibility.installation_id if accessibility else None
+    installation_id = product_source["installation_id"] if product_source else accessibility.installation_id if accessibility else None
     if body.scope == "product":
         await require_product_access(gateway_db, current_user, body.product_id, write=True, lock=True)
         await _require_product_storage(db)
@@ -172,32 +187,78 @@ async def register_asset(
     )
     current_count = count_result.scalar() or 0
 
-    if current_count >= quota_limit:
+    quota_detail = {"message": "Quota exceeded", "quota": {body.asset_type: {"used": current_count, "limit": quota_limit}}}
+    if current_count >= quota_limit and not product_source:
         raise HTTPException(
             status_code=429,
-            detail={
-                "message": "Quota exceeded",
-                "quota": {
-                    body.asset_type: {"used": current_count, "limit": quota_limit},
-                },
-            },
+            detail=quota_detail,
         )
 
     # Check for duplicate (same source_ref in same scope)
     dup_result = await db.execute(
         text("""
             SELECT id FROM knowledge_assets
-            WHERE source_ref = :sref
+            WHERE (source_ref = :sref OR (
+                CAST(:binding_id AS text) IS NOT NULL
+                AND to_jsonb(knowledge_assets)#>>'{product_source,binding_id}' = CAST(:binding_id AS text)
+              ))
               AND COALESCE(tenant_id, '') = COALESCE(:tid, '')
               AND COALESCE(owner_sub, '') = COALESCE(:sub, '')
               AND (to_jsonb(knowledge_assets)->>'product_id') IS NOT DISTINCT FROM CAST(:pid AS text)
               AND status != 'removed'
             LIMIT 1
         """),
-        {"sref": body.source_ref, "tid": tenant_id or "", "sub": owner_sub or "", "pid": body.product_id},
+        {"sref": body.source_ref, "tid": tenant_id or "", "sub": owner_sub or "", "pid": body.product_id, "binding_id": body.source_binding_id},
     )
     existing = dup_result.fetchone()
     if existing:
+        if product_source:
+            # Attach an explicit connection to an existing Product import only
+            # through its current management permission. Reuse the corpus.
+            row = await _fetch_asset_by_id(db, str(existing.id))
+            if not _can_manage(row, current_user, access):
+                raise HTTPException(403, detail="Only the contributor or Product owner can connect this existing information")
+            previous = getattr(row, "product_source", None)
+            if previous:
+                identity_fields = (
+                    "binding_id",
+                    "binding_generation",
+                    "connection_id",
+                    "installation_id",
+                    "repository_id",
+                    "namespace",
+                    "relationship_id",
+                    "app_id",
+                    "source_ref",
+                )
+                if all(previous.get(key) == product_source.get(key) for key in identity_fields):
+                    return _row_to_response(row, can_manage=True)
+                product_source["configuration_revision"] = int(previous["configuration_revision"]) + 1
+            if row.status not in {"indexed", "complete", "partial", "failed"}:
+                raise HTTPException(409, detail="Wait for the current ingestion to finish before connecting this source.")
+            attached = await db.execute(
+                text("""UPDATE knowledge_assets
+                SET product_source=CAST(:grant AS jsonb), refresh_enabled=:enabled, installation_id=:installation, source_ref=:source_ref,
+                    refresh_error=NULL,
+                    last_refreshed_at=COALESCE(last_refreshed_at, CASE WHEN status IN ('indexed','complete') THEN updated_at ELSE NULL END)
+                WHERE id=:id AND status=:status AND updated_at=:updated
+                  AND product_source IS NOT DISTINCT FROM CAST(:previous AS jsonb) RETURNING id"""),
+                {
+                    "id": str(row.id),
+                    "grant": json.dumps(product_source),
+                    "enabled": body.keep_updated,
+                    "installation": installation_id,
+                    "source_ref": body.source_ref,
+                    "status": row.status,
+                    "updated": row.updated_at,
+                    "previous": json.dumps(previous) if previous is not None else None,
+                },
+            )
+            if attached.first() is None:
+                await db.rollback()
+                raise HTTPException(409, detail="This information changed. Reload before connecting it.")
+            await db.commit()
+            return _row_to_response(await _fetch_asset_by_id(db, str(row.id)), can_manage=True)
         raise HTTPException(
             status_code=409,
             detail={
@@ -207,6 +268,8 @@ async def register_asset(
         )
 
     # Insert (includes installation_id from accessibility validation — Issue #2087)
+    if current_count >= quota_limit:
+        raise HTTPException(status_code=429, detail=quota_detail)
     asset_id = str(uuid.uuid4())
     try:
         await db.execute(
@@ -214,11 +277,12 @@ async def register_asset(
                 INSERT INTO knowledge_assets
                     (id, asset_type, source_ref, tenant_id, owner_sub, project_id,
                      status, registered_by, metadata, display_name, tags,
-                     installation_id{", product_id" if body.product_id else ""})
+                     installation_id{", product_id" if body.product_id else ""}{", product_source, refresh_enabled" if product_source else ""})
                 VALUES
                     (:id, :asset_type, :source_ref, :tenant_id, :owner_sub, NULL,
                      'registered', :registered_by, CAST(:metadata AS jsonb),
-                     :display_name, CAST(:tags AS jsonb), :installation_id{", :product_id" if body.product_id else ""})
+                     :display_name, CAST(:tags AS jsonb), :installation_id{", :product_id" if body.product_id else ""}
+                     {", CAST(:product_source AS jsonb), :refresh_enabled" if product_source else ""})
             """),
             {
                 "id": asset_id,
@@ -232,12 +296,14 @@ async def register_asset(
                 "tags": _json_dumps(body.tags),
                 "installation_id": installation_id,
                 "product_id": body.product_id,
+                "product_source": json.dumps(product_source),
+                "refresh_enabled": body.keep_updated,
             },
         )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        if "uq_knowledge_assets_source_scope" in (str(exc.orig) or ""):
+        if any(name in (str(exc.orig) or "") for name in ("uq_knowledge_assets_source_scope", "uq_knowledge_product_source")):
             # Race condition: another request inserted the same source/scope
             # between our dup-check and INSERT. Return the same 409 as above.
             logger.warning(
@@ -284,7 +350,7 @@ async def register_asset(
     except IngestionQueueUnavailableError:
         raise HTTPException(
             status_code=503,
-            detail="Knowledge ingestion queue is not configured. Set INGESTION_QUEUE_URL to enable asset dispatch.",
+            detail="Context ingestion queue is not configured. Set INGESTION_QUEUE_URL to enable asset dispatch.",
         )
     except Exception:
         logger.warning(
@@ -485,6 +551,11 @@ async def reindex_asset(
         await _require_product_storage(db)
     elif row.owner_sub:
         _require_scoped_imports()
+
+    if getattr(row, "product_source", None):
+        from src.knowledge.product_sources import current_grant
+
+        await current_grant(gateway_db, row.tenant_id, row.product_id, row.product_source)
 
     # Every caller reserves the same asset generation with compare-and-swap.
     # Keyed receipts survive lost responses and subsequent generations. Legacy
@@ -1020,7 +1091,7 @@ async def bulk_commit(
         except IngestionQueueUnavailableError:
             raise HTTPException(
                 status_code=503,
-                detail="Knowledge ingestion queue is not configured. Set INGESTION_QUEUE_URL to enable asset dispatch.",
+                detail="Context ingestion queue is not configured. Set INGESTION_QUEUE_URL to enable asset dispatch.",
             )
         except Exception:
             logger.warning(
@@ -1097,6 +1168,8 @@ async def _fetch_asset_by_id(db: AsyncSession, asset_id: str) -> Any | None:
             SELECT id, asset_type, source_ref, display_name, tags, metadata,
                    tenant_id, owner_sub, project_id, to_jsonb(knowledge_assets)->>'product_id' AS product_id, status, status_detail,
                    last_error, retry_count, registered_by, installation_id,
+                   to_jsonb(knowledge_assets)->'product_source' AS product_source,
+                   to_jsonb(knowledge_assets)->'refresh_enabled' AS refresh_enabled,
                    created_at, updated_at
             FROM knowledge_assets
             WHERE id = :id AND status != 'removed'
@@ -1195,6 +1268,7 @@ _router.include_router(_legacy_router)
 _router.include_router(_legacy_router, prefix="/api")
 _router.include_router(_cli_router)
 _router.include_router(_search_router)
+_router.include_router(product_source_router)
 
 if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
     router = _router

@@ -62,7 +62,7 @@ class KnowledgeSearchResponse(BaseModel):
 async def _search_identity(gateway_db, current_user, product_id):
     """Hold current user/membership authority until the response is released."""
     if getattr(current_user, "account_type", "human") != "human":
-        raise HTTPException(403, "Knowledge search requires a user session")
+        raise HTTPException(403, "Context search requires a user session")
     access = None
     if product_id:
         access = await require_product_access(gateway_db, current_user, product_id, lock=True)
@@ -91,13 +91,13 @@ async def _search_identity(gateway_db, current_user, product_id):
                 username=getattr(current_user, "cognito_username", ""),
             )
     if member is None:
-        raise HTTPException(403, "Knowledge access is no longer available")
+        raise HTTPException(403, "Context access is no longer available")
     try:
         subject = await login_subject_for_user(gateway_db, member, lock=True)
     except ValueError:
-        raise HTTPException(403, "Knowledge identity is unavailable") from None
+        raise HTTPException(403, "Context identity is unavailable") from None
     if not subject:
-        raise HTTPException(403, "Knowledge identity is unavailable")
+        raise HTTPException(403, "Context identity is unavailable")
     owner_id = await resolve_asset_owner_id(gateway_db, subject)
     identity = {"x-owner-sub": subject, "x-asset-owner-id": owner_id, "x-tenant-id": current_user.org_id}
     if product_id:
@@ -107,7 +107,7 @@ async def _search_identity(gateway_db, current_user, product_id):
     )
     team = await primary_team_for_workspace(gateway_db, member, current_user.org_id)
     if team is None or member.is_shadow or member.user_kind != "human":
-        raise HTTPException(403, "Knowledge billing identity is unavailable")
+        raise HTTPException(403, "Context billing identity is unavailable")
     await gateway_db.execute(select(Team.id).where(Team.id == team.id).with_for_update(read=True))
     budget_context = TokenContext(
         # USER budgets and the direct-use ledger are keyed by the verified

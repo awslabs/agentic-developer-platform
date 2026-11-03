@@ -338,8 +338,8 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
     insight.push({
       id: 'knowledge',
       to: '/knowledge',
-      label: 'Knowledge',
-      description: 'Your knowledge sources and their content.',
+      label: 'Context',
+      description: 'Your personal context sources and their content.',
       currentUi: true,
     });
   }
@@ -357,12 +357,12 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
   return {
     id: 'use',
     label: 'Use ADP',
-    description: 'Your work: agents, connections, knowledge and your own spend.',
+    description: 'Your work: agents, connections, context and your own spend.',
     home: JOURNEY_HOME.use,
     sections: nonEmpty([
       { title: 'Your work', entries: work },
       { title: 'Setup & connections', entries: setup },
-      { title: 'Knowledge & spend', entries: insight },
+      { title: 'Context & spend', entries: insight },
     ]),
   };
 }

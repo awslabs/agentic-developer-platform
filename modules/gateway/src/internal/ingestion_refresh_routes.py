@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.knowledge.dispatch import dispatch_ingestion
+from src.shared.database import get_db
 from src.shared.database_agent_context import get_agent_context_db
 
 router = APIRouter(prefix="/internal/v1/knowledge-assets", tags=["ingestion-refresh"])
@@ -52,16 +53,17 @@ class RefreshRequest(BaseModel):
 
 
 @router.post("/refresh", dependencies=[Depends(verify_refresh_identity)])
-async def refresh_registered(body: RefreshRequest, db: AsyncSession = Depends(get_agent_context_db)):
+async def refresh_registered(body: RefreshRequest, db: AsyncSession = Depends(get_agent_context_db), gateway_db: AsyncSession = Depends(get_db)):
     # No body-controlled source, identity, installation, role or output prefix.
     rows = (
         (
             await db.execute(
                 text("""SELECT id,asset_type,source_ref,tenant_id,owner_sub,
-        project_id,product_id,installation_id FROM knowledge_assets
+        project_id,product_id,installation_id,to_jsonb(knowledge_assets)->'product_source' AS product_source FROM knowledge_assets
         WHERE status IN ('complete','partial') AND asset_type IN ('repo','url','doc')
           AND (CAST(:after AS text) IS NULL OR id::text > CAST(:after AS text))
           AND updated_at < NOW() - INTERVAL '20 hours'
+          AND (to_jsonb(knowledge_assets)->>'refresh_enabled') IS DISTINCT FROM 'false'
         ORDER BY id::text LIMIT 100 FOR UPDATE SKIP LOCKED"""),
                 {"after": str(body.after) if body.after else None},
             )
@@ -70,11 +72,25 @@ async def refresh_registered(body: RefreshRequest, db: AsyncSession = Depends(ge
         .all()
     )
     queued = 0
+    blocked = 0
     for row in rows:
+        if row.get("product_source"):
+            from src.knowledge.product_sources import current_grant
+            from src.knowledge.routes import _require_scoped_imports
+
+            try:
+                _require_scoped_imports()
+                await current_grant(gateway_db, row["tenant_id"], row["product_id"], row["product_source"])
+            except HTTPException as exc:
+                message = exc.detail.get("message", "Product source refresh unavailable") if isinstance(exc.detail, dict) else str(exc.detail)
+                await db.execute(text("UPDATE knowledge_assets SET refresh_error=:error WHERE id=:id"), {"id": row["id"], "error": message})
+                blocked += 1
+                continue
         reserved = await db.execute(
             text("""UPDATE knowledge_assets SET status='registered',
             ingestion_attempt_id=NULL,callback_grant_sha256=NULL,updated_at=NOW() WHERE id=:id
             AND status IN ('complete','partial') AND updated_at < NOW() - INTERVAL '20 hours'
+            AND (to_jsonb(knowledge_assets)->>'refresh_enabled') IS DISTINCT FROM 'false'
             RETURNING id"""),
             {"id": row["id"]},
         )
@@ -97,4 +113,4 @@ async def refresh_registered(body: RefreshRequest, db: AsyncSession = Depends(ge
             raise HTTPException(503, "Registered ingestion dispatch failed")
         queued += 1
     await db.commit()
-    return {"queued": queued, "after": str(rows[-1]["id"]) if len(rows) == 100 else None}
+    return {"queued": queued, "blocked": blocked, "after": str(rows[-1]["id"]) if len(rows) == 100 else None}

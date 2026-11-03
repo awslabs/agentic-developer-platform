@@ -228,7 +228,7 @@ async def test_refresh_uses_only_registered_canonical_assets_and_does_not_requeu
     monkeypatch.setattr(refresh, "dispatch_ingestion", dispatcher)
     r = await client.post("/internal/v1/knowledge-assets/refresh", json={})
     assert r.status_code == 200, r.text
-    assert r.json() == {"queued": 1, "after": None}
+    assert r.json() == {"queued": 1, "blocked": 0, "after": None}
     assert dispatcher.call_args.args[:5] == (asset, "repo", "https://github.com/fixture/service", "tenant-a", None)
     assert (await client.post("/internal/v1/knowledge-assets/refresh", json={})).json()["queued"] == 0
     assert (await client.post("/internal/v1/knowledge-assets/refresh", json={"tenant_id": "other"})).status_code == 422

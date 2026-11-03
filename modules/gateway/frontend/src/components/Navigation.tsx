@@ -121,9 +121,9 @@ export function Navigation() {
     navItems.push({ to: '/ratelimits', label: 'Rate Limits', icon: '⏱️' });
   }
 
-  // Knowledge management for all authenticated users (Issue #1794)
+  // Context for all authenticated users (Issue #1794)
   if (features.knowledge) {
-    navItems.push({ to: '/knowledge', label: 'Knowledge', icon: '📚' });
+    navItems.push({ to: '/knowledge', label: 'Context', icon: '📚' });
   }
 
   // Agent Activity for all authenticated users (Issue #1457)
