@@ -9,6 +9,9 @@ const repository = ref('repository_commit', 'full-repository');
 const connection = ref('connection', 'connection-one');
 
 async function install(page: Page) {
+  let budget = 500;
+  let buildEnabled = false;
+  const agentRun = { invocation_id: 'delivery-run', invoked_at: '2026-11-03T10:00:00Z', persona: 'operations', channel: 'github', status: 'in_progress', topic: 'Deploy checkout safely', transcript_key: 'retained/delivery.md', correlation_id: 'delivery-chain', viewer_is_run_owner: false };
   const errors: string[] = [];
   const external: string[] = [];
   const writes: Array<{ path: string; method: string; body: Record<string, unknown> }> = [];
@@ -48,7 +51,24 @@ async function install(page: Page) {
     const url = new URL(route.request().url()), path = url.pathname, method = route.request().method();
     const send = (body: unknown, status = 200, headers = {}) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body), headers });
     if (method !== 'GET') writes.push({ path, method, body: route.request().postDataJSON() ?? {} });
-    if (path === '/api/features') return send({ features: { product_profile: true, orchestration_engine: false } });
+    if (path === '/api/features') return send({ features: { product_profile: true, orchestration_engine: buildEnabled, agent_explanations: true } });
+    if (path === '/api/v1/projects/project-one/budget') {
+      if (method === 'PUT') budget = Number(route.request().postDataJSON().budget_usd);
+      return send({ product_id: 'product-one', project_id: 'project-one', project_name: 'General', is_base: true, budget_usd: budget, spent_usd: 40, reserved_usd: 10, available_usd: budget - 50, accounting_status: 'current', can_manage: true, flows: [] });
+    }
+    if (path === `${api}/agent-invocations`) return send({ items: buildEnabled ? [agentRun] : [], count: buildEnabled ? 1 : 0, last_key: null });
+    if (path === `${api}/agent-invocations/delivery-run`) return send(agentRun);
+    if (path === `${api}/agent-invocations/delivery-run/transcript`) return route.fulfill({ status: 200, contentType: 'text/markdown', body: '## Run results\nDeployment checks completed for the selected project.' });
+    if (path === `${api}/agent-invocations/delivery-run/events`) {
+      const timestamp = new Date().toISOString();
+      const event = { version: 1, invocation_id: 'delivery-run', generation: 1, sequence: 1, timestamp, kind: 'explanation', payload: { text: '- ☑ `test` prepare — Check configuration\n- ☐ `infra` deploy — Deploy service', progress: { id: 'board', category: 'plan', state: 'running', started_at: timestamp } } };
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: `id: delivery-run:1:1\nevent: explanation\ndata: ${JSON.stringify(event)}\n\nevent: finished\ndata: {}\n\n` });
+    }
+    if (path === '/api/orchestration/flows') {
+      expect(url.searchParams.get('product_id')).toBe('product-one');
+      expect(url.searchParams.get('project_id')).toBe('project-one');
+      return send({ product_id: 'product-one', project_id: 'project-one', flows: [], total: 0, limit: 25, offset: 0, status_counts: { running: 0, complete: 0, awaiting_you: 0, attention_needed: 0, queued: 0, empty: 0, archived: 0 } });
+    }
     if (path === '/api/access/status') return send({ status: 'registered' });
     if (path === '/api/auth/workspaces') return send({ items: [{ org_id: 'tenant-one', name: 'Example organization' }] });
     if (path === '/api/v1/products') return send({ items: [{ id: 'product-one', name: 'Checkout', revision: 5, project_ids: ['project-one'], projects: [{ id: 'project-one', name: 'General' }] }], next_cursor: null });
@@ -95,7 +115,7 @@ async function install(page: Page) {
     if (/\/(bindings|runs|results)$/.test(path)) return send({ items: [] });
     return send({ detail: { code: 'not_found' } }, 404);
   });
-  return { errors, external, writes, security: () => security, denyEvidence: () => { denyEvidence = true; }, allowDevops: () => { devopsReady = true; },
+  return { errors, external, writes, enableBuild: () => { buildEnabled = true; }, security: () => security, denyEvidence: () => { denyEvidence = true; }, allowDevops: () => { devopsReady = true; },
     enableCodeScan: () => { security.settings.triggers[0] = { ...security.settings.triggers[0], capability: 'code_review', source_refs: [repository] }; } };
 }
 
@@ -215,4 +235,32 @@ test('DevOps preserves setup, checks run consent, inspects results and gates nat
   expect(fixture.writes.filter(write => write.path.endsWith('/runs'))).toHaveLength(1);
   expect(fixture.writes.filter(write => write.path.endsWith('/browser-launch'))).toHaveLength(0);
   expect(fixture.errors).toEqual([]); expect(fixture.external).toEqual([]);
+});
+
+
+for (const width of [1440, 390]) test(`project budgets and full activity work at ${width}px`, async ({ page }, info) => {
+  const fixture = await install(page); fixture.enableBuild();
+  await page.setViewportSize({ width, height: 1000 });
+  await page.goto(`${root}/projects`);
+  const budget = page.getByRole('region', { name: 'Project budget and spend' });
+  await expect(budget.getByText('$450.00', { exact: true })).toBeVisible();
+  await budget.getByRole('spinbutton').fill('650');
+  await budget.getByRole('button', { name: 'Save budget' }).click();
+  await expect(budget.getByText('$600.00', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(budget.getByRole('spinbutton')).toHaveValue('650');
+  await budget.getByRole('link', { name: 'View project delivery flows' }).click();
+  await expect(page.getByRole('link', { name: 'New flow' })).toHaveAttribute('href', '/flows/new?product=product-one&project=project-one');
+  await page.getByRole('tab', { name: 'Agent activity' }).click();
+  await expect(page.getByRole('heading', { name: 'Agent Activity', exact: true })).toBeVisible();
+  await page.getByText('Deploy checkout safely', { exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Run workspace' });
+  await expect(dialog.getByRole('heading', { name: 'Task checklist' })).toBeVisible();
+  await expect(dialog.getByText('Check configuration', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Transcript & run record' }).click();
+  await expect(dialog.getByText('Deployment checks completed for the selected project.')).toBeVisible();
+  await page.screenshot({ path: info.outputPath(`project-activity-${width}.png`), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(fixture.errors).toEqual([]); expect(fixture.external).toEqual([]);
+  expect(fixture.writes).toEqual([{ path: '/api/v1/projects/project-one/budget', method: 'PUT', body: { budget_usd: '650' } }]);
 });

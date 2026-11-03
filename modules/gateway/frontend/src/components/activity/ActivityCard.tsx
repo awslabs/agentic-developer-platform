@@ -10,6 +10,7 @@
  */
 
 import { LiveStreamLink } from './LiveStreamLink';
+import { useActivityScope } from '@/contexts/ActivityScopeContext';
 import { useState, useCallback } from 'react';
 import type { InvocationItem, TriggerKind } from '@/types/activity';
 import { formatRelativeTime, formatDateTime } from '@/utils/format';
@@ -45,6 +46,7 @@ export interface ActivityCardProps {
 // ---------------------------------------------------------------------------
 
 export function ActivityCard({ item, onDetailClick, onTranscriptClick, liveStreamEnabled }: ActivityCardProps) {
+  const activityScope = useActivityScope();
   const [isExpanded, setIsExpanded] = useState(false);
 
   const statusConfig = describeStatus(item.status);
@@ -188,7 +190,7 @@ export function ActivityCard({ item, onDetailClick, onTranscriptClick, liveStrea
             <span className="text-gray-500 dark:text-gray-500 w-16 flex-shrink-0">Trigger</span>
             <span>
               <span aria-hidden="true">{triggerConfig.icon}</span>{' '}
-              {triggerConfig.label}
+              {activityScope && triggerKind === 'human' ? 'Human-triggered' : triggerConfig.label}
             </span>
           </div>
 

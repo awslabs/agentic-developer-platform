@@ -33,6 +33,7 @@ from src.activity.control_schemas import (
 from src.activity.control_service import ControlError, ControlService, validate_command_body
 from src.activity.cost_service import get_cost_by_date_range, get_cost_by_run_ids
 from src.activity.exit_recovery_routes import router as exit_recovery_router
+from src.activity.project_routes import router as project_activity_router
 from src.activity.schemas import (
     ChainListResponse,
     InvocationChainItem,
@@ -53,6 +54,7 @@ from src.shared.schemas.auth import TokenContext
 logger = logging.getLogger("bedrockgateway.activity")
 
 router = APIRouter(tags=["activity"])
+router.include_router(project_activity_router)
 router.include_router(exit_recovery_router)
 router.include_router(campaign_recovery_router)
 
@@ -208,7 +210,7 @@ async def _enrich_stats_with_cost(
     return result
 
 
-async def _enrich_with_cost(db: AsyncSession, response: InvocationListResponse) -> InvocationListResponse:
+async def _enrich_with_cost(db: AsyncSession, response: InvocationListResponse, *, tenant_id: str | None = None) -> InvocationListResponse:
     """Enrich invocation items with per-run cost data from Postgres.
 
     Issue #1616: Batched Postgres query to avoid N+1. Uses invocation_id as the
@@ -224,7 +226,7 @@ async def _enrich_with_cost(db: AsyncSession, response: InvocationListResponse) 
         return response
 
     try:
-        cost_map = await get_cost_by_run_ids(db, run_ids)
+        cost_map = await get_cost_by_run_ids(db, run_ids, **({"tenant_id": tenant_id} if tenant_id is not None else {}))
     except Exception as exc:
         logger.warning(
             "Failed to enrich activity with cost data — returning items without cost",
@@ -323,7 +325,7 @@ def _apply_cost_to_tree(nodes: list[InvocationChainItem], cost_map: dict) -> Non
             _apply_cost_to_tree(node.children, cost_map)
 
 
-async def _enrich_chain_with_cost(db: AsyncSession, chain: InvocationChainResponse) -> InvocationChainResponse:
+async def _enrich_chain_with_cost(db: AsyncSession, chain: InvocationChainResponse, *, tenant_id: str | None = None) -> InvocationChainResponse:
     """Enrich chain nodes with per-node cost and compute chain totals.
 
     Issue #1653: Single batched get_cost_by_run_ids over all chain invocation_ids
@@ -335,7 +337,7 @@ async def _enrich_chain_with_cost(db: AsyncSession, chain: InvocationChainRespon
         return chain
 
     try:
-        cost_map = await get_cost_by_run_ids(db, all_ids)
+        cost_map = await get_cost_by_run_ids(db, all_ids, **({"tenant_id": tenant_id} if tenant_id is not None else {}))
     except Exception as exc:
         logger.warning(
             "Failed to enrich chain with cost data — returning chain without cost",

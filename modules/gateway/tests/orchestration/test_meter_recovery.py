@@ -8,7 +8,7 @@ import fakeredis.aioredis
 import pytest
 
 from src.budget.reservations import ReservationStore, ReservationTarget
-from src.orchestration.meter_recovery import exhausted_inventory, restore_exhausted_flow_meter
+from src.orchestration.meter_recovery import exhausted_inventory, release_recovery_hold, restore_exhausted_flow_meter
 
 RECOVERY = "1d1022cc-445f-4f94-a9ac-ed6ce52c1350"
 
@@ -94,3 +94,43 @@ async def test_nonflow_or_foreign_target_cannot_be_mutated(meter):
     await client.hset(other.key(), "__initialized__", "0:2000")
     await restore_exhausted_flow_meter(store, target, receipts={}, recovery_id=RECOVERY)
     assert await client.hgetall(other.key()) == {"__initialized__": "0:2000"}
+
+
+async def test_owner_resolution_preserves_receipts_and_other_requests_and_replays_once(meter):
+    client, store, target = meter
+    decision = "00000000-0000-4000-8000-000000000001"
+    await restore_exhausted_flow_meter(store, target, receipts={"paid": Decimal(500)}, recovery_id=RECOVERY)
+    # Other request fields, including their exact deadlines, must survive.
+    await client.hset(target.key(), mapping={"pending-call": "12:2000", "pending:pending-call": "0:1900"})
+    before = await client.hgetall(target.key())
+    args = dict(recovery_id=RECOVERY, expected_usd=Decimal(1000), decision_id=decision)
+    assert await release_recovery_hold(store, target, **args)
+    after = await client.hgetall(target.key())
+    assert after["paid"] == before["paid"]
+    assert after["pending-call"] == before["pending-call"]
+    assert after["pending:pending-call"] == before["pending:pending-call"]
+    assert after["recovery-" + RECOVERY].startswith("0:")
+    assert "bounded:recovery-" + RECOVERY not in after
+    assert await release_recovery_hold(store, target, **args)
+    assert await client.hgetall(target.key()) == after
+    assert not await release_recovery_hold(store, target, **{**args, "decision_id": "00000000-0000-4000-8000-000000000002"})
+
+
+@pytest.mark.parametrize("change", ["amount", "missing", "pending", "unbounded", "retained", "ordinary"])
+async def test_resolution_refuses_changed_or_nonrecovery_exposure(meter, change):
+    client, store, target = meter
+    await restore_exhausted_flow_meter(store, target, receipts={"paid": Decimal(500)}, recovery_id=RECOVERY)
+    key = "recovery-" + RECOVERY
+    if change == "amount":
+        await client.hset(target.key(), key, "999:2000")
+    elif change == "missing":
+        await client.delete(target.key())
+    elif change == "ordinary":
+        await client.hdel(target.key(), "bounded:" + key)
+    else:
+        await client.hset(target.key(), change + ":" + key, "0:2000")
+    before = await client.hgetall(target.key())
+    assert not await release_recovery_hold(
+        store, target, recovery_id=RECOVERY, expected_usd=Decimal(1000), decision_id="00000000-0000-4000-8000-000000000001"
+    )
+    assert await client.hgetall(target.key()) == before

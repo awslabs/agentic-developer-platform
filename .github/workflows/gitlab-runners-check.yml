@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'modules/source-control/gitlab/runners/**'
+      - 'modules/source-control/gitlab/deployment/**'
+      - 'modules/source-control/gitlab/infra/**'
       - 'modules/source-control/gitlab/tests/acceptance/**'
       - 'modules/source-control/gitlab/scripts/runner-stack-*.py'
       - 'modules/source-control/gitlab/scripts/register-runner.py'
@@ -39,6 +41,14 @@ jobs:
       - name: Check formatting and runner tests without credentials
         run: |
           set -euo pipefail
+          terraform fmt -check -recursive modules/source-control/gitlab/infra
+          terraform -chdir=modules/source-control/gitlab/infra init -backend=false -input=false
+          terraform -chdir=modules/source-control/gitlab/infra validate
+          terraform -chdir=modules/source-control/gitlab/infra test
+          terraform fmt -check -recursive modules/source-control/gitlab/deployment/infra
+          terraform -chdir=modules/source-control/gitlab/deployment/infra init -backend=false -input=false
+          terraform -chdir=modules/source-control/gitlab/deployment/infra validate
+          terraform -chdir=modules/source-control/gitlab/deployment/infra test
           terraform fmt -check -recursive modules/source-control/gitlab/runners
           terraform -chdir=modules/source-control/gitlab/runners init -backend=false -input=false
           terraform -chdir=modules/source-control/gitlab/runners validate

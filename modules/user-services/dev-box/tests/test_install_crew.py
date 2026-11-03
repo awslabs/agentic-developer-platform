@@ -21,7 +21,7 @@ REQUIRED = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude", "clients/no
             "clients/node_modules/.bin/claude-agent-acp", "clients/node_modules/.bin/node", "default-agent.json", "host/crew-host-bootstrap.js",
             "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
             "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/adp/adp-mcp.py", "host/adp/adp",
-            "host/adp/adp_common.py", "host/adp/adp-flow.py", "host/adp/adp-product.py", "host/adp/adp-github.py",
+            "host/adp/adp_common.py", "host/adp/adp_deployments.py", "host/adp/adp-flow.py", "host/adp/adp-product.py", "host/adp/adp-github.py",
             "host/adp/adp_skills.py", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json")
 
 

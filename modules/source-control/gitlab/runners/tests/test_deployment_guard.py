@@ -71,7 +71,8 @@ class WorkflowSafetyTests(unittest.TestCase):
         for name in ("apply", "destroy"):
             with self.subTest(name=name):
                 source = (workflows / f"gitlab-runners-{name}.yml").read_text()
-                for required in ("refs/heads/main", "adp-deploy-dev", "trusted-deployment",
+                environment = "adp-gitlab-deploy-dev" if name == "apply" else "adp-deploy-dev"
+                for required in ("refs/heads/main", environment, "trusted-deployment",
                                  "EXPECTED_BUCKET", "backend --expected-bucket", "deployment_guard.py identity",
                                  "runner-stack-plan-guard.py " + name,
                                  "terraform apply -input=false -no-color -auto-approve \"$RUNNER_TEMP/runners.tfplan\"",

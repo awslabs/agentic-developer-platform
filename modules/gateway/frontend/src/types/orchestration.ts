@@ -765,6 +765,7 @@ export interface FlowSummary {
  * operator is choosing among.
  */
 export interface FlowList {
+  project_id?: string | null;
   /** Confirms the server applied Product scope, including to totals and chips. */
   product_id?: string | null;
   flows: FlowSummary[];
@@ -777,6 +778,7 @@ export interface FlowList {
 
 /** Query parameters for the flows list. Mirrors the route's signature. */
 export interface FlowListParams {
+  project_id?: string;
   /** All Projects belonging to this Product; omitted for the organisation list. */
   product_id?: string;
   limit?: number;

@@ -44,9 +44,16 @@ resource "aws_secretsmanager_secret_policy" "reconciler_admin" {
     Sid    = "DenyUntrustedAdminAccess", Effect = "Deny", Principal = "*",
     Action = ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"], Resource = "*",
     Condition = { ArnNotEquals = { "aws:PrincipalArn" = concat(
-      [aws_iam_role.gitlab.arn], [for role in aws_iam_role.home_reconciler : role.arn], var.portal_operator_role_arns
+      [aws_iam_role.gitlab.arn], [for role in aws_iam_role.home_reconciler : role.arn], var.portal_operator_role_arns,
+      var.runner_registrar_admin_role_arns
     ) } }
   }] })
+  lifecycle {
+    precondition {
+      condition     = alltrue([for arn in var.runner_registrar_admin_role_arns : arn == try(data.aws_iam_role.runner_registrar[0].arn, "")])
+      error_message = "Registrar-only admin access must name the configured existing registrar, never another role."
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "gateway_signing_key" {

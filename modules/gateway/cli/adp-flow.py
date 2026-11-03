@@ -1164,7 +1164,22 @@ def registration_refusal(api, document):
     """
     try:
         preview = api.request("POST", DRAFTS_PREVIEW, document)
-    except CliError:
+    except CliError as exc:
+        # The gateway READ the document and refused it (HTTP 400/422): that is an
+        # answer about this plan, not an unavailable preview. Reporting it as
+        # "upgrade the gateway" sent an author hunting for a gateway problem when
+        # one field of their document was wrong (an integer `spec_revision`,
+        # 2026-11-03). Everything else — unreachable, 404 on an older gateway,
+        # 5xx — still means "no preview", and the caller fails closed on that.
+        if exc.status_code in (400, 422):
+            reason = exc.server_message or str(exc)
+            raise CliError(
+                f"ADP refused to preview this plan: {reason}. Fix the document and re-run; nothing was registered.",
+                "preview_refused",
+                4,
+                status_code=exc.status_code,
+                server_message=exc.server_message,
+            ) from None
         return None, None
 
     if not isinstance(preview, dict):

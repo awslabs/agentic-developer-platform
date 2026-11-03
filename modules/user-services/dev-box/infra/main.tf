@@ -233,9 +233,13 @@ resource "aws_iam_role_policy" "guest_gateway" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = ["execute-api:Invoke"]
-      Resource = ["${local.gateway_execute_arn}/POST/agent/model/*/invoke", "${local.gateway_execute_arn}/POST/agent/model/*/invoke-with-response-stream", "${local.gateway_execute_arn}/POST/agent/crew/model-token/refresh", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/context", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/grant", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/release", "${local.gateway_execute_arn}/POST/agent/crew/tools", "${local.gateway_execute_arn}/POST/agent/crew/host-checkpoint/begin", "${local.gateway_execute_arn}/POST/agent/crew/host-checkpoint/complete", "${local.gateway_execute_arn}/POST/agent/crew/github-token", "${local.gateway_execute_arn}/POST/agent/crew/aws-credentials", "${local.gateway_execute_arn}/POST/agent/openai/v1/responses"]
+      Effect = "Allow"
+      Action = ["execute-api:Invoke"]
+      Resource = ["${local.gateway_execute_arn}/POST/agent/model/*/invoke", "${local.gateway_execute_arn}/POST/agent/model/*/invoke-with-response-stream", "${local.gateway_execute_arn}/POST/agent/crew/model-token/refresh", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/context", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/grant", "${local.gateway_execute_arn}/POST/agent/crew/host-restore/release", "${local.gateway_execute_arn}/POST/agent/crew/tools", "${local.gateway_execute_arn}/POST/agent/crew/host-checkpoint/begin", "${local.gateway_execute_arn}/POST/agent/crew/host-checkpoint/complete", "${local.gateway_execute_arn}/POST/agent/crew/github-token", "${local.gateway_execute_arn}/POST/agent/crew/aws-credentials", "${local.gateway_execute_arn}/POST/agent/openai/v1/responses",
+        # Owner-scoped host-run reads and inert draft registration for the Dev Box adp CLI (#9485).
+        # GET covers products, sources, GitHub status and flow reads; POST is limited to the two
+        # draft routes. No gate, execution or amendment route is reachable from a box.
+      "${local.gateway_execute_arn}/GET/agent/crew/orchestration/*", "${local.gateway_execute_arn}/POST/agent/crew/orchestration/flows/drafts", "${local.gateway_execute_arn}/POST/agent/crew/orchestration/flows/drafts/preview"]
     }]
   })
   lifecycle {

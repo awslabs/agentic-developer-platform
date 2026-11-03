@@ -188,7 +188,7 @@ def _unpack(bundle: Path, destination: Path) -> None:
                 "clients/node_modules/.bin/claude-agent-acp", "clients/node_modules/.bin/node", "default-agent.json",
                 "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
                 "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js",
-                "host/adp/adp-mcp.py", "host/adp/adp", "host/adp/adp_common.py",
+                "host/adp/adp-mcp.py", "host/adp/adp", "host/adp/adp_common.py", "host/adp/adp_deployments.py",
                 "host/adp/adp-flow.py", "host/adp/adp-product.py", "host/adp/adp-github.py",
                 "host/adp/adp_skills.py", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json")
     if any(not (destination / path).is_file() for path in required):

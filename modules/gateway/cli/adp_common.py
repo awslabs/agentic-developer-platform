@@ -236,7 +236,8 @@ class Api:
         if self.binding:
             route = path.split("?", 1)[0]
             permitted = (method == "GET" and (route in {"/v1/products", "/github/status", "/orchestration/flows"}
-                          or re.fullmatch(r"/v1/products/[^/]+/projects/[^/]+/sources", route)
+                          or re.fullmatch(r"/v1/products/[^/]+/projects/[^/]+(?:/sources)?", route)
+                          or re.fullmatch(r"/v1/projects/[^/]+/budget", route)
                           or re.fullmatch(r"/orchestration/flows/[^/]+(?:/plans|/decisions)?", route))) or (
                 method == "POST" and route in {"/orchestration/flows/drafts", "/orchestration/flows/drafts/preview"})
             if not permitted:
@@ -245,6 +246,9 @@ class Api:
                 raise CliError("Crew requests cannot override their run identity.", "usage_error", 2)
             if path.startswith("/v1/products"):
                 path = "/products" + path[len("/v1/products"):]
+            elif path.startswith("/v1/projects/"):
+                # Project budget read (#9522): the adapter relays /agent/orchestration/* verbatim.
+                path = "/agent/orchestration/projects/" + path[len("/v1/projects/"):]
             elif path.startswith("/orchestration/"):
                 path = "/agent" + path
         headers = {"Content-Type": "application/json"}
@@ -292,6 +296,11 @@ class Api:
                     # carried at a length that cannot flood one, and only ever as a
                     # separate attribute a caller opts into.
                     served = detail["message"][:2000]
+                elif isinstance(detail, list):
+                    # A request-validation refusal (HTTP 422) lists the fields that
+                    # failed. Kept as "field: reason" so a caller can say WHICH field
+                    # the gateway refused instead of reporting a bare status code.
+                    served = validation_detail_text(detail)
             except (ValueError, AttributeError):
                 pass
             hints = {
@@ -339,6 +348,22 @@ class Api:
                 "ADP could not be reached or returned an invalid response. Check status before retrying.",
                 "gateway_unavailable",
             ) from None
+
+
+def validation_detail_text(items, limit=5):
+    """Render a request-validation `detail` list as bounded "field: reason" text."""
+    parts = []
+    for item in items[:limit]:
+        if not isinstance(item, dict):
+            continue
+        location = ".".join(str(part) for part in item.get("loc", []) if part != "body")
+        message = item.get("msg")
+        if isinstance(message, str) and message:
+            parts.append(f"{location}: {message}" if location else message)
+    text = "; ".join(parts)
+    if len(items) > limit:
+        text += f"; and {len(items) - limit} more"
+    return text[:2000] or None
 
 
 def api(method, path, body=None, **kwargs):

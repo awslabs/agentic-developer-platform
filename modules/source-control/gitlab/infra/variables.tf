@@ -193,6 +193,18 @@ variable "runner_registrar_role_name" {
   }
 }
 
+variable "runner_registrar_admin_role_arns" {
+  description = "Explicit registrar-only admin-token authority, separate from portal signing-key operators. May contain only the configured registrar's existing ARN."
+  type        = list(string)
+  default     = []
+  validation {
+    condition = length(var.runner_registrar_admin_role_arns) <= 1 && alltrue([
+      for arn in var.runner_registrar_admin_role_arns : can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", arn))
+    ])
+    error_message = "Use at most one exact registrar role ARN, without wildcards."
+  }
+}
+
 variable "runner_ca_exporter_role_name" {
   type        = string
   description = "Existing isolated CA export role."

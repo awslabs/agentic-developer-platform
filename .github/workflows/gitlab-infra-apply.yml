@@ -6,6 +6,10 @@ on:
   # explicitly via Actions -> GitLab Infra Apply -> Run workflow.
   workflow_dispatch:
     inputs:
+      region:
+        description: 'Reviewed AWS region; must match the protected deployment configuration'
+        required: true
+        type: string
       account_id:
         description: 'Target AWS account (12 digits). Empty = use platform IRSA / config file.'
         required: false
@@ -44,7 +48,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  AWS_REGION: us-east-1
+  AWS_REGION: ${{ inputs.region }}
   TF_VAR_environment: dev
   MODULE_NAME: gitlab
   TF_WORKING_DIR: modules/source-control/gitlab/infra
@@ -56,7 +60,7 @@ jobs:
     name: Terraform Apply
     if: github.ref == 'refs/heads/main'
     runs-on: arc-runner-org
-    environment: adp-deploy-${{ inputs.environment || 'dev' }}
+    environment: adp-gitlab-deploy-${{ inputs.environment || 'dev' }}
     permissions:
       id-token: write
       contents: read
@@ -75,9 +79,13 @@ jobs:
           ACCEPTED_DEFINITION: ${{ inputs.adp_definition_revision }}
           WORKFLOW_REVISION: ${{ github.workflow_sha }}
           ACCEPTED_DIGEST: ${{ inputs.adp_contract_digest }}
+          REQUESTED_REGION: ${{ inputs.region }}
+          PROTECTED_REGION: ${{ vars.ADP_DEPLOY_REGION }}
           PROTECTED_DIGEST: ${{ vars.GITLAB_INFRA_DELIVERY_CONTRACT_DIGEST }}
         run: |
           set -euo pipefail
+          [[ "$REQUESTED_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]
+          test "$REQUESTED_REGION" = "$PROTECTED_REGION"
           [[ "$ACCEPTED_REVISION" =~ ^[0-9a-f]{40}$ ]]
           test "$GITHUB_SHA" = "$ACCEPTED_REVISION"
           [[ "$ACCEPTED_DEFINITION" =~ ^[0-9a-f]{40}$ ]]

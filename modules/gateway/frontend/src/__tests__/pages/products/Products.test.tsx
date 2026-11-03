@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductsList from '@/pages/products/ProductsList';
 import ProductCreate from '@/pages/products/ProductCreate';
 import ProductOverview from '@/pages/products/ProductOverview';
-import { getProductPeople, createProduct, createScope, getProduct, linkScope, listPortfolios, listPortfolioMemberships, listProducts, listProductScopes, listProjectBindings, listProjects, unlinkScope, updateProduct, updateProject } from '@/services/products';
+import { getProjectBudget, getProductPeople, createProduct, createScope, getProduct, linkScope, listPortfolios, listPortfolioMemberships, listProducts, listProductScopes, listProjectBindings, listProjects, unlinkScope, updateProduct, updateProject } from '@/services/products';
 
 vi.mock('@/pages/products/ProductSources', () => ({ default: () => null }));
 
@@ -13,7 +14,7 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', org
 
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
-  getProductPeople: vi.fn(),
+  getProjectBudget: vi.fn(), getProductPeople: vi.fn(),
   createProduct: vi.fn(), createScope: vi.fn(), getProduct: vi.fn(), linkScope: vi.fn(), listPortfolios: vi.fn(), listPortfolioMemberships: vi.fn(), listProducts: vi.fn(), listProductScopes: vi.fn(), listProjectBindings: vi.fn(), listProjects: vi.fn(), unlinkScope: vi.fn(), updateProduct: vi.fn(), updateProject: vi.fn(),
 }));
 
@@ -23,11 +24,11 @@ const profile = {
 };
 
 async function renderRoutes(path: string) {
-  const view = render(<MemoryRouter initialEntries={[path]}><Routes>
+  const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/products" element={<ProductsList />} />
     <Route path="/products/new" element={<ProductCreate />} />
     <Route path="/products/:productId/projects/:projectId/*" element={<ProductOverview />} />
-  </Routes></MemoryRouter>);
+  </Routes></MemoryRouter></QueryClientProvider>);
   if (path.includes('/projects/')) {
     await userEvent.click(await screen.findByRole('button', { name: 'Projects', exact: true }));
     await userEvent.click(screen.getByText('Current project settings', { selector: 'summary' }));
@@ -38,6 +39,7 @@ async function renderRoutes(path: string) {
 describe('Product screens', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(getProjectBudget).mockImplementation(async projectId => ({ product_id: 'product-1', project_id: projectId, project_name: 'General', is_base: true, budget_usd: null, spent_usd: 0, reserved_usd: 0, available_usd: null, accounting_status: 'current', can_manage: false, flows: [] }));
     vi.mocked(getProductPeople).mockResolvedValue({ product_id: 'product-1', revision: 1, owner: { id: 'actor-a', name: 'Owner', github_username: null }, team: null, members: [], next_offset: null, is_owner: true, permissions: { manage_team: false, manage_people: false, enroll_github: false } });
     sessionStorage.clear();
     vi.mocked(listProducts).mockResolvedValue({ items: [{ id: 'product-1', name: 'Planner', revision: 1, project_ids: ['project-1'] }], next_cursor: null });

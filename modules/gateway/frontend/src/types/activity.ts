@@ -62,6 +62,7 @@ export type TriggerKind = 'human' | 'agent' | 'bot';
 
 /** A single agent invocation row from the API. */
 export interface InvocationItem {
+  viewer_is_run_owner?: boolean;
   source_type?: 'activity' | 'task';
   task_id?: string | null;
   task_snapshot?: { task_id: string; invocation_id: string; status: string } | null;

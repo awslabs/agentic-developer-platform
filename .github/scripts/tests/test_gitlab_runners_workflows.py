@@ -65,6 +65,35 @@ def test_runner_check_invokes_native_pinned_terraform_without_stdout_wrapper():
     assert "test_rendered_runner.py" in source
 
 
+def test_gitlab_delivery_jobs_use_dedicated_environment():
+    for name in ("gitlab-infra-apply", "gitlab-runners-apply", "gitlab-runners-qualify"):
+        document = yaml.load((WORKFLOWS / f"{name}.yml").read_text(), Loader=yaml.BaseLoader)
+        for job in document["jobs"].values():
+            assert job["environment"].startswith("adp-gitlab-deploy-")
+            assert "github.ref == 'refs/heads/main'" in job["if"]
+
+
+@pytest.mark.parametrize("requested,protected,accepted", [
+    ("us-east-1", "us-east-1", True),
+    ("us-west-2", "us-east-1", False),
+    ("us-east-1", "", False),
+    ("", "", False),
+])
+def test_registration_region_is_checked_before_aws_authentication(requested, protected, accepted):
+    document = yaml.load((WORKFLOWS / "gitlab-infra-apply.yml").read_text(), Loader=yaml.BaseLoader)
+    assert document["on"]["workflow_dispatch"]["inputs"]["region"]["required"] == "true"
+    steps = document["jobs"]["apply"]["steps"]
+    guard = next(step for step in steps if step.get("id") == "source")
+    identity = next(step for step in steps if step.get("id") == "identity")
+    assert steps.index(guard) < steps.index(identity)
+    # Run the real pre-authentication region guard without fetching GitHub history.
+    script = guard["run"].split('[[ "$ACCEPTED_REVISION"')[0]
+    result = subprocess.run(["bash", "-c", script], capture_output=True, timeout=5,
+                            env={"PATH": os.environ["PATH"], "REQUESTED_REGION": requested,
+                                 "PROTECTED_REGION": protected})
+    assert (result.returncode == 0) is accepted
+
+
 @pytest.mark.parametrize("name", ["apply", "destroy", "build", "ami"])
 def test_mutations_require_manual_reviewed_main_and_protected_environment(name):
     document, source = workflow(name)
@@ -73,7 +102,7 @@ def test_mutations_require_manual_reviewed_main_and_protected_environment(name):
     assert document["concurrency"]["cancel-in-progress"] == "false"
     for job in document["jobs"].values():
         assert "github.ref == 'refs/heads/main'" in job["if"]
-        assert job["environment"] == ("adp-build-dev" if name in {"build", "ami"} else "adp-deploy-dev")
+        assert job["environment"] == ("adp-build-dev" if name in {"build", "ami"} else "adp-gitlab-deploy-dev" if name == "apply" else "adp-deploy-dev")
         assert job["permissions"] == {"id-token": "write", "contents": "read"}
         checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         assert checkout["with"]["persist-credentials"] == "false"
@@ -371,6 +400,8 @@ def test_infra_provenance_gate_prevents_authentication_and_mutation(tmp_path, in
         "WORKFLOW_REVISION": "${{ github.workflow_sha }}",
         "ACCEPTED_DIGEST": "${{ inputs.adp_contract_digest }}",
         "PROTECTED_DIGEST": "${{ vars.GITLAB_INFRA_DELIVERY_CONTRACT_DIGEST }}",
+        "REQUESTED_REGION": "${{ inputs.region }}",
+        "PROTECTED_REGION": "${{ vars.ADP_DEPLOY_REGION }}",
     }
     assert "if" not in gate and "continue-on-error" not in gate
     assert steps.index(gate) < next(index for index, step in enumerate(steps)
@@ -379,6 +410,7 @@ def test_infra_provenance_gate_prevents_authentication_and_mutation(tmp_path, in
     environment = {**os.environ, "GITHUB_SHA": "a" * 40, "ACCEPTED_REVISION": "a" * 40,
                    "ACCEPTED_DEFINITION": "b" * 40, "WORKFLOW_REVISION": "b" * 40,
                    "ACCEPTED_DIGEST": "c" * 64, "PROTECTED_DIGEST": "c" * 64,
+                   "REQUESTED_REGION": "us-east-1", "PROTECTED_REGION": "us-east-1",
                    "MUTATION": str(tmp_path / "mutation")}
     if invalid:
         field = {"source": "ACCEPTED_REVISION", "definition": "ACCEPTED_DEFINITION",
@@ -400,7 +432,7 @@ def test_qualification_workflow_binds_private_final_receipts_to_generic_delivery
     assert document["permissions"] == {"contents": "read"}
     assert document["concurrency"]["cancel-in-progress"] == "false"
     job = document["jobs"]["qualify"]
-    assert job["environment"] == "adp-deploy-dev"
+    assert job["environment"] == "adp-gitlab-deploy-dev"
     assert job["permissions"] == {"id-token": "write", "contents": "read"}
     assert "github.ref == 'refs/heads/main'" in job["if"]
     steps = job["steps"]

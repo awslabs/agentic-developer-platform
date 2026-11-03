@@ -123,8 +123,8 @@ resource "aws_iam_role_policy" "runner_registrar" {
   ] })
   lifecycle {
     precondition {
-      condition     = contains(var.portal_operator_role_arns, data.aws_iam_role.runner_registrar[0].arn)
-      error_message = "Registrar must already be admitted by the admin-secret operator allowlist."
+      condition     = contains(concat(var.portal_operator_role_arns, var.runner_registrar_admin_role_arns), data.aws_iam_role.runner_registrar[0].arn)
+      error_message = "Registrar must be explicitly admitted by a portal or registrar-only admin-secret allowlist."
     }
     precondition {
       condition     = var.runner_registrar_role_name != var.runner_ca_exporter_role_name

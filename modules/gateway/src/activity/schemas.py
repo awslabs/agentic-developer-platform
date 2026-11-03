@@ -48,6 +48,7 @@ _LIVENESS_DESCRIPTION = (
 class InvocationItem(BaseModel):
     """A single agent invocation record."""
 
+    viewer_is_run_owner: bool = False
     invocation_id: str
     source_type: Literal["activity", "task"] = "activity"
     task_id: str | None = None

@@ -884,7 +884,7 @@ run UUID), `bundle_sha256`, and the operational binding inputs
 `adp_correlation`, `adp_source_revision`, `adp_definition_revision`,
 `adp_contract_digest`. The last three bind the accepted source SHA, actual
 workflow definition SHA, and approved v2 contract digest. The protected
-`adp-deploy-dev` environment supplies `ADP_DEPLOY_ROLE_ARN`,
+`adp-gitlab-deploy-dev` environment supplies `ADP_DEPLOY_ROLE_ARN`,
 `GITLAB_RUNNERS_STATE_BUCKET`, `GITLAB_RUNNERS_RELEASE_LOCK_SHA256`, and
 `GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_JSON`,
 `GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_DIGEST`,

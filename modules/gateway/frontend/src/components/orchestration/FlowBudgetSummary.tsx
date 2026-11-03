@@ -2,15 +2,15 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
-import { getFlowBudget, getNodeBudget, type BudgetBalance } from '@/services/flowBudget';
+import { getFlowBudget, getNodeBudget } from '@/services/flowBudget';
 import { formatWireMoney, parseWireMoney } from '@/utils/cost';
 
 const money = (value: string | null) => parseWireMoney(value) === null ? 'Unavailable' : formatWireMoney(value);
 const days = (seconds: number | null) => seconds === null ? 'Unavailable' : `${Math.round((seconds / 86400) * 10) / 10} days`;
-const fields: { key: keyof BudgetBalance; label: string }[] = [
+const fields: { key: 'limit_usd' | 'spent_usd' | 'reserved_usd' | 'remaining_usd'; label: string }[] = [
   { key: 'limit_usd', label: 'Flow budget' },
   { key: 'spent_usd', label: 'Recorded spend' },
-  { key: 'reserved_usd', label: 'Reserved' },
+  { key: 'reserved_usd', label: 'Reserved and held' },
   { key: 'remaining_usd', label: 'Remaining' },
 ];
 
@@ -26,6 +26,7 @@ export function FlowBudgetSummary({ flowId, active }: { flowId: string; active: 
   });
   const data = query.data?.flow_id === flowId ? query.data : undefined;
   const proposed = data?.policy_status === 'proposed' ? data.proposed : null;
+  const recoveryHold = parseWireMoney(data?.balance.recovery_hold_usd ?? null);
   return <section aria-label="Delivery flow budget" className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="font-semibold text-gray-900 dark:text-white">Budget</h2>
@@ -59,7 +60,12 @@ export function FlowBudgetSummary({ flowId, active }: { flowId: string; active: 
           Per-run limit: <strong>{money(data.run_limit_usd)}</strong>
           {data.concurrency !== null && <> · Concurrent nodes: <strong>{data.concurrency}</strong></>}
         </p>
-        <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Model usage only; excludes build and infrastructure costs. Reserved amounts cover unsettled requests. Remaining excludes the next request’s estimate.</p>
+        {data.balance.request_reserved_usd != null && data.balance.recovery_hold_usd != null && <dl aria-label="Reservation breakdown" className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+          <div><dt>Unsettled model requests</dt><dd className="font-semibold tabular-nums">{money(data.balance.request_reserved_usd)}</dd></div>
+          <div><dt>Historical recovery hold</dt><dd className="font-semibold tabular-nums">{money(data.balance.recovery_hold_usd)}</dd></div>
+        </dl>}
+        {recoveryHold !== null && recoveryHold > 0 && <p role="status" className="mt-2 text-sm text-amber-800 dark:text-amber-200">Historical usage could not be fully reconstructed during recovery. This hold is not recorded spend or active work. It reduces the available budget until reconciled from evidence or explicitly resolved by a budget owner.</p>}
+        <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Model usage only; excludes build and infrastructure costs. Reserved and held amounts include unsettled requests and any historical recovery holds. Interrupted requests may remain reserved until their usage is verified. Remaining excludes the next worker’s reservation.</p>
         {(data.accounting_incomplete || data.balance.remaining_usd === null) && <p className="mt-2 text-xs text-gray-600 dark:text-gray-300">Remaining is unavailable until the budget and accounting records can be verified.</p>}
         {!data.enforcement_enabled && <p className="mt-2 text-xs text-gray-600 dark:text-gray-300">Limits are configured but are not currently enforced. Usage continues to be recorded.</p>}
         <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Updated <time dateTime={data.observed_at}>{new Date(data.observed_at).toLocaleTimeString()}</time></p>

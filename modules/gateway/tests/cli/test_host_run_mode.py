@@ -24,6 +24,28 @@ def adapter(tmp_path):
             requests.append((self.command, self.path, dict(self.headers)))
             if self.path.startswith("/products?"):
                 result = {"items": [], "next_cursor": None}
+            elif self.path == "/products/p-1/projects/j-1":
+                result = {
+                    "schema_version": "1.0",
+                    "product_id": "p-1",
+                    "project_id": "j-1",
+                    "revision": 3,
+                    "product": {"id": "p-1", "name": "Fixture"},
+                    "project": {"id": "j-1"},
+                    "delivery_home_repository": None,
+                    "delivery_home_implied": True,
+                }
+            elif self.path == "/agent/orchestration/projects/j-1/budget":
+                result = {
+                    "product_id": "p-1",
+                    "project_id": "j-1",
+                    "budget_usd": None,
+                    "spent_usd": 0,
+                    "reserved_usd": 0,
+                    "available_usd": None,
+                    "accounting_status": "current",
+                    "flows": [],
+                }
             elif self.path == "/github/status":
                 result = {
                     "connections": [
@@ -166,6 +188,12 @@ def test_status_product_and_flow_use_host_run_without_laptop_session(adapter):
 
     assert status.returncode == 0, status.stderr
     assert RUN_ID in status.stdout and "Host run" in status.stdout
+    # The box has no deployment registry; host run must not print the laptop
+    # "No ADP deployment is configured" diagnostic ahead of its answer.
+    assert "No ADP deployment" not in status.stderr, status.stderr
+    status_json = command(env, "status", "--json")
+    assert status_json.returncode == 0 and json.loads(status_json.stdout) == {"mode": "host-run", "run_id": RUN_ID}
+    assert "No ADP deployment" not in status_json.stderr, status_json.stderr
     assert products.returncode == 0, products.stderr
     assert flows.returncode == 0, flows.stderr
     assert json.loads(products.stdout)["status"] == "ok"
@@ -314,3 +342,19 @@ def test_host_flow_create_with_yes_refuses_before_request(adapter):
     result = command(env, "flow", "create", "--file", str(plan), "--yes", "--json")
     assert result.returncode == 2
     assert requests == []
+
+
+def test_product_show_and_budget_show_use_host_run_reads_and_budget_set_refuses(adapter):
+    """#9522: the adp-flow preflight needs the profile and the Project budget on a Dev Box; writes stay refused."""
+    env, requests = adapter
+    shown = command(env, "product", "show", "--product", "p-1", "--project", "j-1", "--json")
+    assert shown.returncode == 0, shown.stderr
+    assert json.loads(shown.stdout[shown.stdout.index("{") :])["detail"]["delivery_home_implied"] is True
+    budget = command(env, "product", "budget", "show", "--product", "p-1", "--project", "j-1", "--json")
+    assert budget.returncode == 0, budget.stderr
+    assert json.loads(budget.stdout[budget.stdout.index("{") :])["detail"]["budget_usd"] is None
+    paths = [path.split("?", 1)[0] for _, path, _ in requests]
+    assert "/products/p-1/projects/j-1" in paths and "/agent/orchestration/projects/j-1/budget" in paths
+    denied = command(env, "product", "budget", "set", "--product", "p-1", "--project", "j-1", "--budget-usd", "10.00", "--reason", "nope")
+    assert denied.returncode == 2 and "Dev Box" in (denied.stderr + denied.stdout)
+    assert not any(method == "PUT" for method, _, _ in requests)

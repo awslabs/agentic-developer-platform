@@ -1189,6 +1189,7 @@ class FlowListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     product_id: str | None = None
+    project_id: str | None = None
     flows: list[FlowSummaryResponse]
     total: int
     limit: int
@@ -1247,6 +1248,7 @@ async def list_flows_route(
     needs_me: Annotated[bool, Query()] = False,
     sort: Annotated[Literal["created", "updated", "stalled"], Query()] = "created",
     product_id: Annotated[str | None, Query(min_length=1, max_length=36)] = None,
+    project_id: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
 ) -> FlowListResponse:
     """The tenant's delivery flows, with derived status, wave rollups and cost.
 
@@ -1285,6 +1287,13 @@ async def list_flows_route(
     from .read_cache import cached_projection
 
     async with _flow_read_snapshot(db) as read_db:
+        if project_id is not None:
+            from src.products.budget_routes import accessible_project
+
+            product, _, _, _ = await accessible_project(read_db, current_user, project_id)
+            if product_id is not None and product.id != product_id:
+                raise HTTPException(404, "Project unavailable or you do not have access.")
+            product_id = product.id
         if product_id is not None:
             from src.products.models import Product
             from src.shared.identity.product_scope import product_member, product_visibility_scope
@@ -1319,13 +1328,18 @@ async def list_flows_route(
                 include_archived=include_archived,
                 sort=sort,
                 product_id=product_id,
+                project_id=project_id,
             )
             flows = await _flow_summaries(read_db, current_user.org_id, page, include_costs=False)
             status_counts = await repo.count_flows_by_status(
-                org_id=current_user.org_id, include_archived=include_archived or status is FlowStatus.ARCHIVED, product_id=product_id
+                org_id=current_user.org_id,
+                include_archived=include_archived or status is FlowStatus.ARCHIVED,
+                product_id=product_id,
+                project_id=project_id,
             )
             return FlowListResponse(
                 product_id=product_id,
+                project_id=project_id,
                 flows=flows,
                 total=page.total,
                 limit=limit,
@@ -1337,7 +1351,7 @@ async def list_flows_route(
             read_db,
             org_id=current_user.org_id,
             operation="list",
-            parameters=[limit, offset, q, status, needs_me, include_archived, sort, product_id],
+            parameters=[limit, offset, q, status, needs_me, include_archived, sort, product_id, project_id],
             load=load,
         )
         response = FlowListResponse.model_validate(projection)

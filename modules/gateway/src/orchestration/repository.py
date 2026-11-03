@@ -357,7 +357,7 @@ class OrchestrationRepository:
 
         return await cached_projection(self._session, org_id=org_id, operation="node-states", parameters=[flow_id], load=load, flow_id=flow_id)
 
-    async def _joined_flows(self, *, org_id: str, product_id: str | None = None) -> tuple[Select, dict[str, Any]]:
+    async def _joined_flows(self, *, org_id: str, product_id: str | None = None, project_id: str | None = None) -> tuple[Select, dict[str, Any]]:
         """`orchestration_flows` LEFT JOINed to current node aggregates, org-filtered.
 
         LEFT, not inner: a flow with zero nodes must still appear (as
@@ -379,6 +379,8 @@ class OrchestrationRepository:
         base = select(OrchestrationFlow).outerjoin(node_agg, node_agg.c.flow_id == OrchestrationFlow.id).where(OrchestrationFlow.org_id == org_id)
         if product_id is not None:
             base = base.where(OrchestrationFlow.product_id == product_id)
+        if project_id is not None:
+            base = base.where(OrchestrationFlow.project_id == project_id)
         return base, derived
 
     async def list_flows_page_with_aggregates(
@@ -394,6 +396,7 @@ class OrchestrationRepository:
         flow_id: str | None = None,
         include_archived: bool = False,
         product_id: str | None = None,
+        project_id: str | None = None,
     ) -> FlowPage:
         """One page of flows with their derived counts, statuses and waves.
 
@@ -420,7 +423,7 @@ class OrchestrationRepository:
         if sort not in FLOW_SORTS:
             raise ValueError(f"unknown sort {sort!r}; expected one of {FLOW_SORTS}")
 
-        base, derived = await self._joined_flows(org_id=org_id, product_id=product_id)
+        base, derived = await self._joined_flows(org_id=org_id, product_id=product_id, project_id=project_id)
         if flow_id is None:
             base = base.where(*self._archive_predicates(include_archived=include_archived, status=status, needs_me=needs_me))
 
@@ -586,7 +589,9 @@ class OrchestrationRepository:
             ]
         return [OrchestrationFlow.created_at.desc(), tiebreak]
 
-    async def count_flows_by_status(self, *, org_id: str, include_archived: bool = False, product_id: str | None = None) -> dict[FlowStatus, int]:
+    async def count_flows_by_status(
+        self, *, org_id: str, include_archived: bool = False, product_id: str | None = None, project_id: str | None = None
+    ) -> dict[FlowStatus, int]:
         """How many flows are in each status, across the selected archive population.
 
         Deliberately unfiltered, and therefore necessarily a separate statement:
@@ -603,7 +608,7 @@ class OrchestrationRepository:
         on this endpoint. If it ever hurts: cache the archive-selected aggregate,
         rather than filtering by search, needs-me or status.
         """
-        base, derived = await self._joined_flows(org_id=org_id, product_id=product_id)
+        base, derived = await self._joined_flows(org_id=org_id, product_id=product_id, project_id=project_id)
         base = base.where(*self._archive_predicates(include_archived=include_archived))
         stmt = base.add_columns(
             *(derived[display.value].label(display.value) for display in DisplayState),
