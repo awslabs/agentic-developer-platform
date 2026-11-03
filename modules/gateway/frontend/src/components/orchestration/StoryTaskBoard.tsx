@@ -42,7 +42,7 @@ export function StoryTaskBoard({ insight, accepted = false }: { insight: StoryRu
         {board && <p>Last reported <time dateTime={board.observed_at}>{new Date(board.observed_at).toLocaleString()}</time></p>}
         {tasks ? <div className="live-activity live-checklist"><LiveTaskChecklist tasks={tasks} counts={new Map()} live={false} /></div>
           : board ? <><p>Task totals are unavailable for this checklist format.</p><div className="live-markdown"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{ img: () => null }}>{board.text}</ReactMarkdown></div></>
-            : <p>{insight.board_access === 'restricted' ? 'Task details are available to the run owner and activity administrators.' : 'No task board snapshot has been recorded for this run yet. Earlier runs may have a saved checklist in their transcript.'}</p>}
+            : <p>{insight.board_access === 'restricted' ? 'Task details require current product-team membership or activity-administrator access. For flows without a product, run owners also have access.' : 'No task board snapshot has been recorded for this run yet. Earlier runs may have a saved checklist in their transcript.'}</p>}
         <p className="text-gray-500 dark:text-gray-400">Agent-reported progress. Delivery still requires the engine's acceptance checks.</p>
         <Link className="inline-block text-blue-600 underline dark:text-blue-400" to={link}>View task activity and evidence</Link>
       </div>
