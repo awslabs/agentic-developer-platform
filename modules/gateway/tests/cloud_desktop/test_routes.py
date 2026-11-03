@@ -1410,6 +1410,83 @@ async def test_idle_stop_then_explicit_retain_release_keeps_owned_workspace_and_
 
 
 @pytest.mark.asyncio
+async def test_cost_summary_aggregates_usage_in_sql_without_loading_rows(database, monkeypatch):
+    """#9548: a two-week-old box on dev owned 939 232 usage rows (one per resource every ~7 s) and every
+    GET /cloud-desktops read loaded them all, taking ~52 s. The summary must come from grouped sums."""
+    from sqlalchemy import event
+
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    start = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        resources = list((await db.scalars(select(DevBoxResource))).all())
+        machine = next(item for item in resources if item.resource_kind == "instance")
+        disk = next(item for item in resources if item.resource_kind == "workspace_disk")
+        for resource in (machine, disk):
+            resource.last_observed_at = start
+            resource.last_observed_state = "running" if resource is machine else "present"
+        for index in range(1_200):
+            resource = machine if index % 3 else disk
+            interval_start = start + timedelta(seconds=7 * index)
+            db.add(
+                DevBoxUsage(
+                    id=f"usage-{index}",
+                    box_id=box.id,
+                    resource_id=resource.id,
+                    user_id=box.user_id,
+                    org_id=box.org_id,
+                    deployment_id=box.deployment_id,
+                    machine_generation=1,
+                    interval_start=interval_start,
+                    interval_end=interval_start + timedelta(seconds=7),
+                    units=Decimal("0.001944"),
+                    unit_name="hour" if resource is machine else "gb_hour",
+                    rate_usd=Decimal("0.1"),
+                    cost_usd=Decimal("0.000194") if index % 2 else Decimal("0.000388"),
+                    source_revision="policy:p1:test",
+                    reconciled=index % 5 == 0,
+                    currency="USD",
+                )
+            )
+        await db.commit()
+        expected = {
+            (reconciled, kind): total
+            for reconciled, kind, total in (
+                await db.execute(
+                    select(DevBoxUsage.reconciled, DevBoxResource.resource_kind, func.sum(DevBoxUsage.cost_usd))
+                    .join(DevBoxResource, DevBoxResource.id == DevBoxUsage.resource_id)
+                    .group_by(DevBoxUsage.reconciled, DevBoxResource.resource_kind)
+                )
+            ).all()
+        }
+
+    loaded = []
+
+    def note_load(target, context):
+        loaded.append(target.id)
+
+    event.listen(DevBoxUsage, "load", note_load)
+    try:
+        cost = http.get(f"/cloud-desktops/{box.id}").json()["infrastructure_cost"]
+    finally:
+        event.remove(DevBoxUsage, "load", note_load)
+    assert loaded == [], "the summary must not materialise usage rows"
+    money = lambda value: str(Decimal(str(value or 0)).quantize(Decimal("0.000001")))  # noqa: E731
+    estimated = sum(total for (reconciled, _), total in expected.items() if not reconciled)
+    reconciled_total = sum(total for (reconciled, _), total in expected.items() if reconciled)
+    assert cost["estimated_cost_usd"] == money(estimated)
+    assert cost["reconciled_cost_usd"] == money(reconciled_total)
+    assert cost["known_cost_usd"] == money(estimated + reconciled_total)
+    for kind in ("instance", "workspace_disk"):
+        assert cost["by_kind"][kind]["known_cost_usd"] == money(sum(total for (_, k), total in expected.items() if k == kind))
+        assert cost["by_kind"][kind]["estimated_cost_usd"] == money(
+            sum(total for (reconciled, k), total in expected.items() if k == kind and not reconciled)
+        )
+    assert cost["by_kind"]["instance"]["covered_until"] == (start + timedelta(seconds=7 * 1_200)).replace(tzinfo=None).isoformat()
+    assert cost["estimated_through"] is not None and cost["reconciled_through"] is not None
+
+
+@pytest.mark.asyncio
 async def test_provider_usage_keeps_retained_storage_after_verified_compute_stop(database, monkeypatch):
     from controller.usage import observe_resource
 
