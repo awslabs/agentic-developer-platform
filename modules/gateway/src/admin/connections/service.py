@@ -2302,6 +2302,7 @@ async def list_connections(
             repositories = md.get("repositories") or []
 
         repo_count = len(repositories) if repositories else int(md.get("repository_count") or 0)
+        repository_details = await _fetch_live_repo_ids(install_id, github_client, repositories) if repositories_live_by_install[install_id] else []
 
         configure_url = f"https://github.com/settings/installations/{install_id}"
 
@@ -2330,6 +2331,7 @@ async def list_connections(
                 repository_selection=repo_selection,
                 repository_count=repo_count,
                 repositories=repositories,
+                repository_details=repository_details,
                 installed_at=mapping.created_at,
                 configure_url=configure_url,
                 manage_url=manage_url,
@@ -2455,6 +2457,35 @@ async def list_connections(
         connections=connections,
         platform_verification=platform_verification,
     )
+
+
+async def _fetch_live_repo_ids(
+    installation_id: int,
+    github_client: GitHubAppClient | None,
+    names: list[str],
+) -> list[dict[str, str | int]]:
+    """Return IDs only for repository names already verified on this installation."""
+    if github_client is None or not names or not asyncio.iscoroutinefunction(getattr(github_client, "list_installation_repositories_page", None)):
+        return []
+    allowed = {name.casefold() for name in names}
+    identities = []
+    try:
+        for page in range(1, 101):
+            rows = (await github_client.list_installation_repositories_page(installation_id, page, 100)).get("repositories", [])
+            if not isinstance(rows, list):
+                return []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                full_name, repository_id = row.get("full_name"), row.get("id")
+                if isinstance(full_name, str) and full_name.casefold() in allowed and type(repository_id) is int and repository_id > 0:
+                    identities.append({"full_name": full_name, "repository_id": repository_id})
+            if len(rows) < 100:
+                break
+    except Exception as exc:
+        logger.info("Repository IDs unavailable for installation %d: %s", installation_id, exc)
+        return []
+    return identities
 
 
 async def _fetch_live_repos(

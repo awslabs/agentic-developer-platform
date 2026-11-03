@@ -223,6 +223,8 @@ def engine_available(api):
     their administrator over a transient error. The caller proceeds and the real
     call reports the real failure.
     """
+    if common.crew_binding():
+        return True
     try:
         return bool(api.request("GET", FEATURES).get("features", {}).get(ENGINE_FEATURE, False))
     except CliError:
@@ -602,10 +604,13 @@ def list_plans(args, api):
     detail["acceptance_status"] = acceptance
     if proposed:
         row = proposed[-1]
-        action = (
-            f"Version {row['version']} is proposed and not accepted. Read it with --json, then bind your approval to it: "
-            f"'adp flow gate approve GATE_ID --expect-plan-hash {row['plan_hash']}'."
-        )
+        if common.crew_binding():
+            action = f"Version {row['version']} is proposed and not accepted. Read it with --json; approve from the laptop CLI or dashboard."
+        else:
+            action = (
+                f"Version {row['version']} is proposed and not accepted. Read it with --json, then bind your approval to it: "
+                f"'adp flow gate approve GATE_ID --expect-plan-hash {row['plan_hash']}'."
+            )
     elif accepted:
         action = "The current plan has a recorded human approval; see flow show for pause state and remaining gates."
     else:
@@ -1423,6 +1428,8 @@ def create_flow(args, api):
     unavailable = require_engine(api, "flow create")
     if unavailable:
         return unavailable
+    if common.crew_binding() and args.yes:
+        raise CliError("A Dev Box cannot approve a flow. Register the draft here, then use the laptop adp CLI or ADP dashboard.", "usage_error", 2)
     return register_preview_accept(
         api, read_plan_file(args.file), verb="flow create", reason=args.reason, assume_yes=args.yes, expected_hash=args.expect_plan_hash
     )
@@ -1500,6 +1507,13 @@ def register_preview_accept(api, document, *, verb, reason, assume_yes, expected
             f"Registration changed the previewed revision. Flow {flow_id} remains unapproved; review its current plan before accepting.",
             "stale_plan_revision",
             4,
+        )
+
+    if common.crew_binding():
+        detail["preview"] = dry_run
+        return common.envelope(
+            "pending", verb, detail,
+            f"Flow {flow_id} is registered as an inert draft. Review its plan and approve it from the laptop adp CLI or ADP dashboard.",
         )
 
     # Step 2 — preview the EFFECTIVE graph, from the server.
@@ -3203,6 +3217,11 @@ HANDLERS = {
 
 
 def run(args, api):
+    if args.command == "gate" and common.crew_binding():
+        raise CliError(
+            "A Dev Box cannot approve or reject a flow gate. Use the laptop adp CLI or the ADP dashboard.",
+            "usage_error", 2,
+        )
     if args.command == "start" and args.resume is None and not any((args.outcome, args.repo, args.issue)):
         return HANDLERS[args.command](args, api)
     operation = None
@@ -3210,7 +3229,7 @@ def run(args, api):
         operation = "flows.draft.write"
     elif args.command == "gate":
         operation = "flows.approve.write"
-    if operation:
+    if operation and not (operation == "flows.draft.write" and args.command == "create" and common.crew_binding()):
         common.ensure_can_mutate(operation, request=api.request)
     return HANDLERS[args.command](args, api)
 

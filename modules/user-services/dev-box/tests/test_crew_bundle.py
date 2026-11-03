@@ -407,6 +407,92 @@ def test_pack_and_validate_stream_a_large_member_within_a_small_memory_budget(st
     assert BUNDLE.validate(tmp_path / "out/crew.tar.gz", tmp_path / "out/profile.json", expected_revision="crew-r1")["members"] == summary["members"]
 
 
+@pytest.mark.parametrize('client', ['claude', 'codex'])
+def test_packed_host_cli_and_skills_match_owner_shell_seeding(stage, tmp_path, client):
+    fixture_repo = tmp_path / 'repo'
+    source = fixture_repo / 'modules/agent-factory/skills'
+    (source / 'example').mkdir(parents=True)
+    (source / 'MANIFEST.json').write_text(json.dumps({
+        'schema_version': 1,
+        'skills': [{'name': 'example', 'clients': ['claude-code', 'codex'], 'invocation': 'Use example'}],
+    }))
+    (source / 'example/SKILL.md').write_text('Fixture skill\n')
+    (source / 'example/agents').mkdir()
+    (source / 'example/agents/openai.yaml').write_text('interface:\n  display_name: Example\n')
+    (source / '_shared').mkdir()
+    (source / '_shared/reference.md').write_text('Shared fixture reference\n')
+    cli = REPO_ROOT / 'modules/gateway/cli'
+    (fixture_repo / 'modules/gateway').symlink_to(cli.parent, target_is_directory=True)
+    staging = re.search(r'(mkdir -p "\$STAGE/host/adp"\n.*?)\n# #8555:', BUILD_SCRIPT.read_text(), re.S)
+    assert staging
+    subprocess.run(['bash', '-euc', staging.group(1)], check=True, env={
+        'PATH': os.environ['PATH'], 'REPO_ROOT': str(fixture_repo),
+        'WORK_DIR': str(tmp_path / 'work'), 'STAGE': str(stage),
+    })
+    installed = stage / 'host/adp'
+    home = tmp_path / 'home'
+    home.mkdir()
+    result = subprocess.run([str(installed / 'adp'), client, 'setup', '--skills-only'],
+                            capture_output=True, text=True, check=False,
+                            env={'PATH': os.environ['PATH'], 'HOME': str(home)})
+    assert result.returncode == 0, result.stderr
+    seeded = home / f'.{client}/skills/example'
+    assert (seeded / 'SKILL.md').read_bytes() == (source / 'example/SKILL.md').read_bytes()
+    assert (seeded / 'agents/openai.yaml').read_bytes() == (source / 'example/agents/openai.yaml').read_bytes()
+    assert not (home / '.bedrock-gateway/tokens.json').exists()
+    assert not (installed / 'skills/skills').exists()
+
+    BUNDLE.normalize_venv(stage / 'venv', stage, INSTALL_PREFIX)
+    BUNDLE.pack(stage, tmp_path / 'packed', revision='crew-r1', source_revision=SOURCE,
+                crew_version='0.8.0', source_date_epoch=7)
+    with tarfile.open(tmp_path / 'packed/crew.tar.gz', 'r:gz') as bundle:
+        members = {member.name: member for member in bundle.getmembers()}
+        assert members['host/adp/adp'].mode & 0o111
+        assert bundle.extractfile('host/adp/adp').read() == (cli / 'adp').read_bytes()
+        assert bundle.extractfile('host/adp/adp-skills.tar.gz').read() == (installed / 'adp-skills.tar.gz').read_bytes()
+        assert bundle.extractfile('host/adp/skills/example/SKILL.md').read() == b'Fixture skill\n'
+        assert json.load(bundle.extractfile('host/adp/skills/MANIFEST.json'))['skills'][0]['name'] == 'example'
+        assert bundle.extractfile('host/adp/skills/_shared/reference.md').read() == b'Shared fixture reference\n'
+
+    script = (MODULE_ROOT / 'image/prepare_shell.sh').read_text()
+    profile = re.search(r"cat > /etc/profile.d/adp-dev-box-tools.sh <<'PROFILE'\n(.*?)\nPROFILE", script, re.S)
+    assert profile
+    body = profile.group(1)
+    assert 'export PATH="/opt/adp/crew/current/host/adp:' in body
+    assert 'if [ -x /opt/adp/crew/current/host/adp/adp ]; then' in body
+    assert 'adp claude setup --skills-only' in body
+    assert 'adp codex setup --skills-only' in body
+    assert 'adp login' not in body
+
+
 def test_bundle_installs_executable_aws_provider_from_canonical_source():
     script = BUILD_SCRIPT.read_text()
     assert 'install -m 0755 "$REPO_ROOT/modules/agent-factory/agent-worker-image/adp_cred/devbox.py" "$STAGE/host/adp-cred"' in script
+
+
+def test_bundle_build_stages_the_host_cli_and_reproducible_shared_skills(tmp_path):
+    script = BUILD_SCRIPT.read_text()
+    for name in ('adp-flow.py', 'adp-product.py', 'adp-github.py', 'adp_skills.py'):
+        assert name in script
+    assert 'install -m 0755 "$REPO_ROOT/modules/gateway/cli/adp" "$STAGE/host/adp/adp"' in script
+    assert '"$STAGE/host/adp/adp-skills.tar.gz"' in script
+    assert '"$STAGE/host/adp/skills"' in script
+    assert {'host/adp/adp', 'host/adp/adp-skills.tar.gz', 'host/adp/skills/MANIFEST.json'} <= set(BUNDLE.required_members())
+
+    source = tmp_path / 'skills'
+    (source / 'example').mkdir(parents=True)
+    (source / 'MANIFEST.json').write_text(json.dumps({
+        'schema_version': 1, 'skills': [{'name': 'example', 'clients': ['codex'], 'invocation': 'Use example'}],
+    }))
+    (source / 'example/SKILL.md').write_text('Fixture skill\n')
+    output = tmp_path / 'output'
+    producer = REPO_ROOT / 'modules/gateway/scripts/build-skills-archive.sh'
+    cli = REPO_ROOT / 'modules/gateway/cli/adp'
+    subprocess.run(['bash', str(producer), '--build', str(source), str(output), str(cli)], check=True)
+    archive = output / 'adp-skills.tar.gz'
+    first = archive.read_bytes()
+    assert first[4:8] == bytes(4)
+    with tarfile.open(archive, 'r:gz') as contents:
+        assert 'skills/example/SKILL.md' in contents.getnames()
+    subprocess.run(['bash', str(producer), '--build', str(source), str(output), str(cli)], check=True)
+    assert archive.read_bytes() == first

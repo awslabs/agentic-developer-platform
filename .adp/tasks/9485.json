@@ -1,0 +1,997 @@
+{
+  "version": 2,
+  "issue": 9485,
+  "updated_at": "2026-11-03T03:51:47.729Z",
+  "node_address": "intent-to-flow-9481-r2/epic-9481/clients/devbox-host-run",
+  "flow_id": "bc691b51-5dd5-4250-b10a-69d66ab21da8",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Use the Dev Box run identity safely in the CLI",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-c2",
+        "AC-01-t3",
+        "AC-01-c3",
+        "AC-01-t4",
+        "AC-01-t5"
+      ],
+      "completed": 16,
+      "total": 16
+    },
+    {
+      "id": "P2",
+      "title": "Keep host-run reads limited to their owner",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-c2",
+        "AC-02-t3"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Register drafts without exposing execution controls",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c-wire",
+        "AC-05-t1",
+        "AC-06-c1",
+        "AC-06-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P4",
+      "title": "Install the same safe tools in each Dev Box shell",
+      "status": "done",
+      "taskIds": [
+        "AC-07-c1",
+        "AC-07-t1",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "R1-c1",
+        "R1-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Restore the required gateway lint check",
+      "status": "done",
+      "taskIds": [
+        "R2-c1",
+        "R2-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind supported CLI requests to the Crew run identity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp_common.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "commits": [
+        "915d05a"
+      ],
+      "started_at": "2026-11-03T01:44:15.585Z",
+      "finished_at": "2026-11-03T01:47:12.107Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Route supported product and flow commands through the adapter",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "started_at": "2026-11-03T01:47:12.107Z",
+      "finished_at": "2026-11-03T01:47:12.107Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run CLI stub-adapter status, product and flow tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_host_run_mode.py"
+      ],
+      "note": "Host-run CLI suite passed in the current 33-test selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "started_at": "2026-11-03T01:47:12.107Z",
+      "finished_at": "2026-11-03T01:47:12.107Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Host-run CLI suite passed in the current 33-test selection."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Resolve product and connection reads from the host lease",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/orchestration_read_routes.py"
+      ],
+      "note": "Prior completion retained; production changes in this batch are formatting only.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep host-run reads limited to their owner"
+      },
+      "commits": [
+        "ea22ad5"
+      ],
+      "started_at": "2026-11-03T01:47:12.107Z",
+      "finished_at": "2026-11-03T01:51:41.902Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production changes in this batch are formatting only."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run gateway owner-scoped host-route tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_orchestration_read_routes.py"
+      ],
+      "note": "Owner-route suite passed in the current 33-test selection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep host-run reads limited to their owner"
+      },
+      "started_at": "2026-11-03T01:51:41.902Z",
+      "finished_at": "2026-11-03T01:51:41.902Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Owner-route suite passed in the current 33-test selection."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject another run and forged owner header in gateway tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_orchestration_read_routes.py"
+      ],
+      "note": "Owner-route suite passed in the current 33-test selection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep host-run reads limited to their owner"
+      },
+      "started_at": "2026-11-03T01:51:41.902Z",
+      "finished_at": "2026-11-03T01:51:41.902Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Owner-route suite passed in the current 33-test selection."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Refuse flow approval and rejection in host-run mode",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-flow.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "commits": [
+        "bbca9f0"
+      ],
+      "started_at": "2026-11-03T01:51:41.902Z",
+      "finished_at": "2026-11-03T01:52:39.402Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run CLI gate refusal tests with stub adapter",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_host_run_mode.py"
+      ],
+      "note": "Host-run CLI suite passed in the current 33-test selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "started_at": "2026-11-03T01:52:39.402Z",
+      "finished_at": "2026-11-03T01:52:39.402Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Host-run CLI suite passed in the current 33-test selection."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert refused approvals send no adapter request",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_host_run_mode.py"
+      ],
+      "note": "Host-run CLI suite passed in the current 33-test selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "started_at": "2026-11-03T01:52:39.402Z",
+      "finished_at": "2026-11-03T01:52:39.402Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Host-run CLI suite passed in the current 33-test selection."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Refuse login and token writes on a Dev Box",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "commits": [
+        "eddb8aa"
+      ],
+      "started_at": "2026-11-03T01:52:39.402Z",
+      "finished_at": "2026-11-03T01:53:17.153Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run CLI host-run login refusal test",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_host_run_mode.py"
+      ],
+      "note": "Host-run CLI suite passed in the current 33-test selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "started_at": "2026-11-03T01:53:17.153Z",
+      "finished_at": "2026-11-03T01:53:17.153Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Host-run CLI suite passed in the current 33-test selection."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Assert login creates no token file",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_host_run_mode.py"
+      ],
+      "note": "Host-run CLI suite passed in the current 33-test selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "started_at": "2026-11-03T01:53:17.153Z",
+      "finished_at": "2026-11-03T01:53:17.153Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Host-run CLI suite passed in the current 33-test selection."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Submit draft previews and registrations in host-run mode",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/orchestration_read_routes.py"
+      ],
+      "note": "Prior completion retained; production changes in this batch are formatting only.",
+      "planStep": {
+        "id": "P3",
+        "title": "Register drafts without exposing execution controls"
+      },
+      "commits": [
+        "b749893"
+      ],
+      "started_at": "2026-11-03T01:53:17.153Z",
+      "finished_at": "2026-11-03T02:04:27.335Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production changes in this batch are formatting only."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Connect host-run drafts to the existing agent draft routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/orchestration_read_routes.py"
+      ],
+      "note": "Prior completion retained; production changes in this batch are formatting only.",
+      "planStep": {
+        "id": "P3",
+        "title": "Register drafts without exposing execution controls"
+      },
+      "started_at": "2026-11-03T02:04:27.335Z",
+      "finished_at": "2026-11-03T02:04:27.335Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production changes in this batch are formatting only."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run CLI stub-adapter preview and registration test",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_host_run_mode.py"
+      ],
+      "note": "Host-run CLI suite passed in the current 33-test selection.",
+      "planStep": {
+        "id": "P3",
+        "title": "Register drafts without exposing execution controls"
+      },
+      "started_at": "2026-11-03T02:04:27.335Z",
+      "finished_at": "2026-11-03T02:04:27.335Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Host-run CLI suite passed in the current 33-test selection."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Allowlist reads and draft paths while denying execution",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.ts"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Register drafts without exposing execution controls"
+      },
+      "commits": [
+        "63c620c"
+      ],
+      "started_at": "2026-11-03T02:04:27.335Z",
+      "finished_at": "2026-11-03T02:07:34.231Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run adapter unit tests for denied execution and allowed paths",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.test.ts"
+      ],
+      "note": "Prior completion retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Register drafts without exposing execution controls"
+      },
+      "started_at": "2026-11-03T02:07:34.231Z",
+      "finished_at": "2026-11-03T02:07:34.231Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Ship CLI and shared skills and seed both shells",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/scripts/build-crew-bundle.sh",
+        "modules/user-services/dev-box/image/prepare_shell.sh"
+      ],
+      "note": "Prior completion retained; skills-layout repair is present in 7c85ccaba17a4a06c8fe4a2b68b4cd8309c4c17d.",
+      "planStep": {
+        "id": "P4",
+        "title": "Install the same safe tools in each Dev Box shell"
+      },
+      "commits": [
+        "7077966"
+      ],
+      "started_at": "2026-11-03T02:07:34.231Z",
+      "finished_at": "2026-11-03T02:14:57.260Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; skills-layout repair is present in 7c85ccaba17a4a06c8fe4a2b68b4cd8309c4c17d."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Run Dev Box CI script and shell-seeding tests",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_prepare_shell.py"
+      ],
+      "note": "Prior 72-test Crew group and 15-test shell results retained; not rerun in this gateway lint batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Install the same safe tools in each Dev Box shell"
+      },
+      "started_at": "2026-11-03T02:14:57.260Z",
+      "finished_at": "2026-11-03T02:14:57.260Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior 72-test Crew group and 15-test shell results retained; not rerun in this gateway lint batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Assemble the CLI host-run scenario fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/cli/test_host_run_mode.py"
+      ],
+      "note": "Formatting and import ordering corrected; fixture behavior retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "commits": [
+        "831952b"
+      ],
+      "started_at": "2026-11-03T02:14:57.260Z",
+      "finished_at": "2026-11-03T02:17:53.539Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Formatting and import ordering corrected; fixture behavior retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run CLI stub-adapter end-to-end scenario tests",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_host_run_mode.py"
+      ],
+      "note": "Host-run CLI suite passed in the current 33-test selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "started_at": "2026-11-03T02:17:53.539Z",
+      "finished_at": "2026-11-03T02:17:53.539Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Host-run CLI suite passed in the current 33-test selection."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Assemble two-run owner-isolation fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/crew/test_orchestration_read_routes.py"
+      ],
+      "note": "Formatting and import ordering corrected; fixture behavior retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep host-run reads limited to their owner"
+      },
+      "commits": [
+        "23cc38b"
+      ],
+      "started_at": "2026-11-03T02:17:53.539Z",
+      "finished_at": "2026-11-03T02:19:55.876Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Formatting and import ordering corrected; fixture behavior retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run gateway two-run isolation scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_orchestration_read_routes.py"
+      ],
+      "note": "Owner-route suite passed in the current 33-test selection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep host-run reads limited to their owner"
+      },
+      "started_at": "2026-11-03T02:19:55.876Z",
+      "finished_at": "2026-11-03T02:19:55.876Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Owner-route suite passed in the current 33-test selection."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Assemble denied adapter-path fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.test.ts"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Register drafts without exposing execution controls"
+      },
+      "commits": [
+        "0177c5a"
+      ],
+      "started_at": "2026-11-03T02:19:55.876Z",
+      "finished_at": "2026-11-03T02:21:38.097Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run adapter denied-path scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.test.ts"
+      ],
+      "note": "Prior completion retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Register drafts without exposing execution controls"
+      },
+      "started_at": "2026-11-03T02:21:38.097Z",
+      "finished_at": "2026-11-03T02:21:38.097Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Assert bundle and shell contents at build time",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/tests/test_crew_bundle.py"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Install the same safe tools in each Dev Box shell"
+      },
+      "commits": [
+        "f3b42ae"
+      ],
+      "started_at": "2026-11-03T02:21:38.097Z",
+      "finished_at": "2026-11-03T02:23:23.697Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run Dev Box CI bundle and shell scenario",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_crew_bundle.py"
+      ],
+      "note": "Prior completion retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Install the same safe tools in each Dev Box shell"
+      },
+      "started_at": "2026-11-03T02:23:23.697Z",
+      "finished_at": "2026-11-03T02:23:23.697Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Make host-run plan-version reads available and verify watch routing",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/orchestration_read_routes.py"
+      ],
+      "note": "Prior completion retained; production changes in this batch are formatting only.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "commits": [
+        "1664bb1"
+      ],
+      "started_at": "2026-11-03T02:23:23.697Z",
+      "finished_at": "2026-11-03T02:27:16.181Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production changes in this batch are formatting only."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run host-run flow plans and watch route tests with a stub adapter",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_host_run_mode.py"
+      ],
+      "note": "Host-run CLI suite passed in the current 33-test selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "started_at": "2026-11-03T02:27:16.181Z",
+      "finished_at": "2026-11-03T02:27:16.181Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Host-run CLI suite passed in the current 33-test selection."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Route GitHub status to owner-scoped reads with repository IDs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-github.py",
+        "modules/gateway/src/admin/connections/service.py",
+        "modules/gateway/src/admin/connections/schemas.py"
+      ],
+      "note": "Prior completion retained; production changes in this batch are formatting only.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep host-run reads limited to their owner"
+      },
+      "commits": [
+        "2c487b6"
+      ],
+      "started_at": "2026-11-03T02:27:16.181Z",
+      "finished_at": "2026-11-03T03:24:27.043Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production changes in this batch are formatting only."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run owner-scoped GitHub status and repository-ID tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_orchestration_read_routes.py",
+        "modules/gateway/tests/cli/test_host_run_mode.py",
+        "modules/gateway/tests/admin/connections/test_list_connections.py"
+      ],
+      "note": "All three files passed: 33 tests total.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep host-run reads limited to their owner"
+      },
+      "started_at": "2026-11-03T03:24:27.043Z",
+      "finished_at": "2026-11-03T03:24:27.043Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "All three files passed: 33 tests total."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve the existing MCP bridge and allowlisted host-run dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "commits": [
+        "e48b072",
+        "33c4235"
+      ],
+      "started_at": "2026-11-03T03:24:27.043Z",
+      "finished_at": "2026-11-03T03:24:27.043Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run CLI MCP bridge, static dispatch and agent integration tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_host_run_mode.py",
+        "modules/gateway/tests/cli/test_superplane_dispatch.py"
+      ],
+      "note": "Prior completion retained; full task selection not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "started_at": "2026-11-03T03:24:27.043Z",
+      "finished_at": "2026-11-03T03:24:27.043Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; full task selection not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run laptop transport fixtures that construct API clients without initialization",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_one_login.py",
+        "modules/gateway/tests/cli/test_adp_product_budget.py",
+        "modules/gateway/tests/products/test_i04.py",
+        "modules/gateway/tests/l5/test_transform_boundaries.py"
+      ],
+      "note": "Prior completion retained; not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Use the Dev Box run identity safely in the CLI"
+      },
+      "commits": [
+        "de1bfea",
+        "25c06e9"
+      ],
+      "started_at": "2026-11-03T03:24:27.043Z",
+      "finished_at": "2026-11-03T03:24:27.043Z",
+      "run_id": "orch:7c810b50-c22f-5b33-ba33-06566aaa23c6",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun in this batch."
+    },
+    {
+      "id": "R1-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Normalize bundled skill paths before shell seeding",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/scripts/build-crew-bundle.sh"
+      ],
+      "note": "Repair is present in published head 7c85ccaba17a4a06c8fe4a2b68b4cd8309c4c17d; unchanged in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Install the same safe tools in each Dev Box shell"
+      },
+      "started_at": "2026-11-03T03:44:42.156Z",
+      "finished_at": "2026-11-03T03:44:42.156Z",
+      "run_id": "83dffcf2-604a-51c1-92f4-3a47ab02212c",
+      "attempt": 1,
+      "checkpoint_note": "Repair is present in published head 7c85ccaba17a4a06c8fe4a2b68b4cd8309c4c17d; unchanged in this batch."
+    },
+    {
+      "id": "R1-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Verify both assistants seed skills from the production bundle layout",
+      "status": "done",
+      "covers": [
+        "R1-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_crew_bundle.py"
+      ],
+      "note": "Prior passing regression evidence retained; unchanged in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Install the same safe tools in each Dev Box shell"
+      },
+      "started_at": "2026-11-03T03:44:42.156Z",
+      "finished_at": "2026-11-03T03:44:42.156Z",
+      "run_id": "83dffcf2-604a-51c1-92f4-3a47ab02212c",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing regression evidence retained; unchanged in this batch."
+    },
+    {
+      "id": "R2-c1",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Correct the gateway Ruff failures without changing runtime behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/pyproject.toml",
+        "modules/gateway/src/admin/connections/service.py",
+        "modules/gateway/src/crew/orchestration_read_routes.py",
+        "modules/gateway/tests/admin/connections/test_list_connections.py",
+        "modules/gateway/tests/cli/test_host_run_mode.py",
+        "modules/gateway/tests/crew/test_orchestration_read_routes.py"
+      ],
+      "note": "Applied Ruff 0.9.6 formatting and import ordering, retained the existing fixture-shadowing annotation on its correct line, and added the established HTTP callback naming exception for the host-run test file. Python AST comparison confirms no changes beyond import ordering. Local, uncommitted repair.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore the required gateway lint check"
+      },
+      "started_at": "2026-11-03T03:51:47.729Z",
+      "finished_at": "2026-11-03T03:51:47.729Z",
+      "run_id": "83dffcf2-604a-51c1-92f4-3a47ab02212c",
+      "attempt": 1,
+      "checkpoint_note": "Applied Ruff 0.9.6 formatting and import ordering, retained the existing fixture-shadowing annotation on its correct line, and added the established HTTP callback naming exception for the host-run test file. Python AST comparison confirms no changes beyond import ordering. Local, uncommitted repair."
+    },
+    {
+      "id": "R2-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Verify exact gateway lint commands and affected host-run behavior",
+      "status": "done",
+      "covers": [
+        "R2-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_host_run_mode.py",
+        "modules/gateway/tests/crew/test_orchestration_read_routes.py",
+        "modules/gateway/tests/admin/connections/test_list_connections.py"
+      ],
+      "note": "From modules/gateway, Ruff 0.9.6 check and format --check both pass for src/ tests/ pricing_policy/ deployment_evidence/. Formatting covers 2,971 files. The three affected pytest files pass all 33 tests with PYTHONPATH=/work/repo/modules/L5-services/src:/work/repo/libs/python/adp-common/src. Local Python is 3.13; remote CI remains pending.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore the required gateway lint check"
+      },
+      "started_at": "2026-11-03T03:51:47.729Z",
+      "finished_at": "2026-11-03T03:51:47.729Z",
+      "run_id": "83dffcf2-604a-51c1-92f4-3a47ab02212c",
+      "attempt": 1,
+      "checkpoint_note": "From modules/gateway, Ruff 0.9.6 check and format --check both pass for src/ tests/ pricing_policy/ deployment_evidence/. Formatting covers 2,971 files. The three affected pytest files pass all 33 tests with PYTHONPATH=/work/repo/modules/L5-services/src:/work/repo/libs/python/adp-common/src. Local Python is 3.13; remote CI remains pending."
+    }
+  ]
+}

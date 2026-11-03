@@ -20,7 +20,9 @@ SPEC.loader.exec_module(INSTALLER)
 REQUIRED = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude", "clients/node_modules/.bin/codex",
             "clients/node_modules/.bin/claude-agent-acp", "clients/node_modules/.bin/node", "default-agent.json", "host/crew-host-bootstrap.js",
             "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
-            "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/adp/adp-mcp.py")
+            "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/adp/adp-mcp.py", "host/adp/adp",
+            "host/adp/adp_common.py", "host/adp/adp-flow.py", "host/adp/adp-product.py", "host/adp/adp-github.py",
+            "host/adp/adp_skills.py", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json")
 
 
 def bundle(tmp_path, paths=REQUIRED):
@@ -177,7 +179,7 @@ def test_failed_daemon_reload_restores_previous_units_and_current_profile(tmp_pa
     assert (prefix / "current").readlink() == Path("crew-r2")
 
 
-@pytest.mark.parametrize("missing", ["host/node", "clients/node_modules/.bin/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js", "host/adp/adp-mcp.py"])
+@pytest.mark.parametrize("missing", ["host/node", "clients/node_modules/.bin/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js", "host/adp/adp-mcp.py", "host/adp/adp", "host/adp/adp-skills.tar.gz", "host/adp/skills/MANIFEST.json"])
 def test_missing_pinned_host_transport_is_not_published(tmp_path, missing):
     archive, manifest = bundle(tmp_path, paths=tuple(path for path in REQUIRED if path != missing))
     with pytest.raises(ValueError, match="incomplete"):

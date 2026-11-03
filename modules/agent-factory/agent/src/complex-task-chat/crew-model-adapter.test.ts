@@ -1094,3 +1094,122 @@ describe('tools catalogue cache (#8835)', () => {
     expect((await list()).status).toBe(200);
   });
 });
+
+describe('Dev Box orchestration draft relay', () => {
+  it('passes preview and inert registration to the bound host route', async () => {
+    const requestOrchestration = jest.fn()
+      .mockResolvedValueOnce({ status: 200, body: { plan_hash: 'fixture' } })
+      .mockResolvedValueOnce({ status: 201, body: { flow_id: 'example-flow' } });
+    const adapter = await startCrewModelAdapter({ requestOrchestration } as unknown as ChatDataClient,
+      model, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+    const post = (path: string) => fetch(`${adapter.baseUrl}${path}`, {
+      method: 'POST', headers: { authorization: `Bearer ${adapter.secret}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ flow_slug: 'example-flow' }),
+    });
+    try {
+      expect((await post('/agent/orchestration/flows/drafts/preview')).status).toBe(200);
+      const registered = await post('/agent/orchestration/flows/drafts');
+      expect(registered.status).toBe(201);
+      expect(await registered.json()).toEqual({ flow_id: 'example-flow' });
+      expect(requestOrchestration.mock.calls).toEqual([
+        ['POST', '/orchestration/flows/drafts/preview', { flow_slug: 'example-flow' }],
+        ['POST', '/orchestration/flows/drafts', { flow_slug: 'example-flow' }],
+      ]);
+    } finally {
+      await adapter.close();
+    }
+  });
+  it('returns 404 for unlisted orchestration paths and never relays execution controls', async () => {
+    const requestOrchestration = jest.fn();
+    const adapter = await startCrewModelAdapter({ requestOrchestration } as unknown as ChatDataClient,
+      model, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+    try {
+      const denied = [
+        ['GET', '/agent/orchestration/flows/flow-1/execution'],
+        ['POST', '/agent/orchestration/flows/flow-1/execution'],
+        ['POST', '/orchestration/flows/flow-1/execution'],
+        ['POST', '/agent/orchestration/flows/flow-1/gates/approve'],
+        ['DELETE', '/agent/orchestration/flows/drafts'],
+        ['GET', '/agent/orchestration/flows/../execution'],
+        ['GET', '/agent/orchestration/flows?limit=20&limit=21'],
+        ['GET', '/agent/orchestration/flows?include_activity=true'],
+        ['GET', '/agent/orchestration/flows/%2E%2E'],
+      ];
+      for (const [method, path] of denied) {
+        const result = await fetch(`${adapter.baseUrl}${path}`, {
+          method, headers: { authorization: `Bearer ${adapter.secret}` },
+        });
+        expect(result.status).toBe(404);
+      }
+      expect(requestOrchestration).not.toHaveBeenCalled();
+    } finally {
+      await adapter.close();
+    }
+  });
+
+  it('keeps execution and approval off the relay during an owner read and draft scenario', async () => {
+    const requestOrchestration = jest.fn().mockResolvedValue({ status: 200, body: { items: [] } });
+    const adapter = await startCrewModelAdapter({ requestOrchestration } as unknown as ChatDataClient,
+      model, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+    const authorized = { authorization: `Bearer ${adapter.secret}` };
+    const draft = (path: string) => fetch(`${adapter.baseUrl}${path}`, {
+      method: 'POST', headers: { ...authorized, 'content-type': 'application/json' },
+      body: JSON.stringify({ flow_slug: 'example-flow' }),
+    });
+    try {
+      const read = await fetch(`${adapter.baseUrl}/agent/orchestration/flows/flow-1`, { headers: authorized });
+      expect(read.status).toBe(200);
+      expect((await draft('/agent/orchestration/flows/drafts/preview')).status).toBe(200);
+      const beforeDenials = requestOrchestration.mock.calls.length;
+      for (const [method, path] of [
+        ['GET', '/agent/orchestration/flows/flow-1/execution'],
+        ['POST', '/agent/orchestration/flows/flow-1/execution'],
+        ['POST', '/agent/orchestration/flows/flow-1/gates/approve'],
+        ['GET', '/agent/orchestration/flows/flow-1/%65xecution'],
+      ]) {
+        const refused = await fetch(`${adapter.baseUrl}${path}`, { method, headers: authorized });
+        expect(refused.status).toBe(404);
+        expect(requestOrchestration).toHaveBeenCalledTimes(beforeDenials);
+      }
+      expect((await draft('/agent/orchestration/flows/drafts')).status).toBe(200);
+      expect(requestOrchestration.mock.calls).toEqual([
+        ['GET', '/orchestration/flows/flow-1', undefined],
+        ['POST', '/orchestration/flows/drafts/preview', { flow_slug: 'example-flow' }],
+        ['POST', '/orchestration/flows/drafts', { flow_slug: 'example-flow' }],
+      ]);
+    } finally {
+      await adapter.close();
+    }
+  });
+
+  it('relays only listed owner reads and percent-encoded draft reasons', async () => {
+    const requestOrchestration = jest.fn().mockResolvedValue({ status: 200, body: { items: [] } });
+    const adapter = await startCrewModelAdapter({ requestOrchestration } as unknown as ChatDataClient,
+      model, undefined, true, HOST_MODEL_REQUEST_LIMITS);
+    try {
+      const paths = ['/products?limit=20&cursor=page%2Fnext', '/github/status',
+        '/agent/orchestration/flows?needs_me=true', '/agent/orchestration/flows/flow-1',
+        '/agent/orchestration/flows/flow-1/plans', '/agent/orchestration/flows/flow-1/decisions',
+        '/products/p-1/projects/j-1/sources?resource_cursor=page%2Fnext'];
+      for (const path of paths) {
+        const result = await fetch(`${adapter.baseUrl}${path}`, { headers: { authorization: `Bearer ${adapter.secret}` } });
+        expect(result.status).toBe(200);
+      }
+      const draft = await fetch(`${adapter.baseUrl}/agent/orchestration/flows/drafts?reason=review%3A+owner%26team`, {
+        method: 'POST', headers: { authorization: `Bearer ${adapter.secret}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ flow_slug: 'draft' }),
+      });
+      expect(draft.status).toBe(200);
+      expect(requestOrchestration.mock.calls.map(call => call[1])).toEqual([
+        '/orchestration/products?limit=20&cursor=page%2Fnext', '/orchestration/github/status',
+        '/orchestration/flows?needs_me=true', '/orchestration/flows/flow-1',
+        '/orchestration/flows/flow-1/plans', '/orchestration/flows/flow-1/decisions',
+        '/orchestration/products/p-1/projects/j-1/sources?resource_cursor=page%2Fnext',
+        '/orchestration/flows/drafts?reason=review%3A+owner%26team',
+      ]);
+    } finally {
+      await adapter.close();
+    }
+  });
+
+});

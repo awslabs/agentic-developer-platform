@@ -101,6 +101,22 @@ _deployment = _UNRESOLVED
 _SELECTION_VARIABLES = ("ADP_DEPLOYMENT_ID", "ADP_DEPLOYMENT")
 
 
+def crew_binding():
+    if "ADP_CREW_TOOLS_URL" not in os.environ:
+        return None
+    url = os.environ["ADP_CREW_TOOLS_URL"]
+    token = os.environ.get("ADP_CREW_TOOLS_TOKEN", "")
+    run_id = os.environ.get("ADP_CREW_RUN_ID", "")
+    if (not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", url)
+            or not re.fullmatch(r"[a-f0-9]{64}", token)
+            or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", run_id)
+            or not 1 <= int(url.rsplit(":", 1)[1]) <= 65535):
+        raise CliError("Crew tools binding unavailable.", "authentication_required", 2)
+    if any(os.environ.get(key) for key in (*_SELECTION_VARIABLES, "ADP_TENANT", "ADP_TENANT_ID")):
+        raise CliError("Crew host-run binding cannot be combined with laptop deployment or tenant selection.", "usage_error", 2)
+    return url, token, run_id
+
+
 def deployment():
     """The one deployment this process runs against — resolved ONCE, then cached.
 
@@ -163,6 +179,9 @@ def gateway_url():
     config file is the fallback, and remains the only source on a legacy machine
     that has no registry at all.
     """
+    binding = crew_binding()
+    if binding is not None:
+        return binding[0]
     resolved = deployment()
     try:
         base = (resolved.gateway_url if resolved else "") or json.loads(config_path().read_text())["gateway_url"]
@@ -205,6 +224,7 @@ def access_token():
 
 class Api:
     def __init__(self):
+        self.binding = crew_binding()
         self.base = gateway_url()
         self.opener = urllib.request.build_opener(NoRedirect())
         self.last_etag = None
@@ -213,8 +233,25 @@ class Api:
         self.last_etag = None
         if not path.startswith("/") or path.startswith("//"):
             raise CliError("Invalid ADP API path.")
+        if self.binding:
+            route = path.split("?", 1)[0]
+            permitted = (method == "GET" and (route in {"/v1/products", "/github/status", "/orchestration/flows"}
+                          or re.fullmatch(r"/v1/products/[^/]+/projects/[^/]+/sources", route)
+                          or re.fullmatch(r"/orchestration/flows/[^/]+(?:/plans|/decisions)?", route))) or (
+                method == "POST" and route in {"/orchestration/flows/drafts", "/orchestration/flows/drafts/preview"})
+            if not permitted:
+                raise CliError("This route is not available on a Dev Box; use the laptop CLI or dashboard.", "usage_error", 2)
+            if token or not authenticated or extra_headers:
+                raise CliError("Crew requests cannot override their run identity.", "usage_error", 2)
+            if path.startswith("/v1/products"):
+                path = "/products" + path[len("/v1/products"):]
+            elif path.startswith("/orchestration/"):
+                path = "/agent" + path
         headers = {"Content-Type": "application/json"}
-        if authenticated:
+        if self.binding:
+            headers["Authorization"] = "Bearer " + self.binding[1]
+            headers["X-Agent-RunId"] = self.binding[2]
+        elif authenticated:
             headers["Authorization"] = "Bearer " + (token or access_token())
         if extra_headers:
             headers.update(extra_headers)

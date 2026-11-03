@@ -1,4 +1,4 @@
-import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, TOOLS_TOKEN_REFRESH_MARGIN_SECONDS, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostResponses, invokeCrewHostTools, parseServerSentEvents, hostCallClient, clientUserAgentHeader } from './crew-host-model-route';
+import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, TOOLS_TOKEN_REFRESH_MARGIN_SECONDS, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostResponses, invokeCrewHostTools, invokeCrewHostOrchestration, parseServerSentEvents, hostCallClient, clientUserAgentHeader } from './crew-host-model-route';
 
 const runId = '11111111-2222-3333-4444-555555555555';
 const gatewayUrl = 'https://exampleapi.execute-api.us-east-1.amazonaws.com/dev';
@@ -475,5 +475,34 @@ describe('client user agent on host calls (#9024)', () => {
     expect(clientUserAgentHeader('\u00e9\u00e9')).toBeUndefined();
     expect(hostCallClient.getStore()).toBeUndefined();
     hostCallClient.run({ userAgent: 'codex-tui/0.164.0' }, () => expect(hostCallClient.getStore()?.userAgent).toBe('codex-tui/0.164.0'));
+  });
+});
+
+
+describe('signed Crew host draft registration', () => {
+  it('signs owner reads and draft registration with the run and model token', async () => {
+    const send = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ items: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ flow_id: 'draft-id' }), { status: 201 }));
+    const options = { gatewayUrl, region: 'us-east-1', modelId: 'unused', runId, currentRun: () => runId,
+      credentials, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature',
+      modelTokenExpiresAt: async () => Math.floor(Date.now() / 1000) + 60, send };
+    expect(await invokeCrewHostOrchestration(options, 'GET', '/orchestration/flows?limit=25&offset=0'))
+      .toEqual({ status: 200, body: { items: [] } });
+    expect(await invokeCrewHostOrchestration(options, 'POST', '/orchestration/flows/drafts', { flow_slug: 'draft' }))
+      .toEqual({ status: 201, body: { flow_id: 'draft-id' } });
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      `${gatewayUrl}/agent/crew/orchestration/flows?limit=25&offset=0`,
+      `${gatewayUrl}/agent/crew/orchestration/flows/drafts`,
+    ]);
+    for (const [, init] of send.mock.calls) {
+      const headers = init?.headers as Record<string, string>;
+      expect(headers['x-agent-runid']).toBe(runId);
+      expect(headers['x-adp-crew-model-token']).toBe('eyJ0ZXN0IjoidG9rZW4ifQ.signature');
+      expect(headers.authorization).toContain('Credential=TESTACCESSKEY/');
+      expect(headers.authorization).toContain('x-adp-crew-model-token');
+    }
+    expect(send.mock.calls[0][1]?.body).toBeUndefined();
+    expect(send.mock.calls[1][1]?.body).toBe(JSON.stringify({ flow_slug: 'draft' }));
   });
 });

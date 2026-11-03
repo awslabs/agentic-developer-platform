@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
-import { clientUserAgentHeader, hostCallClient } from './crew-host-model-route';
+import { allowedCrewOrchestrationPath, clientUserAgentHeader, hostCallClient } from './crew-host-model-route';
 import { ChatModelRequest, DEFAULT_MODEL_REQUEST_LIMITS, ModelRequestLimits, SystemBlock, buildModelRequestSchema, cacheHint, modelOutputBlock, modelRequestSchema } from './gateway/chat-model-contract';
 
 function stripCacheHint(block: unknown): unknown {
@@ -432,6 +432,31 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
         logFailure('github', error, failure, startedAt, report);
         respond(response, failure.status, failure.message, failure.type, failure.headers);
       }
+      return;
+    }
+    if (request.url && (/^\/(?:agent\/)?orchestration(?:[/?]|$)/.test(request.url) ||
+        /^\/products(?:[/?]|$)/.test(request.url) || /^\/github\/status(?:[/?]|$)/.test(request.url))) {
+      const path = request.url.startsWith('/agent/orchestration/') ? request.url.slice('/agent'.length) :
+        request.url.startsWith('/products') || request.url.startsWith('/github/status') ? `/orchestration${request.url}` : '';
+      if ((request.method === 'GET' || request.method === 'POST') && allowedCrewOrchestrationPath(request.method, path)) {
+        const current = scope;
+        const relay = (current.client as unknown as { requestOrchestration?: (method: 'GET' | 'POST', path: string, body?: unknown) => Promise<{
+          status: number; body: unknown }> }).requestOrchestration;
+        if (!relay) { respond(response, 404, 'Orchestration route unavailable'); return; }
+        try {
+          current.signal?.throwIfAborted();
+          const body = request.method === 'POST' ? await readBody(request, limits.bodyBytes) : undefined;
+          const result = await relay.call(current.client, request.method, path, body);
+          if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+          response.writeHead(result.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          response.end(JSON.stringify(result.body));
+        } catch (error) {
+          const failure = sdkFailure(error, 'invoke');
+          respond(response, failure.status, failure.message, failure.type, failure.headers);
+        }
+        return;
+      }
+      respond(response, 404, 'Orchestration route unavailable');
       return;
     }
     if ((request.method === 'GET' || request.method === 'POST') && /^\/tools(?:[/?]|$)/.test(request.url ?? '')) {

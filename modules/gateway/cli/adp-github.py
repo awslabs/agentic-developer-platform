@@ -67,7 +67,7 @@ def connections(api, org=None):
     argument at all, and the server scopes the response to the caller's own
     memberships.
     """
-    rows = api.request("GET", CONNECTIONS).get("connections") or []
+    rows = api.request("GET", "/github/status" if common.crew_binding() else CONNECTIONS).get("connections") or []
     if org:
         rows = [row for row in rows if org in {row.get("tenant_id"), row.get("tenant_name")}]
     return rows
@@ -110,6 +110,7 @@ def detail_of(connection, owner=None, repo=None):
         "account_type": connection.get("account_type"),
         "repository_selection": connection.get("repository_selection"),
         "repository_count": connection.get("repository_count"),
+        "repository_details": connection.get("repository_details") or [],
         "repositories_verified_live": repositories_proven(connection),
         "can_manage": connection.get("can_manage"),
         "tenant_id": connection.get("tenant_id"),
@@ -118,6 +119,10 @@ def detail_of(connection, owner=None, repo=None):
     if owner and repo:
         detail["requested_repository"] = f"{owner}/{repo}"
         detail["repository_access"] = repository_access(connection, owner, repo)
+        detail["repository_id"] = next(
+            (item["repository_id"] for item in connection.get("repository_details") or []
+             if item.get("full_name", "").casefold() == f"{owner}/{repo}".casefold()), None,
+        ) if repositories_proven(connection) else None
     return detail
 
 
@@ -321,7 +326,8 @@ def status(args, api):
                 "pending",
                 "github status",
                 detail,
-                "No repository is connected yet. Run adp github connect --repo owner/name.",
+                "No repository is connected yet. Use the laptop CLI or dashboard to connect one."
+                if common.crew_binding() else "No repository is connected yet. Run adp github connect --repo owner/name.",
             )
         return common.envelope("configured", "github status", detail)
 
@@ -347,10 +353,16 @@ def status(args, api):
                 "pending",
                 "github status",
                 detail,
-                f"{owner} is connected, but {owner}/{repo} is not among its authorized repositories. "
-                f"Add it at {detail['manage_url']}, or run adp github connect --repo {owner}/{repo}.",
+                f"{owner} is connected, but {owner}/{repo} is not among its authorized repositories. " +
+                ("Use the laptop CLI or dashboard to manage this installation." if common.crew_binding() else
+                 f"Add it at {detail['manage_url']}, or run adp github connect --repo {owner}/{repo}."),
             )
 
+    if common.crew_binding():
+        return common.envelope(
+            "pending", "github status", detail,
+            f"{owner}/{repo} is not connected. Use the laptop CLI or dashboard to connect it.",
+        )
     saved = pending_request(api, owner, repo)
     if saved.get("install_url"):
         return common.envelope("pending", "github status", detail, approval_next_action(owner, repo, saved["install_url"]))

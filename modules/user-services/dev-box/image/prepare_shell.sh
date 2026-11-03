@@ -4,8 +4,8 @@ set -euo pipefail
 # git from the AL2023 repository (the build instance reaches those, not cli.github.com: the
 # GitHub CLI ships in the Crew bundle as host/gh-cli/gh behind the host/gh wrapper, #8555).
 # bubblewrap: Codex 0.164 warns on every start without it and falls back to a bundled copy.
-dnf install -y tmux git bubblewrap
-rpm -q tmux git bubblewrap >/dev/null
+dnf install -y tmux git bubblewrap jq curl
+rpm -q tmux git bubblewrap jq curl >/dev/null
 
 # git on the box authenticates to github.com as the owner through the bundle's credential helper
 # (#8555): system-wide so Kiro Crew, Claude Code, Codex and the owner shell all use it, no token
@@ -95,7 +95,11 @@ cat > /etc/profile.d/adp-dev-box-tools.sh <<'PROFILE'
 if [ "$(id -un)" = ec2-user ]; then
   export AWS_CONFIG_FILE=/run/adp-crew-aws/config AWS_EC2_METADATA_DISABLED=true
   export AWS_SHARED_CREDENTIALS_FILE=/dev/null
-  export PATH="/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:$PATH"
+  export PATH="/opt/adp/crew/current/host/adp:/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:$PATH"
+  if [ -x /opt/adp/crew/current/host/adp/adp ]; then
+    adp claude setup --skills-only
+    adp codex setup --skills-only
+  fi
   adp_dev_box_model() {
     local directory=/run/adp-dev-box-shell
     local settings="$directory/model.env"

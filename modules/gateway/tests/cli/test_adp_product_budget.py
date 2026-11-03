@@ -122,6 +122,7 @@ def test_set_sends_exact_decimal_body_and_reports_new_cap(budget_response, capsy
 @pytest.mark.parametrize("refused_method", ["GET", "PUT"])
 def test_set_403_reports_route_message_without_retry(monkeypatch, capsys, budget_response, refused_method):
     client = object.__new__(product.common.Api)
+    client.binding = None
     client.base = "https://example.invalid"
     client.opener = Mock()
     client.last_etag = None

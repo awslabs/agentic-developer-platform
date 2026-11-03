@@ -85,6 +85,7 @@ UNIT_MODULES = [
     "src.usage.conversations_routes",  # #9026: my conversations, newest first
     "src.crew.host_tools",  # #8380: Dev Box Crew tools under the host's signed model identity.
     "src.crew.host_github",  # #8555: the owner's GitHub token for the Dev Box's gh/git, same host proof.
+    "src.crew.orchestration_read_routes",
     "src.crew.host_aws",  # Owner connections through the same host proof and existing STS broker.
     "src.agentauth.installation_ui",
     "src.agentauth.chat_cancellation",

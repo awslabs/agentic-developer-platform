@@ -32,7 +32,7 @@
 # Usage:
 #   adp login | status | logout | token | refresh | import | serve
 #   adp codex [args…] | claude [args…]
-#   adp codex setup | claude setup
+#   adp codex setup | claude setup [--skills-only]
 #   adp daemon install | uninstall
 #   adp update [--rollback] | version | help
 
@@ -339,10 +339,28 @@ token_username() {
 }
 
 require_session() {
+    if [ "${ADP_CREW_TOOLS_URL+x}" ]; then
+        require_identity
+        return
+    fi
     if [ ! -f "${CONFIG_FILE}" ] || [ ! -f "${TOKEN_FILE}" ]; then
         print_error "Not signed in — run 'adp login' first."
         exit 1
     fi
+}
+
+require_identity() {
+    if [ "${ADP_CREW_TOOLS_URL+x}" ]; then
+        if [[ ! "${ADP_CREW_TOOLS_URL}" =~ ^http://127\.0\.0\.1:[0-9]{1,5}$ ]] ||
+           [[ ! "${ADP_CREW_TOOLS_TOKEN:-}" =~ ^[a-f0-9]{64}$ ]] ||
+           [[ ! "${ADP_CREW_RUN_ID:-}" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] ||
+           [ -n "${ADP_DEPLOYMENT:-}${ADP_DEPLOYMENT_ID:-}${ADP_TENANT:-}${ADP_TENANT_ID:-}" ]; then
+            print_error "Crew tools binding unavailable or mixed with a laptop selection."
+            return 2
+        fi
+        return 0
+    fi
+    require_session
 }
 
 # --- launcher helpers (Issue #4863) -----------------------------------------
@@ -1062,6 +1080,18 @@ clear_gitlab_session() {
 # Read-only day-1 confirmation and day-N "am I still good?". Exits non-zero
 # when there is no session, so it is usable in a script.
 cmd_status() {
+    if [ "${ADP_CREW_TOOLS_URL+x}" ]; then
+        require_identity || return $?
+        if [ "${1:-}" = "--json" ] && [ $# -eq 1 ]; then
+            printf '{"mode":"host-run","run_id":"%s"}\n' "${ADP_CREW_RUN_ID}"
+        elif [ $# -eq 0 ]; then
+            printf 'Host run: %s (Dev Box)\n' "${ADP_CREW_RUN_ID}"
+        else
+            print_error "Usage: adp status [--json]"
+            return 1
+        fi
+        return 0
+    fi
     if [ "${1:-}" = "--json" ] && [ $# -eq 1 ]; then
         deployments status --json
         return $?
@@ -1982,6 +2012,8 @@ Connect your own AWS account:
 Wire up a tool (config only — sign in once, then set up as many as you like):
     codex setup           Point Codex at the local auth proxy
     claude setup          Set Claude Code's apiKeyHelper (merges settings.json)
+    codex|claude setup --skills-only
+                          Sync bundled skills only; no sign-in or model settings changes
     claude-desktop setup [--check] [--json]
                           Install a deployment-pinned Desktop credential helper
     hermes setup          Configure Hermes for the selected ADP auth proxy
@@ -2322,6 +2354,43 @@ main() {
 
     local command="${1:-}"
     shift || true
+
+    if { [ "${command}" = "codex" ] || [ "${command}" = "claude" ]; } &&
+       [ "$#" -eq 2 ] && [ "$1" = "setup" ] && [ "$2" = "--skills-only" ]; then
+        if [ "${command}" = "codex" ]; then
+            cmd_skills_sync --client codex
+        else
+            cmd_skills_sync --client claude-code
+        fi
+        return
+    fi
+
+    if [ "${ADP_CREW_TOOLS_URL+x}" ]; then
+        require_identity || return $?
+        if [ -n "${requested_deployment}${requested_tenant}" ]; then
+            print_error "Crew host-run binding cannot use a laptop deployment or tenant selector."
+            return 2
+        fi
+        case "${command}:${1:-}" in
+            status:*|product:list|product:sources|flow:list|flow:show|flow:plans|flow:watch|flow:create|github:status|help:*|--help:*|version:*) ;;
+            mcp:) ;;
+            flow:gate)
+                print_error "A Dev Box cannot approve or reject a flow gate. Use the laptop adp CLI or the ADP dashboard."
+                return 2 ;;
+            login:*)
+                print_error "Human login is unavailable on a Dev Box. Sign in with the laptop adp CLI or ADP dashboard; no token is stored here."
+                return 2 ;;
+            codex:setup|claude:setup)
+                print_error "A Dev Box only supports 'adp ${command} setup --skills-only'; full setup requires a laptop."
+                return 2 ;;
+            *) print_error "This command is not available on a Dev Box; use the laptop CLI or dashboard."; return 2 ;;
+        esac
+        case "${command}" in
+            product) exec_python_helper "adp-product.py" "$@"; return $? ;;
+            flow) exec_python_helper "adp-flow.py" "$@"; return $? ;;
+            github) exec_python_helper "adp-github.py" "$@"; return $? ;;
+        esac
+    fi
 
     if [ "${command}" = "mcp" ] && [ "$#" -eq 0 ] && {
         { [ -n "${SIGV4_PROXY_TARGET:-}" ] && [ -n "${SIGV4_PROXY_PORT:-}" ]; } || [ -n "${ADP_CREW_TOOLS_URL:-}" ];

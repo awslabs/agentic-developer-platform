@@ -29,6 +29,7 @@ def test_base_ami_installs_tmux_with_owner_config_and_login_notice():
     assert 'sudo bash /tmp/adp-prepare-shell.sh' in packer
     assert 'dnf install -y tmux' in shell and 'rpm -q tmux' in shell
     assert 'bubblewrap' in shell, 'Codex 0.164 warns on every start without bubblewrap'
+    assert 'jq curl' in shell, 'adp checks these CLI prerequisites in the owner shell'
     assert 'install -m 0600 -o ec2-user -g ec2-user' in shell
     assert 'default-command "env -u TMOUT /bin/bash -l"' in shell
     assert 'not instance stop/start or Replace' in shell
@@ -63,6 +64,47 @@ def test_owner_clients_share_run_bound_tools_without_secrets_in_home():
     assert tomllib.loads(config)['mcp_servers']['adp-tools'] == shim
     assert 'ADP_CREW_TOOLS_TOKEN' not in mcp + config
     assert 'export ADP_CREW_TOOLS_URL="$ANTHROPIC_BASE_URL" ADP_CREW_TOOLS_TOKEN="$ANTHROPIC_API_KEY" ADP_CREW_RUN_ID' in source
+
+
+def test_owner_profile_seeds_both_clients_without_a_human_session(tmp_path):
+    import shutil
+
+    profile = embedded_script((IMAGE / 'prepare_shell.sh').read_text(), 'adp-dev-box-tools.sh')
+    assert 'export PATH="/opt/adp/crew/current/host/adp:' in profile
+    assert 'if [ -x /opt/adp/crew/current/host/adp/adp ]; then' in profile
+    assert 'adp claude setup --skills-only' in profile
+    assert 'adp codex setup --skills-only' in profile
+
+    cli = Path(__file__).resolve().parents[3] / 'gateway/cli'
+    installed = tmp_path / 'cli'
+    installed.mkdir()
+    for name in ('adp', 'adp_skills.py'):
+        shutil.copy2(cli / name, installed / name)
+    skills = installed / 'skills'
+    (skills / 'example').mkdir(parents=True)
+    (skills / 'MANIFEST.json').write_text(json.dumps({
+        'schema_version': 1, 'version': 'fixture',
+        'skills': [{'name': 'example', 'clients': ['claude-code', 'codex'], 'invocation': 'Use example'}],
+    }))
+    (skills / 'example/SKILL.md').write_text('Fixture skill\n')
+    home = tmp_path / 'owner'
+    home.mkdir()
+    env = {**os.environ, 'HOME': str(home), 'ADP_CREW_TOOLS_URL': 'http://127.0.0.1:12345',
+           'ADP_CREW_TOOLS_TOKEN': 'a' * 64, 'ADP_CREW_RUN_ID': '11111111-2222-4333-8444-555555555555'}
+    for key in ('ADP_DEPLOYMENT', 'ADP_DEPLOYMENT_ID', 'ADP_TENANT', 'ADP_TENANT_ID'):
+        env.pop(key, None)
+    for client in ('claude', 'codex'):
+        result = subprocess.run(['bash', str(installed / 'adp'), client, 'setup', '--skills-only'],
+                                env=env, text=True, capture_output=True)
+        assert result.returncode == 0, result.stderr
+        folder = '.claude' if client == 'claude' else '.codex'
+        assert (home / folder / 'skills/example/SKILL.md').read_text() == 'Fixture skill\n'
+    assert not (home / '.bedrock-gateway/tokens.json').exists()
+    assert not (home / '.claude/settings.json').exists()
+    assert not (home / '.codex/config.toml').exists()
+    denied = subprocess.run(['bash', str(installed / 'adp'), 'claude', 'setup'], env=env, text=True, capture_output=True)
+    assert denied.returncode == 2
+    assert not (home / '.bedrock-gateway/tokens.json').exists()
 
 
 def test_owner_claude_uses_private_runtime_configuration_without_login(tmp_path):

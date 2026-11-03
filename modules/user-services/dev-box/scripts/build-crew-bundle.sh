@@ -18,8 +18,8 @@
 #   host/gh, host/git-credential-adp, host/adp-github-token
 #                          `gh`/`git` as the owner through the loopback adapter (#8555)
 #   host/gh-cli/gh         the pinned GitHub CLI release binary the wrapper execs
-#   host/adp/*.py          the ADP tools MCP shim (modules/gateway/cli/adp-mcp.py and the
-#                          modules it imports), run by venv/bin/python3 (#8380)
+#   host/adp/adp + *.py    the owner-bound ADP CLI and MCP shim, run by venv/bin/python3
+#   host/adp/adp-skills.tar.gz + skills/  verified shared skills archive and installed source
 #   models/*.gguf          the pinned embedding model
 # The archive is written deterministically by scripts/crew_bundle.py (sorted
 # members, root ownership, commit-time mtimes, gzip without a timestamp) and
@@ -278,9 +278,16 @@ done
 # own interpreter (venv/bin/python3) with the siblings it imports. Kiro Crew and Claude Code on
 # the box reach ADP tools through it and the loopback model adapter; no `adp login` on the box.
 mkdir -p "$STAGE/host/adp"
-for helper in adp-mcp.py adp_common.py adp_native_test.py adp_native_credential_handoff.py; do
+for helper in adp-mcp.py adp_common.py adp_native_test.py adp_native_credential_handoff.py \
+  adp-flow.py adp-product.py adp-github.py adp_skills.py; do
   install -m 0644 "$REPO_ROOT/modules/gateway/cli/$helper" "$STAGE/host/adp/$helper"
 done
+install -m 0755 "$REPO_ROOT/modules/gateway/cli/adp" "$STAGE/host/adp/adp"
+bash "$REPO_ROOT/modules/gateway/scripts/build-skills-archive.sh" --build \
+  "$REPO_ROOT/modules/agent-factory/skills" "$WORK_DIR" "$REPO_ROOT/modules/gateway/cli/adp"
+install -m 0644 "$WORK_DIR/adp-skills.tar.gz" "$STAGE/host/adp/adp-skills.tar.gz"
+mkdir -p "$STAGE/host/adp/skills"
+tar -xzf "$STAGE/host/adp/adp-skills.tar.gz" -C "$STAGE/host/adp/skills" --transform='s,^skills/,,'
 # #8555: `gh` and `git` as the owner. host/ is first on PATH for Kiro Crew, Claude Code and the
 # owner shell, so the wrapper shadows /usr/bin/gh; the credential helper is wired system-wide by
 # the image (prepare_shell.sh). Both fetch the token from the loopback adapter per call.

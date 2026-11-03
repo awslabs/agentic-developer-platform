@@ -307,6 +307,7 @@ def scoped_cli(boundary, monkeypatch):
             return stream
 
     client = object.__new__(cli.common.Api)
+    client.binding = None
     client.base = "http://test"
     client.opener = ScopedOpener()
     client.last_etag = None

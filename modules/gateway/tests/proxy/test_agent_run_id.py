@@ -166,6 +166,15 @@ class TestHostRunRouteAllowlist:
         "/crew/host-checkpoint/complete",
         "/crew/github-token",
         "/crew/aws-credentials",
+        "/crew/orchestration/products",
+        "/crew/orchestration/products/{product_id}/projects/{project_id}/sources",
+        "/crew/orchestration/github/status",
+        "/crew/orchestration/flows",
+        "/crew/orchestration/flows/{flow_id}",
+        "/crew/orchestration/flows/{flow_id}/plans",
+        "/crew/orchestration/flows/{flow_id}/decisions",
+        "/crew/orchestration/flows/drafts/preview",
+        "/crew/orchestration/flows/drafts",
         "/v1/projects/{project_id}/budget",
         "/openai/v1/responses",
     }
@@ -175,6 +184,7 @@ class TestHostRunRouteAllowlist:
         import src.crew.host_aws  # noqa: F401
         import src.crew.host_github  # noqa: F401
         import src.crew.host_tools  # noqa: F401
+        import src.crew.orchestration_read_routes  # noqa: F401
         import src.crew.proxy  # noqa: F401
         import src.products.budget_routes  # noqa: F401
         import src.proxy.routes  # noqa: F401
@@ -187,12 +197,12 @@ class TestHostRunRouteAllowlist:
         assert not unexpected, f"routes admitted for host runs without review: {sorted(unexpected)}"
 
     def test_every_crew_route_that_wires_the_gate_is_registered(self):
-        from src.crew import checkpoint_routes, host_aws, host_github, host_tools, proxy
+        from src.crew import checkpoint_routes, host_aws, host_github, host_tools, orchestration_read_routes, proxy
         from src.crew.host_routes import HOST_RUN_ROUTE_PATHS
         from src.proxy.routes import set_agent_run_id_from_header
 
         unregistered = []
-        for module in (proxy, host_tools, host_github, host_aws, checkpoint_routes):
+        for module in (proxy, host_tools, host_github, host_aws, checkpoint_routes, orchestration_read_routes):
             for route in module.router.routes:
                 deps = {d.call for d in getattr(route, "dependant").dependencies}
                 if set_agent_run_id_from_header in deps and route.path not in HOST_RUN_ROUTE_PATHS:

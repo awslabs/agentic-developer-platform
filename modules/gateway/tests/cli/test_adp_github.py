@@ -265,6 +265,19 @@ def test_verified_requires_a_live_read():
     assert run(["status", "--repo", REPO], api)["status"] == "verified"
 
 
+def test_repository_id_is_reported_only_for_a_live_verified_repository():
+    current = connection(repositories_live=True)
+    current["repository_details"] = [{"full_name": REPO, "repository_id": 9876}]
+    result = run(["status", "--repo", REPO], FakeApi(connections=[current]))
+    assert result["detail"]["repository_id"] == 9876
+    assert result["detail"]["repository_access"] == "verified"
+
+    current["verification"]["repositories_live"] = False
+    stale = run(["status", "--repo", REPO], FakeApi(connections=[current]))
+    assert stale["detail"]["repository_id"] is None
+    assert stale["detail"]["repository_access"] == "unproven"
+
+
 # ---------------------------------------------------------------------------
 # Wrong repository: a different install cannot satisfy the request
 # ---------------------------------------------------------------------------

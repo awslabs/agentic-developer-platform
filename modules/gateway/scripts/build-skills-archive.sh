@@ -51,6 +51,7 @@ if [[ "${1:-}" != "--build" || "$#" != 4 ]]; then
   exit 1
 fi
 python3 - "$2" "$3" "$4" <<'PY'
+import gzip
 import hashlib
 import io
 import json
@@ -100,12 +101,14 @@ if sum(len(body) for _, body in files) > 4 * 1024 * 1024:
     raise SystemExit("skills archive exceeds unpacked limit")
 output.mkdir(parents=True, exist_ok=True)
 archive_path = output / "adp-skills.tar.gz"
-with tarfile.open(archive_path, "w:gz") as archive:
-    for name, body in files:
-        entry = tarfile.TarInfo(name)
-        entry.size = len(body)
-        entry.mode = 0o644
-        archive.addfile(entry, io.BytesIO(body))
+with archive_path.open("wb") as output_file:
+    with gzip.GzipFile(fileobj=output_file, mode="wb", filename="", mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w|") as archive:
+            for name, body in files:
+                entry = tarfile.TarInfo(name)
+                entry.size = len(body)
+                entry.mode = 0o644
+                archive.addfile(entry, io.BytesIO(body))
 if archive_path.stat().st_size > 1024 * 1024:
     archive_path.unlink()
     raise SystemExit("skills archive exceeds 1 MiB")
