@@ -210,9 +210,11 @@ def observe_ca_root(acm, secrets, targets, *, certificate_arn, runner_url, root_
     exporter = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(exporter)
     parsed = urlsplit(runner_url)
+    certificate = re.fullmatch(r"arn:aws:acm:([a-z]{2}-[a-z]+-[0-9]+):([0-9]{12}):certificate/[0-9a-f-]{36}", certificate_arn)
+    secret = re.fullmatch(r"arn:aws:secretsmanager:([a-z]{2}-[a-z]+-[0-9]+):([0-9]{12}):secret:adp/([a-z0-9-]+)/gitlab/ca-chain-[A-Za-z0-9]{6}", ca_secret_arn)
     if (parsed.scheme != "https" or not parsed.hostname or not re.fullmatch(r"[a-zA-Z0-9.-]+", parsed.hostname)
-            or not isinstance(ca_version, str) or not ca_version
-            or not isinstance(ca_secret_arn, str) or not ca_secret_arn.startswith("arn:aws:secretsmanager:")):
+            or not isinstance(ca_version, str) or not ca_version or not certificate or not secret
+            or certificate.group(1, 2) != secret.group(1, 2)):
         raise ValueError("private CA target required")
     document = acm.get_certificate(CertificateArn=certificate_arn)
     bundle = exporter.validate_chain(document["Certificate"], document.get("CertificateChain"),
