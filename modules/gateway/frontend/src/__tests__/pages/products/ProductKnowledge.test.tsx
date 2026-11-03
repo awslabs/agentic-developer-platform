@@ -15,9 +15,9 @@ vi.mock('@/services/products', async (importOriginal) => ({
 }));
 vi.mock('@/services/knowledge', () => ({ listAssets: vi.fn(), createAsset: vi.fn() }));
 
-function renderProduct() {
-  return render(<MemoryRouter initialEntries={['/products/product-one/projects/project-a']}><Routes>
-    <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
+function renderProduct(path = '/products/product-one/projects/project-a') {
+  return render(<MemoryRouter initialEntries={[path]}><Routes>
+    <Route path="/products/:productId/projects/:projectId/*" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
 }
 
@@ -55,7 +55,7 @@ describe('Product Knowledge tab', () => {
     await screen.findByRole('button', { name: 'Add information' });
     expect(vi.mocked(listAssets).mock.calls.every(([params]) => params?.scope === 'product' && params.productId === 'product-one' && !('project_id' in params))).toBe(true);
     view.unmount();
-    renderProduct();
+    renderProduct('/products/product-one/projects/project-b/knowledge');
     expect(await screen.findByRole('button', { name: 'Knowledge' })).toHaveAttribute('aria-current', 'page');
     expect(await screen.findByRole('button', { name: 'Add information' })).toBeInTheDocument();
   });

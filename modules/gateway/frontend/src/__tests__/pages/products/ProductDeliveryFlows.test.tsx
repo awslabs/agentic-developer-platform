@@ -45,7 +45,7 @@ function renderProduct(entry = base) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[entry]}>
     <Location /><Routes>
-      <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
+      <Route path="/products/:productId/projects/:projectId/*" element={<ProductOverview />} />
       <Route path="/products/:productId/projects/:projectId/flows" element={<ProductOverview />} />
       <Route path="/flows/:flowId" element={<FlowDetail />} />
     </Routes>
@@ -68,17 +68,17 @@ describe('Product Delivery flows tab', () => {
   it('loads the existing list on demand across every Project, retaining Product scope when switching Projects', async () => {
     renderProduct();
     const user = userEvent.setup();
-    const tab = await screen.findByRole('button', { name: 'Delivery flows' });
+    const tab = await screen.findByRole('button', { name: 'Build' });
     expect(listFlows).not.toHaveBeenCalled();
     await user.click(tab);
     expect(await screen.findByText('Release checkout')).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent(`${base}/flows`);
+    expect(screen.getByTestId('location')).toHaveTextContent(`${base}/build`);
     expect(listFlows).toHaveBeenCalledWith(expect.objectContaining({ product_id: 'product-a' }), expect.any(AbortSignal));
     expect(screen.queryByRole('complementary', { name: 'Product summary' })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), 'project-b');
     await waitFor(() => expect(getProduct).toHaveBeenCalledWith('product-a', 'project-b'));
     expect(await screen.findByText('Release checkout')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Delivery flows' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'Build' })).toHaveAttribute('aria-current', 'page');
     expect(vi.mocked(listFlows).mock.calls.every(([params]) => params?.product_id === 'product-a' && !('project_id' in params))).toBe(true);
   });
 
@@ -86,7 +86,7 @@ describe('Product Delivery flows tab', () => {
     renderProduct(`${base}/flows?status=running&include_archived=true`);
     const user = userEvent.setup();
     const card = await screen.findByTestId('flow-card-flow-a');
-    expect(screen.getByRole('button', { name: 'Delivery flows' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'Build' })).toHaveAttribute('aria-current', 'page');
     expect(listFlows).toHaveBeenCalledWith(expect.objectContaining({ product_id: 'product-a', status: 'running', include_archived: true }), expect.any(AbortSignal));
     expect(screen.getByRole('link', { name: 'New flow' })).toHaveAttribute('href', '/flows/new?product=product-a');
     expect(screen.getByRole('link', { name: 'Attention view' })).toHaveAttribute('href', `${base}/flows?needs_me=true&sort=stalled`);

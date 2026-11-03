@@ -130,17 +130,18 @@ describe('production Product routes', () => {
   it.each([undefined, deferred])('offers all services on an incomplete saved Product, including deferred profile sharing (%j)', async peer_availability => {
     vi.mocked(getProduct).mockResolvedValue({ ...profile, peer_availability });
     await renderApp('/products/product-1/projects/project-1');
-    const choices = await screen.findByRole('navigation', { name: 'Choose a Product service' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Agents', exact: true }));
+    const choices = await screen.findByRole('region', { name: 'Product agents' });
     expect(within(choices).getAllByRole('link')).toHaveLength(5);
     for (const [id, name, read] of services) {
-      expect(within(choices).getByRole('link', { name: `Open ${name}` })).toHaveAttribute('href', `/products/product-1/projects/project-1/services/${id}`);
+      expect(within(choices).getByRole('link', { name: `Open ${name}` })).toHaveAttribute('href', `/products/product-1/projects/project-1/agents/${id}`);
       expect(read).not.toHaveBeenCalled();
     }
     if (peer_availability) expect(screen.getByText('L5 integration is deferred.')).not.toBeVisible();
     else expect(screen.queryByText('L5 integration is deferred.')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Services', exact: true }));
-    expect(screen.getByLabelText('Current route')).toHaveTextContent('/products/product-1/projects/project-1/services');
-    expect(screen.getByRole('navigation', { name: 'Choose a Product service' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Agents', exact: true }));
+    expect(screen.getByLabelText('Current route')).toHaveTextContent('/products/product-1/projects/project-1/agents');
+    expect(screen.getByRole('region', { name: 'Product agents' })).toBeVisible();
     for (const [, , read] of services) expect(read).not.toHaveBeenCalled();
     assertNoRuns();
   });
@@ -148,21 +149,22 @@ describe('production Product routes', () => {
   it.each(services)('opens the real %s journey from Overview without a ready configuration', async (id, name, read) => {
     vi.mocked(getProduct).mockResolvedValue({ ...profile, peer_availability: deferred });
     await renderApp('/products/product-1/projects/project-1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Agents', exact: true }));
     const link = await screen.findByRole('link', { name: `Open ${name}` });
     link.focus();
     await userEvent.keyboard('{Enter}');
     expect(await screen.findByRole('navigation', { name: `${name} service sections` })).toBeVisible();
     await waitFor(() => expect(read).toHaveBeenCalledWith('product-1', 'project-1'));
-    expect(screen.getByLabelText('Current route')).toHaveTextContent(`/products/product-1/projects/project-1/services/${id}`);
+    expect(screen.getByLabelText('Current route')).toHaveTextContent(`/products/product-1/projects/project-1/agents/${id}`);
     const sections = within(screen.getByRole('navigation', { name: `${name} service sections` }));
-    for (const section of ['Setup', 'Capabilities', 'Runs & schedules', 'Results']) {
+    for (const section of ['Setup', 'Runs & schedules', 'Results']) {
       await userEvent.click(sections.getByRole('link', { name: section, exact: true }));
       expect(screen.getByRole('region', { name: section, exact: true })).toBeVisible();
-      expect(document.querySelectorAll('.l5-service-section:not([hidden])')).toHaveLength(1);
+      expect(document.querySelectorAll('.l5-service-section:not([hidden])')).toHaveLength(section === 'Setup' ? 2 : 1);
       expect(document.querySelectorAll('.l5-service-section')).toHaveLength(4);
     }
-    await userEvent.click(sections.getByRole('link', { name: 'Capabilities' }));
-    expect(within(screen.getByRole('navigation', { name: 'Product services' })).getByRole('button', { name, exact: true })).toHaveAttribute('aria-current', 'page');
+    await userEvent.click(sections.getByRole('link', { name: 'Setup' }));
+    expect(screen.queryByRole('navigation', { name: 'Product services' })).not.toBeInTheDocument();
     if (id === 'security') expect(within(screen.getByRole('article', { name: 'Pen testing' })).getByText('Not available yet')).toBeVisible();
     if (id === 'finops') expect(within(screen.getByRole('article', { name: 'Cost inquiry' })).getByText('Not available yet')).toBeVisible();
     assertNoRuns();
@@ -173,12 +175,13 @@ describe('production Product routes', () => {
     await renderApp('/products/product-1/projects/project-1/services');
     await userEvent.click(await screen.findByRole('link', { name: 'Open DevOps' }));
     await screen.findByRole('navigation', { name: 'DevOps service sections' });
-    await userEvent.click(within(screen.getByRole('navigation', { name: 'Product services' })).getByRole('button', { name: 'Security' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Agents', exact: true }));
+    await userEvent.click(screen.getByRole('link', { name: 'Open Security' }));
     await screen.findByRole('navigation', { name: 'Security service sections' });
-    await act(async () => go(-1));
+    await act(async () => go(-2));
     expect(await screen.findByRole('navigation', { name: 'DevOps service sections' })).toBeVisible();
     await act(async () => go(-1));
-    expect(await screen.findByRole('navigation', { name: 'Choose a Product service' })).toBeVisible();
+    expect(await screen.findByRole('region', { name: 'Product agents' })).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Overview', exact: true }));
     expect(screen.getByLabelText('Current route')).toHaveTextContent('/products/product-1/projects/project-1');
     expect(screen.queryByRole('navigation', { name: 'DevOps service sections' })).not.toBeInTheDocument();

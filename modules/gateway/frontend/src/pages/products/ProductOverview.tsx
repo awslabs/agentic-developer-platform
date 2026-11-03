@@ -8,10 +8,12 @@ import ProductSources from './ProductSources';
 import ProductOrganization from './ProductOrganization';
 import ProductPeople from './ProductPeople';
 import ProductBudget from './ProductBudget';
-import ProductDeliveryFlows from './ProductDeliveryFlows';
+import ProductBuild from './ProductBuild';
+import ProductInsights from './ProductInsights';
+import { ProductAgents, ProductLifecycle, agentNames } from './ProductLifecycle';
+import { productWorkspaces, workspaceFromPath, workspacePath, workspaceService, type ProductWorkspace } from './productWorkspaceNavigation';
 import ProductServices from './services/ProductServices';
-import ProductServiceSelection from './services/ProductServiceSelection';
-import { productServiceFromPath, productServicePath } from './services/productServiceNavigation';
+import { CompactServiceJourney } from './services/L5ServiceJourney';
 import ProductGitlabHome from './ProductGitlabHome';
 import Knowledge from '@/pages/Knowledge';
 import type { ProductPeople as People } from '@/services/products';
@@ -36,9 +38,9 @@ export default function ProductOverview() {
   const { productId, projectId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const activeService = productServiceFromPath(location.pathname);
-  const servicesRoute = !!activeService || location.pathname.replace(/\/+$/, '').endsWith('/services');
-  const flowsRoute = location.pathname.endsWith('/flows');
+  const activeService = workspaceService(location.pathname);
+  const tab = workspaceFromPath(location.pathname);
+  const setTab = (value: ProductWorkspace) => { if (productId && projectId) navigate(workspacePath(productId, projectId, value)); };
   const { user } = useAuth();
   const key = productDraftKey(user?.id, user?.orgId, `${productId}:${projectId}`);
   const bindingKey = productDraftKey(user?.id, user?.orgId, `binding:${productId}`);
@@ -59,22 +61,19 @@ export default function ProductOverview() {
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const workspaceKey = `product-workspace:${user?.orgId}:${user?.id}:${productId}`;
   const savedWorkspace = (() => { try { return JSON.parse(sessionStorage.getItem(workspaceKey) || '{}'); } catch { return {}; } })();
-  const [tab, setTab] = useState<'overview' | 'setup' | 'services' | 'knowledge' | 'budget' | 'flows' | 'projects'>(flowsRoute ? 'flows' : servicesRoute ? 'services' : ['overview', 'setup', 'knowledge', 'budget', 'projects'].includes(savedWorkspace.tab) ? savedWorkspace.tab : 'overview');
   const [section, setSection] = useState<'information' | 'basic' | 'advanced' | 'financials'>(['information', 'basic', 'advanced', 'financials'].includes(savedWorkspace.section) ? savedWorkspace.section : 'information');
-  useEffect(() => {
-    if (servicesRoute) setTab('services');
-    else if (flowsRoute) setTab('flows');
-    else setTab(current => current === 'flows' || current === 'services' ? 'overview' : current);
-  }, [flowsRoute, servicesRoute]);
   useEffect(() => {
     try { sessionStorage.setItem(workspaceKey, JSON.stringify({ tab, section })); } catch { /* Navigation still works without storage. */ }
   }, [workspaceKey, tab, section]);
   const [sourcesVisited, setSourcesVisited] = useState(false);
   useEffect(() => {
     if (isConnectionService(new URLSearchParams(location.search).get('connection_setup'))) {
-      setTab('setup'); setSection('basic'); setSourcesVisited(true);
+      setSection('basic'); setSourcesVisited(true);
+      if (productId && projectId && workspaceFromPath(location.pathname) !== 'setup') navigate(`${workspacePath(productId, projectId, 'setup')}${location.search}`, { replace: true });
     }
-  }, [location.search]);
+    const requested = new URLSearchParams(location.search).get('section');
+    if (requested === 'advanced' || requested === 'basic') setSection(requested);
+  }, [location.search, location.pathname, navigate, productId, projectId]);
   const [financialsVisited, setFinancialsVisited] = useState(false);
   useEffect(() => {
     if (tab === 'setup' && (section === 'basic' || section === 'advanced')) setSourcesVisited(true);
@@ -300,7 +299,7 @@ export default function ProductOverview() {
       setNewScopeName('');
       setSelectedCandidate('');
       setScopeRefresh((revision) => revision + 1);
-      navigate(productPath(productId, latest.project_id));
+      navigate(workspacePath(productId, latest.project_id, 'projects'));
     } catch (failure) {
       if ((failure as { status?: number }).status === 412) {
         setBindingWrite(null);
@@ -399,29 +398,32 @@ export default function ProductOverview() {
         </div></div>
       <label className="product-project-switcher">Project
         <select className="mt-1 block w-full rounded border p-2" value={projectId} disabled={projectSaving || saving || !!pending} onChange={(event) => {
-          if (productId && scopes.includes(event.target.value)) navigate(servicesRoute
-            ? productServicePath(productId, event.target.value, activeService)
-            : `${productPath(productId, event.target.value)}${tab === 'flows' ? `/flows${location.search}` : ''}`);
+          if (productId && scopes.includes(event.target.value)) {
+            const suffix = location.pathname.slice(productPath(productId, projectId!).length);
+            navigate(`${productPath(productId, event.target.value)}${suffix}${location.hash}`);
+          }
         }}>
           {(scopes.length ? scopes : [projectId!]).map((scope, index) => <option key={scope} value={scope}>{scope === projectId ? server.project?.name ?? 'Current project' : scopeNames[scope] ?? `Project ${index + 1}`}{scope === baseProjectId ? ' (Base)' : ''}</option>)}
         </select>
       </label>
 
+      <div className="product-header-links"><button type="button" className="product-text-button" aria-current={tab === 'projects' ? 'page' : undefined} onClick={() => setTab('projects')}>Projects</button><button type="button" className="product-text-button" aria-current={tab === 'setup' ? 'page' : undefined} onClick={() => setTab('setup')}>Product settings</button></div>
       </header>
       <nav aria-label="Product workspace" className="product-tabs">
-        {([['overview', 'Overview'], ['setup', 'Profile setup'], ['projects', 'Projects'], ['services', 'Services'], ['flows', 'Delivery flows'], ['knowledge', 'Knowledge'], ['budget', 'Budget & spend']] as const).map(([value, label]) =>
-          <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => {
-            setTab(value);
-            if (productId && projectId) {
-              if (value === 'services') navigate(productServicePath(productId, projectId));
-              else if (value === 'flows') navigate(`${productPath(productId, projectId)}/flows`);
-              else if (servicesRoute || flowsRoute) navigate(productPath(productId, projectId));
-            }
-          }}>{label}</button>)}
+        {productWorkspaces.map(([value, label]) =>
+          <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{label}</button>)}
       </nav>
       {tab === 'knowledge' && productId && <Knowledge productId={productId} />}
       {tab === 'budget' && productId && projectId && <ProductBudget key={key} productId={productId} projectId={projectId} />}
-      {tab === 'flows' && productId && <ProductDeliveryFlows key={productId} productId={productId} />}
+      {tab === 'build' && productId && projectId && <ProductBuild key={key} productId={productId} projectId={projectId} />}
+      {tab === 'insights' && productId && projectId && <ProductInsights key={key} productId={productId} projectId={projectId} />}
+      {!activeService && (tab === 'release' || tab === 'operate') && productId && projectId && <ProductLifecycle workspace={tab} productId={productId} projectId={projectId} />}
+      {tab === 'agents' && !activeService && productId && projectId && <ProductAgents productId={productId} projectId={projectId} />}
+      {activeService && productId && projectId && <section className="blueprint-card product-card product-agent-detail">
+        <Link className="product-action-link" to={workspacePath(productId, projectId, tab)}>← Back to {tab === 'release' ? 'Release' : tab === 'operate' ? 'Operate' : 'Agents'}</Link>
+        <h2>{agentNames[activeService]}</h2>
+        <CompactServiceJourney capability={new URLSearchParams(location.search).get('capability')} onNavigate={hash => navigate({ pathname: location.pathname, search: location.search, hash })}><ProductServices key={`${server.tenant_id}:${productId}:${projectId}:${activeService}`} productId={productId} projectId={projectId} tenantId={server.tenant_id} activeService={activeService} compact /></CompactServiceJourney>
+      </section>}
       <div hidden={tab !== 'projects'} className="space-y-5">
         <section className="blueprint-card product-card product-projects" aria-label="Product projects">
           <div className="product-section-heading"><div><h2>Projects</h2><p className="product-muted">Organize this product’s delivery flows, agents and budgets.</p></div>
@@ -529,13 +531,12 @@ export default function ProductOverview() {
           {bindingWrite && !bindingSaving && <Button variant="secondary" onClick={() => void applyBinding(bindingWrite)}>Check project save status</Button>}
         </div>
       </Modal>
-      <div hidden={tab === 'knowledge' || tab === 'budget' || tab === 'flows' || tab === 'projects'} className={tab === 'knowledge' || tab === 'budget' || tab === 'flows' || tab === 'projects' ? undefined : 'product-content-grid'}>
+      <div hidden={tab !== 'overview' && tab !== 'setup'} className={tab === 'overview' ? 'product-content-grid' : undefined}>
         <div className="min-w-0 space-y-5">
           <div hidden={tab !== 'overview'} className="space-y-5">
-            {productId && projectId && <ProductServiceSelection productId={productId} projectId={projectId} />}
             <section className="blueprint-card product-card product-hero"><p className="product-eyebrow">One home for your product</p>
-              <h2>From idea to delivery.</h2><p>{server.product.purpose || 'Bring your people, connections and delivery context together.'}</p>
-              <button className="product-primary" onClick={() => setTab('setup')}>Continue profile setup</button>
+              <h2>Build, release and operate.</h2><p>{server.product.purpose || 'Bring your people, connections and delivery context together.'}</p>
+              <div className="product-header-links"><button className="product-primary" onClick={() => setTab('build')}>Continue in Build</button><button className="product-text-button" onClick={() => setTab('agents')}>Explore all five agents</button></div>
             </section>
             <section aria-label="Information" className="blueprint-card product-card"><div className="flex items-center justify-between gap-3"><h2>About this product</h2><button className="product-text-button" onClick={() => { setSection('information'); setTab('setup'); }}>Edit information</button></div>
               <p className="mt-3 break-words">{server.product.purpose}</p><p className="product-muted mt-2">Built for {server.product.intended_users.join(', ') || 'your users'}.</p>
@@ -591,16 +592,11 @@ export default function ProductOverview() {
             <div hidden={section !== 'basic' && section !== 'advanced'}>{sourcesVisited && productId && projectId && <ProductSources key={`${productId}:${projectId}`} productId={productId} projectId={projectId} section={section === 'advanced' ? 'advanced' : 'basic'} profile={server} onSaved={refresh} />}</div>
             <div hidden={section !== 'financials'}>{financialsVisited && productId && projectId && user?.id && user?.orgId && <ProductOnboarding productId={productId} projectId={projectId} revision={server.revision} userId={user.id} orgId={user.orgId} onSaved={refresh} />}</div>
           </div>
-          <div hidden={tab !== 'services'}>
-            {tab === 'services' && productId && projectId && (activeService
-              ? <ProductServices key={`${server.tenant_id}:${productId}:${projectId}`} productId={productId} projectId={projectId} tenantId={server.tenant_id} activeService={activeService} onServiceChange={service => navigate(productServicePath(productId, projectId, service))} />
-              : <ProductServiceSelection productId={productId} projectId={projectId} />)}
-          </div>
-          <div hidden={tab === 'services' || (tab === 'setup' && section !== 'basic')}>
+          <div hidden={tab !== 'overview' && !(tab === 'setup' && section === 'basic')}>
             {productId && projectId && user?.id && user?.orgId && <ProductPeople key={`${key}:people`} productId={productId} projectId={projectId} orgId={user.orgId} userId={user.id} revision={server.revision} onSaved={refresh} onPeople={setPeople} />}
           </div>
         </div>
-        <aside className="space-y-5" aria-label="Product summary">
+        <aside hidden={tab !== 'overview'} className="space-y-5" aria-label="Product summary">
           {productId && <ProductGitlabHome key={`${user?.orgId}:${user?.id}:${productId}`} productId={productId} />}
           <section className="blueprint-card product-card"><p className="product-eyebrow">Profile at a glance</p><h2 className="mt-2">{server.progress?.maturity?.replace(/_/g, ' ') ?? 'Saved'}</h2>
             {server.progress && <><p className="product-muted mt-3">{server.progress.completed} of {server.progress.applicable} checks complete</p><progress className="product-progress" max={100} value={server.progress.percentage}>{server.progress.percentage}%</progress></>}

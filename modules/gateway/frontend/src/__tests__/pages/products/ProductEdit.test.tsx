@@ -22,11 +22,11 @@ const latest: ProductProfile = { ...first, revision: 2, product: { ...first.prod
 
 async function renderOverview() {
   const view = render(<MemoryRouter initialEntries={['/products/one/projects/two']}><Routes>
-    <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
+    <Route path="/products/:productId/projects/:projectId/*" element={<ProductOverview />} />
     <Route path="/products/:productId/projects/:projectId/services" element={<ProductOverview />} />
     <Route path="/products/:productId/projects/:projectId/services/security" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
-  await userEvent.click(await screen.findByRole('button', { name: 'Profile setup' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Product settings' }));
   return view;
 }
 
@@ -56,10 +56,10 @@ describe('revision-aware information editing', () => {
     expect(within(section).getByText('Service profile sharing: unavailable')).toBeInTheDocument();
     expect(within(section).getByText(availability.context.message)).toBeInTheDocument();
     expect(within(section).getByText(availability.l5.message)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Services' }));
-    expect(await screen.findByRole('navigation', { name: 'Choose a Product service' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Agents' }));
+    expect(await screen.findByRole('region', { name: 'Product agents' })).toBeInTheDocument();
     expect(within(section).getByText(availability.l5.message)).not.toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: 'Profile setup' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Product settings' }));
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
   });
 

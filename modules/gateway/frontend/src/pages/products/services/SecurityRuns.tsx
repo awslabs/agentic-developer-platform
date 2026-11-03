@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRequestedCapability } from './L5ServiceJourney';
 import { getSecurityRun, listSecurityBindings, listSecurityRuns, mutateSecurityRun, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration, type SecurityRun, type SecurityRunInput, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
@@ -19,6 +20,8 @@ export default function SecurityRuns(props: Props) {
 }
 
 function SecurityAssessments({ productId, projectId, configuration, onAccessDenied }: Props) {
+  const requested = useRequestedCapability();
+  const appliedRequest = useRef<string | null>(null);
   const [runs, setRuns] = useState<SecurityRun[]>([]);
   const [bindings, setBindings] = useState<SecurityBinding[]>([]);
   const [bindingsReadAt, setBindingsReadAt] = useState<Versioned<SecurityConfiguration> | null>(null);
@@ -33,6 +36,12 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
   const [capability, setCapability] = useState<Capability | ''>('');
   const [bindingId, setBindingId] = useState('');
   const [sourceKeys, setSourceKeys] = useState<string[]>([]);
+  useEffect(() => {
+    if (requested && isSecurityCapability(requested) && configuration?.value.settings.capabilities.includes(requested) && appliedRequest.current !== requested) {
+      appliedRequest.current = requested;
+      setCapability(requested); setBindingId(''); setSourceKeys([]);
+    }
+  }, [requested, configuration]);
   const [prBase, setPrBase] = useState('');
   const [prHead, setPrHead] = useState('');
   const [reason, setReason] = useState('');

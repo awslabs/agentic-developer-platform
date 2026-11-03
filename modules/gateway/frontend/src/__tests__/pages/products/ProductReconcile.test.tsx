@@ -20,10 +20,10 @@ const first: ProductProfile = { product_id: 'one', project_id: 'two', revision: 
 async function renderPage(path: string) {
   const view = render(<MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/products/new" element={<ProductCreate />} />
-    <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
+    <Route path="/products/:productId/projects/:projectId/*" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
   if (path.includes('/projects/')) {
-    await userEvent.click(await screen.findByRole('button', { name: 'Profile setup' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Product settings' }));
   }
   return view;
 }

@@ -26,7 +26,7 @@ async function renderRoutes(path: string) {
   const view = render(<MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/products" element={<ProductsList />} />
     <Route path="/products/new" element={<ProductCreate />} />
-    <Route path="/products/:productId/projects/:projectId" element={<ProductOverview />} />
+    <Route path="/products/:productId/projects/:projectId/*" element={<ProductOverview />} />
   </Routes></MemoryRouter>);
   if (path.includes('/projects/')) {
     await userEvent.click(await screen.findByRole('button', { name: 'Projects', exact: true }));
@@ -66,7 +66,7 @@ describe('Product screens', () => {
     expect(screen.queryByText('Restricted Project')).not.toBeInTheDocument();
     expect(listProjects).not.toHaveBeenCalled();
     expect(listProjectBindings).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Profile setup' }));
+    await user.click(screen.getByRole('button', { name: 'Product settings' }));
     await user.click(screen.getByRole('button', { name: /Product information/ }));
     const purpose = screen.getByRole('textbox', { name: 'Purpose' });
     await user.clear(purpose);
@@ -297,10 +297,10 @@ describe('Product screens', () => {
     await user.click(screen.getByRole('button', { name: 'Save product' }));
     expect(await screen.findByText('Saved revision 1')).toBeInTheDocument();
     expect(listPortfolios).not.toHaveBeenCalled();
-    await user.click(await screen.findByRole('button', { name: 'Profile setup' }));
+    await user.click(await screen.findByRole('button', { name: 'Product settings' }));
     await user.click(screen.getByText('Organization and Portfolios'));
     expect(await screen.findByText(/Portfolio coverage unavailable/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Profile setup' }));
+    await user.click(screen.getByRole('button', { name: 'Product settings' }));
     await user.click(screen.getByRole('button', { name: /Product information/ }));
     const purpose = screen.getByRole('textbox', { name: 'Purpose' });
     await user.clear(purpose);
