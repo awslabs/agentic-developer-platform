@@ -66,7 +66,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          persist-credentials: false
 
       - name: Verify source belongs to reviewed main history
         id: source
@@ -89,7 +88,8 @@ jobs:
           test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"
           [[ "$ACCEPTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"
-          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
 
       - name: Establish trusted deployment identity
         id: identity
