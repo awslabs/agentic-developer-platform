@@ -278,7 +278,7 @@ done
 # own interpreter (venv/bin/python3) with the siblings it imports. Kiro Crew and Claude Code on
 # the box reach ADP tools through it and the loopback model adapter; no `adp login` on the box.
 mkdir -p "$STAGE/host/adp"
-for helper in adp-mcp.py adp_common.py adp_native_test.py adp_native_credential_handoff.py \
+for helper in adp-mcp.py adp_common.py adp_deployments.py adp_native_test.py adp_native_credential_handoff.py \
   adp-flow.py adp-product.py adp-github.py adp_skills.py; do
   install -m 0644 "$REPO_ROOT/modules/gateway/cli/$helper" "$STAGE/host/adp/$helper"
 done

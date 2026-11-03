@@ -472,7 +472,7 @@ def test_bundle_installs_executable_aws_provider_from_canonical_source():
 
 def test_bundle_build_stages_the_host_cli_and_reproducible_shared_skills(tmp_path):
     script = BUILD_SCRIPT.read_text()
-    for name in ('adp-flow.py', 'adp-product.py', 'adp-github.py', 'adp_skills.py'):
+    for name in ('adp-flow.py', 'adp-product.py', 'adp-github.py', 'adp_skills.py', 'adp_deployments.py'):
         assert name in script
     assert 'install -m 0755 "$REPO_ROOT/modules/gateway/cli/adp" "$STAGE/host/adp/adp"' in script
     assert '"$STAGE/host/adp/adp-skills.tar.gz"' in script
