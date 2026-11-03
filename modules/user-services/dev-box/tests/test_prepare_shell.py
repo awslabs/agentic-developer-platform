@@ -29,7 +29,7 @@ def test_base_ami_installs_tmux_with_owner_config_and_login_notice():
     assert 'sudo bash /tmp/adp-prepare-shell.sh' in packer
     assert 'dnf install -y tmux' in shell and 'rpm -q tmux' in shell
     assert 'bubblewrap' in shell, 'Codex 0.164 warns on every start without bubblewrap'
-    assert 'jq curl' in shell, 'adp checks these CLI prerequisites in the owner shell'
+    assert 'bubblewrap jq' in shell and 'command -v curl' in shell, 'adp needs jq and the curl binary; AL2023 provides curl via curl-minimal, so the full package must not be forced'
     assert 'install -m 0600 -o ec2-user -g ec2-user' in shell
     assert 'default-command "env -u TMOUT /bin/bash -l"' in shell
     assert 'not instance stop/start or Replace' in shell

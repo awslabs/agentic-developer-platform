@@ -4,8 +4,13 @@ set -euo pipefail
 # git from the AL2023 repository (the build instance reaches those, not cli.github.com: the
 # GitHub CLI ships in the Crew bundle as host/gh-cli/gh behind the host/gh wrapper, #8555).
 # bubblewrap: Codex 0.164 warns on every start without it and falls back to a bundled copy.
-dnf install -y tmux git bubblewrap jq curl
-rpm -q tmux git bubblewrap jq curl >/dev/null
+# Amazon Linux 2023 ships curl-minimal, which provides /usr/bin/curl and
+# conflicts with the full curl package; installing "curl" fails the image build.
+# The adp CLI only needs the binary, so install the rest and verify curl exists.
+dnf install -y tmux git bubblewrap jq
+rpm -q tmux git bubblewrap jq >/dev/null
+command -v curl >/dev/null || dnf install -y --allowerasing curl
+command -v curl >/dev/null
 
 # git on the box authenticates to github.com as the owner through the bundle's credential helper
 # (#8555): system-wide so Kiro Crew, Claude Code, Codex and the owner shell all use it, no token
