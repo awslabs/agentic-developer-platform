@@ -39,6 +39,7 @@ class NodeActivity(BaseModel):
 
 class StoryRun(NodeActivity):
     invoked_at: str
+    stop_reason: str | None = None
 
 
 class StoryExecution(BaseModel):
@@ -83,6 +84,7 @@ def story_execution(chain: InvocationChainResponse) -> StoryExecution:
                         liveness=item.liveness,
                     ),
                     invoked_at=item.invoked_at,
+                    stop_reason=item.stop_reason,
                 ),
             )
         )

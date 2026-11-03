@@ -24,7 +24,7 @@ Phase 6 additions (issue #1461):
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src.activity.liveness import LivenessVerdict
 
@@ -164,6 +164,15 @@ class InvocationItem(BaseModel):
     )
 
 
+BUDGET_STOP_REASONS = {
+    "run_cap_exceeded": "per-run budget",
+    "chain_cap_exceeded": "invocation-chain budget",
+    "root_user_cap_exceeded": "originating user's budget",
+    "person_cap_exceeded": "person's platform-wide budget",
+    "hierarchy_cap_exceeded": "budget hierarchy limit",
+}
+
+
 class InvocationChainItem(BaseModel):
     """A node in the invocation chain tree."""
 
@@ -171,6 +180,7 @@ class InvocationChainItem(BaseModel):
     invoked_at: str
     channel: str | None = None
     status: str | None = None
+    stop_reason: str | None = None
     model_admission_status: str | None = None
     model_admission_updated_at: str | None = None
     topic: str | None = None
@@ -188,6 +198,13 @@ class InvocationChainItem(BaseModel):
     total_cost_usd: float | None = None
     total_tokens: int | None = None
     call_count: int | None = None
+
+    @field_validator("stop_reason", mode="before")
+    @classmethod
+    def known_stop_reason(cls, value):
+        # A chain observation exposes only runtime enum values, never arbitrary
+        # worker error text. Older and unknown writers remain readable.
+        return value if isinstance(value, str) and value in BUDGET_STOP_REASONS else None
 
 
 class InvocationChainResponse(BaseModel):

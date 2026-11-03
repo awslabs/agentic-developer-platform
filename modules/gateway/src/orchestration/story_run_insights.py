@@ -49,6 +49,40 @@ class StoryRunInsight(BaseModel):
     failure: RunFailureDiagnosis | None = None
 
 
+def budget_failure_insight(execution, *, run_id, attempt):
+    """Diagnose an exited protected worker without inventing a shared receipt.
+
+    The caller supplies the current committed dispatch. Optional Activity reads
+    cannot authorize recovery or turn a truncated history into a current cause.
+    """
+    from src.activity.schemas import BUDGET_STOP_REASONS
+
+    if execution is None or execution.run_id != run_id or not execution.history_complete or not execution.runs or execution.activity is not None:
+        return None
+    latest = execution.runs[-1]
+    if latest.status != "budget_stopped" or latest.liveness != "exited":
+        return None
+    reason = latest.stop_reason if latest.stop_reason in BUDGET_STOP_REASONS else None
+    limit = BUDGET_STOP_REASONS.get(reason, "budget limit")
+    role = "reviewer" if latest.persona in {"reviewer", "agent-codex-reviewer"} else "developer"
+    return StoryRunInsight(
+        run_id=latest.invocation_id,
+        attempt=attempt,
+        persona=latest.persona,
+        outcome="failed",
+        failure=RunFailureDiagnosis(
+            code=reason or "budget_stopped",
+            detail=f"The {role} stopped because its next model request would exceed the {limit}. Its work is incomplete.",
+            responsible="budget owner",
+            next_action=(
+                f"Open this run's budget usage and compare spend plus the next request's reservation with the {limit}. "
+                "Resolve the limiting budget through the budget controls, then use the story's recovery control to continue the saved work. "
+                "Recovery still checks the approved limits and retains previous spend and attempts."
+            ),
+        ),
+    )
+
+
 _FAILURES = {
     "runtime_unverified": (
         "The operations run ended without verified delivery evidence.",

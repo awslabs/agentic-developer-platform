@@ -1200,6 +1200,7 @@ class ActivityService:
                             invoked_at=item_arrived_at,
                             channel=item.get("channel"),
                             status=item_status,
+                            stop_reason=item.get("stop_reason"),
                             model_admission_status=item.get("model_admission_status"),
                             model_admission_updated_at=item.get("model_admission_updated_at"),
                             # Issue #4176: derived liveness verdict. Issue #4235:
@@ -1403,6 +1404,7 @@ def _build_chain_tree(items: list[dict]) -> list[InvocationChainItem]:
             invoked_at=arrived_at,
             channel=item.get("channel"),
             status=item.get("status"),
+            stop_reason=item.get("stop_reason"),
             model_admission_status=item.get("model_admission_status"),
             model_admission_updated_at=item.get("model_admission_updated_at"),
             # Issue #4176: derived liveness verdict. `now` is hoisted out of the

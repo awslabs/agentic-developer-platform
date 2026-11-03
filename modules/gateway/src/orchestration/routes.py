@@ -138,7 +138,7 @@ from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
 
 from .delivery_progress import DeliveryProgress, current_executions, is_preserved_execution, node_progress, with_runtime_budget_wait
-from .story_run_insights import StoryRunInsight, current_story_run_insights
+from .story_run_insights import StoryRunInsight, budget_failure_insight, current_story_run_insights
 
 logger = logging.getLogger("bedrockgateway.orchestration")
 
@@ -1743,7 +1743,7 @@ async def get_flow_activity(
                 run_id=run_id,
                 availability="not_started" if run_id is None else "available" if execution is not None else "unavailable",
                 execution_history=execution,
-                run_insight=run_insights.get(node_id),
+                run_insight=run_insights.get(node_id) or budget_failure_insight(execution, run_id=run_id, attempt=attempt),
             )
         )
     return FlowActivityResponse(flow_id=flow_id, observed_at=observed_at, items=items)
@@ -1827,6 +1827,7 @@ async def get_flow_graph(
         for node in history_nodes:
             execution = executions.get(node.run_id)
             node.execution_history = execution
+            node.run_insight = node.run_insight or budget_failure_insight(execution, run_id=node.run_id, attempt=node.attempts)
             if node.state in ("running", "awaiting_merge"):
                 node.activity = execution.activity if execution else None
                 node.delivery_progress = with_runtime_budget_wait(node.delivery_progress, node.activity)
