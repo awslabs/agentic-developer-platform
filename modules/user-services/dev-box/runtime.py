@@ -219,6 +219,11 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
                         f"{gateway_arn}/POST/agent/crew/aws-credentials",
                         # Codex on GPT models: the adapter forwards Responses requests under the host proof (2026-10-26).
                         f"{gateway_arn}/POST/agent/openai/v1/responses",
+                        # #9485/#9528: owner-scoped host-run orchestration reads and the two inert draft routes
+                        # for the Dev Box adp CLI; no gate, execution or amendment route.
+                        f"{gateway_arn}/GET/agent/crew/orchestration/*",
+                        f"{gateway_arn}/POST/agent/crew/orchestration/flows/drafts",
+                        f"{gateway_arn}/POST/agent/crew/orchestration/flows/drafts/preview",
                     ],
                 }
             ],

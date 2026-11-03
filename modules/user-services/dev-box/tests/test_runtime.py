@@ -536,6 +536,9 @@ def enable_host_policies(provider, *, gateway=True, run_table_key=False):
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/github-token",
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/aws-credentials",
                         f"{provider.manifest['gateway_execute_arn']}/POST/agent/openai/v1/responses",
+                        f"{provider.manifest['gateway_execute_arn']}/GET/agent/crew/orchestration/*",
+                        f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/orchestration/flows/drafts",
+                        f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/orchestration/flows/drafts/preview",
                     ],
                 }
             ]
