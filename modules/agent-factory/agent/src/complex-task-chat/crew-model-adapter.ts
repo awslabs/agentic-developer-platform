@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
 import { allowedCrewOrchestrationPath, clientUserAgentHeader, hostCallClient } from './crew-host-model-route';
-import { ChatModelRequest, DEFAULT_MODEL_REQUEST_LIMITS, ModelRequestLimits, SystemBlock, buildModelRequestSchema, cacheHint, modelOutputBlock, modelRequestSchema } from './gateway/chat-model-contract';
+import { ChatModelRequest, DEFAULT_MODEL_REQUEST_LIMITS, ModelRequestLimits, SystemBlock, buildModelRequestSchema, cacheHint, modelOutputBlock, modelRequestSchema, modelText } from './gateway/chat-model-contract';
 
 function stripCacheHint(block: unknown): unknown {
   if (typeof block !== 'object' || block === null || !('cache_control' in block)) return block;
@@ -23,9 +23,15 @@ function buildSdkRequestSchema(limits: ModelRequestLimits) {
   const marked = <T extends z.ZodObject>(schema: T) => limits.cacheMarkers ? schema.extend({ cache_control: cacheHint.optional() }).strict() : schema;
   const sdkToolResult = marked(z.object({ type: z.literal('tool_result'), tool_use_id: z.string().min(1).max(200),
     content: z.union([z.string(), z.array(systemText).min(1).max(limits.blocks)]), is_error: z.boolean().optional() }).strict());
+  // `modelText` carries the chat sandbox's fixed 64 KiB ceiling. A Dev Box host forwards whatever
+  // the client composed: Kiro Crew's first turn on dev (2026-11-03) put its context in one user text
+  // block above 64 KiB and every new session answered 400 messages.0.content.1.text:too_big, so the
+  // text block follows the profile's `contentChars` (1 MB on a host) like the outgoing schema does.
+  const sdkText = modelText.extend({ text: z.string().max(limits.contentChars) }).strict();
+  const sdkOutputBlock = z.union([sdkText, ...modelOutputBlock.options.filter(option => option !== modelText)]);
   const sdkBlock = limits.cacheMarkers
-    ? z.union([...modelOutputBlock.options.map(option => marked(option)), sdkToolResult])
-    : z.union([modelOutputBlock, sdkToolResult]);
+    ? z.union([...sdkOutputBlock.options.map(option => marked(option)), sdkToolResult])
+    : z.union([sdkOutputBlock, sdkToolResult]);
   const sdkMessage = z.union([
     z.object({ role: z.enum(['user', 'assistant']), content: z.union([z.string().min(1).max(limits.contentChars),
       z.array(z.preprocess(normalize, sdkBlock)).min(1).max(limits.blocks)]),

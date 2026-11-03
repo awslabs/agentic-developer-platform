@@ -169,6 +169,29 @@ describe('loopback Messages adapter', () => {
     expect(invokeModel).not.toHaveBeenCalled();
   });
 
+  it('lets a host forward a user text block above 64 KiB while the sandbox profile still refuses it', async () => {
+    // Kiro Crew on a Dev Box (dev 2026-11-03) composes its first turn as one user text block larger than
+    // the chat sandbox's fixed 64 KiB `modelText` ceiling; the host profile allows `contentChars` (1 MB).
+    const big = { ...request, messages: [{ role: 'user', content: [{ type: 'text', text: 'context '.repeat(9_000) },
+      { type: 'text', text: 'y'.repeat(70_000) }] }] };
+    expect((await post(big)).status).toBe(400);
+    expect(invokeModel).not.toHaveBeenCalled();
+    const host = await startCrewModelAdapter({ invokeModel } as unknown as ChatDataClient, model, undefined, true,
+      HOST_MODEL_REQUEST_LIMITS);
+    try {
+      const response = await fetch(`${host.baseUrl}/v1/messages`, { method: 'POST', headers: {
+        'content-type': 'application/json', 'x-api-key': host.secret }, body: JSON.stringify({ ...big, stream: false }) });
+      expect(response.status).toBe(200);
+      expect(invokeModel).toHaveBeenCalledTimes(1);
+      expect(invokeModel.mock.calls[0][1].messages[0].content[1].text).toHaveLength(70_000);
+      const beyond = { ...big, messages: [{ role: 'user', content: [{ type: 'text', text: 'z'.repeat(1_000_001) }] }] };
+      expect((await fetch(`${host.baseUrl}/v1/messages`, { method: 'POST', headers: {
+        'content-type': 'application/json', 'x-api-key': host.secret }, body: JSON.stringify(beyond) })).status).toBe(400);
+    } finally {
+      await host.close();
+    }
+  });
+
   it('accepts structured-output output_config and unknown top-level keys without forwarding them (#8223 cause 42)', async () => {
     // Observed from Claude Code 2.1.296 helper requests: anthropic-beta structured-outputs-2025-12-15 with
     // output_config.format next to effort; the strict schema answered 400 output_config:unrecognized_keys.
