@@ -30,7 +30,7 @@ def test_apply_workflows_publish_generic_correlated_delivery_after_success(workf
         assert inputs[name]["required"] == "true"
     steps = document["jobs"]["apply"]["steps"]
     publisher = next(step for step in steps if step.get("name") == "Publish verified operational delivery")
-    assert steps[-1] == publisher
+    assert all(step.get("if") == "always()" for step in steps[steps.index(publisher) + 1:])
     assert "publish-deployment-evidence.py delivery delivery-evidence" in publisher["run"]
     assert "delivery_evidence.py" in publisher["run"]
     assert publisher["env"]["ADP_WORKFLOW_REVISION"] == "${{ github.workflow_sha }}"
@@ -356,29 +356,33 @@ def test_offline_runner_binary_and_scoped_builder_checks_are_wired():
     assert "--output \"$GITLAB_RUNNER_BINARY\"" in check_source
 
 
-@pytest.mark.parametrize("plan,destroy_label,view_fails,accepted", [
-    ("No changes. Your infrastructure matches the configuration.", "", False, True),
-    ("aws_resource.example will be destroyed", "", False, False),
-    ("aws_resource.example will be destroyed", "destructive-apply-approved", False, True),
-    ("aws_resource.example will be destroyed", "", True, False),
+@pytest.mark.parametrize("actions,kind,accepted", [
+    (["no-op"], "aws_instance", True), (["delete"], "aws_instance", False),
+    (["delete", "create"], "aws_instance", False), (["create"], "aws_secretsmanager_secret", False),
+    (["update"], "aws_iam_role_policy", False),
 ])
-def test_infra_destroy_label_gate_never_skips_missing_or_unreadable_approval(tmp_path, plan, destroy_label, view_fails, accepted):
+def test_registration_plan_gate_refuses_setup_iam_and_destroy_changes(tmp_path, actions, kind, accepted):
+    import importlib.util
+    import sys
+    scripts = ROOT / "modules/source-control/gitlab/scripts"
+    sys.path.insert(0, str(scripts))
+    spec = importlib.util.spec_from_file_location("registration_workflow_gate", scripts / "registration_workflow.py")
+    guard_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard_module)
+    plan = {"resource_changes": [{"mode": "managed", "type": kind, "change": {"actions": actions}}]}
+    plan_bytes = b"synthetic-reviewed-plan"
+    (tmp_path / "tfplan").write_bytes(plan_bytes)
+    (tmp_path / "plan.json").write_text(json.dumps(plan))
+    config = {"artifacts": {"tfplan": {"sha256": hashlib.sha256(plan_bytes).hexdigest()}},
+              "targets": {"reviewed_plan_sha256": guard_module.digest(plan)},
+              "instance_id": "i-1234567890abcdef0", "instance_change_approval": None}
     document = yaml.load((WORKFLOWS / "gitlab-infra-apply.yml").read_text(), Loader=yaml.BaseLoader)
     gate = next(step for step in document["jobs"]["apply"]["steps"] if step.get("id") == "safety")
-    assert "if" not in gate
-    (tmp_path / "gitlab-plan-output.txt").write_text(plan)
-    fake = tmp_path / "gh"
-    fake.write_text('''#!/bin/sh
-if [ "$2" = list ]; then printf '%s\\n' 42; exit 0; fi
-if [ "$FAIL_VIEW" = yes ]; then exit 7; fi
-printf '%s\\n' "$DESTROY_LABEL"
-''')
-    fake.chmod(0o700)
-    env = {**os.environ, "RUNNER_TEMP": str(tmp_path), "PATH": f"{tmp_path}:{os.environ['PATH']}",
-           "DESTROY_LABEL": destroy_label, "FAIL_VIEW": "yes" if view_fails else "no"}
-    result = subprocess.run(["bash", "-c", gate["run"].replace("${{ github.sha }}", "a" * 40)],
-                            env=env, text=True, capture_output=True, timeout=5)
-    assert (result.returncode == 0) is accepted
+    assert "if" not in gate and "registration_workflow.py guard" in gate["run"]
+    if accepted:
+        guard_module.guard(config, tmp_path)
+    else:
+        with pytest.raises(ValueError): guard_module.guard(config, tmp_path)
 
 
 def test_infra_destroy_gate_refuses_missing_plan_receipt(tmp_path):

@@ -49,11 +49,7 @@ concurrency:
 
 env:
   AWS_REGION: ${{ inputs.region }}
-  TF_VAR_environment: dev
   MODULE_NAME: gitlab
-  TF_WORKING_DIR: modules/source-control/gitlab/infra
-  BACKEND_CONFIG: environments/dev/modules/gitlab-backend.tfvars
-  VAR_FILE: environments/dev/modules/gitlab.tfvars
 
 jobs:
   apply:
@@ -70,6 +66,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify source belongs to reviewed main history
         id: source
@@ -92,8 +89,7 @@ jobs:
           test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"
           [[ "$ACCEPTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"
-          git fetch --no-tags origin "$GITHUB_SHA"
-          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
 
       - name: Establish trusted deployment identity
         id: identity
@@ -107,73 +103,59 @@ jobs:
         uses: ./.github/actions/load-deploy-config
         with:
           account_id: ${{ inputs.account_id }}
+          region: ${{ inputs.region }}
           environment: ${{ inputs.environment }}
           customer_account_id: ${{ inputs.customer_account_id }}
           customer_aws_label: ${{ inputs.customer_aws_label }}
           customer_user_id: ${{ inputs.customer_user_id }}
 
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.14.6'
+          terraform_wrapper: false
+
       - name: Install required CLI tools
         id: tools
         run: |
           set -euo pipefail
-          for tool in aws terraform kubectl helm jq zip unzip curl git python3 node npm; do
+          for tool in aws terraform git python3 openssl; do
             command -v "$tool" >/dev/null || { echo "::error::Reviewed runner image is missing $tool"; exit 1; }
           done
-      - name: Terraform Init
-        working-directory: ${{ env.TF_WORKING_DIR }}
-        run: |
-          terraform init \
-            -backend-config="../../../../${{ env.BACKEND_CONFIG }}" \
-            -backend-config="bucket=${STATE_BUCKET}" \
-            -input=false -reconfigure
+          python3 -m venv "$RUNNER_TEMP/gitlab-registration-venv"
+          "$RUNNER_TEMP/gitlab-registration-venv/bin/pip" install --quiet ./modules/gateway boto3 httpx cryptography
+          echo "$RUNNER_TEMP/gitlab-registration-venv/bin" >> "$GITHUB_PATH"
 
-      - name: Terraform Plan (destroy-safety check)
+      - name: Load the private reviewed registration plan
         id: plan
-        working-directory: ${{ env.TF_WORKING_DIR }}
-        run: |
-          set -euo pipefail
-          set -o pipefail
-          EXIT_CODE=0
-          terraform plan -var-file="../../../../${{ env.VAR_FILE }}" -out=tfplan -detailed-exitcode -no-color 2>&1 | tee "$RUNNER_TEMP/gitlab-plan-output.txt" || EXIT_CODE=$?
-          echo "detailed_exitcode=$EXIT_CODE" >> "$GITHUB_OUTPUT"
-          if [ "$EXIT_CODE" -ne 0 ] && [ "$EXIT_CODE" -ne 2 ]; then
-            echo "::error::Terraform plan failed."
-            exit 1
-          fi
+        env:
+          ADP_REGISTRATION_CONFIG_JSON: ${{ vars.GITLAB_REGISTRATION_CONFIG_JSON }}
+          ADP_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          ADP_CORRELATION: ${{ inputs.adp_correlation }}
+        run: python3 modules/source-control/gitlab/scripts/registration_workflow.py prepare
 
-      - name: Destroy-safety label gate
+      - name: Verify exact saved plan and instance authority
         id: safety
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          DESTROYS=$(grep -c 'will be destroyed' "$RUNNER_TEMP/gitlab-plan-output.txt") || test "$?" -eq 1
-          if [ "$DESTROYS" -gt 0 ]; then
-            echo "Plan includes $DESTROYS resource(s) to destroy."
-            COMMIT_SHA="${{ github.sha }}"
-            PR_NUMBER=$(gh pr list --state merged --search "$COMMIT_SHA" --json number --jq '.[0].number // empty' 2>/dev/null || echo "")
-            if [ -z "$PR_NUMBER" ]; then
-              echo "::error::This apply would destroy $DESTROYS resource(s) but no associated PR was found. Cannot verify destructive-apply-approved label. Re-run via workflow_dispatch after adding the label to the source PR."
-              exit 1
-            fi
-            echo "Associated PR: #$PR_NUMBER"
-            LABELS=$(gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name') || { echo "::error::Cannot verify destructive-apply label"; exit 1; }
-            if ! grep -Fxq 'destructive-apply-approved' <<< "$LABELS"; then
-              echo "::error::This apply would destroy $DESTROYS resource(s). The PR #$PR_NUMBER does NOT have the 'destructive-apply-approved' label. Add the label to PR #$PR_NUMBER and re-run this workflow."
-              echo ""
-              echo "Resources to be destroyed:"
-              grep 'will be destroyed' "$RUNNER_TEMP/gitlab-plan-output.txt" || true
-              exit 1
-            fi
-            echo "PR #$PR_NUMBER has 'destructive-apply-approved' label. Proceeding."
-          else
-            echo "No destroys in plan. Proceeding."
-          fi
+          ADP_REGISTRATION_CONFIG_JSON: ${{ vars.GITLAB_REGISTRATION_CONFIG_JSON }}
+          ADP_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          ADP_CORRELATION: ${{ inputs.adp_correlation }}
+        run: python3 modules/source-control/gitlab/scripts/registration_workflow.py guard
 
-      - name: Terraform Apply
+      - name: Apply reviewed plan and verify ordinary zero-change replan
         id: apply
-        working-directory: ${{ env.TF_WORKING_DIR }}
-        run: terraform apply tfplan
+        env:
+          ADP_REGISTRATION_CONFIG_JSON: ${{ vars.GITLAB_REGISTRATION_CONFIG_JSON }}
+          ADP_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          ADP_CORRELATION: ${{ inputs.adp_correlation }}
+        run: python3 modules/source-control/gitlab/scripts/registration_workflow.py apply
+
+      - name: Collect six live registration checks
+        id: registration
+        env:
+          ADP_REGISTRATION_CONFIG_JSON: ${{ vars.GITLAB_REGISTRATION_CONFIG_JSON }}
+          ADP_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          ADP_CORRELATION: ${{ inputs.adp_correlation }}
+        run: python3 modules/source-control/gitlab/scripts/registration_workflow.py collect
 
       - name: Summary
         if: always()
@@ -181,7 +163,6 @@ jobs:
           echo "## Terraform Apply -- ${{ env.MODULE_NAME }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Module**: ${{ env.MODULE_NAME }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Status**: ${{ steps.apply.outcome == 'success' && 'applied' || 'failed' }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Working dir**: ${{ env.TF_WORKING_DIR }}" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish verified operational delivery
         env:
           ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
@@ -200,6 +181,10 @@ jobs:
           ADP_DELIVERY_STEP_OUTCOMES: '{"source":"${{ steps.source.outcome }}","identity":"${{ steps.identity.outcome }}","config":"${{ steps.config.outcome }}","tools":"${{ steps.tools.outcome }}","plan":"${{ steps.plan.outcome }}","safety":"${{ steps.safety.outcome }}","apply":"${{ steps.apply.outcome }}"}'
         run: |
           set -euo pipefail
-          python3 -m pip install --quiet ./modules/gateway
           python3 modules/source-control/gitlab/scripts/delivery_evidence.py
           python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence "$RUNNER_TEMP/gitlab-delivery/delivery.json"
+
+      - name: Remove private local registration material
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/gitlab-registration" "$RUNNER_TEMP/gitlab-registration-venv"
