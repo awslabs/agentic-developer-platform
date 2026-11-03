@@ -148,6 +148,14 @@ def test_amendment_preview_declares_its_read_only_post(commands):
     assert set(preview["request"]["methods"]) == {"GET", "POST"}
 
 
+def test_result_publication_declares_read_only_service_access(commands):
+    publication = next(command for command in commands if command["command"] == "adp service result publication")
+    assert publication["mutates"] is False
+    assert publication["operation"] == "service.read"
+    assert publication["required_capabilities"] == ["service.read"]
+    assert publication["response"]["stream"] == "single-json"
+
+
 def test_python_manifest_is_one_row_per_real_parser_leaf(shipped) -> None:
     helper_prefixes = [
         ("adp-aws.py", ["adp", "aws"]),
@@ -269,6 +277,13 @@ def test_new_and_reclassified_commands_publish_their_real_wire_contract(
 ) -> None:
     found = {row["command"]: row for row in commands}
     expected = {
+        "adp service result publication": (
+            {"GET"},
+            {
+                "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}",
+                "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/publication-status",
+            },
+        ),
         "adp capabilities": ({"GET"}, {"/me/cli-capabilities"}),
         "adp doctor": (
             {"GET"},

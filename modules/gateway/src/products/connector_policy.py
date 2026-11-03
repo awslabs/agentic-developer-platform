@@ -135,3 +135,32 @@ def derive_policy_envelope(
         "dependency_identities": [dict(zip(IDENTITY_FIELDS, key)) for key in sorted(visited)],
         "audience": audience,
     }
+
+
+def derive_current_envelope(realm: ConnectorPolicyRealm, root: dict, latest: dict, asserted_audience: str | None = None) -> dict:
+    nodes = []
+    for row in latest.values():
+        if row.state != "active" or not isinstance(row.identity, dict) or row.identity_hash != descriptor_digest(row.identity):
+            continue
+        if not isinstance(row.policy_refs, list) or not isinstance(row.depends_on, list):
+            raise PolicyScopeError("invalid_dependency")
+        nodes.append(PolicyDependency(row.identity, tuple(row.policy_refs), tuple(row.depends_on)))
+    envelope = derive_policy_envelope(realm, root, nodes, asserted_audience=asserted_audience)
+    envelope["dependency_versions"] = []
+    for identity in envelope["dependency_identities"]:
+        row = latest[descriptor_digest(identity)]
+        envelope["dependency_versions"].append(
+            {
+                "identity": identity,
+                "revision": row.revision,
+                "metadata_digest": descriptor_digest(
+                    {
+                        "identity": identity,
+                        "policy_refs": row.policy_refs,
+                        "depends_on": row.depends_on,
+                        "revision": row.revision,
+                    }
+                ),
+            }
+        )
+    return envelope

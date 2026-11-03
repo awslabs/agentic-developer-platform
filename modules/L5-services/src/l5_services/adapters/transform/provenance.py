@@ -122,12 +122,17 @@ def verify_original_patch(base_files: dict[str, bytes], candidate_tree: str,
                 raise ValueError("original patch verification exceeded its limit") from error
             if completed.returncode:
                 raise ValueError("original patch cannot be independently applied")
-            return completed.stdout.strip()
+            return completed.stdout
 
         git("init", "-q", "--object-format=sha1")
         for path, contents in base_files.items():
-            digest = git("hash-object", "-w", "--no-filters", "--stdin", contents=contents).decode()
+            digest = git("hash-object", "-w", "--no-filters", "--stdin", contents=contents).strip().decode()
             git("update-index", "--add", "--cacheinfo", f"{base_modes[path]},{digest},{path}")
+        base_tree = git("write-tree").strip().decode()
         git("apply", "--cached", "--binary", "-", contents=original_patch.contents)
-        if git("write-tree").decode() != candidate_tree:
+        if git("write-tree").strip().decode() != candidate_tree:
             raise ValueError("original patch does not produce the independently read candidate tree")
+        changed = git("diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z",
+                      base_tree, candidate_tree)
+        return {"base_tree": base_tree, "candidate_tree": candidate_tree,
+                "changed_files": sorted(path.decode() for path in changed.split(b"\0") if path)}

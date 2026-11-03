@@ -88,7 +88,7 @@ from src.orchestration.cost import (
     UnknownReason,
     get_flow_cost,
 )
-from src.orchestration.cost_cache import SNAPSHOT_STARTED, get_display_costs, get_display_flow_cost
+from src.orchestration.cost_cache import SNAPSHOT_STARTED, DisplayCostRefreshUnavailable, get_display_costs, get_display_flow_cost
 from src.orchestration.dispatch_pass import (
     RoutingBlocker,
     issue_number_for_dispatch,
@@ -105,8 +105,10 @@ from src.orchestration.execution_read import MAX_EXECUTIONS_PER_PAGE, load_flow_
 from src.orchestration.executor_read import OperationsExecutorSummary
 from src.orchestration.external_completion_routes import router as external_completion_router
 from src.orchestration.flow_controls import router as flow_controls_router
+from src.orchestration.l5_observation_routes import router as l5_observation_router
 from src.orchestration.legacy_binding_routes import router as legacy_binding_router
-from src.orchestration.models import DecisionKind, NodeState, OrchestrationAmendmentIssueBinding, OrchestrationNode
+from src.orchestration.maintenance_adoption_routes import router as maintenance_adoption_router
+from src.orchestration.models import DecisionKind, NodeState, OrchestrationAmendmentIssueBinding, OrchestrationFlow, OrchestrationNode
 from src.orchestration.node_activity import NodeActivity, StoryExecution, load_bounded_story_execution, load_story_execution
 from src.orchestration.node_files import NodeFileGroup, project_file_groups
 from src.orchestration.plan_lineage import PlanLineageResolver
@@ -122,8 +124,10 @@ from src.orchestration.pr_bindings import (
 )
 from src.orchestration.pr_identity import PrIdentityError, resolve_pr_identity
 from src.orchestration.proposal import EpicMetadata, LoopProposal, NodeLineage, WaveMetadata, split_address
+from src.orchestration.recovery_control import automatic_recovery_enabled
 from src.orchestration.repository import OrchestrationRepository, WaveAggregate
 from src.orchestration.run_report_read import MAX_REPORTS_PER_PAGE, FlowRunReportsResponse, load_flow_run_reports
+from src.orchestration.security_evidence_roster import router as security_evidence_roster_router
 from src.orchestration.shared_amendment_routes import router as shared_amendment_router
 from src.orchestration.shared_budget_routes import router as shared_budget_router
 from src.orchestration.shared_concurrency_routes import router as shared_concurrency_router
@@ -134,6 +138,7 @@ from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
 
 from .delivery_progress import DeliveryProgress, current_executions, is_preserved_execution, node_progress, with_runtime_budget_wait
+from .story_run_insights import StoryRunInsight, current_story_run_insights
 
 logger = logging.getLogger("bedrockgateway.orchestration")
 
@@ -993,6 +998,26 @@ def _flow_cost_response(flow_id: str, aggregate: AggregateCost) -> FlowCostRespo
     )
 
 
+def _unavailable_flow_cost(flow: OrchestrationFlow, nodes: list[OrchestrationNode]) -> AggregateCost:
+    costs = tuple(
+        NodeCost(
+            address=f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
+            status=CostStatus.UNKNOWN,
+            reason=UnknownReason.NOT_COSTABLE if node.kind in ("gate", "eval") else UnknownReason.REFRESH_UNAVAILABLE,
+        )
+        for node in nodes
+    )
+    return AggregateCost(
+        address=flow.slug,
+        status=CostStatus.UNKNOWN,
+        node_count=len(costs),
+        unknown_node_count=len(costs),
+        partial=bool(costs),
+        reason=UnknownReason.REFRESH_UNAVAILABLE,
+        nodes=costs,
+    )
+
+
 def _stalled_node_ids(decisions) -> set[str]:
     """Reduce the shared, timestamp/ID-ordered current-display evidence."""
     latest: dict[str, str] = {}
@@ -1316,12 +1341,20 @@ async def list_flows_route(
             load=load,
         )
         response = FlowListResponse.model_validate(projection)
-        # Money has its own freshness clock. Never extend it by embedding a
-        # previously cached cost in the structural summary cache.
-        ledger = await get_display_costs(read_db, org_id=current_user.org_id, address_prefixes=[flow.slug for flow in response.flows])
+    # Optional spend must not make healthy delivery progress unavailable. Use a
+    # separate snapshot so cancellation of the ledger query rolls back before
+    # returning the already-authorized structural response.
+    try:
+        async with _flow_read_snapshot(db) as cost_db:
+            ledger = await get_display_costs(cost_db, org_id=current_user.org_id, address_prefixes=[flow.slug for flow in response.flows])
         measured = _costs_by_flow(ledger)
         for flow in response.flows:
             flow.delivery_cost = _node_cost_response(_roll_up_delivery_cost(flow.slug, measured.get(flow.slug, [])))
+    except DisplayCostRefreshUnavailable:
+        for flow in response.flows:
+            flow.delivery_cost = _node_cost_response(
+                NodeCost(address=flow.slug, status=CostStatus.UNKNOWN, amount_usd=None, reason=UnknownReason.REFRESH_UNAVAILABLE)
+            )
     return response
 
 
@@ -1489,6 +1522,7 @@ class GraphNodeResponse(BaseModel):
     issue_url: str | None = None
     result_summary: str | None = None
     delivery_progress: DeliveryProgress | None = None
+    run_insight: StoryRunInsight | None = None
     configuration_problem: str | None = None
     last_gate_decision: GateDecisionSummary | None = None
     # True when the most recent stall/halt decision for this node was a stall.
@@ -1551,6 +1585,7 @@ class FlowGraphResponse(BaseModel):
     flow_id: str
     activity_included: bool = True
     execution_paused: bool = True
+    recovery_enabled: bool = True
     archived_at: str | None = None
     slug: str
     title: str
@@ -1652,6 +1687,7 @@ class StoryActivityItem(BaseModel):
     run_id: str | None
     availability: Literal["available", "unavailable", "not_started"]
     execution_history: StoryExecution | None
+    run_insight: StoryRunInsight | None = None
 
 
 class FlowActivityResponse(BaseModel):
@@ -1677,6 +1713,7 @@ async def get_flow_activity(
             nodes = await _authorize_story_selection(db=db, current_user=current_user, flow_id=flow_id, node_ids=node_ids)
             bindings = await _current_story_bindings(db=db, org_id=current_user.org_id, flow_id=flow_id, nodes=nodes, deadline=deadline)
             selected = [(node.id, node.attempts, bindings[node.id]) for node in nodes]
+            run_insights = await current_story_run_insights(db, current_user=current_user, flow_id=flow_id, node_ids=[node.id for node in nodes])
             current = await current_continuations(db, org_id=current_user.org_id, flow_id=flow_id, node_ids=[node.id for node in nodes])
             continuations = {
                 run_id: current[node_id]
@@ -1706,6 +1743,7 @@ async def get_flow_activity(
                 run_id=run_id,
                 availability="not_started" if run_id is None else "available" if execution is not None else "unavailable",
                 execution_history=execution,
+                run_insight=run_insights.get(node_id),
             )
         )
     return FlowActivityResponse(flow_id=flow_id, observed_at=observed_at, items=items)
@@ -1739,7 +1777,11 @@ async def get_flow_graph(
     )
 
     async with _flow_read_snapshot(db) as read_db:
-        response = await _flow_graph_core(db=read_db, current_user=current_user, flow_id=flow_id)
+        response, flow, nodes = await _flow_graph_core(db=read_db, current_user=current_user, flow_id=flow_id)
+        if include_activity:
+            insights = await current_story_run_insights(read_db, current_user=current_user, flow_id=flow_id)
+            for node in response.nodes:
+                node.run_insight = insights.get(node.id)
         current = (
             await current_continuations(
                 read_db,
@@ -1750,6 +1792,23 @@ async def get_flow_graph(
             if include_activity
             else {}
         )
+
+    # Optional spend must not hide the authorized graph. Finish its structural
+    # snapshot before a separate cost read, so a cancelled ledger query cannot
+    # invalidate the transaction used to assemble delivery progress.
+    try:
+        async with _flow_read_snapshot(db) as cost_db:
+            aggregate = await get_display_flow_cost(cost_db, org_id=current_user.org_id, flow=flow, nodes=nodes)
+    except DisplayCostRefreshUnavailable:
+        logger.warning(
+            "Flow display cost refresh unavailable; returning delivery progress",
+            extra={"event": "flow_display_cost_unavailable", "reason": UnknownReason.REFRESH_UNAVAILABLE.value, "flow_id": flow_id},
+        )
+    else:
+        response.cost = _flow_cost_response(flow_id, aggregate)
+        costs = {cost.address: cost for cost in response.cost.nodes}
+        for node in response.nodes:
+            node.cost = costs[node.cost.address]
 
     response.activity_included = include_activity
     if include_activity:
@@ -1774,7 +1833,9 @@ async def get_flow_graph(
     return response
 
 
-async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow_id: str) -> FlowGraphResponse:
+async def _flow_graph_core(
+    *, db: AsyncSession, current_user: TokenContext, flow_id: str
+) -> tuple[FlowGraphResponse, OrchestrationFlow, list[OrchestrationNode]]:
     lineage_resolver = PlanLineageResolver()
     repo = OrchestrationRepository(db, lineage_resolver=lineage_resolver)
 
@@ -1859,7 +1920,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
 
     window_view = await execution_window_view(db, flow=flow, nodes=nodes, inputs=policy_inputs, plan=accepted_plan)
     display_metadata = {flow.id: {field: accepted_document.get(field) or [] for field in ("wave_metadata", "epic_metadata")}}
-    aggregate = await get_display_flow_cost(db, org_id=current_user.org_id, flow=flow, nodes=nodes)
+    aggregate = _unavailable_flow_cost(flow, nodes)
     display_states = await repo.node_display_states(org_id=current_user.org_id, flow_id=flow.id)
     decisions = await repo.display_decisions(org_id=current_user.org_id, flow_id=flow.id, node_ids=[node.id for node in nodes])
     stalled_node_ids = _stalled_node_ids(decisions)
@@ -1961,10 +2022,12 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     bindings = await active_bindings_for_flow(db, org_id=current_user.org_id, flow_id=flow.id)
     executions_by_node = await current_executions(db, org_id=current_user.org_id, flow_id=flow.id)
     from .operations_progress import current_operations_progress, with_operations_progress
+    from .story_acceptance import current_story_acceptance, with_story_acceptance
     from .validation_diagnostics import current_validation_checks, with_validation_checks
 
     validation_checks = await current_validation_checks(db, org_id=current_user.org_id, executions=executions_by_node)
     operations_progress = await current_operations_progress(db, org_id=current_user.org_id, executions=executions_by_node)
+    acceptance_records = await current_story_acceptance(db, org_id=current_user.org_id, executions=executions_by_node)
 
     # Keyed by address because that is what `get_flow_cost` returns them under.
     # Built once rather than searched per node: a linear scan inside the node loop
@@ -2119,41 +2182,56 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
                 run_id=dispatch.get("run_id"),
                 issue_url=issue_url,
                 result_summary=result.get("evidence"),
-                delivery_progress=with_validation_checks(
-                    with_operations_progress(
-                        node_progress(
-                            node=node,
-                            binding=candidate if has_current_binding else None,
-                            dispatch=dispatch,
-                            result=result,
-                            execution=executions_by_node.get(node.id),
-                            policy_enabled=policy_inputs.policy is not None or policy_inputs.refusal is not None,
-                            plan_version=policy_inputs.plan_version,
-                            preserved_execution=is_preserved_execution(executions_by_node.get(node.id), preserved),
-                            policy_hash=policy_inputs.policy.policy_hash if policy_inputs.policy else None,
-                            admission_refusal=admission_refusals.get(node.id),
-                            evaluation_wait=evaluation_waits.get(node.id),
-                            repository_refusal=await current_diagnostic(
-                                db, node, repository_refusals.get(node.id), repository_observations.get(node.id)
+                delivery_progress=with_story_acceptance(
+                    with_validation_checks(
+                        with_operations_progress(
+                            node_progress(
+                                node=node,
+                                binding=candidate if has_current_binding else None,
+                                dispatch=dispatch,
+                                result=result,
+                                execution=executions_by_node.get(node.id),
+                                policy_enabled=policy_inputs.policy is not None or policy_inputs.refusal is not None,
+                                plan_version=policy_inputs.plan_version,
+                                preserved_execution=is_preserved_execution(executions_by_node.get(node.id), preserved),
+                                policy_hash=policy_inputs.policy.policy_hash if policy_inputs.policy else None,
+                                admission_refusal=admission_refusals.get(node.id),
+                                evaluation_wait=evaluation_waits.get(node.id),
+                                repository_refusal=await current_diagnostic(
+                                    db, node, repository_refusals.get(node.id), repository_observations.get(node.id)
+                                ),
+                                developer_retry=developer_retries.get(node.id),
+                                observed_at=observed_at[node.id][1] if node.id in observed_at and observed_at[node.id][0] == node.attempts else None,
                             ),
-                            developer_retry=developer_retries.get(node.id),
-                            observed_at=observed_at[node.id][1] if node.id in observed_at and observed_at[node.id][0] == node.attempts else None,
+                            execution=executions_by_node.get(node.id),
+                            summaries=operations_progress,
                         ),
-                        execution=executions_by_node.get(node.id),
-                        summaries=operations_progress,
+                        checks=(
+                            validation_checks.get(executions_by_node[node.id].id, [])
+                            if node.id in executions_by_node
+                            and executions_by_node[node.id].cycle == node.attempts
+                            and (
+                                executions_by_node[node.id].accepted_plan_version == policy_inputs.plan_version
+                                or is_preserved_execution(executions_by_node[node.id], preserved)
+                            )
+                            else []
+                        ),
+                        configuration_problem=unresolved_input_problems.get(node.id),
+                        required_input_names=unresolved_input_names.get(node.id, []),
                     ),
-                    checks=(
-                        validation_checks.get(executions_by_node[node.id].id, [])
-                        if node.id in executions_by_node
+                    node=node,
+                    execution=executions_by_node.get(node.id),
+                    binding=candidate if has_current_binding else None,
+                    records=acceptance_records,
+                    paused=flow.execution_paused,
+                    current=(
+                        node.id in executions_by_node
                         and executions_by_node[node.id].cycle == node.attempts
                         and (
                             executions_by_node[node.id].accepted_plan_version == policy_inputs.plan_version
                             or is_preserved_execution(executions_by_node[node.id], preserved)
                         )
-                        else []
                     ),
-                    configuration_problem=unresolved_input_problems.get(node.id),
-                    required_input_names=unresolved_input_names.get(node.id, []),
                 ),
                 last_gate_decision=gate_decisions.get(node.id),
                 evaluation_waiver=waivers.get(node.id) if node.state == "waived" else None,
@@ -2202,7 +2280,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
             if graph_nodes[-1].delivery_progress.stage in {"awaiting_gate", "evidence_wait", "admission"}:
                 graph_nodes[-1].configuration_problem = None
 
-    return FlowGraphResponse(
+    response = FlowGraphResponse(
         flow_id=flow.id,
         product_id=flow.product_id,
         project_id=flow.project_id,
@@ -2210,6 +2288,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
         product_status=product_status,
         planning_epics=planning_epics,
         execution_paused=flow.execution_paused,
+        recovery_enabled=await automatic_recovery_enabled(db, org_id=flow.org_id, flow_id=flow.id),
         archived_at=(flow.archived_at.replace(tzinfo=flow.archived_at.tzinfo or UTC).isoformat() if flow.archived_at else None),
         slug=flow.slug,
         title=flow.title,
@@ -2225,6 +2304,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
         execution_policy=summarize_policy(policy_inputs.policy) if policy_inputs.policy is not None else None,
         execution_window=window_view,
     )
+    return response, flow, nodes
 
 
 # ---------------------------------------------------------------------------
@@ -2507,6 +2587,9 @@ router.include_router(shared_window_router)
 router.include_router(evaluation_acceptance_router)
 router.include_router(build_completion_router)
 router.include_router(external_completion_router)
+router.include_router(maintenance_adoption_router)
+router.include_router(l5_observation_router)
+router.include_router(security_evidence_roster_router)
 router.include_router(evaluation_waiver_router)
 
 router.include_router(draft_revision_router)

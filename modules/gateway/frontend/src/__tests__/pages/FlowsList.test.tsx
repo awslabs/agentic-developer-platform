@@ -1122,3 +1122,26 @@ it('clears search and status together and provides a retry after a read failure'
   await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
   await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ q: undefined, status: undefined, needs_me: false, offset: 0 }), expect.any(AbortSignal)));
 });
+
+it('keeps flows visible when spend cannot refresh, then clears the notice after recovery', async () => {
+  const flow = makeFlow();
+  mockListFlows.mockResolvedValue(makeList({ flows: [makeFlow({
+    ...flow,
+    delivery_cost: { ...flow.delivery_cost, status: 'unknown', amount_usd: null, reason: 'cost_refresh_unavailable' },
+  })] }));
+  renderFlowsList();
+  expect(await screen.findByTestId(`flow-card-${flow.id}`)).toBeInTheDocument();
+  expect(screen.getByText('Spend is temporarily unavailable')).toBeInTheDocument();
+  expect(screen.queryByTestId('flows-error')).not.toBeInTheDocument();
+  mockListFlows.mockResolvedValue(makeList({ flows: [flow] }));
+  await userEvent.click(screen.getByLabelText('Include archived flows'));
+  await waitFor(() => expect(screen.queryByText('Spend is temporarily unavailable')).not.toBeInTheDocument());
+  expect(screen.getByTestId(`flow-card-${flow.id}`)).toBeInTheDocument();
+});
+
+it('shows the server explanation when the list request fails', async () => {
+  mockListFlows.mockRejectedValue({ status: 503, detail: 'Flow summary refresh timed out' });
+  renderFlowsList();
+  expect(await screen.findByText('Flow summary refresh timed out')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Retry loading flows' })).toBeInTheDocument();
+});

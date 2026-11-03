@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import HTTPException, Request
+from l5_services.models.base import Base as L5Base
 from pydantic import ValidationError
 from sqlalchemy import inspect, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -150,6 +151,8 @@ async def test_pinned_receipt_retains_original_revision_and_expires(
     source_member,
     monkeypatch,
 ):
+    async with test_engine.begin() as connection:
+        await connection.run_sync(L5Base.metadata.create_all)
     grant, request_body, capture, path, body, clock = await snapshot_fixture(test_client, db_session, app, source_member, monkeypatch)
     receipt, created = await store_snapshot(db_session, grant, request_body, capture, "pin-once")
     assert created is True
@@ -188,7 +191,7 @@ async def test_pinned_receipt_retains_original_revision_and_expires(
 
     read_path = f"{path}/{receipt.snapshot_id}/read"
     unavailable = await test_client.post(read_path, json=body)
-    assert unavailable.status_code == 503, unavailable.text
+    assert unavailable.status_code == 409, unavailable.text
     permit = L5WorkPermit(
         tenant_id=grant.tenant_id,
         product_id=grant.product_id,

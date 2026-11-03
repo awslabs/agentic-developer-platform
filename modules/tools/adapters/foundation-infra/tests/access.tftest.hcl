@@ -17,6 +17,15 @@ mock_provider "aws" {
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/reviewed-adapter-runtime" }
   }
+  mock_data "aws_secretsmanager_secret" {
+    defaults = {
+      arn        = "arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/dev/connections/atlassian-mcp/client-ABC123"
+      kms_key_id = ""
+    }
+  }
+  mock_data "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-4333-8333-333333333333" }
+  }
 }
 mock_provider "kubernetes" {}
 
@@ -36,6 +45,7 @@ run "foundation_access" {
   assert {
     condition = (
       length(aws_iam_role_policy.atlassian_mcp_identity) == 0 &&
+      length(data.aws_secretsmanager_secret.atlassian_mcp_client) == 0 &&
       kubernetes_namespace_v1.adapter.metadata[0].name == var.namespace &&
       kubernetes_namespace_v1.adapter.metadata[0].labels["pod-security.kubernetes.io/enforce"] == "restricted" &&
       output.namespace == var.namespace &&
@@ -127,10 +137,51 @@ run "qualified_mcp_identity_is_narrow" {
             "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default",
             "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/oauth2credentialprovider/adp-tools-dev-atlassian-mcp-user"
           ]
+        },
+        {
+          Sid      = "McpExternalClientSecret"
+          Effect   = "Allow"
+          Action   = ["secretsmanager:GetSecretValue"]
+          Resource = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/dev/connections/atlassian-mcp/client-ABC123"]
+          Condition = {
+            "ForAnyValue:StringEquals" = {
+              "aws:CalledVia" = "bedrock-agentcore.amazonaws.com"
+            }
+          }
         }
       ]
     )
-    error_message = "Only the enabled adapter runtime role may retrieve scoped user tokens; no direct provider secrets or refresh grants."
+    error_message = "The enabled runtime may retrieve scoped Identity tokens and only its external client secret through AgentCore; direct secret access stays denied."
+  }
+}
+
+run "client_secret_kms_decryption_is_scoped" {
+  command = plan
+  variables { atlassian_mcp_identity_enabled = true }
+  override_data {
+    target = data.aws_secretsmanager_secret.atlassian_mcp_client[0]
+    values = {
+      arn        = "arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/dev/connections/atlassian-mcp/client-ABC123"
+      kms_key_id = "arn:aws:kms:us-east-1:123456789012:key/33333333-3333-4333-8333-333333333333"
+    }
+  }
+  assert {
+    condition = (
+      length(jsondecode(aws_iam_role_policy.atlassian_mcp_identity[0].policy).Statement) == 4 &&
+      jsondecode(aws_iam_role_policy.atlassian_mcp_identity[0].policy).Statement[3] == {
+        Sid      = "DecryptMcpExternalClientSecret"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt"]
+        Resource = ["arn:aws:kms:us-east-1:123456789012:key/33333333-3333-4333-8333-333333333333"]
+        Condition = {
+          StringEquals = {
+            "kms:ViaService"                  = "secretsmanager.us-east-1.amazonaws.com"
+            "kms:EncryptionContext:SecretARN" = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/dev/connections/atlassian-mcp/client-ABC123"]
+          }
+        }
+      }
+    )
+    error_message = "Customer-key decryption must be limited to this secret through Secrets Manager."
   }
 }
 
@@ -231,4 +282,23 @@ run "system_group_refused" {
   command = plan
   variables { runtime_verifier_group = "system:masters" }
   expect_failures = [var.runtime_verifier_group]
+}
+
+run "system_jira_identity_is_separate_and_environment_scoped" {
+  command = plan
+  variables { atlassian_mcp_identity_enabled = true }
+  assert {
+    condition = (
+      length(aws_iam_role_policy.jira_system_identity) == 1 &&
+      jsondecode(aws_iam_role_policy.jira_system_identity[0].policy).Statement[0].Action == ["bedrock-agentcore:GetWorkloadAccessToken"] &&
+      jsondecode(aws_iam_role_policy.jira_system_identity[0].policy).Statement[1].Action == ["bedrock-agentcore:GetResourceApiKey"] &&
+      jsondecode(aws_iam_role_policy.jira_system_identity[0].policy).Statement[1].Resource == [
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default",
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/adp-tools-dev-atlassian-mcp-system",
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default",
+        "arn:aws:bedrock-agentcore:us-east-1:123456789012:token-vault/default/apikeycredentialprovider/adp-tools-dev-atlassian-mcp-system-*"
+      ]
+    )
+    error_message = "System Jira keys require the distinct system workload and environment-scoped API-key provider resources."
+  }
 }

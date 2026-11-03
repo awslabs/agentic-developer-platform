@@ -122,7 +122,10 @@ def gateway_request(path, body=None, *, context=None):
             headers.update(attempt.headers)
         request = Request(url, data=data, headers=headers)
         opener = build_opener(ProxyHandler({}), NoRedirect) if attempt is not None else build_opener(NoRedirect)
-        with opener.open(request, timeout=30) as response:
+        # Façade calls may refresh connector metadata before provider dispatch.
+        # Match the main CLI's response wait only for those ordinary tool calls.
+        timeout = 120 if attempt is None and path == "/agent/tools/call" else 30
+        with opener.open(request, timeout=timeout) as response:
             if attempt is not None:
                 content = response.read(attempt.maximum + 1)
                 attempt.complete(response.status, content)

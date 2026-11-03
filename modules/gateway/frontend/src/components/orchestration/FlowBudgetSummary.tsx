@@ -6,6 +6,7 @@ import { getFlowBudget, getNodeBudget, type BudgetBalance } from '@/services/flo
 import { formatWireMoney, parseWireMoney } from '@/utils/cost';
 
 const money = (value: string | null) => parseWireMoney(value) === null ? 'Unavailable' : formatWireMoney(value);
+const days = (seconds: number | null) => seconds === null ? 'Unavailable' : `${Math.round((seconds / 86400) * 10) / 10} days`;
 const fields: { key: keyof BudgetBalance; label: string }[] = [
   { key: 'limit_usd', label: 'Flow budget' },
   { key: 'spent_usd', label: 'Recorded spend' },
@@ -24,13 +25,30 @@ export function FlowBudgetSummary({ flowId, active }: { flowId: string; active: 
     retry: false,
   });
   const data = query.data?.flow_id === flowId ? query.data : undefined;
+  const proposed = data?.policy_status === 'proposed' ? data.proposed : null;
   return <section aria-label="Delivery flow budget" className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="font-semibold text-gray-900 dark:text-white">Budget</h2>
-      {data && !query.isError && <span className="text-xs text-gray-600 dark:text-gray-300">Enforcement {data.enforcement_enabled ? 'on' : 'off'}</span>}
+      {data && !query.isError && (proposed
+        ? <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">Proposed · awaiting acceptance</span>
+        : <span className="text-xs text-gray-600 dark:text-gray-300">Enforcement {data.enforcement_enabled ? 'on' : 'off'}</span>)}
     </div>
     {query.isError ? <p role="status" className="mt-2 text-sm">Budget information is unavailable. <button type="button" className="underline" onClick={() => void query.refetch()}>Retry budget</button></p>
-      : !data ? <p className="mt-2 text-sm text-gray-500">Loading budget…</p> : <>
+      : !data ? <p className="mt-2 text-sm text-gray-500">Loading budget…</p> : proposed ? <>
+        <p className="mt-2 text-sm text-gray-700 dark:text-gray-200">No budget is in force. Accepting plan v{proposed.plan_version} grants these limits; nothing can spend until then.</p>
+        <dl aria-label="Proposed budget" className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div><dt className="text-xs text-gray-500 dark:text-gray-400">Proposed flow budget</dt><dd className="mt-1 text-lg font-semibold tabular-nums text-gray-900 dark:text-white">{money(proposed.limit_usd)}</dd></div>
+          <div><dt className="text-xs text-gray-500 dark:text-gray-400">Concurrent nodes</dt><dd className="mt-1 text-lg font-semibold tabular-nums text-gray-900 dark:text-white">{proposed.concurrency ?? 'Unavailable'}</dd></div>
+          <div><dt className="text-xs text-gray-500 dark:text-gray-400">Attempts per node</dt><dd className="mt-1 text-lg font-semibold tabular-nums text-gray-900 dark:text-white">{proposed.attempts_per_node ?? 'Unavailable'}</dd></div>
+          <div><dt className="text-xs text-gray-500 dark:text-gray-400">Wall clock</dt><dd className="mt-1 text-lg font-semibold tabular-nums text-gray-900 dark:text-white">{days(proposed.wall_clock_seconds)}</dd></div>
+        </dl>
+        <p className="mt-3 text-sm text-gray-700 dark:text-gray-200">
+          Recorded spend so far: <strong>{money(data.balance.spent_usd)}</strong>
+          {proposed.expires_at && <> · Authority expires <time dateTime={proposed.expires_at}>{new Date(proposed.expires_at).toLocaleDateString()}</time></>}
+        </p>
+        <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Plan hash <span className="font-mono">{proposed.plan_hash.slice(0, 12)}</span>. Quote the full hash when accepting; a different hash means the plan changed since this view.</p>
+        <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Updated <time dateTime={data.observed_at}>{new Date(data.observed_at).toLocaleTimeString()}</time></p>
+      </> : <>
         <dl className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4">
           {fields.map(({ key, label }) => <div key={key}>
             <dt className="text-xs text-gray-500 dark:text-gray-400">{label}</dt>

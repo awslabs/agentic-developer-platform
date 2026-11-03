@@ -147,9 +147,11 @@ def test_gateway_produces_only_bounded_summary_after_private_readback():
     assert "needs.deploy-backend.result == 'success'" in job["if"]
     steps = job["steps"]
     install = next(step for step in steps if step.get("name") == "Install generated-fixture test dependencies")
-    assert "pytest==9.0.3 pytest-asyncio==1.4.0 PyYAML==6.0.3" in install["run"]
-    assert "-e 'modules/gateway[dev]' -e modules/tools -e modules/tools/facade moto==5.0.27" in install["run"]
-    assert steps.index(install) < next(index for index, step in enumerate(steps) if "--junitxml=" in step.get("run", ""))
+    assert install["run"] == "bash tests/e2e/tools/atlassian_identity_ci.sh install"
+    driver = Path(__file__).with_name("atlassian_identity_ci.sh").read_text()
+    assert "pytest==9.0.3 pytest-asyncio==1.4.0 PyYAML==6.0.3" in driver
+    assert "-e 'modules/gateway[dev]' -e 'libs/python/adp-common[l5-consumers]' -e modules/tools -e modules/tools/facade moto==5.0.27" in driver
+    assert steps.index(install) < next(index for index, step in enumerate(steps) if step.get("run") == "bash tests/e2e/tools/atlassian_identity_ci.sh run")
     private = next(step for step in steps if step.get("id") == "publish-proof")
     reader = next(step for step in steps if "atlassian_phase readback" in step.get("run", ""))
     producer = next(step for step in steps if "tests.e2e.tools.atlassian_evaluator" in step.get("run", ""))

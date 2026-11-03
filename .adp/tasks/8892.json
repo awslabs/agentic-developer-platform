@@ -1,0 +1,887 @@
+{
+  "version": 2,
+  "issue": 8892,
+  "updated_at": "2026-10-29T10:14:47.603Z",
+  "node_address": "devlake-poc-8887/epic-8887/w01-build/s05",
+  "flow_id": "77273271-7f72-4388-a118-366d2c154cc5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Preserve exact, restricted source and test evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t0",
+        "AC-01-c2",
+        "AC-01-t4",
+        "F1",
+        "F4"
+      ],
+      "completed": 8,
+      "total": 10
+    },
+    {
+      "id": "P2",
+      "title": "Keep changed requirements separate from earlier verdicts",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Expose failed attempts and missing coverage",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-c2",
+        "AC-03-t4",
+        "F2"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "P4",
+      "title": "Make the controlled chain independently inspectable",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "F3"
+      ],
+      "completed": 7,
+      "total": 10
+    },
+    {
+      "id": "P5",
+      "title": "Diagnose the reported gateway CI failure",
+      "status": "done",
+      "taskIds": [
+        "CI-keepalive",
+        "CI-shard8"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P6",
+      "title": "Make the keepalive CI check wait for normal shutdown",
+      "status": "done",
+      "taskIds": [
+        "CI-keepalive-repair"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Capture exact, authority-resolved evidence references for the controlled chain",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py"
+      ],
+      "note": "Prior implementation and offline verification preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve exact, restricted source and test evidence"
+      },
+      "commits": [
+        "399ca6c"
+      ],
+      "started_at": "2026-10-29T08:41:15.350Z",
+      "finished_at": "2026-10-29T08:44:11.085Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and offline verification preserved; unchanged by this repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire captured evidence into the existing admission and read path",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py"
+      ],
+      "note": "Unchanged: S04 admission owner must provide the durable Insights admission, replay and authorized read contract.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve exact, restricted source and test evidence"
+      },
+      "started_at": "2026-10-29T08:44:11.085Z",
+      "finished_at": null,
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: S04 admission owner must provide the durable Insights admission, replay and authorized read contract."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run pinned offline evidence-chain unit assertions for matching source, test, artifact and receipt",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior offline pass preserved; admission wiring remains incomplete.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve exact, restricted source and test evidence"
+      },
+      "commits": [
+        "79d66fe"
+      ],
+      "started_at": "2026-10-29T08:46:04.920Z",
+      "finished_at": "2026-10-29T08:47:31.563Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline pass preserved; admission wiring remains incomplete."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject mismatched artifact digests and private-to-shared joins in offline unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior negative-fixture and authorization-regression passes preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve exact, restricted source and test evidence"
+      },
+      "commits": [
+        "dadad48"
+      ],
+      "started_at": "2026-10-29T08:47:31.563Z",
+      "finished_at": "2026-10-29T08:48:46.052Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior negative-fixture and authorization-regression passes preserved."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Read back source, CI, artifact and deployment evidence on the authorized dev target",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: evidence engineer needs S04 admission, S01 bindings, authorized dev delivery and independent readbacks.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve exact, restricted source and test evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: evidence engineer needs S04 admission, S01 bindings, authorized dev delivery and independent readbacks."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Retain immutable criterion revisions and bind assessments to exact revisions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py"
+      ],
+      "note": "Prior implementation and revision-isolation verification preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep changed requirements separate from earlier verdicts"
+      },
+      "commits": [
+        "e5c984b"
+      ],
+      "started_at": "2026-10-29T08:46:04.920Z",
+      "finished_at": "2026-10-29T08:46:04.920Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and revision-isolation verification preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run two-revision snapshot and assessment-reference unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior passing snapshot and exact-assessment-reference checks preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep changed requirements separate from earlier verdicts"
+      },
+      "started_at": "2026-10-29T08:46:04.920Z",
+      "finished_at": "2026-10-29T08:46:04.920Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing snapshot and exact-assessment-reference checks preserved."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove an earlier passing test cannot accept edited criterion bytes",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior edit-isolation and conflicting-byte rejection checks preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep changed requirements separate from earlier verdicts"
+      },
+      "started_at": "2026-10-29T08:46:04.920Z",
+      "finished_at": "2026-10-29T08:46:04.920Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior edit-isolation and conflicting-byte rejection checks preserved."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Read back both source revisions and assessor references after controlled capture",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: evidence engineer and acceptance owner must supply actual historical snapshots and assessor identity.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep changed requirements separate from earlier verdicts"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: evidence engineer and acceptance owner must supply actual historical snapshots and assessor identity."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Show every attempt and planned instance without fabricating missing results",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py"
+      ],
+      "note": "Prior retry, rerun and missing-result implementation and verification preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Expose failed attempts and missing coverage"
+      },
+      "commits": [
+        "34f59d3"
+      ],
+      "started_at": "2026-10-29T08:48:46.052Z",
+      "finished_at": "2026-10-29T08:50:51.859Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior retry, rerun and missing-result implementation and verification preserved."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run pinned selection, fail-then-pass attempt and missing-instance unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior passing attempt, missing-instance and separate-rerun fixtures preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Expose failed attempts and missing coverage"
+      },
+      "started_at": "2026-10-29T08:50:51.859Z",
+      "finished_at": "2026-10-29T08:50:51.859Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing attempt, missing-instance and separate-rerun fixtures preserved."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject complete coverage when attempts or planned results are missing",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior missing-result, unknown-selection and invalid-attempt checks preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Expose failed attempts and missing coverage"
+      },
+      "started_at": "2026-10-29T08:50:51.859Z",
+      "finished_at": "2026-10-29T08:50:51.859Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior missing-result, unknown-selection and invalid-attempt checks preserved."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Read back CI selection and every captured attempt after controlled execution",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: evidence engineer must obtain actual controlled selection and per-attempt CI receipts.",
+      "planStep": {
+        "id": "P3",
+        "title": "Expose failed attempts and missing coverage"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: evidence engineer must obtain actual controlled selection and per-attempt CI receipts."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose the bounded chain selector at a read-only entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py"
+      ],
+      "note": "Prior selector verification preserved; durable integration remains separate.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the controlled chain independently inspectable"
+      },
+      "commits": [
+        "886db99"
+      ],
+      "started_at": "2026-10-29T08:50:51.859Z",
+      "finished_at": "2026-10-29T08:53:07.711Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior selector verification preserved; durable integration remains separate."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run pinned offline evidence-chain selector fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior offline link, gap, scope-denial and forged-audience checks preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the controlled chain independently inspectable"
+      },
+      "started_at": "2026-10-29T08:53:07.711Z",
+      "finished_at": "2026-10-29T08:53:07.711Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline link, gap, scope-denial and forged-audience checks preserved."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Exercise the full evidence-chain scenario on the authorized dev target",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: evidence engineer needs the controlled Story, S04 admission and authorized dev deployment.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the controlled chain independently inspectable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: evidence engineer needs the controlled Story, S04 admission and authorized dev deployment."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Expose both requirement revisions in the controlled report",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py"
+      ],
+      "note": "Prior two-revision report verification preserved; edited criteria remain unassessed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the controlled chain independently inspectable"
+      },
+      "commits": [
+        "cfa02af"
+      ],
+      "started_at": "2026-10-29T08:53:07.711Z",
+      "finished_at": "2026-10-29T08:54:18.288Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior two-revision report verification preserved; edited criteria remain unassessed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run pinned offline requirement-change selector fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior passing requirement-change fixture preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the controlled chain independently inspectable"
+      },
+      "started_at": "2026-10-29T08:54:18.288Z",
+      "finished_at": "2026-10-29T08:54:18.288Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing requirement-change fixture preserved."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Exercise the requirement-change scenario against captured source revisions",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: evidence engineer needs actual revisions and the named assessor.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the controlled chain independently inspectable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: evidence engineer needs actual revisions and the named assessor."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Expose attempt and completeness details in the controlled report",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Prior attempt, gap and unknown-binding report verification preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the controlled chain independently inspectable"
+      },
+      "commits": [
+        "169c8d7"
+      ],
+      "started_at": "2026-10-29T08:54:18.288Z",
+      "finished_at": "2026-10-29T08:58:40.776Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior attempt, gap and unknown-binding report verification preserved."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run pinned offline attempts-and-missing selector fixture",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior passing attempts-and-missing fixture preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the controlled chain independently inspectable"
+      },
+      "started_at": "2026-10-29T08:58:40.776Z",
+      "finished_at": "2026-10-29T08:58:40.776Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing attempts-and-missing fixture preserved."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Exercise attempt and missing-result scenario against captured CI receipts",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: evidence engineer needs actual CI attempts and a selected but unexecuted instance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the controlled chain independently inspectable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: evidence engineer needs actual CI attempts and a selected but unexecuted instance."
+    },
+    {
+      "id": "AC-01-t0",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run focused offline capture and authority-resolution unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior passing S05 verification preserved; not rerun in this test-only repair batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve exact, restricted source and test evidence"
+      },
+      "started_at": "2026-10-29T08:44:11.085Z",
+      "finished_at": "2026-10-29T08:44:11.085Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing S05 verification preserved; not rerun in this test-only repair batch."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Map one native Story revision and explicit criterion snapshot to v2",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Prior pinned mapping verification preserved; actual source bindings remain unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve exact, restricted source and test evidence"
+      },
+      "commits": [
+        "9c30264"
+      ],
+      "started_at": "2026-10-29T08:58:40.776Z",
+      "finished_at": "2026-10-29T09:00:55.541Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior pinned mapping verification preserved; actual source bindings remain unverified."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run pinned native requirement-revision mapping unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior two-revision and invalid-source fixture results preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve exact, restricted source and test evidence"
+      },
+      "started_at": "2026-10-29T09:00:55.541Z",
+      "finished_at": "2026-10-29T09:00:55.541Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior two-revision and invalid-source fixture results preserved."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Map native CI selection and detailed attempts to v2 without summary inference",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Prior native mapping implementation and verification preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Expose failed attempts and missing coverage"
+      },
+      "commits": [
+        "37e10cc"
+      ],
+      "started_at": "2026-10-29T09:00:55.541Z",
+      "finished_at": "2026-10-29T09:04:46.089Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior native mapping implementation and verification preserved."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run pinned native CI selection and retry mapping unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s05.py"
+      ],
+      "note": "Prior native selection, attempts, rerun identity and rejection checks preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Expose failed attempts and missing coverage"
+      },
+      "started_at": "2026-10-29T09:04:46.089Z",
+      "finished_at": "2026-10-29T09:04:46.089Z",
+      "run_id": "orch:d227bda3-020b-51c6-9fb0-6d0cf8642a1d",
+      "attempt": 1,
+      "checkpoint_note": "Prior native selection, attempts, rerun identity and rejection checks preserved."
+    },
+    {
+      "id": "F1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Authorize artifact and receipt dependencies before shared projection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py",
+        "modules/insights/tests/devlake_poc/test_s05.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Existing repair at 0a54bea and passing authorization regressions preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve exact, restricted source and test evidence"
+      },
+      "started_at": "2026-10-29T09:23:58.061Z",
+      "finished_at": "2026-10-29T09:23:58.061Z",
+      "run_id": "1f662639-04b0-526b-a953-d24a6fc94b51",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair at 0a54bea and passing authorization regressions preserved."
+    },
+    {
+      "id": "F2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep test-definition bytes stable across CI reruns",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py",
+        "modules/insights/tests/devlake_poc/test_s05.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Existing repair at 0a54bea and passing cross-run byte-stability regressions preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Expose failed attempts and missing coverage"
+      },
+      "started_at": "2026-10-29T09:23:58.061Z",
+      "finished_at": "2026-10-29T09:23:58.061Z",
+      "run_id": "1f662639-04b0-526b-a953-d24a6fc94b51",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair at 0a54bea and passing cross-run byte-stability regressions preserved."
+    },
+    {
+      "id": "F3",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Preserve partial reports when requirement binding is unknown",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py",
+        "modules/insights/tests/devlake_poc/test_s05.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Existing repair at 0a54bea and passing partial-report regressions preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the controlled chain independently inspectable"
+      },
+      "started_at": "2026-10-29T09:23:58.061Z",
+      "finished_at": "2026-10-29T09:23:58.061Z",
+      "run_id": "1f662639-04b0-526b-a953-d24a6fc94b51",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair at 0a54bea and passing partial-report regressions preserved."
+    },
+    {
+      "id": "F4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Verify selection bytes even when the manifest has no instances",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/evidence_chain.py",
+        "modules/insights/tests/devlake_poc/test_s05.py",
+        "modules/insights/poc/devlake/README.md"
+      ],
+      "note": "Existing repair at 0a54bea and passing empty-selection regressions preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Preserve exact, restricted source and test evidence"
+      },
+      "started_at": "2026-10-29T09:23:58.061Z",
+      "finished_at": "2026-10-29T09:23:58.061Z",
+      "run_id": "1f662639-04b0-526b-a953-d24a6fc94b51",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair at 0a54bea and passing empty-selection regressions preserved."
+    },
+    {
+      "id": "CI-keepalive",
+      "kind": "test",
+      "criterion": "required-checks-failed",
+      "title": "Investigate the reported gateway WebSocket teardown failure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/crew/test_keepalive.py",
+        "modules/gateway/src/crew/websocket.py"
+      ],
+      "note": "Supplied current-head CI identifies CancelledError during client teardown. A controlled probe against the original test demonstrates teardown starts before lease release completes.",
+      "planStep": {
+        "id": "P5",
+        "title": "Diagnose the reported gateway CI failure"
+      },
+      "started_at": "2026-10-29T10:14:47.603Z",
+      "finished_at": "2026-10-29T10:14:47.603Z",
+      "run_id": "9714ecf5-9912-5bd2-a7a5-42532c4afc33",
+      "attempt": 1,
+      "checkpoint_note": "Supplied current-head CI identifies CancelledError during client teardown. A controlled probe against the original test demonstrates teardown starts before lease release completes."
+    },
+    {
+      "id": "CI-shard8",
+      "kind": "test",
+      "criterion": "required-checks-failed",
+      "title": "Reproduce and diagnose the reported test shard",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gateway-ci.yml",
+        "modules/gateway/tests/crew/test_keepalive.py"
+      ],
+      "note": "After repair, the complete local shard passed: 2,057 tests, one skip and six passing subtests; exit status 0. Used Python 3.12.16, four loadfile workers and the mocked AWS default region. Required remote CI remains pending.",
+      "planStep": {
+        "id": "P5",
+        "title": "Diagnose the reported gateway CI failure"
+      },
+      "started_at": "2026-10-29T10:14:47.603Z",
+      "finished_at": "2026-10-29T10:14:47.603Z",
+      "run_id": "9714ecf5-9912-5bd2-a7a5-42532c4afc33",
+      "attempt": 1,
+      "checkpoint_note": "After repair, the complete local shard passed: 2,057 tests, one skip and six passing subtests; exit status 0. Used Python 3.12.16, four loadfile workers and the mocked AWS default region. Required remote CI remains pending."
+    },
+    {
+      "id": "CI-keepalive-repair",
+      "kind": "test",
+      "criterion": "required-checks-failed",
+      "title": "Wait for normal WebSocket completion before test-client teardown",
+      "status": "done",
+      "covers": [
+        "CI-keepalive"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_keepalive.py"
+      ],
+      "note": "Mechanical test-only repair: require close code 1000 and normal application completion before context exit. All 26 focused tests and 90 delayed-cleanup ordering checks pass. Ruff and whitespace checks pass. No production changes or exception suppression.",
+      "planStep": {
+        "id": "P6",
+        "title": "Make the keepalive CI check wait for normal shutdown"
+      },
+      "started_at": "2026-10-29T10:14:47.603Z",
+      "finished_at": "2026-10-29T10:14:47.603Z",
+      "run_id": "9714ecf5-9912-5bd2-a7a5-42532c4afc33",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test-only repair: require close code 1000 and normal application completion before context exit. All 26 focused tests and 90 delayed-cleanup ordering checks pass. Ruff and whitespace checks pass. No production changes or exception suppression."
+    }
+  ]
+}

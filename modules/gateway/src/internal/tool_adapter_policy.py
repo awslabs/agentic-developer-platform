@@ -76,7 +76,14 @@ async def current_policy_binding(db, *, user_id, tenant_id, connection, config_r
     scopes.update({"read:me", "read:account", "offline_access"})
     if not scopes <= set(credential.scopes["oauth_scopes"]):
         raise HTTPException(403, detail={"error": "connection_changed"})
-    return {"provider_user_id": binding.provider_account_id, "scopes": sorted(scopes), "workload": workload, "setup_digest": state.config_digest}
+    # A read probe may use a grant originally consented for writes as well.
+    # Preserve that grant's lookup key after validating all read permissions.
+    return {
+        "provider_user_id": binding.provider_account_id,
+        "scopes": credential.scopes["oauth_scopes"],
+        "workload": workload,
+        "setup_digest": state.config_digest,
+    }
 
 
 async def authorize_policy(body, request, db):

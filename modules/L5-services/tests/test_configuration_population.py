@@ -1,3 +1,4 @@
+from copy import deepcopy
 import unittest
 
 from l5_services.configuration_population import configuration_options, populate_settings
@@ -115,6 +116,92 @@ class ConfigurationPopulationTests(unittest.TestCase):
             self.sources["items"][0], {**self.sources["items"][1], "record_ref": {**connection, "record_revision": "latest"}},
         ]}
         self.assertEqual(configuration_options(self.profile, invalid_sources)["connections"], [])
+
+    def test_well_architected_options_expose_only_the_selected_capability(self):
+        for selection in (
+            {"capability": "well_architected"},
+            {"capability": "well_architected", "ownership_mode": "managed"},
+        ):
+            with self.subTest(selection=selection):
+                self.profile["configuration"]["selected_capabilities"] = [selection]
+                options = configuration_options(self.profile, self.sources, "well_architected")
+                self.assertEqual(options["capabilities"], ["architecture_review"])
+                self.assertEqual(options["sources"], [self.repository, self.document])
+                self.assertNotIn("catalog_mapping_unresolved", options["unavailable_reasons"])
+                self.assertIn("provider_unqualified", options["unavailable_reasons"])
+                self.assertEqual(options["regions"], [])
+
+    def test_well_architected_options_do_not_select_foreign_or_disabled_capabilities(self):
+        for selections in (
+            [], [{"capability": "finops"}], [{"capability": "architecture_review"}],
+            [{"capability": "well_architected", "ownership_mode": "not_applicable"}],
+            [None, "well_architected"],
+        ):
+            with self.subTest(selections=selections):
+                self.profile["configuration"]["selected_capabilities"] = selections
+                options = configuration_options(self.profile, self.sources, "well_architected")
+                self.assertEqual(options["capabilities"], [])
+                self.assertIn("capability_not_selected", options["unavailable_reasons"])
+
+    def test_well_architected_selection_does_not_bypass_source_coverage(self):
+        self.profile["configuration"]["selected_capabilities"] = [{"capability": "well_architected"}]
+        options = configuration_options(self.profile, {**self.sources, "next_cursor": "next"}, "well_architected")
+        self.assertEqual(options["capabilities"], ["architecture_review"])
+        self.assertEqual(options["sources"], [])
+        self.assertEqual(options["connections"], [])
+        self.assertIn("source_coverage_incomplete", options["unavailable_reasons"])
+
+    def test_well_architected_projects_exact_repository_pin_without_changing_product_or_other_services(self):
+        repository = {**self.repository, "record_type": "repository", "record_revision": "a" * 40}
+        self.profile["configuration"]["basic"]["repositories"] = [repository]
+        self.sources["items"][0]["resources"] = [repository]
+        expected = [{**repository, "record_type": "repository_commit"}, self.document]
+        profile_before, sources_before = deepcopy(self.profile), deepcopy(self.sources)
+        choices = {"service_id": "well_architected", "capabilities": ["architecture_review"],
+                   "well_architected": {"review_mode": "source_only", "pillars": ["SECURITY"]}}
+        options = configuration_options(self.profile, self.sources, "well_architected")
+        settings, inherited = populate_settings(self.profile, self.profile_ref, self.sources, choices, "well_architected")
+        self.assertEqual(options["sources"], expected)
+        self.assertEqual(settings["source_refs"], expected)
+        self.assertIn("source_refs", inherited)
+        raw_sources = [repository, self.document]
+        explicit = {**choices, "source_refs": raw_sources,
+                    "overrides": [{"field": "source_refs", "value": raw_sources, "reason": "Keep selected source pins"}],
+                    "triggers": [{"kind": "manual", "enabled": False, "source_refs": raw_sources}]}
+        original = deepcopy(explicit)
+        settings, _ = populate_settings(self.profile, self.profile_ref, self.sources, explicit, "well_architected")
+        self.assertEqual(settings["source_refs"], expected)
+        self.assertEqual(settings["overrides"][0]["value"], expected)
+        self.assertEqual(settings["triggers"][0]["source_refs"], expected)
+        self.assertEqual(explicit, original)
+        self.assertEqual(self.profile, profile_before)
+        self.assertEqual(self.sources, sources_before)
+        self.assertEqual(configuration_options(self.profile, self.sources)["sources"], raw_sources)
+        self.assertEqual(populate_settings(self.profile, self.profile_ref, self.sources, {})[0]["source_refs"], raw_sources)
+        for altered in ({**expected[0], "record_revision": "b" * 40}, {**expected[0], "tenant_id": "foreign"}):
+            invalid = {**choices, "source_refs": [altered],
+                       "overrides": [{"field": "source_refs", "value": [altered], "reason": "Changed choice"}]}
+            with self.subTest(altered=altered), self.assertRaisesRegex(ValueError, "currently authorized"):
+                populate_settings(self.profile, self.profile_ref, self.sources, invalid, "well_architected")
+
+    def test_well_architected_keeps_unpinned_repository_visible_with_gap(self):
+        from l5_services.configuration_readiness import assess_readiness
+
+        repository = {**self.repository, "record_type": "repository", "record_revision": "main"}
+        self.profile["configuration"]["basic"]["repositories"] = [repository]
+        self.sources["items"][0]["resources"] = [repository]
+        choices = {"service_id": "well_architected", "capabilities": ["architecture_review"],
+                   "well_architected": {"review_mode": "source_only", "pillars": ["SECURITY"]}}
+        options = configuration_options(self.profile, self.sources, "well_architected")
+        settings, _ = populate_settings(self.profile, self.profile_ref, self.sources, choices, "well_architected")
+        self.assertEqual(options["sources"], [repository, self.document])
+        self.assertEqual(settings["source_refs"], [repository, self.document])
+        self.assertIn("repository_revision_unpinned", options["unavailable_reasons"])
+        for enabled in (False, True):
+            state, gaps, _ = assess_readiness({**settings, "enabled": enabled}, "config", [],
+                                            delegation_active=False, service_id="well_architected")
+            self.assertEqual(state, "needs_input" if enabled else "disabled")
+            self.assertIn("repository_revision_unpinned", gaps)
 
     def test_finops_and_well_architected_choices_stay_disjoint(self):
         self.profile["configuration"]["selected_capabilities"] = [{"capability": "finops"}]

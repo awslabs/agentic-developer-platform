@@ -55,6 +55,28 @@ def fixture():
             "facts": [work, cost, newer, foreign], "relationships": links, "allocations": []}
 
 
+def shared_policy(snapshot):
+    references = {}
+    for key in results.snapshot_references(snapshot):
+        references[key] = dict(zip(results.projection.REFERENCE_FIELDS, key))
+    dependencies = list(references.values())
+    return {
+        "schema_version": "results-policy/1.0", "tenant_id": "example-tenant",
+        "project_id": "example-project", "dataset_version": snapshot["dataset_version"],
+        "snapshot_sha256": results.snapshot_digest(snapshot), "policy_epoch": 1,
+        "envelopes": [{
+            "envelope_version": 1, "identity": dependencies[0], "realm_id": "example-realm",
+            "realm_revision": 1, "descriptor_digest": "a" * 64,
+            "audience": "shared", "dependency_identities": dependencies,
+            "dependency_versions": [{"identity": identity, "revision": 1, "metadata_digest": "b" * 64}
+                                    for identity in dependencies],
+            "required_policies": [
+                {"ref": name, "revision": 1, "visibility": "shared", "audience_expression": "current:project-readers"}
+                for name in ("source-policy", "evidence-policy")],
+        }],
+    }
+
+
 class LocalResultsAPITest(unittest.TestCase):
     def setUp(self):
         self.snapshot = fixture()
@@ -69,7 +91,13 @@ class LocalResultsAPITest(unittest.TestCase):
             return (self.granted and tenant == "example-tenant"
                     and project == "example-project" and viewer == "example-viewer")
 
-        self.reader = results.ResultsReader(load, can_read, "example-cursor-secret")
+        self.policy = shared_policy(self.snapshot)
+        self.source_granted = True
+        self.reader = results.ResultsReader(
+            load, can_read, "example-cursor-secret",
+            read_policy=lambda tenant, project: self.policy,
+            can_read_policy=lambda tenant, project, viewer, policy: self.source_granted,
+        )
         app = results.ResultsApp(self.reader, lambda environ: ("example-tenant", "example-viewer")
                                  if environ.get("HTTP_AUTHORIZATION") == "Bearer example-session" else None)
         self.server = make_server("127.0.0.1", 0, app)
@@ -216,6 +244,7 @@ class LocalResultsAPITest(unittest.TestCase):
                             recorded=LATER, mapping="example-map-2"),
              "relationship_revision": "example-revision-2", "valid_to": "2026-10-20T00:00:00Z"},
         ])
+        self.policy = shared_policy(self.snapshot)
         filters = {"portfolio_id": ["example-old", "example-shared"]}
         for as_of, expected_work_count, expected_mappings in (
             (TIME, 1, ["example-map-1"]),
@@ -258,6 +287,134 @@ class LocalResultsAPITest(unittest.TestCase):
         self.assertNotEqual(first["contexts"], second["contexts"])
         status, error = self.request(limit=1, cursor=first["next_cursor"], portfolio_id=["example-new"])
         self.assertEqual((status, error["error"]["code"]), (400, "invalid_request"))
+
+
+    def test_cursor_cannot_cross_policy_epoch_or_dependency_revision(self):
+        status, first = self.request(limit=1)
+        self.assertEqual(status, 200)
+        cursor = first["next_cursor"]
+        self.assertIsNotNone(cursor)
+        self.policy["policy_epoch"] += 1
+        status, denied = self.request(limit=1, cursor=cursor)
+        self.assertEqual((status, denied["error"]["code"]), (400, "invalid_request"))
+        status, changed = self.request(limit=1)
+        self.assertEqual(status, 200)
+        self.assertNotEqual(changed["next_cursor"], cursor)
+        self.policy["envelopes"][0]["dependency_versions"][0]["revision"] += 1
+        status, denied = self.request(limit=1, cursor=changed["next_cursor"])
+        self.assertEqual((status, denied["error"]["code"]), (400, "invalid_request"))
+
+    def test_cursor_cannot_cross_viewer_or_use_pre_policy_signature(self):
+        status, first = self.request(limit=1)
+        self.assertEqual(status, 200)
+        self.reader.can_read_project = lambda tenant, project, viewer: True
+        with self.assertRaises(results.ReadError) as denied:
+            self.reader.read(
+                tenant_id="example-tenant", viewer_id="other-viewer", project_id="example-project",
+                product_id="example-product", as_of=TIME, limit=1, cursor=first["next_cursor"],
+            )
+        self.assertEqual(denied.exception.status, 400)
+        old_scope = ["example-tenant", "example-viewer", "example-project", "example-product",
+                     TIME, [], 1, "example-dataset-1"]
+        status, error = self.request(limit=1, cursor=self.reader._cursor(1, old_scope))
+        self.assertEqual((status, error["error"]["code"]), (400, "invalid_request"))
+
+    def test_caller_paths_and_unbounded_cursors_are_invalid(self):
+        for parameters in (
+            {"project_id": ".."},
+            {"product_id": "other.product"},
+            {"portfolio_id": ["../foreign"]},
+            {"path": "results/v1/foreign-project/published.json"},
+            {"cursor": "0." + "a" * 513},
+            {"limit": 101},
+            {"limit": 0},
+        ):
+            with self.subTest(parameters=parameters):
+                status, error = self.request(**parameters)
+                self.assertEqual((status, error["error"]["code"]), (400, "invalid_request"))
+
+
+    def test_revocation_after_load_denies_response_and_old_page(self):
+        status, first = self.request(limit=1)
+        self.assertEqual(status, 200)
+        cursor = first["next_cursor"]
+        self.assertIsNotNone(cursor)
+        load = self.reader.read_snapshot
+
+        def revoke_after_load(tenant, project):
+            snapshot = load(tenant, project)
+            self.source_granted = False
+            return snapshot
+
+        self.reader.read_snapshot = revoke_after_load
+        status, denied = self.request()
+        self.assertEqual((status, denied["error"]["code"]), (404, "not_found"))
+        self.assertNotIn("example-source", json.dumps(denied))
+        self.reader.read_snapshot = load
+        reads = len(self.snapshot_reads)
+        status, old_page = self.request(limit=1, cursor=cursor)
+        self.assertEqual((status, old_page["error"]["code"]), (404, "not_found"))
+        self.assertEqual(len(self.snapshot_reads), reads)
+        self.source_granted = True
+        status, current_page = self.request(limit=1, cursor=cursor)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(current_page["contexts"]), 1)
+
+
+    def test_snapshot_bytes_must_match_published_policy(self):
+        self.snapshot["facts"][1]["amount"] = "999.00"
+        status, denied = self.request()
+        self.assertEqual((status, denied["error"]["code"]), (409, "projection_incomplete"))
+        self.assertNotIn("999.00", json.dumps(denied))
+        self.policy = shared_policy(self.snapshot)
+        status, current = self.request()
+        self.assertEqual(status, 200)
+        self.assertEqual(current["cost_by_currency"], {"USD": "999.00"})
+
+    def test_missing_or_private_policy_fails_closed_without_loading_snapshot(self):
+        self.policy = None
+        status, missing = self.request()
+        self.assertEqual((status, missing["error"]["code"]), (409, "projection_incomplete"))
+        self.assertEqual(self.snapshot_reads, [])
+        self.policy = shared_policy(self.snapshot)
+        self.policy["envelopes"][0]["required_policies"][0]["visibility"] = "private"
+        status, private = self.request()
+        self.assertEqual((status, private["error"]["code"]), (409, "projection_incomplete"))
+        self.assertEqual(self.snapshot_reads, [])
+        self.assertNotIn("example-source", json.dumps(private))
+        self.policy = shared_policy(self.snapshot)
+        self.policy["envelopes"][0]["required_policies"][0]["audience_expression"] = "current:team-readers"
+        status, restricted = self.request()
+        self.assertEqual((status, restricted["error"]["code"]), (409, "projection_incomplete"))
+        self.assertEqual(self.snapshot_reads, [])
+
+    def test_denied_source_policy_withholds_complete_totals(self):
+        self.source_granted = False
+        status, denial = self.request()
+        self.assertEqual((status, denial["error"]["code"]), (404, "not_found"))
+        self.assertEqual(self.snapshot_reads, [])
+        self.assertNotIn("example-cost", json.dumps(denial))
+        self.source_granted = True
+        status, report = self.request()
+        self.assertEqual(status, 200)
+        self.assertEqual(report["cost_by_currency"], {"USD": "10.00"})
+
+
+    def test_policy_must_cover_every_snapshot_dependency(self):
+        self.policy["envelopes"][0]["dependency_identities"].pop()
+        self.policy["envelopes"][0]["dependency_versions"].pop()
+        status, error = self.request()
+        self.assertEqual((status, error["error"]["code"]), (409, "projection_incomplete"))
+        self.assertNotIn("example-source", json.dumps(error))
+
+    def test_policy_must_match_dataset_version_and_tenant(self):
+        self.policy["dataset_version"] = "old-version"
+        status, error = self.request()
+        self.assertEqual((status, error["error"]["code"]), (409, "projection_incomplete"))
+        self.policy = shared_policy(self.snapshot)
+        self.policy["envelopes"][0]["dependency_identities"][0]["tenant_id"] = "foreign-tenant"
+        status, error = self.request()
+        self.assertEqual((status, error["error"]["code"]), (409, "projection_incomplete"))
 
 
 if __name__ == "__main__":

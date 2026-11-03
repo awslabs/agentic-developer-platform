@@ -5,11 +5,12 @@ from sqlalchemy import create_engine, inspect, text
 from alembic.script import ScriptDirectory
 from src.products.models import ConnectorEvidenceDependency
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_dependency_history_extends_contexts():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["166_l5_wa_generation"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("158_connector_policy_deps").down_revision == "157_connector_operation_contexts"
 
 

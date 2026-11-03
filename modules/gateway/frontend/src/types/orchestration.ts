@@ -218,7 +218,23 @@ export interface ValidationCheck {
   observed_at?: string | null;
 }
 
+export interface StoryAcceptance {
+  status: 'in_progress' | 'complete' | 'history_unavailable';
+  checks: Array<{
+    id: string;
+    label: string;
+    status: 'passed' | 'pending' | 'running' | 'waiting' | 'recovering' | 'blocked' | 'paused';
+    detail: string;
+    observed_at?: string | null;
+    evidence_id?: string | null;
+  }>;
+  detail: string;
+  next_action?: string | null;
+  next_check_at?: string | null;
+}
+
 export interface DeliveryProgress {
+  acceptance?: StoryAcceptance | null;
   validations?: ValidationCheck[];
   required_input?: string | null;
   stage: string;
@@ -257,6 +273,16 @@ export interface NodeFileGroup {
   create: string[];
   modify: string[];
   modify_after: Array<{ path: string; created_by: string }>;
+}
+
+export interface StoryRunInsight {
+  run_id: string;
+  attempt: number;
+  persona: string;
+  outcome: 'complete' | 'failed' | null;
+  board_access: 'available' | 'not_recorded' | 'restricted';
+  task_board: { generation: number; sequence: number; observed_at: string; text: string } | null;
+  failure: { code: string; detail: string; responsible: string; next_action: string; exit_code: number | null; report_available: boolean; report_text?: string | null; reported_blocker?: string | null; suggested_fix?: string | null } | null;
 }
 
 export interface GraphNode {
@@ -312,6 +338,7 @@ export interface GraphNode {
   } | null;
   binding_hold?: string | null;
   delivery_progress?: DeliveryProgress | null;
+  run_insight?: StoryRunInsight | null;
   configuration_problem?: string | null;
   last_gate_decision?: {
     action: 'approved' | 'changes_requested';
@@ -469,6 +496,7 @@ export interface WaveMetadata {
 }
 
 export interface FlowGraph {
+  recovery_enabled?: boolean;
   activity_included?: boolean;
   archived_at?: string | null;
   execution_window?: ExecutionWindow | null;
@@ -509,6 +537,7 @@ export interface FlowActivityItem {
   run_id: string | null;
   availability: 'available' | 'unavailable' | 'not_started';
   execution_history: StoryExecution | null;
+  run_insight?: StoryRunInsight | null;
 }
 
 export interface FlowActivity {

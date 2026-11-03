@@ -251,6 +251,30 @@ async def test_engine_expected_head_merge_then_verified_code_completion(merge, s
     assert receipt.reviewed_base_sha == "b" * 40
     assert receipt.reviewed_head_sha == ctx.head and receipt.review_ref.startswith("s3://review-test/")
     assert bounded_receipt_summary({"merge_receipt": receipt.model_dump(mode="json")})["merge_sha"] == receipt.merge_sha
+    from src.orchestration.story_acceptance import current_story_acceptance
+
+    async with ctx.factory() as db:
+        # The recent execution panel only retains 20 actions. Acceptance must
+        # survive even when unrelated observations fill that window.
+        for index in range(25):
+            db.add(
+                OrchestrationAction(
+                    org_id=node.org_id,
+                    execution_id=execution.id,
+                    operation_key=f"later-observation:{index}",
+                    kind="engine_validation",
+                    status="succeeded",
+                    attempt=1,
+                    detail={},
+                )
+            )
+        await db.flush()
+        records = await current_story_acceptance(db, org_id=node.org_id, executions={node.id: execution})
+        assert records[execution.id].code_only
+        assert records[execution.id].completed_at is not None
+        assert records[execution.id].deployment_verified_at is None
+        assert await current_story_acceptance(db, org_id="other-tenant", executions={node.id: execution}) == {}
+        await db.commit()
     await tick(ctx)
     assert len(ctx.mutations) == 1
     assert any(call.kwargs["permissions"].get("contents") == "write" for call in ctx.mint.await_args_list)

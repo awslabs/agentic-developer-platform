@@ -405,6 +405,13 @@ function hasActiveFilters(filters: FlowFilters): boolean {
   return Boolean(filters.q) || Boolean(filters.status) || filters.needsMe;
 }
 
+function flowLoadError(error: unknown): string {
+  const failure = error as { message?: unknown; detail?: unknown } | null;
+  if (typeof failure?.detail === 'string') return failure.detail;
+  if (typeof failure?.message === 'string') return failure.message;
+  return 'The list could not be fetched. Try again in a moment.';
+}
+
 export function FlowsList({ productId }: { productId?: string } = {}) {
   const { filters, setFilters } = useFlowFilters();
   const { data, isPending, isError, error, dataUpdatedAt, isFetching, refetch } = useFlows(filters, productId);
@@ -525,8 +532,7 @@ export function FlowsList({ productId }: { productId?: string } = {}) {
         // organisation, and the truth here is that the request failed.
         <div data-testid="flows-error">
           <Alert variant="error" title="Delivery flows could not be loaded">
-            {(error as { message?: string } | null)?.message ||
-              'The list could not be fetched. Try again in a moment.'}
+            {flowLoadError(error)}
           </Alert>
           <button type="button" className="mt-2 rounded border px-3 py-2 text-sm" onClick={() => void refetch()}>Retry loading flows</button>
         </div>
@@ -534,6 +540,11 @@ export function FlowsList({ productId }: { productId?: string } = {}) {
 
       {data && (
         <>
+          {data.flows.some((flow) => flow.delivery_cost.reason === 'cost_refresh_unavailable') && (
+            <Alert variant="info" title="Spend is temporarily unavailable">
+              Delivery progress is available. Spend will refresh automatically.
+            </Alert>
+          )}
           <p className="text-sm text-gray-600 dark:text-gray-400" data-testid="flows-summary">
             {/* `total` is the count of rows matching the filters across ALL pages,
                 not this page's length — so this sentence stays true while paging. */}

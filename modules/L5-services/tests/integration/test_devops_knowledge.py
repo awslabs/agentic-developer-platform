@@ -1,7 +1,7 @@
 """Offline Product-source and native-asset fixtures; no provider calls."""
 
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import sha256
 from io import BytesIO
 from zipfile import ZipFile
@@ -29,6 +29,9 @@ class Product:
         self.pins = []
         self.contents = {}
         self.scopes = []
+        self.required_claim = None
+        self.read_requests = []
+        self.stream_requests = []
 
     async def list_sources(self, product_id, project_id):
         self.scopes.append((product_id, project_id))
@@ -42,12 +45,18 @@ class Product:
                 "content": {"bytes": len(content), "sha256": sha256(content).hexdigest()}}
 
     async def read_source(self, product_id, project_id, snapshot_id, request):
+        self.read_requests.append(deepcopy(request))
+        if self.required_claim is not None and request != self.required_claim:
+            raise KnowledgeAccessDenied("stale work claim")
         pin = self.pins[-1]
         content = self.contents.get(pin["source_ref"]["record_revision"], pin["source_ref"]["record_id"]).encode()
         return {"snapshot_id": snapshot_id, "source_ref": pin["source_ref"],
                 "content": {"bytes": len(content), "sha256": sha256(content).hexdigest()}}
 
     async def stream_source(self, product_id, project_id, snapshot_id, request):
+        self.stream_requests.append(deepcopy(request))
+        if self.required_claim is not None and request != self.required_claim:
+            raise KnowledgeAccessDenied("stale work claim")
         reference = self.pins[-1]["source_ref"]
         yield self.contents.get(reference["record_revision"], reference["record_id"]).encode()
 
@@ -75,7 +84,7 @@ class Native:
         self.updates += 1
         asset = self.assets[request["assetId"]]
         asset["version"] += 1
-        asset["metadata"] = request["metadata"]
+        asset["metadata"].update(request["metadata"])
         asset["content"] = request["content"]["file"]
         return {"asset": deepcopy(asset)}
 
@@ -99,14 +108,17 @@ class Native:
 
 
 def selection(reference, *, kind="skill"):
-    return {"source_ref": reference, "kind": kind, "scope": "agent", "active": True}
+    return {"source_ref": reference, "kind": kind, "scope": "agent", "active": True,
+            "native_metadata": ({"agent_type": "CHAT"} if kind == "instruction" else
+                                {"name": reference["record_id"], "description": "Selected operational steps",
+                                 "agent_types": ["CHAT"]})}
 
 
 async def resolved(product, policy, publications, project="one"):
     return await resolve_knowledge(product, "example-tenant", "example-product", project,
                                    policy, publications, delegation_id="delegation",
                                    delegation_revision=1, operation_id="operation",
-                                   attempt_id="attempt", lease_fence=1,
+                                   attempt_id="attempt", lease_owner="worker-one", lease_fence=1,
                                    retain_until="2026-11-01T00:00:00Z")
 
 
@@ -122,14 +134,14 @@ async def test_knowledge_publish(tmp_path):
             product, synchronizer, scope, "binding-operation", policy,
             [selection(first), selection(second, kind="instruction")],
             delegation_id="delegation", delegation_revision=1, operation_id="publication",
-            attempt_id="attempt", lease_fence=1, retain_until="2026-11-01T00:00:00Z")
+            attempt_id="attempt", lease_owner="worker-one", lease_fence=1, retain_until="2026-11-01T00:00:00Z")
         assert [receipt["source_ref"] for receipt in receipts] == [first, second]
         assert product.scopes == [("example-product", "one")] * 3
         assert len(native.assets) == len(product.pins) == 2
         assert all(receipt["source_hash"] == sha256(native.assets[receipt["asset_id"]]["content"]
                                                     ["body"]["text"].encode()).hexdigest()
                    and receipt["scope"] == "agent" and receipt["active"] is True
-                   and receipt["visibility"] == "product_team" and receipt["mapping_version"] == 1
+                   and receipt["visibility"] == "product_team" and receipt["mapping_version"] == 2
                    for receipt in receipts)
         assert {item["asset_id"] for item in await synchronizer.accessible(
             scope, "binding-operation", product, policy)} == {"1", "2"}
@@ -138,8 +150,104 @@ async def test_knowledge_publish(tmp_path):
         assert [native.assets[item["asset_id"]]["content"]["body"]["text"]
                 for item in receipts] == ["runbook-a", "runbook-b"]
         assert restricted not in [pin["source_ref"] for pin in product.pins]
+        assert native.assets["1"]["assetType"] == "skill"
+        assert native.assets["1"]["metadata"]["agent_types"] == ["CHAT"]
+        assert native.assets["1"]["metadata"]["status"] == "ACTIVE"
+        assert native.assets["2"]["assetType"] == "agents_md"
+        assert native.assets["2"]["metadata"]["agent_type"] == "CHAT"
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("visibility,change", [
+    ("only_me", {}),
+    ("product_team", {"kind": "context"}),
+    ("product_team", {"native_metadata": {}}),
+    ("product_team", {"scope": "global"}),
+    ("product_team", {"native_metadata": {"name": "valid", "description": "Valid", "agent_types": ["GENERIC", "CHAT"]}}),
+    ("product_team", {"native_metadata": {"name": "valid", "description": "Valid", "agent_types": ["UNKNOWN"]}}),
+    ("product_team", {"native_metadata": {"name": "valid", "description": "Valid", "agent_types": ["CHAT"], "enable_tools": ["any"]}}),
+    ("product_team", {"native_metadata": {"name": "valid", "description": "Valid", "agent_types": ["CHAT"], "skill_type": "LEARNED"}}),
+    ("product_team", {"kind": "instruction", "active": False, "native_metadata": {"agent_type": "CHAT"}}),
+])
+async def test_knowledge_unsupported_native_policy_stops_before_content(visibility, change):
+    source = ref("one", "runbook")
+    product = Product([source])
+    with pytest.raises(KnowledgeAccessDenied):
+        await resolved(product, {"source_refs": [source], "visibility": visibility},
+                       [{**selection(source), **change}])
+    assert product.pins == []
+
+
+@pytest.mark.asyncio
+async def test_skill_activation_uses_provider_status_and_reuses_asset(tmp_path):
+    source = ref("one", "runbook")
+    product = Product([source])
+    policy = {"source_refs": [source], "visibility": "product_team"}
+    engine, sessions, scope, native = await sync_fixture(tmp_path)
+    synchronizer = KnowledgeSynchronizer(sessions, NativeKnowledgeAssets(native))
+    try:
+        for active in (True, False, True):
+            assets = await resolved(product, policy, [{**selection(source), "active": active}])
+            await synchronizer.sync(scope, "binding-operation", assets,
+                                    operation_id=f"activation-{active}", selected_refs=[source])
+            assert native.assets["1"]["metadata"]["status"] == ("ACTIVE" if active else "INACTIVE")
+        assert native.creates == 1 and native.updates == 2
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_instruction_publication_preserves_existing_target():
+    source = ref("one", "runbook")
+    assets = await resolved(Product([source]), {"source_refs": [source], "visibility": "product_team"},
+                            [selection(source, kind="instruction")])
+    native = Native()
+    native.assets["existing"] = {"assetId": "existing", "assetType": "agents_md", "version": 1,
+                                  "metadata": {"agent_type": "CHAT"},
+                                  "content": {"path": "AGENTS.md", "body": {"text": "retain"}}}
+    before = deepcopy(native.assets)
+    with pytest.raises(KnowledgeAccessDenied, match="already belongs"):
+        NativeKnowledgeAssets(native).publish("space-one", assets, operation_id="publication")
+    assert native.assets == before and native.creates == native.updates == 0
+
+
+@pytest.mark.asyncio
+async def test_instruction_source_content_obeys_provider_size_limit():
+    source = ref("one", "runbook")
+    product = Product([source])
+    product.contents["v1"] = "x" * 25_001
+    with pytest.raises(KnowledgeAccessDenied, match="too large"):
+        await resolved(product, {"source_refs": [source], "visibility": "product_team"},
+                       [selection(source, kind="instruction")])
+
+
+@pytest.mark.asyncio
+async def test_native_publication_rechecks_private_visibility_before_provider_calls():
+    source = ref("one", "runbook")
+    assets = await resolved(Product([source]), {"source_refs": [source], "visibility": "product_team"},
+                            [selection(source)])
+    class NoProviderCalls:
+        def list_assets(self, **kwargs):
+            pytest.fail("private knowledge must not reach the native provider")
+    with pytest.raises(KnowledgeAccessDenied, match="private_visibility"):
+        NativeKnowledgeAssets(NoProviderCalls()).publish(
+            "space-one", [replace(assets[0], visibility="only_me")], operation_id="publication")
+
+
+@pytest.mark.asyncio
+async def test_native_metadata_patch_cannot_retain_unselected_tools():
+    source = ref("one", "runbook")
+    assets = await resolved(Product([source]), {"source_refs": [source], "visibility": "product_team"},
+                            [selection(source)])
+    native = Native()
+    adapter = NativeKnowledgeAssets(native)
+    adapter.publish("space-one", assets, operation_id="publication")
+    native.assets["1"]["metadata"]["enable_tools"] = ["unselected-tool"]
+    with pytest.raises(KnowledgeAccessDenied, match="metadata changed"):
+        adapter.publish("space-one", assets, operation_id="refresh")
+    assert native.creates == 1 and native.updates == 0
 
 
 @pytest.mark.asyncio
@@ -147,7 +255,7 @@ async def test_knowledge_publish(tmp_path):
 async def test_knowledge_rejects_unauthorized_sources(failure):
     selected, restricted = ref("one", "runbook"), ref("one", "secret")
     product = Product([selected, restricted])
-    policy = {"source_refs": [selected], "visibility": "only_me"}
+    policy = {"source_refs": [selected], "visibility": "product_team"}
     candidate = {"restricted": restricted, "foreign": ref("two", "runbook"),
                  "undiscovered": ref("one", "not-listed")}[failure]
     if failure == "undiscovered":
@@ -170,7 +278,7 @@ async def test_knowledge_refresh(tmp_path):
             product, synchronizer, scope, "binding-operation", policy,
             [selection(reference) for reference in selected],
             delegation_id="delegation", delegation_revision=1, operation_id=operation,
-            attempt_id="attempt", lease_fence=1, retain_until="2026-11-01T00:00:00Z")
+            attempt_id="attempt", lease_owner="worker-one", lease_fence=1, retain_until="2026-11-01T00:00:00Z")
 
     try:
         before = await publish([first, sibling], "first")
@@ -218,7 +326,7 @@ async def test_knowledge_rejects_revision_rotated_before_refresh(tmp_path):
                 product, KnowledgeSynchronizer(sessions, NativeKnowledgeAssets(native)),
                 scope, "binding-operation", {"source_refs": [source], "visibility": "product_team"},
                 [selection(source)], delegation_id="delegation", delegation_revision=1,
-                operation_id="publication", attempt_id="attempt", lease_fence=1,
+                operation_id="publication", attempt_id="attempt", lease_owner="worker-one", lease_fence=1,
                 retain_until="2026-11-01T00:00:00Z")
         assert native.creates == 0
     finally:
@@ -374,11 +482,16 @@ async def test_knowledge_recovery(tmp_path):
     product = Product([source, restricted])
     policy = {"source_refs": [source], "visibility": "product_team"}
 
-    async def sync(synchronizer, operation):
+    async def sync(synchronizer, operation, *, attempt="attempt", owner="worker-one", fence=1):
+        product.required_claim = {
+            "delegation_id": "delegation", "delegation_revision": 1,
+            "operation_id": operation, "attempt_id": attempt,
+            "lease_owner": owner, "lease_fence": fence,
+        }
         return await synchronize_selected_knowledge(
             product, synchronizer, scope, "binding-operation", policy,
             [selection(source)], delegation_id="delegation", delegation_revision=1,
-            operation_id=operation, attempt_id="attempt", lease_fence=1,
+            operation_id=operation, attempt_id=attempt, lease_owner=owner, lease_fence=fence,
             retain_until="2026-11-01T00:00:00Z")
 
     synchronizer = KnowledgeSynchronizer(sessions, NativeKnowledgeAssets(native))
@@ -391,9 +504,14 @@ async def test_knowledge_recovery(tmp_path):
         assert native.creates == 1
         assert await synchronizer.accessible(scope, "binding-operation", product, policy) == []
         restarted = KnowledgeSynchronizer(sessions, NativeKnowledgeAssets(native))
-        receipt = await sync(restarted, "publication")
+        receipt = await sync(restarted, "publication", attempt="recovery-attempt", owner="worker-two", fence=2)
         assert len(receipt) == 1 and receipt[0]["asset_id"] == "1"
         assert native.creates == 1 and native.updates == 0
+        assert product.read_requests == product.stream_requests
+        assert [request["lease_owner"] for request in product.read_requests] == ["worker-one", "worker-two"]
+        assert [request["attempt_id"] for request in product.read_requests] == ["attempt", "recovery-attempt"]
+        assert [request["lease_fence"] for request in product.read_requests] == [1, 2]
+        assert {request["operation_id"] for request in product.read_requests} == {"publication"}
         product.references = [restricted]
         native.delete_fails = True
         assert await sync(restarted, "revocation") == []
@@ -410,6 +528,32 @@ async def test_knowledge_recovery(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("lease_owner", [None, "", 42, "x" * 256])
+@pytest.mark.parametrize("entry_point", ["resolve", "synchronize"])
+async def test_knowledge_requires_current_lease_owner_before_source_access(tmp_path, lease_owner, entry_point):
+    source = ref("one", "runbook")
+    product = Product([source])
+    policy = {"source_refs": [source], "visibility": "product_team"}
+    claim = {"delegation_id": "delegation", "delegation_revision": 1,
+             "operation_id": "publication", "attempt_id": "attempt",
+             "lease_owner": lease_owner, "lease_fence": 1, "retain_until": "2026-11-01T00:00:00Z"}
+    engine, sessions, scope, native = await sync_fixture(tmp_path)
+    try:
+        with pytest.raises(KnowledgeAccessDenied):
+            if entry_point == "resolve":
+                await resolve_knowledge(product, "example-tenant", "example-product", "one",
+                                        policy, [selection(source)], **claim)
+            else:
+                await synchronize_selected_knowledge(
+                    product, KnowledgeSynchronizer(sessions, NativeKnowledgeAssets(native)),
+                    scope, "binding-operation", policy, [selection(source)], **claim)
+        assert product.scopes == product.pins == product.read_requests == product.stream_requests == []
+        assert native.creates == native.updates == 0
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_knowledge_rejects_never_authorized_entry_point_source(tmp_path):
     source = ref("one", "secret")
     product = Product([])
@@ -420,7 +564,7 @@ async def test_knowledge_rejects_never_authorized_entry_point_source(tmp_path):
                 product, KnowledgeSynchronizer(sessions, NativeKnowledgeAssets(native)),
                 scope, "binding-operation", {"source_refs": [source], "visibility": "product_team"},
                 [selection(source)], delegation_id="delegation", delegation_revision=1,
-                operation_id="publication", attempt_id="attempt", lease_fence=1,
+                operation_id="publication", attempt_id="attempt", lease_owner="worker-one", lease_fence=1,
                 retain_until="2026-11-01T00:00:00Z")
         assert native.creates == 0 and not product.pins
     finally:

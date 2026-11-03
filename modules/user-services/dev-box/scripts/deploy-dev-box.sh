@@ -131,7 +131,7 @@ fi
 [ -z "$CREW_BOOTSTRAP" ] || [[ "$CREW_BOOTSTRAP" =~ ^(image|user-data)$ ]] || inputs_missing "--crew-bootstrap must be image or user-data"
 [ -z "$CREW_BUNDLE_SHA" ] || [[ "$CREW_BUNDLE_SHA" =~ ^[0-9a-f]{64}$ ]] || inputs_missing "--crew-bundle-sha must be the lowercase hex sha256 of crew.tar.gz"
 [ -z "$CREW_PROFILE_REVISION" ] || [[ "$CREW_PROFILE_REVISION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || inputs_missing "--profile-revision is not a valid revision"
-[ -z "$CREW_MODEL_ID" ] || [[ "$CREW_MODEL_ID" =~ ^[A-Za-z0-9_.:-]{1,256}$ ]] || inputs_missing "--crew-model-id is not a valid gateway model id"
+[ -z "$CREW_MODEL_ID" ] || [[ "$CREW_MODEL_ID" =~ ^[A-Za-z0-9_.:-][A-Za-z0-9_.:-]{0,255}$ ]] || inputs_missing "--crew-model-id is not a valid gateway model id"
 ENV_DIR="$REPO_ROOT/environments/$ENVIRONMENT/modules"
 FOUNDATION_TFVARS="$ENV_DIR/dev-box.tfvars"
 PLATFORM_TFVARS="$ENV_DIR/dev-box-platform.tfvars"
@@ -331,9 +331,13 @@ if [ -n "$RUN_TABLE_ARN" ]; then
     || inputs_missing "The run registry table reports an unexpected KMS key ARN: $RUN_TABLE_KMS_KEY_ARN"
   ok "Run registry ${RUN_TABLE_ARN##*:table/}: ${RUN_TABLE_KMS_KEY_ARN:+customer KMS key granted to the controller}${RUN_TABLE_KMS_KEY_ARN:-AWS-owned key}"
 fi
+# Regional STS may resolve privately; its endpoint must accept this guest group.
+STS_ENDPOINT_GROUPS=$(aws ec2 describe-vpc-endpoints --region "$AWS_REGION" \
+  --filters "Name=vpc-id,Values=$(tfvar "$FOUNDATION_TFVARS" vpc_id)" "Name=service-name,Values=com.amazonaws.$AWS_REGION.sts" \
+  --query 'VpcEndpoints[?PrivateDnsEnabled && State == `available`].Groups[].GroupId' --output json)
 FOUNDATION_ARGS=(-var-file="$FOUNDATION_TFVARS" -var "account_id=$ACCOUNT_ID" -var "region=$AWS_REGION" -var "environment=$ENVIRONMENT"
   -var "image_id=${IMAGE_ID:-ami-00000000}" -var "image_revision=$IMAGE_REVISION" -var "source_revision=$RELEASE_SOURCE_REVISION"
-  -var "crew_profile_revision=$PROFILE_REVISION" -var "kms_key_arn=$KMS_KEY_ARN" -var "ssm_endpoint_security_group_id=$SSM_ENDPOINT_SG"
+  -var "sts_endpoint_security_group_ids=$STS_ENDPOINT_GROUPS" -var "crew_profile_revision=$PROFILE_REVISION" -var "kms_key_arn=$KMS_KEY_ARN" -var "ssm_endpoint_security_group_id=$SSM_ENDPOINT_SG"
   -var "crew_bootstrap=$CREW_BOOTSTRAP" -var "crew_bundle_s3_uri=$CREW_BUNDLE_URI" -var "crew_manifest_s3_uri=$CREW_MANIFEST_URI"
   -var "crew_bundle_sha256=$CREW_BUNDLE_SHA" -var "crew_source_revision=$CREW_SOURCE_REVISION")
 # Crew model pin: the flag, else what this environment last applied (SSM crew-model-id,
@@ -341,7 +345,7 @@ FOUNDATION_ARGS=(-var-file="$FOUNDATION_TFVARS" -var "account_id=$ACCOUNT_ID" -v
 # that lets the controller consume enrollments) while the model is pinned, so a re-run
 # without --crew-model-id must keep the pin rather than silently drop it (dev, 2026-10-18).
 [ -n "$CREW_MODEL_ID" ] || CREW_MODEL_ID=$(ssm_or_empty "$SSM_PREFIX/crew-model-id")
-[ -z "$CREW_MODEL_ID" ] || [[ "$CREW_MODEL_ID" =~ ^[A-Za-z0-9_.:-]{1,256}$ ]] || inputs_missing "$SSM_PREFIX/crew-model-id is not a valid gateway model id: $CREW_MODEL_ID"
+[ -z "$CREW_MODEL_ID" ] || [[ "$CREW_MODEL_ID" =~ ^[A-Za-z0-9_.:-][A-Za-z0-9_.:-]{0,255}$ ]] || inputs_missing "$SSM_PREFIX/crew-model-id is not a valid gateway model id: $CREW_MODEL_ID"
 [ -z "$CREW_MODEL_ID" ] || FOUNDATION_ARGS+=(-var "crew_model_id=$CREW_MODEL_ID")
 FOUNDATION_ARGS+=(-var "run_table_kms_key_arn=$RUN_TABLE_KMS_KEY_ARN")
 if [ -z "$(tfvar "$FOUNDATION_TFVARS" controller_principal_arn)" ] && [ -z "$(tfvar "$FOUNDATION_TFVARS" eks_oidc_provider_arn)" ]; then

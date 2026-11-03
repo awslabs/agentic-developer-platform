@@ -1,10 +1,38 @@
 """Resolve project-selected integrations against scoped Product and provider readbacks."""
 
 import asyncio
+from urllib.parse import urlsplit
 
 
 class IntegrationAccessDenied(ValueError):
     """Selected source identity or independent content access was not verified."""
+
+
+def github_repository_configuration(reference, repository):
+    if not isinstance(repository, dict) or not isinstance(repository.get("owner"), dict):
+        raise IntegrationAccessDenied("native_repository_unverified")
+    owner = repository["owner"].get("login")
+    owner_type = repository["owner"].get("type")
+    name = repository.get("name")
+    repository_id = repository.get("id")
+    if (not isinstance(owner, str) or not owner or not isinstance(name, str) or not name
+            or owner_type not in {"Organization", "User"}
+            or type(repository_id) not in {str, int} or not str(repository_id).isascii()
+            or not str(repository_id).isdigit() or int(repository_id) <= 0
+            or reference.get("record_id") not in {str(repository_id), f"{owner}/{name}"}
+            or repository.get("full_name") != f"{owner}/{name}"):
+        raise IntegrationAccessDenied("native_repository_unverified")
+    try:
+        address = urlsplit(repository.get("html_url", ""))
+        valid = (address.scheme == "https" and address.hostname and not address.username
+                 and not address.password and address.port in (None, 443)
+                 and not address.query and not address.fragment and address.path == f"/{owner}/{name}")
+    except (TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise IntegrationAccessDenied("native_repository_unverified")
+    return {"repoName": name, "repoId": str(repository_id), "owner": owner,
+            "ownerType": owner_type.lower(), "instanceIdentifier": address.hostname}
 
 
 class IntegrationAdapter:
@@ -77,6 +105,8 @@ class IntegrationAdapter:
                     repositories[reference["record_id"]] = {
                         "source_ref": reference, "content_revision": observed["revision"],
                         "content_readable": True,
+                        **({"native_configuration": github_repository_configuration(reference, observed["repository"])}
+                           if "repository" in observed else {}),
                     }
                 workflows = []
                 for reference in integration.get("workflow_refs", []):
@@ -122,15 +152,24 @@ class IntegrationAdapter:
 
     async def reconcile(self, tenant_id, product_id, project_id, integrations, space_id,
                         operation_id, native, *, reconcile_only=False, allow_registration_create=False):
-        await self.read(tenant_id, product_id, project_id, integrations)
+        observations = await self.read(tenant_id, product_id, project_id, integrations)
         association_adapter = NativeIntegrationAssociation(native)
-        return [await asyncio.to_thread(association_adapter.reconcile, space_id, integration,
-                                        operation_id, reconcile_only=reconcile_only,
-                                        allow_registration_create=allow_registration_create)
-                for integration in integrations]
+        receipts = []
+        for integration, observation in zip(integrations, observations, strict=True):
+            if integration.get("kind") != "github":
+                raise IntegrationAccessDenied("unsupported_native_registration_kind")
+            for repository in observation["repositories"]:
+                receipts.append(await asyncio.to_thread(
+                    association_adapter.reconcile, space_id, integration, operation_id,
+                    repository=repository, reconcile_only=reconcile_only,
+                    allow_registration_create=allow_registration_create))
+        return receipts
 
 
 class NativeIntegrationAssociation:
+    disabled_capabilities = {"RELEASE_READINESS_REVIEW": {"enabled": False},
+                             "RELEASE_READINESS_REVIEW_AUTOMATED_TESTING": {"enabled": False}}
+
     def __init__(self, native):
         self.native = native
 
@@ -141,18 +180,38 @@ class NativeIntegrationAssociation:
         visited = set()
         while True:
             response = method(**arguments, **({"nextToken": token} if token else {}))
-            if not isinstance(response.get(field), list):
+            if (not isinstance(response, dict) or not isinstance(response.get(field), list)
+                    or any(not isinstance(item, dict) for item in response[field])):
                 raise IntegrationAccessDenied("native_discovery_incomplete")
             results.extend(response[field])
             token = response.get("nextToken")
             if not token:
                 return results
-            if token in visited:
+            if not isinstance(token, str) or token in visited or len(visited) >= 99:
                 raise IntegrationAccessDenied("native_discovery_incomplete")
             visited.add(token)
 
+    @staticmethod
+    def _service_matches(service, repository):
+        if not isinstance(service, dict) or service.get("serviceType") != "github":
+            return False
+        details = service.get("additionalServiceDetails")
+        github = details.get("github") if isinstance(details, dict) else None
+        if (not isinstance(github, dict) or github.get("owner") != repository["owner"]
+                or github.get("ownerType") != repository["ownerType"]):
+            return False
+        if not github.get("targetUrl"):
+            return repository["instanceIdentifier"] == "github.com"
+        try:
+            address = urlsplit(github["targetUrl"])
+            return (address.scheme == "https" and address.hostname == repository["instanceIdentifier"]
+                    and not address.username and not address.password and address.port in (None, 443)
+                    and address.path in ("", "/") and not address.query and not address.fragment)
+        except (TypeError, ValueError):
+            return False
+
     def reconcile(self, space_id, selection, operation_id, *, reconcile_only=False,
-                  allow_registration_create=False):
+                  allow_registration_create=False, repository=None):
         kind = selection.get("kind")
         connection = selection.get("connection_ref")
         if kind != "github":
@@ -161,28 +220,37 @@ class NativeIntegrationAssociation:
         if (not isinstance(connection, dict)
                 or not connection.get("record_id") or not space_id or not operation_id or not refs):
             raise IntegrationAccessDenied("native_selection_incomplete")
-        connection_id = connection["record_id"]
-        registrations = self._pages(self.native.list_registrations, "registrations",
-                                    kind=kind, connectionId=connection_id)
-        matches = [item for item in registrations if item.get("kind") == kind
-                   and item.get("connectionId") == connection_id]
+        github = repository.get("native_configuration") if isinstance(repository, dict) else None
+        if (not isinstance(github, dict)
+                or set(github) != {"repoName", "repoId", "owner", "ownerType", "instanceIdentifier"}
+                or any(not isinstance(value, str) or not value for value in github.values())
+                or repository.get("source_ref") not in selection.get("repository_refs", [])
+                or repository.get("content_readable") is not True
+                or repository.get("content_revision") != repository["source_ref"].get("record_revision")):
+            raise IntegrationAccessDenied("native_repository_unverified")
+        registrations = self._pages(self.native.list_services, "services",
+                                    filterServiceType="github", maxResults=100)
+        matches = [item for item in registrations if self._service_matches(item, github)]
         if len(matches) > 1:
             raise IntegrationAccessDenied("duplicate_native_registrations")
         if not matches:
             raise IntegrationAccessDenied("native_registration_requires_consent")
-        registration_id = matches[0].get("registrationId")
-        if not registration_id or registration_id == connection_id:
+        registration_id = matches[0].get("serviceId")
+        if not isinstance(registration_id, str) or not registration_id:
             raise IntegrationAccessDenied("native_registration_identity_unverified")
-        observed_registration = self.native.get_registration(registrationId=registration_id).get("registration") or {}
-        if (observed_registration.get("registrationId") != registration_id
-                or observed_registration.get("kind") != kind
-                or observed_registration.get("connectionId") != connection_id
-                or observed_registration.get("status") != "valid"):
+        observed_registration = self.native.get_service(serviceId=registration_id).get("service") or {}
+        if (observed_registration.get("serviceId") != registration_id
+                or not self._service_matches(observed_registration, github)):
             raise IntegrationAccessDenied("native_registration_readback_mismatch")
 
-        configuration = {"connection_ref": connection, "source_refs": refs}
-        associations = self._pages(self.native.list_associations, "associations", agentSpaceId=space_id)
-        matches = [item for item in associations if item.get("serviceId") == registration_id]
+        configuration = {"github": github}
+        associations = self._pages(self.native.list_associations, "associations", agentSpaceId=space_id, maxResults=100)
+        matches = [item for item in associations if item.get("serviceId") == registration_id
+                   and isinstance(item.get("configuration"), dict)
+                   and isinstance(item["configuration"].get("github"), dict)
+                   and (item["configuration"]["github"].get("repoId") == github["repoId"]
+                        or (item["configuration"]["github"].get("owner"), item["configuration"]["github"].get("repoName"))
+                        == (github["owner"], github["repoName"]))]
         if len(matches) > 1:
             raise IntegrationAccessDenied("duplicate_native_associations")
         association_ownership = "shared"
@@ -193,10 +261,13 @@ class NativeIntegrationAssociation:
         else:
             if reconcile_only:
                 raise IntegrationAccessDenied("association_outcome_unknown")
+            from botocore.exceptions import BotoCoreError, ClientError
+
             try:
                 created = self.native.associate_service(agentSpaceId=space_id, serviceId=registration_id,
-                                                        configuration=configuration)
-            except (ConnectionError, TimeoutError) as exc:
+                                                        configuration=configuration,
+                                                        capabilities=self.disabled_capabilities)
+            except (BotoCoreError, ClientError, ConnectionError, TimeoutError) as exc:
                 raise IntegrationAccessDenied("association_outcome_unknown") from exc
             association_id = (created.get("association") or {}).get("associationId")
             association_ownership = "adp_created"
@@ -210,10 +281,16 @@ class NativeIntegrationAssociation:
                 or association.get("configuration") != configuration
                 or association.get("status") != "valid"):
             raise IntegrationAccessDenied("native_association_readback_mismatch")
+        capabilities = association.get("capabilities")
+        if association_ownership == "adp_created" and (
+                not isinstance(capabilities, dict) or set(capabilities) != set(self.disabled_capabilities)
+                or any(not isinstance(value, dict) or value.get("enabled") is not False for value in capabilities.values())):
+            raise IntegrationAccessDenied("native_automation_unverified")
         return {"status": "ready", "kind": kind, "space_id": space_id,
                 "registration_id": registration_id, "registration_ownership": "shared",
                 "association_id": association_id, "association_ownership": association_ownership,
-                "configuration": configuration}
+                "configuration": configuration, "connection_ref": connection,
+                "source_ref": repository["source_ref"]}
 
     def cleanup(self, receipt):
         if receipt.get("association_ownership") != "adp_created":

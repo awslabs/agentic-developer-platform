@@ -28,6 +28,29 @@ class RecordRef(BaseModel):
         return value
 
 
+class ExecutionLimits(BaseModel):
+    """Runtime counterpart of the shared v1 Limits contract; no defaults grant budget."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    deadline_seconds: Annotated[int, Field(ge=60, le=86400)]
+    max_provider_attempts: Annotated[int, Field(ge=1, le=10)]
+    max_polls: Annotated[int, Field(ge=1, le=2880)]
+    concurrency: Annotated[int, Field(ge=1, le=10)]
+    max_cost: Annotated[str, Field(pattern=r"^[0-9]+(\.[0-9]{1,6})?$")]
+    currency: Literal["USD"]
+    policy_ref: RecordRef
+
+
+class ExecutionSettings(BaseModel):
+    """Shared settings needed before Security or Well-Architected execution."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    classification: Literal["public", "internal", "confidential", "restricted"]
+    limits: ExecutionLimits
+
+
 class RunInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -204,7 +227,7 @@ class ArtifactRef(BaseModel):
     bytes: Annotated[int, Field(ge=0)]
 
 
-class VerificationOptions(BaseModel):
+class HistoricalVerificationOptions(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     kind: Literal["release_verification"]
@@ -215,14 +238,24 @@ class VerificationOptions(BaseModel):
     scenarios: Annotated[list[ArtifactRef], Field(min_length=1, max_length=20)]
 
 
-class DevOpsVerificationInput(BaseModel):
+class TestProfileRef(RecordRef):
+    record_type: Literal["test_profile"]
+    record_id: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_.-]+$")]
+    record_revision: Annotated[str, Field(max_length=10, pattern=r"^[1-9][0-9]*$")]
+
+
+class VerificationOptions(HistoricalVerificationOptions):
+    test_profile_ref: TestProfileRef
+
+
+class HistoricalDevOpsVerificationInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     service_id: Literal["devops"]
     configuration_revision: Annotated[int, Field(ge=1)]
     binding_id: Identifier
     capability: Literal["release_verification"]
-    devops_input: VerificationOptions
+    devops_input: HistoricalVerificationOptions
 
     @model_validator(mode="after")
     def scoped_references(self):
@@ -234,6 +267,17 @@ class DevOpsVerificationInput(BaseModel):
             raise ValueError("verification references must share scope")
         if len({scenario.artifact_id for scenario in self.devops_input.scenarios}) != len(self.devops_input.scenarios):
             raise ValueError("verification scenarios must be distinct")
+        return self
+
+
+class DevOpsVerificationInput(HistoricalDevOpsVerificationInput):
+    devops_input: VerificationOptions
+
+    @model_validator(mode="after")
+    def scoped_profile(self):
+        profile, source = self.devops_input.test_profile_ref, self.devops_input.source_ref
+        if (profile.tenant_id, profile.project_id) != (source.tenant_id, source.project_id):
+            raise ValueError("test profile must share verification scope")
         return self
 
 
@@ -334,7 +378,7 @@ class FinopsRunInput(BaseModel):
         return self
 
 
-def validate_run_input(value, *, today=None):
+def validate_run_input(value, *, today=None, allow_historical=False):
     try:
         if not isinstance(value, dict):
             raise ValueError("run input must be an object")
@@ -350,7 +394,9 @@ def validate_run_input(value, *, today=None):
         if service_id == "devops" and value.get("capability") == "release_readiness":
             branch = DevOpsReleaseReadinessInput
         elif service_id == "devops" and value.get("capability") == "release_verification":
-            branch = DevOpsVerificationInput
+            branch = (HistoricalDevOpsVerificationInput if allow_historical
+                      and "test_profile_ref" not in (value.get("devops_input") or {})
+                      else DevOpsVerificationInput)
         branch.model_validate(value, context={"today": today} if today is not None else None)
     except (ValidationError, ValueError):
         raise HTTPException(422, detail={"code": "validation_error"}) from None

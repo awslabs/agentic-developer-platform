@@ -56,6 +56,7 @@ async def work(session, monkeypatch):  # noqa: F811
         node=SimpleNamespace(
             executor=SimpleNamespace(role="operate", persona="operations"),
             repository_identity="aws-e/adp",
+            operational_release_binding=None,
             evidence_expectations=["runtime_verified:tools-facade"],
             required_inputs=[
                 SimpleNamespace(source=prefix + value)
@@ -410,6 +411,98 @@ async def test_failed_operations_worker_recovers_after_restart_with_backoff(sess
         assert await restarted.get(OrchestrationDecision, recovery_id(work.node.id, 1)) is None
         actions = (await restarted.scalars(select(OrchestrationAction))).all()
         assert not any(action.kind == "review_cycle_dispatch" for action in actions)
+
+
+async def test_automatic_recovery_switch_holds_settled_attempt_without_erasing_progress(session, work):  # noqa: F811
+    from src.orchestration.recovery_control import DISABLED
+
+    _, execution = await exited(session, work, 1, failure=FailureDetails(category="transport", exit_code=1).model_dump())
+    assert (await observe_results(session)).advanced == 1
+    session.add(
+        OrchestrationDecision(
+            org_id=work.node.org_id,
+            flow_id=work.flow.id,
+            kind=DISABLED,
+            actor_id="owner",
+            actor_kind="human",
+            actor_role="owner",
+            reason="Automatic recovery off",
+        )
+    )
+    await session.flush()
+    assert await recover_developer(session, work.node, now=datetime.now(UTC) + timedelta(minutes=31)) == "automatic_recovery_disabled"
+    assert work.node.state == "failed" and work.node.attempts == 1
+    assert execution.status == "concluded"
+
+
+@pytest.mark.parametrize("diagnostic", ["turn_limit", "context_limit"])
+@pytest.mark.parametrize(
+    "condition,expected",
+    [
+        ("valid", "scheduled"),
+        ("corrupt", "checkpoint_requires_reconciliation"),
+        ("cap", "attempts_exhausted"),
+        ("paused", "flow_not_active"),
+    ],
+)
+async def test_runtime_boundary_continues_from_verified_checkpoint_with_original_limits(session, work, diagnostic, condition, expected):  # noqa: F811
+    from src.orchestration.story_checkpoints import TaskBoardWrite, report_scope, store_checkpoint
+
+    await exited(session, work, 1, failure=FailureDetails(category="unknown", exit_code=1).model_dump())
+    report = await session.get(OrchestrationRunReport, attempt_run_id(work.node.id, 1))
+    report.dispatch_metadata = {
+        **report.dispatch_metadata,
+        "source_ref": {**report.dispatch_metadata["source_ref"], "issue": int(work.node.issue_ref)},
+    }
+    text = f"Operations story ended without a success result (error_max_turns). Diagnostic: {diagnostic}. Last assistant text: Saved work."
+    report.operations_report_receipt = {**report.operations_report_receipt, "report": text, "sha256": hashlib.sha256(text.encode()).hexdigest()}
+    scope = await report_scope(session, report)
+    payload = TaskBoardWrite.model_validate(
+        {
+            "generation": 1,
+            "sequence": 1,
+            "observed_at": datetime.now(UTC).isoformat(),
+            "text": "Completed C1; C2 remains",
+            "story_checkpoint": {
+                "scope": scope.model_dump(),
+                "delta": {
+                    "version": 1,
+                    "progress_only": True,
+                    "source": {
+                        "issue": scope.issue,
+                        "repository_id": scope.repository_id,
+                        "branch": scope.branch,
+                        "path": f".adp/tasks/{scope.issue}.json",
+                        "sha256": "a" * 64,
+                        "confirmed_source_revision": "b" * 40,
+                    },
+                    "updates": {"C1": {"base_task_hash": "c" * 64, "status": "done"}, "C2": {"base_task_hash": "d" * 64, "status": "open"}},
+                    "additions": {},
+                    "conflicts": [],
+                    "history": [],
+                },
+            },
+        }
+    )
+    saved = await store_checkpoint(session, report, payload)
+    report.task_board_snapshot = {"story_checkpoint": saved}
+    if condition == "corrupt":
+        report.task_board_snapshot = {"story_checkpoint": {**saved, "revision": "f" * 64}}
+    assert (await observe_results(session)).advanced == 1
+    if condition == "cap":
+        work.policy.limits.max_attempts_per_node = 1
+    elif condition == "paused":
+        work.flow.execution_paused = True
+    assert await recover_developer(session, work.node, now=datetime.now(UTC) + timedelta(minutes=31)) == expected
+    assert work.node.attempts == 1
+    if expected == "scheduled":
+        context = await retry_context(session, work.node, 1)
+        assert context["reason"] == "operations_checkpoint_continuation"
+        assert context["checkpoint_revision"] == saved["revision"]
+        assert context["runtime_diagnostic"] == diagnostic
+        assert report.task_board_snapshot["story_checkpoint"]["delta"]["updates"]["C1"]["status"] == "done"
+    else:
+        assert work.node.state == "failed"
 
 
 @pytest.mark.parametrize(

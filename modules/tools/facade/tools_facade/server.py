@@ -258,8 +258,9 @@ class GatewayAuthorizer:
         if response.status_code in (401, 403, 404):
             if response.status_code == 403:
                 try:
-                    if response.json().get("detail") == "scope_not_granted":
-                        raise HTTPException(403, "scope_not_granted")
+                    reason = response.json().get("detail")
+                    if reason in ("scope_not_granted", "tool_undeployed"):
+                        raise HTTPException(403, reason)
                 except (ValueError, AttributeError):
                     pass
             raise HTTPException(403, "tool authority refused")
@@ -586,7 +587,13 @@ def create_app(*, gateway=None, agentcore=None):
             # publishes its actual listing. Retry authority once to consume that
             # fresh provenance; a failed connector must not remove static core.
             try:
-                await provider.discover(listing, require_search=False)
+                try:
+                    await provider.discover(listing, require_search=False)
+                except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
+                        BotoCoreError, ClientError):
+                    # One target may publish valid metadata before another target
+                    # fails discovery. Only fresh core authority can accept it.
+                    pass
                 refreshed = ToolListing.model_validate(await authorizer.list_tools(request.headers))
                 if not refreshed.allowed or refreshed.principal != listing.principal:
                     raise HTTPException(403, "tool authority refused")
@@ -673,11 +680,23 @@ def create_app(*, gateway=None, agentcore=None):
         try:
             closing = (body.tool in {"code_interpreter___close", "browser___close"}
                        and isinstance(provider, AgentCoreClient))
-            if isinstance(authorizer, GatewayAuthorizer):
-                authorized = await authorizer.authorize_call(body, request.headers, closing=closing)
-            else:
-                authorized = await (authorizer.close(body.tool, request.headers) if closing else
-                                    authorizer.authorize(body.tool, body.arguments, request.headers))
+            async def authorize_current_call():
+                if isinstance(authorizer, GatewayAuthorizer):
+                    return await authorizer.authorize_call(body, request.headers, closing=closing)
+                return await (authorizer.close(body.tool, request.headers) if closing else
+                              authorizer.authorize(body.tool, body.arguments, request.headers))
+
+            try:
+                authorized = await authorize_current_call()
+            except HTTPException as error:
+                if (native_requested or closing or error.status_code != 403 or error.detail != "tool_undeployed"
+                        or body.tool.split("___", 1)[0] not in {"atlassian", "github", "jira", "slack"}):
+                    raise
+                # Expired schema metadata is refused before admission or provider
+                # dispatch. Refresh once, then authorize the exact original call.
+                # User grants, site scopes and cost limits are still checked by core.
+                await list_tools(request)
+                authorized = await authorize_current_call()
             if isinstance(authorizer, GatewayAuthorizer) and "native_status" in authorized:
                 return JSONResponse(status_code=202, content=authorized,
                                     headers={"Cache-Control": "no-store", "Pragma": "no-cache"})

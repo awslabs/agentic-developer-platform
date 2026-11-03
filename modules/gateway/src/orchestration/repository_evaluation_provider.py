@@ -52,6 +52,24 @@ def parse_document(data):
     return json.loads(data, object_pairs_hook=pairs, parse_constant=invalid_constant)
 
 
+def artifact_predicate_outcomes(expected, payload, source, definition, run_id, attempt, *, s3_foundation=False):
+    if expected.bind_workflow_provenance:
+        require(
+            isinstance(payload, dict)
+            and payload.get("source_revision") == source
+            and payload.get("definition_revision") == definition
+            and (
+                isinstance(payload.get("gateway_revision"), str) and re.fullmatch(r"[0-9a-f]{40}", payload["gateway_revision"])
+                if s3_foundation
+                else payload.get("gateway_revision") == source
+            )
+            and payload.get("run_id") == str(run_id)
+            and payload.get("run_attempt") == str(attempt),
+            "artifact_workflow_provenance_mismatch",
+        )
+    return [dict(criterion_id=item.criterion_id, passed=predicate_passes(item, payload)) for item in expected.predicates]
+
+
 def verified_archive(artifact, content):
     require(0 < len(content) <= MAX_ARCHIVE, "artifact_size")
     digest = hashlib.sha256(content).hexdigest()
@@ -653,20 +671,7 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             require(expected.path in files, "artifact_file_missing")
             data = files[expected.path]
             payload = parse_document(data)
-            if expected.bind_workflow_provenance:
-                require(
-                    isinstance(payload, dict)
-                    and payload.get("source_revision") == source
-                    and payload.get("definition_revision") == definition
-                    and (
-                        isinstance(payload.get("gateway_revision"), str) and re.fullmatch(r"[0-9a-f]{40}", payload["gateway_revision"])
-                        if s3_foundation
-                        else payload.get("gateway_revision") == source
-                    )
-                    and payload.get("run_id") == str(run_id)
-                    and payload.get("run_attempt") == str(attempt),
-                    "artifact_workflow_provenance_mismatch",
-                )
+            predicate_outcomes = artifact_predicate_outcomes(expected, payload, source, definition, run_id, attempt, s3_foundation=s3_foundation)
             if qualification is not None:
                 archives[(expected.name, expected.path)] = payload, files
             if (
@@ -698,7 +703,7 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                     **({"artifact_ref": artifact_ref} if artifact_ref else {}),
                 )
             )
-            outcomes.extend(dict(criterion_id=item.criterion_id, passed=predicate_passes(item, payload)) for item in expected.predicates)
+            outcomes.extend(predicate_outcomes)
         qualified = None
         if qualification is not None:
             from .cli_live_evidence import validate_qualification

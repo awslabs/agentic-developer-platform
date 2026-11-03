@@ -25,9 +25,13 @@ def invoke(name, args):
     if os.getenv("ADP_ENGINE_OPERATIONS_STORY") != "true" or os.getenv("AGENT_TYPE") not in {"operations", "agent-codex-operations"}:
         raise github.MediatedRefused("not an operations story")
     # These gateway operations already reauthorize the current run. An extra
-    # provider read spends quota and prevents progress reporting during outages.
+    # provider read is optional enrichment only; it must not discard repair history.
     if name == "repair_tasks":
-        return github._request({"operation": "read_repair_tasks"})
+        result = github._request({"operation": "read_repair_tasks"})
+        if isinstance(result.get("operations_tasks"), dict):
+            from lib.operations_task_board import read_story_board
+            result = {**result, "story_board": read_story_board()}
+        return result
     if name == "repair_progress":
         if args.get("diagnosis_code") is not None and args["stage"] != "diagnose":
             raise WorkspaceError("diagnosis_code is only accepted for stage diagnose; omit it for other stages")
@@ -95,7 +99,18 @@ def main():
         result = invoke(sys.argv[1], json.loads(body))
     except (WorkspaceError, github.MediatedError, FileNotFoundError, FileExistsError) as exc:
         result = {"error": str(exc)}
-    print(json.dumps(result))
+    # Both operations stacks share a 256 KiB startup transport. Preserve UTF-8
+    # instead of expanding Unicode into escapes; never truncate tasks/history.
+    encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    if sys.argv[1] == "repair_tasks" and len(encoded.encode("utf-8")) + 1 > 256 * 1024:
+        next_action = "The complete story board, private checkpoint and repair history exceed the combined restore bound. Preserve the existing branch and run activity; ask the platform operator to reconcile or page the retained history before resuming. No partial tasks or evidence were returned."
+        encoded = json.dumps({
+            "error": "story_restore_response_oversized",
+            "story_board": {"state": "unavailable", "reason": "story_restore_response_oversized", "next_action": next_action},
+            "story_checkpoint": {"state": "unavailable", "reason": "story_restore_response_oversized"},
+            "next_action": next_action,
+        }, separators=(",", ":"))
+    print(encoded)
 
 
 if __name__ == "__main__":

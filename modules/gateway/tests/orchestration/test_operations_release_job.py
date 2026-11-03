@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.exc import DBAPIError
 
 from src.orchestration import operations_release_job as jobs
 from src.orchestration.deployment_manifest import EntryStatus, PhysicalTarget, TargetEvidence
@@ -118,7 +119,9 @@ def job(monkeypatch):
             }
         },
     )
-    release = SimpleNamespace(target="foundation", component="gateway-backend", repository="owner/repo", workflows=["deploy.yml"])
+    release = SimpleNamespace(
+        target="foundation", component="gateway-backend", repository="owner/repo", workflows=["deploy.yml"], maintenance_adoption_id=None
+    )
     contract = SimpleNamespace(
         environment_connection_ids=["connection"],
         plan_version=1,
@@ -287,6 +290,55 @@ async def test_native_job_requires_signed_run_and_held_release(job):
         "OrchestrationNode",
         "OrchestrationAction",
     ]
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+async def test_deadlock_reopens_transaction_and_rechecks_current_claim(job, monkeypatch, revoked):
+    class DeadlockError(Exception):
+        sqlstate = "40P01"
+
+    original = job.guard.factory
+    closed, checked = [], []
+
+    @asynccontextmanager
+    async def factory():
+        async with original() as session:
+            try:
+                yield session
+            finally:
+                closed.append(session)
+
+    async def check(session, *args, **kwargs):
+        checked.append(session)
+        if len(checked) == 1:
+            if revoked:
+                job.claim.state = "released"
+            raise DBAPIError(None, None, DeadlockError())
+        assert checked[0] in closed and checked[0] is not session
+
+    job.guard.factory = factory
+    monkeypatch.setattr(jobs, "_live_authority_conflict", check)
+    if revoked:
+        with pytest.raises(HTTPException) as error:
+            await job.guard.authorize(job.body, job.claims)
+        assert error.value.status_code == 403
+        assert "release_job" not in job.action.detail
+    else:
+        await job.guard.authorize(job.body, job.claims)
+        assert job.action.detail["release_job"] == {"run_id": "42", "run_attempt": "1"}
+    assert len(checked) == 2
+
+
+@pytest.mark.parametrize("sqlstate,calls", [("40P01", 2), ("08006", 1), ("40003", 1)])
+async def test_database_retry_is_bounded_and_never_replays_uncertain_outcomes(job, monkeypatch, sqlstate, calls):
+    original = Exception("database error")
+    original.sqlstate = sqlstate
+    check = AsyncMock(side_effect=DBAPIError(None, None, original))
+    monkeypatch.setattr(jobs, "_live_authority_conflict", check)
+    with pytest.raises(DBAPIError):
+        await job.guard.authorize(job.body, job.claims)
+    assert check.await_count == calls
+    assert "release_job" not in job.action.detail
 
 
 async def test_native_job_accepts_selected_descendant_of_manifest_baselines(job):
@@ -655,6 +707,43 @@ async def test_native_job_route_requires_distinct_signed_audience(job, monkeypat
     with pytest.raises(HTTPException):
         await jobs.check_native_job(job.body, SimpleNamespace(headers={}), response, guard=guard)
     guard.authorize.assert_awaited_once()
+
+
+async def test_target_route_requires_signed_job_and_returns_only_authorized_identity(job, monkeypatch):
+    authority = AsyncMock(return_value=job.claims)
+    monkeypatch.setattr(jobs, "github_claims", authority)
+    selected = {
+        "connection_id": "selected",
+        "resource_kind": "eks-namespace",
+        "resource_id": "cluster/namespace",
+        "account_id": "000000000000",
+        "region": "us-east-1",
+    }
+    guard = SimpleNamespace(target_identity=AsyncMock(return_value=selected))
+    response = SimpleNamespace(headers={})
+    request = SimpleNamespace(headers={"authorization": "Bearer signed-oidc"})
+    body = job.body.model_copy(update={"contract_digest": "c" * 64})
+    result = await jobs.read_native_target(body, request, response, guard=guard)
+    assert result == {
+        "authorized": True,
+        "target": selected,
+        "source_revision": body.source_revision,
+        "contract_digest": body.contract_digest,
+        "run_id": job.claims["run_id"],
+        "run_attempt": job.claims["run_attempt"],
+    }
+    authority.assert_awaited_once_with("signed-oidc", audience=jobs.AUDIENCE)
+    guard.target_identity.assert_awaited_once_with(body, job.claims)
+    assert response.headers["Cache-Control"] == "no-store"
+    with pytest.raises(HTTPException):
+        await jobs.read_native_target(body, SimpleNamespace(headers={}), response, guard=guard)
+    guard.target_identity.assert_awaited_once()
+
+
+async def test_target_route_refuses_legacy_job_without_delivery_contract(job):
+    with pytest.raises(HTTPException) as error:
+        await job.guard.target_identity(job.body, job.claims)
+    assert error.value.status_code == 403
 
 
 async def test_native_job_pins_first_run_and_rejects_distinct_valid_first_attempt(job):

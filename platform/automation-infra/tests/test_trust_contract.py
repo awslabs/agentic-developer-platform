@@ -73,6 +73,15 @@ def test_all_action_jobs_run_on_arc():
                 assert "environment" not in job
                 assert "secrets." not in yaml.safe_dump(job)
                 continue
+            if path.name == "l5-services-release.yml" and name == "publish":
+                # ARC has no daemon. Only Transform image publication may use
+                # the isolated hosted builder; preserve its existing authority.
+                assert job["runs-on"] == "${{ inputs.service == 'transform' && 'ubuntu-24.04' || 'arc-runner-org' }}"
+                assert job["if"] == "github.ref == 'refs/heads/main'"
+                assert job["environment"] == "adp-gateway-deploy-${{ inputs.environment }}"
+                assert job["permissions"] == {"contents": "read", "id-token": "write"}
+                assert job["timeout-minutes"] == 30
+                continue
             if "uses" in job:  # Reusable workflows select their own ARC jobs.
                 assert "runs-on" not in job
                 continue

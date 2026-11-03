@@ -6,6 +6,7 @@ Revises: l5_publication_prevention_merge
 
 from alembic import op
 import sqlalchemy as sa
+from l5_services.migrations.retained_downgrade import require_empty
 
 revision = "l5_wa_profile_claims"
 down_revision = "l5_publication_prevention_merge"
@@ -25,4 +26,5 @@ def upgrade():
 
 
 def downgrade():
+    require_empty("l5_service_profile_claims")
     op.drop_table("l5_service_profile_claims")

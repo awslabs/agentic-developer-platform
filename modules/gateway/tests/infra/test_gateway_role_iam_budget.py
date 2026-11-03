@@ -482,6 +482,7 @@ class TestStatementsSurviveTheMove:
                     "OauthAppRegistration",
                     "OauthAppWorkloadSetup",
                     "SlackAppSetupProgress",
+                    "JiraSystemProviderSetup",
                 }
             elif group == "data":
                 added = {
@@ -492,6 +493,7 @@ class TestStatementsSurviveTheMove:
                     "GithubAppSecretRotation",
                     "AtlassianMcpPlanRead",
                     "AtlassianMcpClientState",
+                    "JiraSystemWorkloadSetup",
                 }
             assert sorted(sids) == sorted(expected | added), f"{group}: {sorted(set(sids) ^ (expected | added))}"
             assert len(sids) == len(set(sids)), f"{group} repeats a Sid: {sids}"

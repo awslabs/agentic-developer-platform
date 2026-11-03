@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
+import re
 
 from l5_services.adapters.protocol import AdapterOutcome
 from botocore.exceptions import BotoCoreError, ClientError
@@ -47,14 +48,22 @@ def _request_context(run, name):
     admission = run.admission
     profile = admission["native_profile_ref"]
     model_hash = admission["generation_model_hash"]
-    context = {**admission["generation_context"], "sourceArchive": run.manifest["archive"],
-               "modelHash": model_hash}
+    archive = run.manifest["archive"]
+    uri = run.manifest.get("provider_source_uri")
+    if (not isinstance(uri, str) or not re.fullmatch(r"s3://[a-z0-9][a-z0-9.-]{2,62}/[a-zA-Z0-9._/-]+", uri)
+            or not isinstance(archive.get("version"), str) or not archive["version"]
+            or not isinstance(archive.get("bytes"), int) or not 0 < archive["bytes"] <= 25 * 1024 * 1024
+            or set(admission["generation_scope"].get("pillars", [])) - {
+                "COST_OPTIMIZATION", "SECURITY", "RESILIENCE", "PERFORMANCE"}):
+        raise ValueError("documented native source or review scope unavailable")
+    context = {"s3Uri": uri, "s3VersionId": archive["version"],
+               "lensArns": ["arn:aws:wellarchitected::aws:lens/wellarchitected"]}
     request_hash = sha256(json.dumps({
         "profileArn": profile["record_id"], "types": ["ARCHITECTURE"], "name": name,
         "scope": admission["generation_scope"], "additionalContext": context,
         "manifest": run.manifest,
     }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    return {**context, "requestHash": request_hash}, request_hash
+    return context, request_hash
 
 
 def prepare_generation(run, attempt_id, *, now):
@@ -77,10 +86,18 @@ def prepare_generation(run, attempt_id, *, now):
 
 
 def _matches_identity(item, prepared):
+    import re
+
     created_at = item.get("createdAt")
+    creator = item.get("createdBy")
+    selected_role = re.fullmatch(r"arn:aws:iam::([0-9]{12}):role/(.+)", prepared.creator)
+    same_creator = creator == prepared.creator
+    if selected_role is not None and isinstance(creator, str):
+        same_creator = same_creator or re.fullmatch(
+            rf"arn:aws:sts::{selected_role[1]}:assumed-role/{re.escape(selected_role[2].rsplit('/', 1)[-1])}/[^/]+", creator) is not None
     return (item.get("profileArn") == prepared.profile_arn
             and item.get("name") == prepared.name
-            and item.get("createdBy") == prepared.creator
+            and same_creator
             and isinstance(created_at, datetime) and created_at.tzinfo is not None
             and prepared.created_after.astimezone(UTC) <= created_at.astimezone(UTC)
             <= prepared.created_before.astimezone(UTC))
@@ -89,6 +106,12 @@ def _matches_identity(item, prepared):
 def _native(prepared, generation_id):
     return {"tenant_id": prepared.tenant_id, "project_id": prepared.project_id,
             "profile_arn": prepared.profile_arn, "generation_id": generation_id}
+
+
+def _native_json(value):
+    if isinstance(value, datetime):
+        return value.isoformat()
+    raise TypeError(f"unsupported native recommendation field: {type(value).__name__}")
 
 
 def start_generation(client, prepared):
@@ -151,8 +174,9 @@ def cancel_generation():
 class GenerationAdapter:
     """Run a verified, SQL-prepared generation with delegated provider credentials."""
 
-    def __init__(self, source_reader):
+    def __init__(self, source_reader, *, observation_sessions=None):
         self.source_reader = source_reader
+        self.observation_sessions = observation_sessions
 
     async def read_source_receipt(self, reference):
         if not callable(getattr(self.source_reader, "read_source_receipt", None)):
@@ -169,10 +193,14 @@ class GenerationAdapter:
         return session.client("wellarchitected", **options)
 
     async def submit(self, run, manifest, attempt, session):
-        if manifest.get("provider_coverage") != "verified" or not attempt.prepared_request:
+        if manifest.get("provider_coverage") != "provider_coverage_unverified" or not attempt.prepared_request:
             raise ValueError("qualified provider source and prepared request required")
         prepared = PreparedGeneration.from_record(attempt.prepared_request)
-        outcome = await asyncio.to_thread(start_generation, self._client(session, mutation=True), prepared)
+        client = self._client(session, mutation=True)
+        if self.observation_sessions is not None:
+            from l5_services.adapters.well_architected.transport_observations import StartObserver
+            StartObserver(self.observation_sessions, run, attempt, prepared).install(client)
+        outcome = await asyncio.to_thread(start_generation, client, prepared)
         return self._with_name(outcome, prepared)
 
     async def reconcile_submit(self, run, attempt, session):
@@ -215,14 +243,20 @@ class GenerationAdapter:
         if not isinstance(response.get("items"), list):
             raise ValueError("native recommendation page is incomplete")
         pending = []
+        excluded = []
         for item in response["items"]:
             if (item.get("profileArn") != native_job_ref["profile_arn"]
-                    or item.get("generationId") != native_job_ref["generation_id"]
-                    or not item.get("recommendationArn")):
-                raise ValueError("recommendation belongs to another generation")
+                    or item.get("generationId") != native_job_ref["generation_id"]):
+                excluded.append({"recommendationArn": item.get("recommendationArn"),
+                                 "generationId": item.get("generationId"),
+                                 "reason": "unattributed" if not item.get("generationId") else "different_generation"})
+                continue
+            if not item.get("recommendationArn"):
+                raise ValueError("attributable recommendation has no native ID")
             pending.append({key: item[key] for key in ("recommendationArn", "generationId", "profileArn")})
         return AdapterOutcome("completed", result={"native_job_ref": native_job_ref,
                                                    "recommendations": [], "pending_recommendations": pending,
+                                                   "excluded": excluded,
                                                    "request_token": next_token,
                                                    "next_token": response.get("nextToken"),
                                                    "observed_at": datetime.now(UTC).isoformat()})
@@ -238,6 +272,5 @@ class GenerationAdapter:
                 or detail.get("profileArn") != native_job_ref["profile_arn"]
                 or detail.get("generationId") != native_job_ref["generation_id"]):
             raise ValueError("recommendation detail belongs to another generation")
-        return {"recommendationArn": detail["recommendationArn"], "generationId": detail["generationId"],
-                "profileArn": detail["profileArn"], "title": detail.get("title"),
-                "description": detail.get("description"), "pillar": detail.get("pillar")}
+        return json.loads(json.dumps({key: value for key, value in detail.items()
+                                      if key != "ResponseMetadata"}, default=_native_json))

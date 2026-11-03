@@ -172,3 +172,45 @@ variable "secretsmanager_endpoint_security_group_ids" {
   type        = set(string)
   default     = []
 }
+
+variable "runner_group_ids" {
+  type        = set(number)
+  description = "Existing verified numeric tenant-parent GitLab group IDs eligible for operator registration"
+  default     = []
+  validation {
+    condition     = alltrue([for group_id in var.runner_group_ids : group_id > 0 && floor(group_id) == group_id])
+    error_message = "Runner group IDs must be positive integers."
+  }
+}
+
+variable "runner_registrar_role_name" {
+  type        = string
+  description = "Existing isolated registrar role, included in the admin operator allowlist."
+  default     = ""
+  validation {
+    condition     = var.runner_registrar_role_name == "" || can(regex("^[A-Za-z0-9_+=,.@-]+$", var.runner_registrar_role_name))
+    error_message = "Use an exact IAM role name."
+  }
+}
+
+variable "runner_ca_exporter_role_name" {
+  type        = string
+  description = "Existing isolated CA export role."
+  default     = ""
+  validation {
+    condition     = var.runner_ca_exporter_role_name == "" || can(regex("^[A-Za-z0-9_+=,.@-]+$", var.runner_ca_exporter_role_name))
+    error_message = "Use an exact IAM role name."
+  }
+}
+
+variable "runner_manager_role_arns" {
+  type        = map(string)
+  description = "Numeric group ID to exact runner manager IAM role ARN."
+  default     = {}
+  validation {
+    condition = alltrue([for group_id, arn in var.runner_manager_role_arns :
+      can(regex("^[1-9][0-9]*$", group_id)) && can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", arn))
+    ])
+    error_message = "Map numeric group IDs to exact IAM role ARNs without wildcards."
+  }
+}

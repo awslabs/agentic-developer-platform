@@ -15,3 +15,4 @@ mkdir -p "$release"
 rm -f "$release"/*.whl "$release"/*.whl.sha256
 cp "$staging"/adp_l5_services-*.whl "$staging"/adp_l5_services-*.whl.sha256 "$release/"
 (cd "$release" && sha256sum -c *.whl.sha256)
+bash "$repo_root/modules/gateway/scripts/stage-common-wheel.sh" "$(dirname "$target")/common-wheel"

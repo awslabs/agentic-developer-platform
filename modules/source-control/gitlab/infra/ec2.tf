@@ -2,23 +2,8 @@
 # GitLab CE Infrastructure — EC2 Instance
 # =============================================================================
 
-resource "aws_instance" "gitlab" {
-  ami                    = data.aws_ami.ubuntu.id
-  instance_type          = var.instance_type
-  subnet_id              = local.private_subnets[0]
-  vpc_security_group_ids = [aws_security_group.instance.id]
-  iam_instance_profile   = aws_iam_instance_profile.gitlab.name
-  key_name               = var.key_name != "" ? var.key_name : null
-
-  # GitLab is stateful (repos/DB on a retained root volume): replacing the
-  # instance on user_data edits would leave its data on an unattached disk. With
-  # false, the provider updates user_data via stop/start (~2-3 min outage,
-  # volume preserved); the new user_data only executes on a from-scratch
-  # rebuild, so config changes must be applied manually via gitlab-ctl
-  # reconfigure (see issue #3588 Deployment notes).
-  user_data_replace_on_change = false
-
-  user_data = templatefile("${path.module}/user_data.sh", {
+locals {
+  gitlab_user_data = templatefile("${path.module}/user_data.sh", {
     gitlab_external_url = var.cloudfront_domain != "" ? "https://${var.cloudfront_domain}/gitlab" : "http://${var.gitlab_domain}"
     backup_bucket_name  = var.backup_enabled ? aws_s3_bucket.backup[0].id : ""
     backup_script = var.backup_enabled ? templatefile("${path.module}/templates/backup_script.sh.tpl", {
@@ -38,6 +23,26 @@ resource "aws_instance" "gitlab" {
     # not consult this allowlist, so narrowing it cannot affect target health.
     vpc_cidr_block = local.vpc_cidr_block
   })
+}
+
+resource "aws_instance" "gitlab" {
+  ami                    = data.aws_ami.ubuntu.id
+  instance_type          = var.instance_type
+  subnet_id              = local.private_subnets[0]
+  vpc_security_group_ids = [aws_security_group.instance.id]
+  iam_instance_profile   = aws_iam_instance_profile.gitlab.name
+  key_name               = var.key_name != "" ? var.key_name : null
+
+  # GitLab is stateful (repos/DB on a retained root volume): replacing the
+  # instance on user_data edits would leave its data on an unattached disk. With
+  # false, the provider updates user_data via stop/start (~2-3 min outage,
+  # volume preserved); the new user_data only executes on a from-scratch
+  # rebuild, so config changes must be applied manually via gitlab-ctl
+  # reconfigure (see issue #3588 Deployment notes).
+  user_data_replace_on_change = false
+
+  # Cloud-init accepts gzip payloads; EC2 limits the decoded upload to 16 KiB.
+  user_data_base64 = base64gzip(local.gitlab_user_data)
 
   root_block_device {
     volume_size           = var.root_volume_size

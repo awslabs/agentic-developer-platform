@@ -21,6 +21,8 @@ def collect_paths(value, workspace, temporary, missing='error'):
     """Collect explicit roots/globs, with the same confinement as a single path.
 
     File roots retain their basename; directory roots retain relative paths.
+    Globs retain paths relative to their fixed directory prefix, so receipts
+    from multiple service directories cannot overwrite one another.
     Conflicting names fail instead of silently replacing one source's evidence.
     """
     if missing not in {'error', 'warn', 'ignore'}:
@@ -40,7 +42,12 @@ def collect_paths(value, workspace, temporary, missing='error'):
             path = workspace / path
         if not any(path.resolve().is_relative_to(root) for root in roots):
             raise ValueError('Evidence must be inside the checkout or runner temporary directory')
-        matches = sorted(glob.glob(str(path), recursive=True)) if glob.has_magic(str(path)) else [str(path)]
+        glob_root = None
+        if glob.has_magic(str(path)):
+            glob_root = path.parent
+            while glob.has_magic(str(glob_root)):
+                glob_root = glob_root.parent
+        matches = sorted(glob.glob(str(path), recursive=True)) if glob_root is not None else [str(path)]
         found = False
         for match in matches:
             candidate = Path(match)
@@ -49,6 +56,8 @@ def collect_paths(value, workspace, temporary, missing='error'):
             if not candidate.exists() and not candidate.is_symlink():
                 continue
             for source, name in collect(candidate, allow_empty=True):
+                if glob_root is not None:
+                    name = source.relative_to(glob_root).as_posix()
                 previous = files.get(name)
                 if previous is not None and previous != source:
                     raise ValueError('Evidence roots contain conflicting archive paths')

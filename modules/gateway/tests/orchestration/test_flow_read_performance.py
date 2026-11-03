@@ -450,6 +450,7 @@ async def test_postgres_snapshot_sets_read_only_isolation_before_projection(monk
 
 async def test_graph_ends_relational_snapshot_before_optional_activity(monkeypatch):
     from src.orchestration import routes
+    from src.orchestration.cost import AggregateCost, CostStatus
 
     active = False
     response = SimpleNamespace(nodes=[])
@@ -465,8 +466,14 @@ async def test_graph_ends_relational_snapshot_before_optional_activity(monkeypat
         assert not active
         return {}
 
+    async def insights(*_args, **_kwargs):
+        assert active
+        return {}
+
     monkeypatch.setattr(routes, "_flow_read_snapshot", snapshot)
-    monkeypatch.setattr(routes, "_flow_graph_core", AsyncMock(return_value=response))
+    monkeypatch.setattr(routes, "_flow_graph_core", AsyncMock(return_value=(response, object(), [])))
+    monkeypatch.setattr(routes, "get_display_flow_cost", AsyncMock(return_value=AggregateCost(address="flow", status=CostStatus.UNKNOWN)))
+    monkeypatch.setattr(routes, "current_story_run_insights", insights)
     monkeypatch.setattr(routes, "load_story_execution", provider)
     access = SimpleNamespace(check_permission=AsyncMock())
     result = await routes.get_flow_graph("flow", SimpleNamespace(org_id="org-alpha"), access, object())
@@ -1224,16 +1231,24 @@ async def test_activity_scope_and_attempt(activity_session, activity_app_with_ro
     assert body["flow_id"] == flow.id
     assert datetime.fromisoformat(body["observed_at"].replace("Z", "+00:00")).utcoffset().total_seconds() == 0
     assert body["items"] == [
-        {"node_id": unavailable.id, "attempt": 1, "run_id": "server-b", "availability": "unavailable", "execution_history": None},
-        {"node_id": changed.id, "attempt": 2, "run_id": None, "availability": "not_started", "execution_history": None},
+        {
+            "node_id": unavailable.id,
+            "attempt": 1,
+            "run_id": "server-b",
+            "availability": "unavailable",
+            "execution_history": None,
+            "run_insight": None,
+        },
+        {"node_id": changed.id, "attempt": 2, "run_id": None, "availability": "not_started", "execution_history": None, "run_insight": None},
         {
             "node_id": available.id,
             "attempt": 1,
             "run_id": "server-a",
             "availability": "available",
             "execution_history": StoryExecution(run_id="server-a").model_dump(),
+            "run_insight": None,
         },
-        {"node_id": pending.id, "attempt": 1, "run_id": None, "availability": "not_started", "execution_history": None},
+        {"node_id": pending.id, "attempt": 1, "run_id": None, "availability": "not_started", "execution_history": None, "run_insight": None},
     ]
 
 
@@ -1341,24 +1356,49 @@ async def test_activity_long_history_uses_current_dispatch(activity_session, act
 @pytest.mark.asyncio
 async def test_activity_authorization_timeout_starts_no_provider_reads(activity_session, activity_app_with_router, monkeypatch):
     import asyncio
-    import time
     from unittest.mock import AsyncMock
+
+    from src.orchestration import routes
 
     flow = await activity_fixtures.seed_flow(activity_session)
     story = await activity_fixtures.seed_node(activity_session, flow, node_ref="story")
     loader = AsyncMock()
-    monkeypatch.setattr("src.orchestration.routes.load_bounded_story_execution", loader)
+    bindings = AsyncMock()
+    monkeypatch.setattr(routes, "load_bounded_story_execution", loader)
+    monkeypatch.setattr(routes, "_current_story_bindings", bindings)
+    monkeypatch.setattr(routes, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    timeouts = []
+    cancelled = False
+
+    def capture_timeout(deadline):
+        assert deadline == 105.0
+        # Keep asyncio's real cancellation/TimeoutError conversion, but expire
+        # only once authorization has started, independently of runner load.
+        timeout = asyncio.timeout_at(None)
+        timeouts.append(timeout)
+        return timeout
+
+    monkeypatch.setattr(routes, "asyncio", SimpleNamespace(timeout_at=capture_timeout))
 
     async def slow_selection(**_kwargs):
-        await asyncio.sleep(6)
+        nonlocal cancelled
+        timeouts[0].reschedule(asyncio.get_running_loop().time())
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
 
-    monkeypatch.setattr("src.orchestration.routes._authorize_story_selection", slow_selection)
-    before = time.monotonic()
+    monkeypatch.setattr(routes, "_authorize_story_selection", slow_selection)
     response = activity_fixtures.client_for(activity_app_with_router).get(
         f"{activity_fixtures.route(flow.id)}/activity", params={"node_ids": story.id}
     )
     assert response.status_code == 503, response.text
-    assert time.monotonic() - before <= 5.5
+    assert response.json()["detail"] == "story activity binding unavailable"
+    assert len(timeouts) == 1
+    assert timeouts[0].expired()
+    assert cancelled
+    bindings.assert_not_awaited()
     loader.assert_not_awaited()
 
 
@@ -1395,14 +1435,14 @@ async def test_activity_http_deadline_for_twenty_mixed_stories(activity_session,
             return InvocationChainResponse(correlation_id=run_id, total_count=0, items=[])
 
     monkeypatch.setattr(node_activity, "_bounded_activity_service", Reader)
-    started = time.monotonic()
-    try:
-        response = activity_fixtures.client_for(activity_app_with_router).get(
-            f"{activity_fixtures.route(flow.id)}/activity", params=[("node_ids", node.id) for node in nodes]
-        )
-    finally:
-        release.set()
-    assert time.monotonic() - started <= 5.5
+    with activity_fixtures.client_for(activity_app_with_router) as client:
+        started = time.monotonic()
+        try:
+            response = client.get(f"{activity_fixtures.route(flow.id)}/activity", params=[("node_ids", node.id) for node in nodes])
+            elapsed = time.monotonic() - started
+        finally:
+            release.set()
+    assert elapsed <= 5.5
     assert response.status_code == 200, response.text
     assert [item["node_id"] for item in response.json()["items"]] == [node.id for node in nodes]
     assert [item["availability"] for item in response.json()["items"]] == ["available"] * 4 + ["unavailable"] * 16

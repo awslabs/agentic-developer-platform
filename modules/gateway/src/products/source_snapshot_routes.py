@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import re
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Header, Request, Response
@@ -21,8 +22,8 @@ from src.internal.l5_product_routes import service_actor
 from src.internal.l5_snapshot_routes import authorized_snapshot
 from src.products.models import ProductSourceSnapshot
 from src.products.routes import scoped_product
-from src.products.source_capture import SnapshotObjects, capture_source, get_snapshot_objects, refused
-from src.products.source_routes import allowed_source_ref, service_visible_bindings
+from src.products.source_capture import MAX_RANGE_BYTES, SnapshotObjects, capture_source, get_snapshot_objects, refused
+from src.products.source_routes import service_visible_bindings, source_ref_authorized
 from src.products.source_snapshots import SourceReadRequest, SourceSnapshot, SourceSnapshotRequest, _aware, store_snapshot, stored_receipt
 from src.shared.database import get_db
 from src.shared.identity.product_scope import service_product_scope
@@ -60,7 +61,7 @@ async def pin_source_snapshot(
         if body.source_ref.model_dump() not in (grant.sources or []):
             raise refused("not_found", 404)
         bindings = [
-            binding for binding in await service_visible_bindings(db, grant) if allowed_source_ref(grant, binding) == body.source_ref.model_dump()
+            binding for binding in await service_visible_bindings(db, grant) if source_ref_authorized(grant, binding, body.source_ref.model_dump())
         ]
         if len(bindings) != 1:
             raise refused("not_found", 404)
@@ -174,10 +175,30 @@ async def pin_source_snapshot(
 async def snapshot_bytes(product_id, project_id, snapshot_id, body, request, db, work_authorizer, objects, *, manifest):
     receipt = await authorized_snapshot(product_id, project_id, snapshot_id, body, request, db, work_authorizer)
     artifact = receipt.file_manifest if manifest else receipt.content
-    data = await asyncio.to_thread(objects.get, artifact)
+    range_header = request.headers.get("range")
+    headers = {
+        "Cache-Control": "no-store",
+        "Accept-Ranges": "bytes",
+        "X-Artifact-Size": str(artifact.bytes),
+        "X-Artifact-Sha256": artifact.sha256,
+        "X-Artifact-Version": artifact.version,
+    }
+    status = 200
+    if range_header is not None:
+        matched = re.fullmatch(r"bytes=([0-9]{1,12})-([0-9]{1,12})", range_header)
+        if not matched or len(request.headers.getlist("range")) != 1:
+            raise refused("invalid_source_range", 416)
+        start, end = map(int, matched.groups())
+        if start > end or end >= artifact.bytes or end - start + 1 > MAX_RANGE_BYTES:
+            raise refused("invalid_source_range", 416)
+        data = await asyncio.to_thread(objects.read_range, artifact, start, end)
+        status = 206
+        headers["Content-Range"] = f"bytes {start}-{end}/{artifact.bytes}"
+    else:
+        data = await asyncio.to_thread(objects.get, artifact)
     if await authorized_snapshot(product_id, project_id, snapshot_id, body, request, db, work_authorizer) != receipt:
         raise refused("stale_delegation_or_attempt", 409)
-    return Response(content=data, media_type=artifact.media_type, headers={"Cache-Control": "no-store"})
+    return Response(content=data, status_code=status, media_type=artifact.media_type, headers=headers)
 
 
 @router.post("/{snapshot_id}/content", operation_id="streamL5SourceSnapshot")

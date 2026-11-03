@@ -126,10 +126,12 @@ function App() {
               <Route path="/products/new" element={<FeatureGate feature="product_profile"><ProductCreate /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/flows" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
+              <Route path="/products/:productId/projects/:projectId/services" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/services/security" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/services/devops" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/services/finops" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/products/:productId/projects/:projectId/services/transform" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
+              <Route path="/products/:productId/projects/:projectId/services/well_architected" element={<FeatureGate feature="product_profile"><ProductOverview /></FeatureGate>} />
               <Route path="/admin/system" element={<FeatureGate feature="system_dashboard"><AdminGuard><PlatformDashboard /></AdminGuard></FeatureGate>} />
               <Route path="/org/:orgId" element={<OrgDashboard />} />
               <Route path="/org/:orgId/department/:deptId" element={<DepartmentDashboard />} />

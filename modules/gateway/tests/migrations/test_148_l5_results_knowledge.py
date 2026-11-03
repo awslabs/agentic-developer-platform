@@ -5,6 +5,7 @@ from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from tests.migrations.conftest_postgres import run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def test_upgrade_installs_scoped_results_and_retains_knowledge(pg_url):
@@ -56,9 +57,9 @@ def test_upgrade_installs_scoped_results_and_retains_knowledge(pg_url):
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "147_merge_l5_list_indexes")
         assert refused.returncode != 0
-        assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
+        assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert dict(connection.execute(select(publications)).mappings().one()) == before
             for model in models:
                 assert inspect(connection).has_table(model.__tablename__)

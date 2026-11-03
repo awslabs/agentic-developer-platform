@@ -1,5 +1,7 @@
 """Fail-closed readiness for selected DevOps provider integrations."""
 
+from l5_services.devops.release_prerequisites import INDEXING_UNAVAILABLE
+
 
 def qualify_source_readiness(selection: dict, evidence: dict, native: dict,
                              *, enabled_native_actions=()) -> dict:
@@ -47,6 +49,8 @@ def qualify_source_readiness(selection: dict, evidence: dict, native: dict,
                                  entry.get("content_revision") for entry in evidence.get("repositories") or []
                              } and all(entry.get("content_revision") for entry in evidence.get("repositories") or [])):
         stages["indexing"] = "ready"
+    elif kind == "github" and indexing == INDEXING_UNAVAILABLE:
+        stages["indexing"] = "unavailable"
     native_actions = ("automatic_review", "automatic_testing")
     if all(automation.get(action) in {"ENABLED", "DISABLED"} for action in native_actions):
         stages["automation"] = ("blocked" if any(automation[action] == "ENABLED"
@@ -75,4 +79,5 @@ def qualify_source_readiness(selection: dict, evidence: dict, native: dict,
         status, reason = "ready", None
     return {"version": 1, "kind": kind, "status": status, "reason": reason,
             "stages": stages, "events": event, "checked_revisions": checked_revisions,
+            **({"indexing": dict(INDEXING_UNAVAILABLE)} if stages["indexing"] == "unavailable" else {}),
             "registration_id": registration.get("id"), "association_id": association.get("id")}

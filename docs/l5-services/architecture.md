@@ -1,5 +1,10 @@
 # L5 Services architecture — v1 proposal
 
+Deployment ownership follows the [shared modular deployment contract](modular-deployment-design.md):
+independent L5 service roots and state, shared CI/CD, and service-specific qualification.
+This supersedes earlier references to deploying L5 through gateway Terraform.
+
+
 ## Status and decisions
 
 This is the canonical **proposed** architecture for [Security #8682](https://github.com/aws-e/adp/issues/8682)
@@ -693,6 +698,12 @@ Security adapter qualifications:
    requirements; the Product spike still failed source access. SA04/SA08 must
    establish native role registration, S3 object/KMS access and actual source
    consumption using a current authorized fixture before marking eligible.
+   A newly created space remains blocked until a setup check observes exactly
+   one role in the selected account and one staging bucket on that space. The
+   readback is retained with the binding for at most 15 minutes; missing,
+   ambiguous, foreign-account or stale registrations stop admission. The
+   installer does not infer a service role or bucket from caller input, and a
+   native registration readback alone does not prove source consumption.
    PR #8022 reports acknowledged create-time source-access validation failures,
    **no submitted review job**. Its time-conditioned role boundary is a reported
    hypothesis, not a proven cause; policy simulation success did not prove native
@@ -805,8 +816,8 @@ real entries; dependent teams can build against these versioned interfaces witho
 waiting for every sibling epic, but cannot enable affected capabilities or invent IDs.
 
 See [the entry-by-entry change matrix](audit.md#deployment-change-matrix) and
-[SA15 backlog](backlog.md#sa15-deployment). Proposed L5 infrastructure is a child
-Terraform module sourced by gateway infra, not gateway-owned resource definitions.
+[SA15 backlog](backlog.md#sa15-deployment). L5 infrastructure uses independently executable service roots under
+`modules/L5-services/infra/`, with separate state and shared reusable modules.
 It owns worker/relay functions, SQS/DLQ, EventBridge repair rule, roles, alarms,
 artifact prefix grants, VPC/subnet/DB connectivity and private API/broker egress.
 Keep admissions disabled by default. Provider setup is **not** infrastructure deployment.

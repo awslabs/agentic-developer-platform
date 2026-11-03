@@ -37,17 +37,17 @@ def validate_context_fixture(case, foreign_case):
     if (not journal.is_absolute() or journal.is_relative_to(ROOT) or journal.exists()
             or not journal.parent.is_dir() or journal.parent.stat().st_mode & 0o077):
         raise ValueError("Context replay requires a fresh journal in a private directory")
-    for name in ("publication_read_url", "context_url", "context_count_url", "agent_query_url",
+    for name in ("context_url", "context_count_url", "agent_query_url",
                  "agent_read_url", "visibility_url", "event_audit_url"):
         address = urlsplit(selection[name])
         if (address.scheme != "https" or not address.hostname or address.username or address.password
                 or address.query or address.fragment
                 or (name == "context_url" and address.path not in ("", "/"))):
             raise ValueError("Context evidence endpoints must be exact HTTPS URLs")
-    names = ("publication_token_env", "context_token_env", "agent_token_env", "agent_read_token_env",
+    names = ("context_token_env", "agent_token_env", "agent_read_token_env",
              "visibility_token_env", "audit_token_env", "foreign_product_token_env", "revoked_token_env")
     if (any(not os.environ.get(selection[name]) for name in names)
-            or len({os.environ[selection[name]] for name in names[:6]}) != 6
+            or len({os.environ[selection[name]] for name in names[:5]}) != 5
             or os.environ[selection["foreign_product_token_env"]] == os.environ[selection["context_token_env"]]
             or os.environ[selection["revoked_token_env"]] == os.environ[selection["context_token_env"]]):
         raise ValueError("Context, later agent, audit and denied-scope evidence need separate authorization")
@@ -97,7 +97,12 @@ class LiveContextDriver:
         return verify_assessment(run, result, findings, native, sources, reviews)
 
     def read_publication(self, selection):
-        response = self.request("GET", selection["publication_read_url"], selection["publication_token_env"])
+        self.remaining()
+        scope = self.case["scope"]
+        response = self.api.get(
+            f"/v1/products/{quote(scope['product_id'], safe='')}/projects/{quote(scope['project_id'], safe='')}"
+            f"/services/security/runs/{quote(selection['run_id'], safe='')}/publications/"
+            + quote(selection["publication_id"], safe=""))
         response.raise_for_status()
         packet = response.json()
         if packet["run_id"] != selection["run_id"]:

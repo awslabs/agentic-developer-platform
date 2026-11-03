@@ -28,7 +28,7 @@ async def test_wa_admission_fences_drift_and_keeps_pinned_readback():
     account, region = "123456789012", "us-east-1"
     broker_role = f"arn:aws:iam::{account}:role/broker-example"
     execution_role = f"arn:aws:iam::{account}:role/execution-example"
-    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:profile/example"
+    profile_arn = f"arn:aws:wellarchitected:{region}:{account}:agent-profile/example"
     source = {
         "tenant_id": tenant,
         "project_id": project,
@@ -64,6 +64,16 @@ async def test_wa_admission_fences_drift_and_keeps_pinned_readback():
     client.reset_mock()
     settings = {
         "enabled": True,
+        "classification": "internal",
+        "limits": {
+            "deadline_seconds": 3600,
+            "max_provider_attempts": 1,
+            "max_polls": 30,
+            "concurrency": 1,
+            "max_cost": "1.00",
+            "currency": "USD",
+            "policy_ref": {**source, "record_type": "policy", "record_id": "example-budget"},
+        },
         "source_refs": [source],
         "triggers": [{"kind": "manual", "enabled": True, "capability": "architecture_review", "binding_id": "binding-example"}],
         "well_architected": {"pillars": ["SECURITY"], "execution_role_ref": {"record_id": execution_role}},

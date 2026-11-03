@@ -1,0 +1,1654 @@
+{
+  "version": 2,
+  "issue": 9231,
+  "updated_at": "2026-10-29T03:28:45.531Z",
+  "node_address": "l5-security-8682/epic-8682/w04-release-qualification/sa15-production-integration-repair",
+  "flow_id": "53b84f8a-1d18-4432-a195-dbd1f148bc1a",
+  "plan": [
+    {
+      "id": "admission",
+      "title": "Admit Security work only with current Product and connection authority",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-t5",
+        "AC-01-t6",
+        "AC-01-t7",
+        "AC-01-t8",
+        "AC-01-t9"
+      ],
+      "completed": 12,
+      "total": 12
+    },
+    {
+      "id": "boundaries",
+      "title": "Keep delegated authority narrow and recover retries without duplicate effects",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5",
+        "AC-02-t6"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "release",
+      "title": "Install and qualify the real service before accepting release evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5",
+        "AC-03-t6",
+        "AC-03-t7",
+        "AC-03-t8",
+        "AC-03-t9",
+        "AC-03-t10",
+        "AC-03-t11",
+        "AC-03-t12",
+        "AC-03-t13",
+        "AC-03-t14",
+        "AC-03-t15",
+        "AC-03-t16",
+        "AC-03-t17",
+        "AC-03-t18",
+        "AC-03-t19",
+        "AC-03-t20",
+        "AC-03-t21",
+        "AC-03-t22",
+        "AC-03-t23",
+        "AC-03-t24",
+        "AC-03-t25",
+        "AC-03-t26",
+        "AC-03-t27",
+        "AC-03-t28",
+        "AC-03-t29",
+        "AC-03-t30",
+        "AC-03-t31",
+        "AC-03-t32"
+      ],
+      "completed": 35,
+      "total": 35
+    },
+    {
+      "id": "runtime",
+      "title": "Run setup and execution through the installed scoped worker runtime",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "recovery",
+      "title": "Prevent unauthorized and duplicate provider work during retries",
+      "status": "done",
+      "taskIds": [
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "evidence",
+      "title": "Reject fabricated release results using native observations",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "review-merge",
+      "title": "Preserve Security integration while joining the current base",
+      "status": "done",
+      "taskIds": [
+        "review-merge-repair",
+        "review-merge-verification"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "review-ci",
+      "title": "Keep the published repair compatible with required CI",
+      "status": "done",
+      "taskIds": [
+        "review-ci-format",
+        "review-ci-format-tests",
+        "review-ci-binding-fixtures",
+        "review-ci-l5-tests"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Authorize Security admission from current Product and selected-source rights before persisting work",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Published previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "commits": [
+        "e8a3163"
+      ],
+      "started_at": "2026-10-28T13:11:34.361Z",
+      "finished_at": "2026-10-28T13:22:14.850Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Published previously."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Verify credential delegation against durable work and current rights",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Published previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "commits": [
+        "543ac14"
+      ],
+      "started_at": "2026-10-28T13:22:14.850Z",
+      "finished_at": "2026-10-28T13:29:50.293Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Published previously."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect admission, delegation issuance, and credential-session routing to mounted production dependencies",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Verified previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "commits": [
+        "f06e3b1",
+        "cb20daa",
+        "c2ffdad"
+      ],
+      "started_at": "2026-10-28T13:29:50.293Z",
+      "finished_at": "2026-10-28T14:06:40.903Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Verified previously."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Gateway/L5 mounted-dependency integration fixtures for admission, sessions, and durable results",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "commits": [
+        "c2dd2c4",
+        "c251de1",
+        "1c57f05",
+        "4cbff9d"
+      ],
+      "started_at": "2026-10-28T14:06:40.903Z",
+      "finished_at": "2026-10-28T15:10:34.791Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bound credential sessions by current fenced work despite the minimum STS duration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Published previously.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Keep delegated authority narrow and recover retries without duplicate effects"
+      },
+      "commits": [
+        "8c2f847",
+        "55adf4c"
+      ],
+      "started_at": "2026-10-28T14:29:16.315Z",
+      "finished_at": "2026-10-28T15:26:15.076Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Published previously."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run authority/recovery integration fixtures for fenced renewal and immutable source snapshots",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Keep delegated authority narrow and recover retries without duplicate effects"
+      },
+      "started_at": "2026-10-28T14:29:16.315Z",
+      "finished_at": "2026-10-28T14:29:16.315Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject revoked delegation before provider effect in an integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Keep delegated authority narrow and recover retries without duplicate effects"
+      },
+      "started_at": "2026-10-28T15:26:15.076Z",
+      "finished_at": "2026-10-28T15:26:15.076Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject foreign Product or connection scope in an integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Keep delegated authority narrow and recover retries without duplicate effects"
+      },
+      "started_at": "2026-10-28T15:26:15.076Z",
+      "finished_at": "2026-10-28T15:26:15.076Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject expired delegation and work leases in an integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Keep delegated authority narrow and recover retries without duplicate effects"
+      },
+      "started_at": "2026-10-28T15:26:15.076Z",
+      "finished_at": "2026-10-28T15:26:15.076Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject stale attempt or fence in an integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Keep delegated authority narrow and recover retries without duplicate effects"
+      },
+      "started_at": "2026-10-28T15:26:15.076Z",
+      "finished_at": "2026-10-28T15:26:15.076Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify duplicate delivery produces no duplicate provider effect and retains recovery records",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Keep delegated authority narrow and recover retries without duplicate effects"
+      },
+      "started_at": "2026-10-28T15:26:15.076Z",
+      "finished_at": "2026-10-28T15:26:15.076Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Install the reviewed worker artifact and invoke native Security qualification in the release workflow",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Offline installation path covered previously; not deployed.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "commits": [
+        "6eb285f",
+        "5ab5ae0"
+      ],
+      "started_at": "2026-10-28T15:26:15.076Z",
+      "finished_at": "2026-10-28T15:41:08.836Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Offline installation path covered previously; not deployed."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Emit provenance-bound qualification and delivery evidence from independent readbacks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Emitter covered offline; exhaustive criterion evaluation remains open.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "commits": [
+        "b636f82",
+        "03410d8",
+        "8a4b1b0",
+        "e224727",
+        "5e5a5bc",
+        "371f013",
+        "318607b",
+        "258f5a1",
+        "35b0cbd",
+        "d8db615",
+        "5669292",
+        "a550bcc",
+        "7b899f1",
+        "855b169",
+        "1edbdee",
+        "6421dfa",
+        "44a62e2",
+        "1528de8",
+        "a85ac63",
+        "87f9797",
+        "5e0e5b3",
+        "da8ee53",
+        "37c42f1",
+        "91dc3e1",
+        "768d68f",
+        "3142508",
+        "da6d31e",
+        "1fc93ef",
+        "b89cf3a"
+      ],
+      "started_at": "2026-10-28T15:41:08.836Z",
+      "finished_at": "2026-10-28T18:39:15.643Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Emitter covered offline; exhaustive criterion evaluation remains open."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect deployed driver observations and evaluation to the workflow evidence emitter",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Before-merge reader-to-emitter wiring and refusal fixtures passed previously; not live qualification.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "commits": [
+        "24a896a",
+        "3612e50",
+        "ac1e34c",
+        "debbaec",
+        "57b978f",
+        "db21188",
+        "8fad6e8",
+        "a0c2f8e",
+        "cfa25db",
+        "298e5f0",
+        "380fda3",
+        "13f9356",
+        "eabf9b2",
+        "2565494",
+        "9c00d39",
+        "6098e38",
+        "8261fc3",
+        "dfb99bc"
+      ],
+      "started_at": "2026-10-28T22:56:27.746Z",
+      "finished_at": "2026-10-29T01:25:27.215Z",
+      "run_id": "orch:e4268d97-a5e9-581a-b5a9-68dd969eee8e",
+      "attempt": 1,
+      "checkpoint_note": "Before-merge reader-to-emitter wiring and refusal fixtures passed previously; not live qualification."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Build the worker artifact and run deployment/qualification fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "All 591 offline deployment tests passed previously; live qualification remains open.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "commits": [
+        "11d0986"
+      ],
+      "started_at": "2026-10-29T01:25:27.215Z",
+      "finished_at": "2026-10-29T01:29:13.518Z",
+      "run_id": "orch:e4268d97-a5e9-581a-b5a9-68dd969eee8e",
+      "attempt": 1,
+      "checkpoint_note": "All 591 offline deployment tests passed previously; live qualification remains open."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject missing and wrong-source native readbacks in deployment fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Composed missing-result and wrong-source refusals passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "commits": [
+        "ff5af4f"
+      ],
+      "started_at": "2026-10-29T01:22:27.361Z",
+      "finished_at": "2026-10-29T01:22:27.361Z",
+      "run_id": "orch:e4268d97-a5e9-581a-b5a9-68dd969eee8e",
+      "attempt": 1,
+      "checkpoint_note": "Composed missing-result and wrong-source refusals passed previously."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Assemble installed setup, execution, relay, and repair workers with scoped dependencies",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Published previously; no live installation.",
+      "planStep": {
+        "id": "runtime",
+        "title": "Run setup and execution through the installed scoped worker runtime"
+      },
+      "commits": [
+        "89bf483",
+        "23de3c8",
+        "2b7bbb1",
+        "c56ea74"
+      ],
+      "started_at": "2026-10-28T22:42:21.074Z",
+      "finished_at": "2026-10-28T22:56:27.746Z",
+      "run_id": "orch:e4268d97-a5e9-581a-b5a9-68dd969eee8e",
+      "attempt": 2,
+      "checkpoint_note": "Published previously; no live installation."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run installed-runtime integration fixtures through normal mounted dependencies",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "runtime",
+        "title": "Run setup and execution through the installed scoped worker runtime"
+      },
+      "started_at": "2026-10-28T22:56:27.746Z",
+      "finished_at": "2026-10-28T22:56:27.746Z",
+      "run_id": "orch:e4268d97-a5e9-581a-b5a9-68dd969eee8e",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Preserve fenced work and durable recovery across rejected or duplicate deliveries",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/workers/bindings.py"
+      ],
+      "note": "55bb26fff: denial writes require the current owner, fence and unexpired lease.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent unauthorized and duplicate provider work during retries"
+      },
+      "commits": [
+        "55bb26f"
+      ],
+      "started_at": "2026-10-29T01:29:13.518Z",
+      "finished_at": "2026-10-29T01:37:25.950Z",
+      "run_id": "orch:e4268d97-a5e9-581a-b5a9-68dd969eee8e",
+      "attempt": 1,
+      "checkpoint_note": "55bb26fff: denial writes require the current owner, fence and unexpired lease."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run mounted authority/recovery integration fixtures for revocation, foreign scope, stale work, and duplicates",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/integration/test_security_binding.py"
+      ],
+      "note": "55bb26fff and 1a859f4a0: 81 affected integration tests passed; all 43 binding tests passed after the final assertion.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent unauthorized and duplicate provider work during retries"
+      },
+      "commits": [
+        "1a859f4"
+      ],
+      "started_at": "2026-10-29T01:37:25.950Z",
+      "finished_at": "2026-10-29T01:37:25.950Z",
+      "run_id": "orch:e4268d97-a5e9-581a-b5a9-68dd969eee8e",
+      "attempt": 1,
+      "checkpoint_note": "55bb26fff and 1a859f4a0: 81 affected integration tests passed; all 43 binding tests passed after the final assertion."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Evaluate real Security driver observations and bind evidence to source and runtime revisions",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Existing status retained; not reopened or changed by this CI fixture repair.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Reject fabricated release results using native observations"
+      },
+      "commits": [
+        "c3f4ddf",
+        "d709d04",
+        "dfb5de8"
+      ],
+      "started_at": "2026-10-29T01:37:25.950Z",
+      "finished_at": null,
+      "run_id": "orch:e4268d97-a5e9-581a-b5a9-68dd969eee8e",
+      "attempt": 1,
+      "checkpoint_note": "Existing status retained; not reopened or changed by this CI fixture repair."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run native evaluator/emitter fixtures that reject tampered or incomplete observations",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Existing status retained. Passing offline checks does not establish live qualification or complete this broader story task.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Reject fabricated release results using native observations"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing status retained. Passing offline checks does not establish live qualification or complete this broader story task."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run focused Gateway admission fixture for selected scope, revoked rights, stale binding, and unavailable capture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "started_at": "2026-10-28T13:22:14.850Z",
+      "finished_at": "2026-10-28T13:22:14.850Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run real-row Gateway verifier fixture for fenced work, current binding, revoked scope, and absent source rights",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "started_at": "2026-10-28T13:29:50.293Z",
+      "finished_at": "2026-10-28T13:29:50.293Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run focused mounted Product grant, prepared-capture, fenced-binding, and parent-revocation fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "started_at": "2026-10-28T13:53:03.846Z",
+      "finished_at": "2026-10-28T13:53:03.846Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mounted code-review admission and native-registration readback fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "started_at": "2026-10-28T14:06:40.903Z",
+      "finished_at": "2026-10-28T14:06:40.903Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-01-t6",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run focused mounted broker-session fixture before installed worker results are available",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "started_at": "2026-10-28T14:29:16.315Z",
+      "finished_at": "2026-10-28T14:29:16.315Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-01-t7",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mounted Product source-read and L5 materialization fixture across a renewed work lease",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "started_at": "2026-10-28T14:39:24.448Z",
+      "finished_at": "2026-10-28T14:39:24.448Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-01-t8",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mounted successor-work fixture for grant rebinding and overlapping-claim denial",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "started_at": "2026-10-28T14:43:21.461Z",
+      "finished_at": "2026-10-28T14:43:21.461Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-01-t9",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mounted broker-backed worker fixture through durable native result and duplicate-delivery denial",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit Security work only with current Product and connection authority"
+      },
+      "started_at": "2026-10-28T14:51:17.618Z",
+      "finished_at": "2026-10-28T14:51:17.618Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline protected-release ordering and private-selector preflight fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T15:34:04.783Z",
+      "finished_at": "2026-10-28T15:34:04.783Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline native Product, provider and installed-code readback fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T15:41:08.836Z",
+      "finished_at": "2026-10-28T15:41:08.836Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline incomplete-evidence, provenance, tampering and supplied-success fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T15:45:16.995Z",
+      "finished_at": "2026-10-28T15:45:16.995Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t6",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline post-selector native owned-cleanup readback and emitter fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T15:53:03.627Z",
+      "finished_at": "2026-10-28T15:53:03.627Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t7",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline selected-fixture and native-result binding fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T15:58:31.377Z",
+      "finished_at": "2026-10-28T15:58:31.377Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t8",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline pinned-source and independent-review native readback fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T16:03:11.830Z",
+      "finished_at": "2026-10-28T16:03:11.830Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t9",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline native-assessment-only emission and global-cleanup refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T16:06:01.152Z",
+      "finished_at": "2026-10-28T16:06:01.152Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t10",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline authenticated Gateway deployment receipt and serving-pod readback fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; no live target exercised.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T16:21:23.828Z",
+      "finished_at": "2026-10-28T16:21:23.828Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; no live target exercised."
+    },
+    {
+      "id": "AC-03-t11",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline post-selector Product, CLI, served-browser and MCP parity fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T16:29:28.398Z",
+      "finished_at": "2026-10-28T16:29:28.398Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t12",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline read-only Context snapshot, qualified-result binding and replay-refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T16:40:07.301Z",
+      "finished_at": "2026-10-28T16:40:07.301Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t13",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline installed-worker and serving-Gateway revision emission and rejection fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T16:43:13.712Z",
+      "finished_at": "2026-10-28T16:43:13.712Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t14",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline Context replay-journal, native-count and emitter tampering fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; no live replay.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T16:49:35.421Z",
+      "finished_at": "2026-10-28T16:49:35.421Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; no live replay."
+    },
+    {
+      "id": "AC-03-t15",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline selected native source-snapshot hash and emitter rejection fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T16:52:48.106Z",
+      "finished_at": "2026-10-28T16:52:48.106Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t16",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline private lifecycle receipt, installed-IAM-scope and emitter tampering fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; least privilege remains unresolved.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T16:58:40.278Z",
+      "finished_at": "2026-10-28T16:58:40.278Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; least privilege remains unresolved."
+    },
+    {
+      "id": "AC-03-t17",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline delivery-to-qualification digest and native-provenance rejection fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T17:06:24.933Z",
+      "finished_at": "2026-10-28T17:06:24.933Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t18",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline accepted-target authority, serving-account binding and emitter rejection fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T17:13:38.313Z",
+      "finished_at": "2026-10-28T17:13:38.313Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t19",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline post-selector scope-denial, tampering and no-revocation-claim fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; denials do not prove revocation.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T17:20:15.513Z",
+      "finished_at": "2026-10-28T17:20:15.513Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; denials do not prove revocation."
+    },
+    {
+      "id": "AC-03-t20",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline independent recovery-continuity, journal-digest and emitter-refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T17:31:08.117Z",
+      "finished_at": "2026-10-28T17:31:08.117Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t21",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline fault-time native recovery-transition and emitter-tampering fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; no live recovery.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T17:39:35.218Z",
+      "finished_at": "2026-10-28T17:39:35.218Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; no live recovery."
+    },
+    {
+      "id": "AC-03-t22",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline serving-migration and native Context schema emission/refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T17:53:29.195Z",
+      "finished_at": "2026-10-28T17:53:29.195Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t23",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline serving-pod wheel proof and same-wheel emitter refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T17:53:29.195Z",
+      "finished_at": "2026-10-28T17:53:29.195Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t24",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline duplicate-trigger receipt, native-result and private-journal tampering fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; no live event exercised.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T18:00:34.535Z",
+      "finished_at": "2026-10-28T18:00:34.535Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; no live event exercised."
+    },
+    {
+      "id": "AC-03-t25",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline pre-event and post-event native inventory, duplicate-effect and emitter-tampering fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; no live event exercised.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T18:06:35.273Z",
+      "finished_at": "2026-10-28T18:06:35.273Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; no live event exercised."
+    },
+    {
+      "id": "AC-03-t26",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline pre-event submission-to-Product binding and rehashed-journal refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; no live event exercised.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T18:12:27.684Z",
+      "finished_at": "2026-10-28T18:12:27.684Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; no live event exercised."
+    },
+    {
+      "id": "AC-03-t27",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline selected provider-binding readback and rehashed-identity refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; no live target exercised.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T18:18:35.893Z",
+      "finished_at": "2026-10-28T18:18:35.893Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; no live target exercised."
+    },
+    {
+      "id": "AC-03-t28",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline duplicate and malformed qualification-record refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T18:22:19.245Z",
+      "finished_at": "2026-10-28T18:22:19.245Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t29",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline wrong-runtime and unsupported-verification-layer qualification fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T18:24:24.639Z",
+      "finished_at": "2026-10-28T18:24:24.639Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously."
+    },
+    {
+      "id": "AC-03-t30",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline private digest-reference and malformed live-evidence refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; live evidence unverified.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T18:26:41.416Z",
+      "finished_at": "2026-10-28T18:26:41.416Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; live evidence unverified."
+    },
+    {
+      "id": "AC-03-t31",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline rehashed selected-source scope and moving-tip refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; no live target exercised.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T18:33:42.310Z",
+      "finished_at": "2026-10-28T18:33:42.310Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; no live target exercised."
+    },
+    {
+      "id": "AC-03-t32",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run offline pinned requirement-revision emission, wrong-revision refusal, and DevOps compatibility fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Passed previously; no live evaluation.",
+      "planStep": {
+        "id": "release",
+        "title": "Install and qualify the real service before accepting release evidence"
+      },
+      "started_at": "2026-10-28T18:39:15.643Z",
+      "finished_at": "2026-10-28T18:39:15.643Z",
+      "run_id": "orch:cefe666a-a9d0-5a4b-a5fa-853269233f00",
+      "attempt": 1,
+      "checkpoint_note": "Passed previously; no live evaluation."
+    },
+    {
+      "id": "review-merge-repair",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve base conflicts while preserving Security and shared service behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/l5-services-release.yml",
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/src/internal/l5_credential_routes.py",
+        "modules/gateway/alembic/versions/168_merge_security_wa.py",
+        "modules/L5-services/src/l5_services/migrations/versions/l5_setup_wa_merge.py"
+      ],
+      "note": "All 40 conflict files are resolved in the worktree. The index remains for controller finalization; no staging or commit was performed.",
+      "planStep": {
+        "id": "review-merge",
+        "title": "Preserve Security integration while joining the current base"
+      },
+      "started_at": "2026-10-29T02:45:35.229Z",
+      "finished_at": "2026-10-29T02:45:35.229Z",
+      "run_id": "6a15cc1f-8794-5451-8c7c-0ea2d02fbf88",
+      "attempt": 1,
+      "checkpoint_note": "All 40 conflict files are resolved in the worktree. The index remains for controller finalization; no staging or commit was performed."
+    },
+    {
+      "id": "review-merge-verification",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify authority boundaries, retained migration data, and release compatibility",
+      "status": "done",
+      "covers": [
+        "review-merge-repair"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_168_merge_security_wa.py",
+        "modules/gateway/tests/migrations/test_156_l5_finops_inquiry.py",
+        "modules/gateway/tests/products/test_l5_credential_session.py",
+        "modules/gateway/tests/products/test_l5_security_wired.py",
+        "modules/L5-services/tests/test_execution_migrations.py",
+        "modules/L5-services/tests/deployment/test_worker_lifecycle.py"
+      ],
+      "note": "Final focused checks pass, including every failure from the broader migration run. Provider boundaries were replaced offline; no live qualification is claimed.",
+      "planStep": {
+        "id": "review-merge",
+        "title": "Preserve Security integration while joining the current base"
+      },
+      "started_at": "2026-10-29T02:45:35.229Z",
+      "finished_at": "2026-10-29T02:45:35.229Z",
+      "run_id": "6a15cc1f-8794-5451-8c7c-0ea2d02fbf88",
+      "attempt": 1,
+      "checkpoint_note": "Final focused checks pass, including every failure from the broader migration run. Provider boundaries were replaced offline; no live qualification is claimed."
+    },
+    {
+      "id": "review-ci-format",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Make Gateway’s required formatting check pass without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/l5_delegation.py",
+        "modules/gateway/src/internal/l5_credential_routes.py",
+        "modules/gateway/src/internal/l5_snapshot_routes.py",
+        "modules/gateway/src/l5_integration.py",
+        "modules/gateway/src/orchestration/operations_release_job.py",
+        "modules/gateway/src/products/l5_admission_capture.py",
+        "modules/gateway/src/products/source_routes.py",
+        "modules/gateway/src/shared/identity/product_scope.py"
+      ],
+      "note": "Applied pinned Ruff formatting to 8 source files and 13 test files. All 21 parsed syntax trees match the published head; no functional changes or lint suppressions were introduced.",
+      "planStep": {
+        "id": "review-ci",
+        "title": "Keep the published repair compatible with required CI"
+      },
+      "started_at": "2026-10-29T02:53:43.852Z",
+      "finished_at": "2026-10-29T02:53:43.852Z",
+      "run_id": "6a15cc1f-8794-5451-8c7c-0ea2d02fbf88",
+      "attempt": 1,
+      "checkpoint_note": "Applied pinned Ruff formatting to 8 source files and 13 test files. All 21 parsed syntax trees match the published head; no functional changes or lint suppressions were introduced."
+    },
+    {
+      "id": "review-ci-format-tests",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify the exact CI lint commands and affected tests",
+      "status": "done",
+      "covers": [
+        "review-ci-format"
+      ],
+      "files": [
+        ".github/workflows/gateway-ci.yml"
+      ],
+      "note": "Both workflow Ruff commands pass, including formatting across 2,692 files. All 439 affected tests pass; diff checks pass. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "review-ci",
+        "title": "Keep the published repair compatible with required CI"
+      },
+      "started_at": "2026-10-29T02:53:43.852Z",
+      "finished_at": "2026-10-29T02:53:43.852Z",
+      "run_id": "6a15cc1f-8794-5451-8c7c-0ea2d02fbf88",
+      "attempt": 1,
+      "checkpoint_note": "Both workflow Ruff commands pass, including formatting across 2,692 files. All 439 affected tests pass; diff checks pass. Remote CI remains controller-owned."
+    },
+    {
+      "id": "review-ci-binding-fixtures",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Update setup fixtures for claimed work and due-time scheduling",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/well_architected/test_wa02.py",
+        "modules/L5-services/tests/integration/test_configuration.py"
+      ],
+      "note": "Corrected outdated authorizer signatures and retry clocks. Added claim-identity assertions without weakening existing ownership, recovery, or provider-effect assertions. All five baseline failures are resolved.",
+      "planStep": {
+        "id": "review-ci",
+        "title": "Keep the published repair compatible with required CI"
+      },
+      "started_at": "2026-10-29T03:28:45.531Z",
+      "finished_at": "2026-10-29T03:28:45.531Z",
+      "run_id": "6a15cc1f-8794-5451-8c7c-0ea2d02fbf88",
+      "attempt": 1,
+      "checkpoint_note": "Corrected outdated authorizer signatures and retry clocks. Added claim-identity assertions without weakening existing ownership, recovery, or provider-effect assertions. All five baseline failures are resolved."
+    },
+    {
+      "id": "review-ci-l5-tests",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify setup boundaries and the full offline L5 check",
+      "status": "done",
+      "covers": [
+        "review-ci-binding-fixtures"
+      ],
+      "files": [
+        ".github/workflows/l5-services-ci.yml",
+        "modules/L5-services/tests/integration/test_security_binding.py",
+        "modules/L5-services/tests/transform/test_tf02.py"
+      ],
+      "note": "70 focused tests passed, including Security lease expiry, stale claims, revocation, and duplicate delivery. The exact offline CI test command passed 1,804 tests and 208 subtests, with three skips. Ruff 0.9.6 and diff checks passed. Remote CI remains controller-owned.",
+      "planStep": {
+        "id": "review-ci",
+        "title": "Keep the published repair compatible with required CI"
+      },
+      "started_at": "2026-10-29T03:28:45.531Z",
+      "finished_at": "2026-10-29T03:28:45.531Z",
+      "run_id": "6a15cc1f-8794-5451-8c7c-0ea2d02fbf88",
+      "attempt": 1,
+      "checkpoint_note": "70 focused tests passed, including Security lease expiry, stale claims, revocation, and duplicate delivery. The exact offline CI test command passed 1,804 tests and 208 subtests, with three skips. Ruff 0.9.6 and diff checks passed. Remote CI remains controller-owned."
+    }
+  ]
+}

@@ -5,6 +5,7 @@ All models are automatically created on app startup by importing them
 in src/app.py lifespan and calling Base.metadata.create_all().
 """
 
+from src.shared.models.atlassian_system import AtlassianSystemConnection
 from src.shared.models.base import Base, TenantMixin, new_uuid, utcnow
 from src.shared.models.bedrock_routing import (
     MAPPING_SCOPE_TYPES,
@@ -65,6 +66,7 @@ from src.shared.models.vault import (
 )
 
 __all__ = [
+    "AtlassianSystemConnection",
     "PlatformAdminGrant",
     "MeteringAttempt",
     "MeteringAttemptScope",

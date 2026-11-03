@@ -387,3 +387,22 @@ local links were checked offline; this publication does not certify a live setup
 [test-env]: https://docs.aws.amazon.com/devopsagent/latest/userguide/getting-started-with-aws-devops-agent-creating-a-test-environment.html
 [metrics]: https://docs.aws.amazon.com/devopsagent/latest/userguide/configuring-integrations-and-knowledge-vended-logs-and-metrics.html
 [delete]: https://docs.aws.amazon.com/devopsagent/latest/userguide/deleting-an-agent-space.html
+
+
+## Verified access policy readback
+
+`GET /v1/products/{product_id}/projects/{project_id}/services/devops/bindings/{binding_id}/access-policy`
+returns the current verified association and effective permission document, together
+with a complete `policy_ref` suitable for `devops.access_policy_ref`. The reference
+revision is a SHA-256 content address of the exact retained observation: selected
+space, binding generation, resource selection, IAM trust, managed policy versions,
+inline policies, permission boundary, association, and observation expiry. A caller
+must use the returned reference; a fabricated Product source binding is not a policy.
+
+Reads and configuration selection recheck current Product membership, Product and
+Project archival state, selected sources, connection ownership and verified secret
+versions. Changed, incomplete, expired or revoked evidence is rejected. An owner
+can still edit or refresh the configuration to replace or remove an expired policy;
+new work cannot bypass the policy checks. Readback does not change provider resources
+or promote `verifying` evidence to native readiness. Existing observations without
+the full retained selection and policy snapshot must be verified again.

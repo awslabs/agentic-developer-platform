@@ -1090,6 +1090,18 @@ async def _dispatch_one_unclaimed(
         # ready->running decision and increments the attempt. In particular, a
         # human resume must remain visible in the replacement worker's context.
         recovery = await retry_context(session, node, observed_attempts)
+        if recovery is not None and recovery.get("automatic") is True:
+            from .recovery_control import automatic_recovery_enabled
+
+            if not await automatic_recovery_enabled(session, org_id=node.org_id, flow_id=node.flow_id):
+                raise _AdmissionRefusedError(
+                    _admission_refused(
+                        "automatic_recovery_disabled",
+                        owner="flow-owner",
+                        required_input="enable automatic retry recovery for this flow when ready",
+                        detail="Saved progress and approved limits are retained; automatic retry recovery is off.",
+                    )
+                )
 
     outcome = await dispatch_node(session, node, genesis)
 

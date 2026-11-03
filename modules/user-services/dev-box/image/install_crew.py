@@ -35,6 +35,8 @@ ConditionPathExists=/run/adp/crew-model.json
 User=agent
 Group=agent
 WorkingDirectory=/mnt/crew
+RuntimeDirectory=adp-crew-aws
+RuntimeDirectoryMode=0755
 Environment=HOME=/mnt/crew
 Environment=KIROCREW_HOME=/mnt/crew
 # host/ first: the Claude agent adapter Kiro Crew spawns is a "#!/usr/bin/env node" script and the

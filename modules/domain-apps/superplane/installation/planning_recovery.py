@@ -65,13 +65,32 @@ def source_pod(
     management_region=None,
     historical_bootstrap=False,
     bootstrap_diagnostics=False,
+    environment_history=None,
     planning_diagnostics=None,
+    provenance_assumption=None,
 ):
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,252}", name))
-    # Only bootstrap's separately authenticated archived-history context selects
-    # this fixed window. Ordinary planning/full-original collection retains 24h.
+    # Authenticated archived history or the exact approved diagnostic manifest
+    # can identify an older bootstrap. Ordinary collection retains its 24h bound.
     require(type(historical_bootstrap) is bool and type(bootstrap_diagnostics) is bool)
-    maximum_age = timedelta(days=30 if historical_bootstrap else 1)
+    require(environment_history is None or bootstrap_diagnostics)
+    if provenance_assumption is not None:
+        from .bootstrap_diagnostic_assumption import ApprovedDiagnosticAssumption
+
+        require(type(provenance_assumption) is ApprovedDiagnosticAssumption)
+        require(
+            bootstrap_diagnostics
+            and environment_history is None
+            and not historical_bootstrap
+            and planning_diagnostics is None
+        )
+        provenance_assumption.select(cluster, namespace, name, uid)
+    archived_assumption = (
+        provenance_assumption is not None and acquired_at <= now - timedelta(days=1)
+    )
+    maximum_age = timedelta(
+        days=30 if historical_bootstrap or archived_assumption else 1
+    )
     require(now - maximum_age < acquired_at < now - timedelta(minutes=15))
     client = (
         session.client("logs", region_name=management_region)
@@ -80,7 +99,7 @@ def source_pod(
     )
     group = f"/aws/eks/{cluster}/cluster"
     start = acquired_at - timedelta(minutes=5)
-    if historical_bootstrap:
+    if historical_bootstrap or archived_assumption:
         groups = [
             item
             for page in client.get_paginator("describe_log_groups").paginate(
@@ -102,13 +121,36 @@ def source_pod(
         )
         # Retention eligibility is not an absence proof. Read the complete
         # original window through actual now and retain all audit checks below.
+    pattern = json.dumps(name)
+    if bootstrap_diagnostics:
+        from .bootstrap_diagnostics import component_source
+
+        if (
+            component_source(cluster, namespace, name)
+            or provenance_assumption is not None
+        ):
+            # Keep every mutation and interactive stream for this finite source.
+            # Ordinary reads cannot alter provenance and exceed the event bound.
+            # Generated-name creates omit objectRef.name: retain their response.
+            pattern = (
+                '{ $.objectRef.resource = "pods" && $.objectRef.namespace = '
+                + json.dumps(namespace)
+                + " && ($.objectRef.name = "
+                + json.dumps(name)
+                + " || $.responseObject.metadata.name = "
+                + json.dumps(name)
+                + ') && (($.verb != "get" && $.verb != "list" && $.verb != "watch")'
+                + ' || $.objectRef.subresource = "exec"'
+                + ' || $.objectRef.subresource = "attach"'
+                + ' || $.objectRef.subresource = "ephemeralcontainers") }'
+            )
     events = []
     for page in client.get_paginator("filter_log_events").paginate(
         logGroupName=group,
         logStreamNamePrefix="kube-apiserver-audit-",
         startTime=int(start.timestamp() * 1000),
         endTime=int(now.timestamp() * 1000),
-        filterPattern=json.dumps(name),
+        filterPattern=pattern,
     ):
         for event in page.get("events", []):
             if event["logStreamName"].startswith("kube-apiserver-audit-"):
@@ -163,10 +205,8 @@ def source_pod(
         "creation_event_id": event["eventId"],
         "terminal_event_ids": sorted(e["eventId"] for e, _ in terminals),
     }
-    if bootstrap_diagnostics:
-        from .bootstrap_diagnostics import qualify
-
-        qualify(
+    if provenance_assumption is not None:
+        audit["provenance_assumption"] = provenance_assumption.qualify(
             events,
             cluster=cluster,
             pod=pod,
@@ -175,6 +215,22 @@ def source_pod(
             session=session,
             management_region=management_region,
         )
+    elif bootstrap_diagnostics:
+        from .bootstrap_diagnostics import qualify
+
+        historical = qualify(
+            events,
+            cluster=cluster,
+            pod=pod,
+            creation_event=event,
+            terminals=terminals,
+            session=session,
+            management_region=management_region,
+            environment_history=environment_history,
+            audit=audit,
+        )
+        if historical is not None:
+            audit["historical_environment"] = historical
     if planning_diagnostics is not None:
         from .planning_diagnostics import qualify
 

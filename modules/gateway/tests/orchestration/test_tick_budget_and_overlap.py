@@ -60,18 +60,32 @@ async def test_only_one_tick_holds_the_engine_lock(pg_sessions):
         await second.rollback()
 
 
-async def test_provider_budget_scopes_share_one_observation_deadline():
+async def test_provider_budget_scopes_share_one_observation_deadline(monkeypatch):
     """The token mint and the evidence reads of one observation draw on the same budget, as the old whole-observation timeout did."""
-    import time
+    from types import SimpleNamespace
 
-    from src.orchestration.repository_evaluation import _OBSERVATION_DEADLINE
+    from src.orchestration import repository_evaluation
 
-    token = _OBSERVATION_DEADLINE.set(time.monotonic() + 0.05)
+    now = [100.0]
+    durations = []
+
+    def timeout(seconds):
+        durations.append(seconds)
+        return asyncio.timeout(seconds)
+
+    # Advance only the provider's clock. Real asyncio cancellation still runs,
+    # without requiring the CI scheduler to wake within a 20 ms margin.
+    monkeypatch.setattr(repository_evaluation, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(repository_evaluation, "asyncio", SimpleNamespace(timeout=timeout))
+    token = repository_evaluation._OBSERVATION_DEADLINE.set(105.0)
     try:
         async with _ProviderBudget():
-            await asyncio.sleep(0.03)  # first scope spends most of the budget
+            now[0] = 103.0
+        async with _ProviderBudget():
+            now[0] = 105.0
         with pytest.raises(CycleBlockedError, match="repository_evaluation_time_budget"):
             async with _ProviderBudget():
-                await asyncio.sleep(0.5)  # the second scope gets only what is left
+                await asyncio.sleep(0)  # exhausted shared budget cancels on yield
+        assert durations == [5.0, 2.0, 0.0]
     finally:
-        _OBSERVATION_DEADLINE.reset(token)
+        repository_evaluation._OBSERVATION_DEADLINE.reset(token)

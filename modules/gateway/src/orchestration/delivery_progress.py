@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from .execution_state import TERMINAL_EXECUTION_STATUSES
 from .models import OrchestrationExecution
+from .story_acceptance import StoryAcceptance
 from .validation_diagnostics import ValidationCheck, check_result, safe_code
 
 
@@ -14,6 +15,7 @@ class DeliveryProgress(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     validations: list[ValidationCheck] = Field(default_factory=list)
+    acceptance: StoryAcceptance | None = None
     stage: str
     actor: str
     detail: str
@@ -375,6 +377,24 @@ def node_progress(
         return admission
     if node.state in {"failed", "ready"} and isinstance(developer_retry, dict) and developer_retry.get("attempt") == node.attempts:
         outcome = developer_retry.get("result")
+        if outcome == "automatic_recovery_disabled":
+            return DeliveryProgress(
+                stage="retry",
+                actor="flow-owner",
+                automation="paused",
+                detail="Automatic retry recovery is off for this flow. Saved progress and attempts are retained.",
+                next_action="Turn automatic retry recovery on in the flow controls to allow the engine to continue within approved limits.",
+            )
+        if outcome == "checkpoint_requires_reconciliation":
+            return DeliveryProgress(
+                stage="retry",
+                actor="platform-operator",
+                automation="blocked",
+                detail="The saved checkpoint could not be verified against this story's assignment. The existing branch and progress are retained.",
+                next_action="Reconcile the checkpoint identity and revision before the engine starts another paid attempt.",
+                blocker=outcome,
+                blockers=[outcome],
+            )
         if outcome in {"retry_backoff", "scheduled"}:
             return DeliveryProgress(
                 stage="retry",
@@ -382,10 +402,10 @@ def node_progress(
                 detail=(
                     "The worker never acknowledged startup. Its assignment was fenced; the engine will retry within the accepted allowance."
                     if developer_retry.get("reason") == "stall_retry"
-                    else "The developer attempt failed. The engine will retry using the prior failure evidence and existing work."
+                    else "The worker attempt ended. The engine will continue using the prior failure evidence and saved progress."
                 ),
                 next_action="Recheck recovery eligibility and dispatch the next permitted attempt.",
-                scheduled_action="Retry development after backoff" if outcome == "retry_backoff" else "Dispatch the recovery attempt",
+                scheduled_action="Continue after backoff" if outcome == "retry_backoff" else "Dispatch the recovery attempt",
                 automation="engine",
             )
         if outcome == "recovery_evidence_unavailable":
@@ -406,6 +426,10 @@ def node_progress(
             "flow_not_active": "The flow is paused or no longer active.",
             "repair_requires_approval": "The accepted policy does not allow autonomous repair.",
             "failure_requires_operator": "The recorded failure requires operator intervention.",
+            "operations_input_required": (
+                "The operations agent identified missing protected input or human evidence. Automatic retries cannot supply it."
+            ),
+            "deterministic_failure_unchanged": "The operations agent repeated the same completed diagnosis without a verified repair.",
         }
         if outcome in descriptions:
             return DeliveryProgress(
@@ -418,7 +442,12 @@ def node_progress(
                 ),
                 blocker=outcome,
                 blockers=[outcome],
-                next_action="Inspect the failure and resolve the recorded recovery blocker.",
+                next_action=(
+                    "Inspect the latest completed diagnosis in the operations task board, "
+                    "supply the required input or evidence, then resume this story."
+                    if outcome == "operations_input_required"
+                    else "Inspect the failure and resolve the recorded recovery blocker."
+                ),
                 automation="paused",
             )
     if node.state in {"failed", "halted", "rejected_at_gate", "awaiting_gate", "superseded"}:

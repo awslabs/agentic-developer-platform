@@ -50,6 +50,12 @@ lock. A changed lock or withdrawn execution authority prevents that release.
 Infrastructure apply still requires a separate approval of the resulting saved
 plan.
 
+Queued redeliveries of an expired recovery attempt can also be acknowledged once
+the retained retry receipt supersedes that attempt's exact source fence. The
+handler checks its protected mapping, complete envelope and expired grant; it
+preserves the old execution and pod binding. Current and successor generations
+remain ineligible for this acknowledgement.
+
 Deploy compatible Harness 18, domain migration `058_interrupted_planning`,
 Gateway/tick, API and worker consumers together under the maintenance lock while
 dispatch remains paused. Prepare builds first; publish the final one-hour owner
@@ -58,6 +64,17 @@ The producer policy adds only the new recovery route. The provider policy adds
 `s3:ListBucketVersions` on the existing workspace state prefix so the worker can
 detect backend changes before releasing the lock. Downgrade refuses after new
 decisions or retry receipts exist.
+
+Before changing the shared worker binding, advance the enrolled provider policy
+fingerprint through `installation.provider_authority` with
+`--repair-state-history-read-from`, the original private policy snapshot through
+`--previous-policy-document`, and the applied shard's exact
+`--repaired-policy-version`. This accepts only the added version-list read on the
+same workspace state prefix. All other grants, trust, owner fields and expiry
+remain unchanged. After the new worker binding is installed, use the separate
+`--rotate-binding-from` transition on that successor document. Each transition
+checks the actual live policy and binding and conditionally advances one generation;
+neither writes IAM nor approves a workspace operation.
 
 Provider-preflight diagnostics record exception type and code locations without
 exception text, locals, credentials or request contents. They preserve refusal

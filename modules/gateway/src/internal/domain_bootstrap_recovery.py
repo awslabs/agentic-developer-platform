@@ -11,6 +11,7 @@ from src.internal.domain_provider_authority import read as read_authority
 from src.internal.domain_provider_authority import tables
 from src.internal.domain_provider_recovery import expired_execution_proof, require
 from src.internal.domain_provider_session import sealed_target
+from src.shared import domain_bootstrap_components_repeat as repeated_components
 from src.shared.domain_bootstrap_acquisition import KIND as ACQUISITION_KIND
 from src.shared.domain_bootstrap_acquisition import journal_identity as acquisition_identity
 from src.shared.domain_bootstrap_boundary import validate_attempt_extension
@@ -18,7 +19,8 @@ from src.shared.domain_bootstrap_components import KIND as COMPONENTS_KIND
 from src.shared.domain_bootstrap_components import journal_identity as components_identity
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import journal_identity, match_revoked
-from src.shared.domain_bootstrap_recovery import IDENTITY, record_id, validate
+from src.shared.domain_bootstrap_evidence import chain
+from src.shared.domain_bootstrap_recovery import validate
 from src.shared.domain_bootstrap_retained import KIND as RETAINED_KIND
 from src.shared.domain_bootstrap_revoked import KINDS as REVOKED_KINDS
 from src.shared.domain_bootstrap_revoked import NAMESPACE_KIND, retained_identity
@@ -150,16 +152,27 @@ async def cleanup_snapshot(binding, operation, *, complete=False):
 
 def read_evidence(identity):
     table, _ = tables()
-    key = record_id(identity)
-    item = aws_client("dynamodb").get_item(TableName=table, Key={"record_id": {"S": key}}, ConsistentRead=True).get("Item")
-    require(item is not None and set(item) == {"record_id", "document", "revision"})
-    value = validate(json.loads(item["document"]["S"]))
-    require(item["revision"]["S"] == digest(value) and value["record_id"] == key and all(value[k] == identity[k] for k in IDENTITY))
-    return value
+    client = aws_client("dynamodb")
+
+    def read_item(key):
+        return client.get_item(TableName=table, Key={"record_id": {"S": key}}, ConsistentRead=True).get("Item")
+
+    records = chain(read_item, identity, validate_history=lambda value: validate(value, require_fresh=False))
+    require(records)
+    return validate(records[-1])
 
 
 async def registrar_snapshot(
-    binding, operation, source_key, source_fence, *, complete=True, retained_namespace=False, acquisition=False, components=False
+    binding,
+    operation,
+    source_key,
+    source_fence,
+    *,
+    complete=True,
+    retained_namespace=False,
+    acquisition=False,
+    components=False,
+    reader_components=False,
 ):
     """Account for every retained journal and at most one new registrar prefix."""
     request = harness("identity").decode_payload(operation["request_payload"])
@@ -168,13 +181,16 @@ async def registrar_snapshot(
         await retry.active_call_rows(connection, operation["operation_id"], [])
         history = await retry.receipts_for(connection, operation["operation_id"])
     previous = dict(history[-1]) if history else None
+    if reader_components:
+        require(not retained_namespace and not acquisition and not components and len(history) == 1 and operation["state"] == "unknown")
+        require(json.loads(previous["proof"])["evidence_kind"] == COMPONENTS_KIND)
     if components:
         require(complete and not retained_namespace and not acquisition and previous is None and operation["state"] == "unknown")
     baseline, predecessor = [], None
     if previous is not None:
         proof = json.loads(previous["proof"])
         require(previous["replacement_key"] == source_key and previous["source_fence"] < source_fence)
-        require(previous["restored_version"] == operation["version"] and previous["recovery_scope"] == "unstarted-bootstrap")
+        require(previous["restored_version"] == operation["version"] - int(reader_components) and previous["recovery_scope"] == "unstarted-bootstrap")
         require(all(previous[k] == operation[k] for k in ("org_id", "workspace_id", "plan_digest")))
         baseline = retry.bootstrap_journals(proof)
         predecessor = {"reauthorization_id": previous["reauthorization_id"], "source_fence": previous["source_fence"], "proof_sha256": digest(proof)}
@@ -217,11 +233,13 @@ async def registrar_snapshot(
             for row in rows:
                 require(all(row[k] == operation[k] for k in ("operation_id", "org_id", "workspace_id")))
                 if row["generation"] in old:
-                    identity = retained_identity(row)
+                    identity = components_identity(row) if reader_components else retained_identity(row)
                     require(identity == old[row["generation"]])
                 else:
                     identity = (
-                        components_identity(row)
+                        repeated_components.transition(row, baseline[0], complete=row["revoked"] if not complete else True)
+                        if reader_components
+                        else components_identity(row)
                         if components
                         else acquisition_identity(row, complete=complete)
                         if acquisition
@@ -313,7 +331,7 @@ async def untouched(binding, operation, request, evidence=None):
         # positively revoked journal independently qualified by the owner.
         denied = evidence is not None and evidence["evidence_kind"] == DENIED_KIND
         retained = evidence is not None and evidence["evidence_kind"] == RETAINED_KIND
-        registrar = evidence is not None and evidence["evidence_kind"] in {*REVOKED_KINDS, COMPONENTS_KIND}
+        registrar = evidence is not None and evidence["evidence_kind"] in {*REVOKED_KINDS, COMPONENTS_KIND, repeated_components.KIND}
         if registrar:
             snapshot = await registrar_snapshot(
                 binding,
@@ -323,6 +341,7 @@ async def untouched(binding, operation, request, evidence=None):
                 retained_namespace=evidence["evidence_kind"] == NAMESPACE_KIND,
                 acquisition=evidence["evidence_kind"] == ACQUISITION_KIND,
                 components=evidence["evidence_kind"] == COMPONENTS_KIND,
+                reader_components=evidence["evidence_kind"] == repeated_components.KIND,
             )
             require(snapshot["revoked_bootstrap"] == evidence["revoked_bootstrap"])
         elif denied or retained:
@@ -399,7 +418,7 @@ async def prove(db, store, binding, operation, lease, call, *, settled=False):
     if settled:
         async with operation_connect(binding) as connection:
             closure = await harness("settled_bootstrap").read(connection, operation, lease, call)
-        require(evidence["evidence_kind"] in {ACQUISITION_KIND, COMPONENTS_KIND})
+        require(evidence["evidence_kind"] in {ACQUISITION_KIND, COMPONENTS_KIND, repeated_components.KIND})
     require(evidence.get("settled_bootstrap") == closure)
     authority = await run_in_threadpool(read_authority, credential[0])
     if "attempt_extension" in evidence:
@@ -467,13 +486,16 @@ async def prove(db, store, binding, operation, lease, call, *, settled=False):
     if settled:
         async with domain_connect(binding) as connection:
             journals = await connection.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", operation["workspace_id"])
-        require(len(journals) == 1)
-        harness("settled_bootstrap").journal_bound(closure, dict(journals[0]))
+        if evidence["evidence_kind"] == repeated_components.KIND:
+            harness("settled_bootstrap_repeat").journals_bound(closure, [dict(j) for j in journals])
+        else:
+            require(len(journals) == 1)
+            harness("settled_bootstrap").journal_bound(closure, dict(journals[0]))
     require(await run_in_threadpool(read_evidence, identity) == evidence)
     require(await run_in_threadpool(read_authority, credential[0]) == authority)
     require(await untouched(binding, operation, request, evidence) == artifact_digest)
     denied = evidence["evidence_kind"] == DENIED_KIND
-    registrar = evidence["evidence_kind"] in {*REVOKED_KINDS, COMPONENTS_KIND}
+    registrar = evidence["evidence_kind"] in {*REVOKED_KINDS, COMPONENTS_KIND, repeated_components.KIND}
     created = registrar and evidence["revoked_bootstrap"]["current_generation"] is not None
     return {
         "evidence_kind": evidence["evidence_kind"],
@@ -487,10 +509,12 @@ async def prove(db, store, binding, operation, lease, call, *, settled=False):
                 "revoked_bootstrap": evidence["revoked_bootstrap"],
                 "bootstrap_grants_created": created,
                 "bootstrap_journal_revoked": True,
-                "bootstrap_components_started": evidence["evidence_kind"] in {NAMESPACE_KIND, ACQUISITION_KIND, COMPONENTS_KIND},
+                "bootstrap_components_started": evidence["evidence_kind"]
+                in {NAMESPACE_KIND, ACQUISITION_KIND, COMPONENTS_KIND, repeated_components.KIND},
                 **(
                     {"bootstrap_components_retained": True, "bootstrap_admission_started": False}
-                    if evidence["evidence_kind"] == COMPONENTS_KIND else {}
+                    if evidence["evidence_kind"] in {COMPONENTS_KIND, repeated_components.KIND}
+                    else {}
                 ),
             }
             if registrar
@@ -500,6 +524,7 @@ async def prove(db, store, binding, operation, lease, call, *, settled=False):
         "issued_sessions_expired": True,
         "owner_evidence_id": evidence["record_id"],
         "owner_evidence": evidence,
+        **({"provenance_assumption": evidence["provenance_assumption"]} if "provenance_assumption" in evidence else {}),
         "source_artifact_id": p["lifecycle_artifact_id"],
         "source_artifact_sha256": artifact_digest,
         "issuance_audit_ids": sorted(str(row.id) for row in rows),

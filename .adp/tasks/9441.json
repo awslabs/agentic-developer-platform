@@ -1,0 +1,1446 @@
+{
+  "version": 2,
+  "issue": 9441,
+  "updated_at": "2026-11-01T22:55:47.291Z",
+  "node_address": "gitlab-runners-9283-r2/epic-9283/runner-completion/complete-ec2-runners",
+  "flow_id": "8ca31f07-2f00-4d1d-b5fa-6f7bf78f020b",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Give each verified group its own runnable manager and credentials",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-t5",
+        "AC-01-c3",
+        "AC-01-t6",
+        "AC-01-c4",
+        "AC-01-t7",
+        "AC-01-t8",
+        "R1-c",
+        "R1-t",
+        "R4-t"
+      ],
+      "completed": 15,
+      "total": 16
+    },
+    {
+      "id": "P2",
+      "title": "Make disposable jobs safe before they can start",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c3",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-c-wire",
+        "AC-02-c4",
+        "AC-02-t5",
+        "AC-02-t6",
+        "AC-02-t7",
+        "AC-02-t8",
+        "AC-02-c5",
+        "AC-02-t9",
+        "AC-02-c6",
+        "AC-02-t10",
+        "AC-02-c7",
+        "AC-02-t11",
+        "AC-02-t12"
+      ],
+      "completed": 19,
+      "total": 20
+    },
+    {
+      "id": "P3",
+      "title": "Bound job capacity and remove owned instances after manager loss",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-c3",
+        "AC-03-t4",
+        "AC-03-c4",
+        "AC-03-t5",
+        "R2-c",
+        "R2-t",
+        "R3-c",
+        "R3-t",
+        "R4-race-c",
+        "R4-race-t",
+        "R5-c",
+        "R5-t"
+      ],
+      "completed": 17,
+      "total": 17
+    },
+    {
+      "id": "P4",
+      "title": "Keep runner infrastructure separate from the existing GitLab instance",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P5",
+      "title": "Fail closed on credentials, TLS and missing release evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c-wire",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-05-c-clone",
+        "AC-05-t3",
+        "AC-05-t4",
+        "AC-05-t5",
+        "AC-05-t6",
+        "AC-05-t7"
+      ],
+      "completed": 9,
+      "total": 10
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Install one restricted EKS runner manager per verified group",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; unchanged in this test-only repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; unchanged in this test-only repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire each manager to its own autoscaling group, IAM role and cache",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Lock reviewed runner, helper, connector and host build artifacts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior fail-closed implementation preserved; reviewed custom artifact publication remains external.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior fail-closed implementation preserved; reviewed custom artifact publication remains external."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline Terraform and actual chart-render group isolation tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior offline evidence preserved; Terraform and render suites were not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline evidence preserved; Terraform and render suites were not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline negative tests for shared identity and cross-group resource scope",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior offline evidence preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline evidence preserved."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mocked Terraform manager-isolation and substituted-chart tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior Terraform evidence preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior Terraform evidence preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mocked two-group Terraform resource-wiring tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior Terraform evidence preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior Terraform evidence preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run offline release-checker entry-point and artifact-rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior completion status preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Provision a reviewed, hash-checked executable connector plugin before manager readiness",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; artifact publication and manager startup remain external.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; artifact publication and manager startup remain external."
+    },
+    {
+      "id": "AC-01-t6",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run executable and rendered-manager tests for plugin integrity and discovery",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [],
+      "note": "Prior completion status preserved; render and operator-reported evidence was not recollected.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved; render and operator-reported evidence was not recollected."
+    },
+    {
+      "id": "AC-01-c4",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Give manager, guard and plugin initialization bounded resource requests within the namespace quota",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; server-side admission remains AC-01-t8.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; server-side admission remains AC-01-t8."
+    },
+    {
+      "id": "AC-01-t7",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Render all manager containers and verify quota-compatible Kubernetes admission",
+      "status": "done",
+      "covers": [
+        "AC-01-c4"
+      ],
+      "files": [],
+      "note": "Prior offline render evidence preserved; not Kubernetes server-side admission.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline render evidence preserved; not Kubernetes server-side admission."
+    },
+    {
+      "id": "AC-01-t8",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Confirm corrected manager pods pass isolated Kubernetes server-side quota admission",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c4"
+      ],
+      "files": [],
+      "note": "Preserved external validation task: the operator must repeat server-side admission against the corrected render. No isolated server target was used.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved external validation task: the operator must repeat server-side admission against the corrected render. No isolated server target was used."
+    },
+    {
+      "id": "R1-c",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Pass the group-specific name through chart registration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous repair preserved unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair preserved unchanged."
+    },
+    {
+      "id": "R1-t",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify chart registration with the actual pinned Runner and manager guard",
+      "status": "done",
+      "covers": [
+        "R1-c"
+      ],
+      "files": [],
+      "note": "Prior actual Runner synthetic-HTTPS regression evidence preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior actual Runner synthetic-HTTPS regression evidence preserved; not rerun in this batch."
+    },
+    {
+      "id": "R4-t",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Retain actual rendered fixtures and verify native untagged-job registration settings",
+      "status": "done",
+      "covers": [
+        "AC-01-t1",
+        "R1-t"
+      ],
+      "files": [],
+      "note": "Previous artifact-retention task preserved unchanged; distinct from the cleanup-race finding.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give each verified group its own runnable manager and credentials"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Previous artifact-retention task preserved unchanged; distinct from the cleanup-race finding."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bootstrap pinned hosts with persistent deny-before-admission networking",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Constrain every job, helper and service container and its permitted images",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Validate private same-VPC host placement and narrowly permitted egress",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run rendered-runner and host-code tests for safe containers and initial denial",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c3"
+      ],
+      "files": [],
+      "note": "Prior offline completion status preserved; no live packet qualification.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline completion status preserved; no live packet qualification."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run host failure and daemon-restart denial tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior mocked-host completion status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior mocked-host completion status preserved."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative placement and unexpected-permissive-rule tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c3"
+      ],
+      "files": [],
+      "note": "Prior offline completion status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline completion status preserved."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative executor override and identity-exposure tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior offline evidence preserved; live inspection remains with #9291.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline evidence preserved; live inspection remains with #9291."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect authenticated immutable image delivery and non-root helper volume preparation to the actual job path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; reviewed artifact publication remains external.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; reviewed artifact publication remains external."
+    },
+    {
+      "id": "AC-02-c4",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Repair host firewall verification, reload and supported reply traffic",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Exercise corrected firewall load, restart, SSH replies, DHCP and EIC admission",
+      "status": "done",
+      "covers": [
+        "AC-02-c4"
+      ],
+      "files": [],
+      "note": "Prior mocked-host completion status preserved; not an actual host boot test.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior mocked-host completion status preserved; not an actual host boot test."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Render and test shared private GitLab, exact cache, image delivery and helper-volume positive paths",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c3",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved deployed-target task: S3 artifact publication and #9291 live Docker, cache, image and helper-volume qualification remain external.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved deployed-target task: S3 artifact publication and #9291 live Docker, cache, image and helper-volume qualification remain external."
+    },
+    {
+      "id": "AC-02-t7",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run scoped shared-ALB and private-cache render, placement and host-route tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [],
+      "note": "Prior offline completion status preserved; render and placement evidence was not recollected.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline completion status preserved; render and placement evidence was not recollected."
+    },
+    {
+      "id": "AC-02-t8",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline image-preload, helper-recipe and host-admission tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior offline completion status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline completion status preserved."
+    },
+    {
+      "id": "AC-02-c5",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Remove obsolete runtime registry placement and egress",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved."
+    },
+    {
+      "id": "AC-02-t9",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Render and reject registry-dependent runtime paths after preload",
+      "status": "done",
+      "covers": [
+        "AC-02-c5"
+      ],
+      "files": [],
+      "note": "Prior render evidence preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior render evidence preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-c6",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Scope private S3 cache DNS to runner and cache clients rather than the whole VPC",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; no AWS operation performed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; no AWS operation performed."
+    },
+    {
+      "id": "AC-02-t10",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject global S3 private DNS and verify scoped cache-client routing",
+      "status": "done",
+      "covers": [
+        "AC-02-c6"
+      ],
+      "files": [],
+      "note": "Prior negative-render evidence preserved; unaffected by this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior negative-render evidence preserved; unaffected by this repair."
+    },
+    {
+      "id": "AC-02-c7",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Restrict host SSH and DHCP ingress to the verified primary control-plane interface",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; actual EC2 boot was not verified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; actual EC2 boot was not verified."
+    },
+    {
+      "id": "AC-02-t11",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline firewall regression rejecting job-bridge SSH while preserving trusted replies",
+      "status": "done",
+      "covers": [
+        "AC-02-c7"
+      ],
+      "files": [],
+      "note": "Prior mocked-host completion status preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior mocked-host completion status preserved."
+    },
+    {
+      "id": "AC-02-t12",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Retest actual container-path SSH denial and trusted traffic in an isolated kernel",
+      "status": "done",
+      "covers": [
+        "AC-02-c7"
+      ],
+      "files": [],
+      "note": "Prior operator-reported status preserved, not reverified here. Private evidence remains unavailable; the reported check was not real EC2 boot qualification.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make disposable jobs safe before they can start"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior operator-reported status preserved, not reverified here. Private evidence remains unavailable; the reported check was not real EC2 boot qualification."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Enforce bounded one-use EC2 job capacity",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation status preserved; no production changes in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation status preserved; no production changes in this batch."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconcile only owned orphaned instances independent of the manager",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously published R4 and R5 race corrections preserved unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Previously published R4 and R5 race corrections preserved unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run lifecycle tests for success, failure, cancellation and restart",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/runners/tests/test_manager_lifecycle.py"
+      ],
+      "note": "Verified in this batch. Mechanical test-only repair makes process cleanup unconditional, tolerates only missing-process cleanup errors, and reaps the parent without weakening receipt assertions. Three fault-injection checks, 20 repeated real-subprocess runs, and all 10 lifecycle tests with 13 subtests pass. Reproduce from /work/repo using PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/tmp/adp-review-python",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Verified in this batch. Mechanical test-only repair makes process cleanup unconditional, tolerates only missing-process cleanup errors, and reaps the parent without weakening receipt assertions. Three fault-injection checks, 20 repeated real-subprocess runs, and all 10 lifecycle tests with 13 subtests pass. Reproduce from /work/repo using PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/tmp/adp-review-python"
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run mocked-AWS cleanup entry-point tests including remaining-orphan failure",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior completion status preserved; no cleanup implementation changes in this batch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved; no cleanup implementation changes in this batch."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative cleanup tests against unrelated instances and groups",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Prior completion status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Handle empty successful AWS writes and drain all stale groups before one shared deadline",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation, shared deadline and termination-request tracking preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation, shared deadline and termination-request tracking preserved."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run real transport-adapter empty-response and multi-group deadline tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c3"
+      ],
+      "files": [],
+      "note": "Prior completion status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved."
+    },
+    {
+      "id": "AC-03-c4",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Identify detached owned jobs without an Auto Scaling owner tag using verified launch provenance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; live recovery remains with #9291.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; live recovery remains with #9291."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run detached-orphan provenance and unrelated-instance negative tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c4"
+      ],
+      "files": [],
+      "note": "Prior completion status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved."
+    },
+    {
+      "id": "R2-c",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Clean detached owned jobs independently of manager heartbeat health",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previous repair preserved unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair preserved unchanged."
+    },
+    {
+      "id": "R2-t",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject surviving detached orphans after manager recovery",
+      "status": "done",
+      "covers": [
+        "R2-c"
+      ],
+      "files": [],
+      "note": "Prior regression completion status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior regression completion status preserved."
+    },
+    {
+      "id": "R3-c",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Exclude terminated inventory before active launch-provenance validation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Early terminated-record skip and terminated-ID membership reconciliation preserved unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Early terminated-record skip and terminated-ID membership reconciliation preserved unchanged."
+    },
+    {
+      "id": "R3-t",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify old terminated records cannot block current orphan cleanup",
+      "status": "done",
+      "covers": [
+        "R3-c"
+      ],
+      "files": [],
+      "note": "Prior regression completion status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior regression completion status preserved."
+    },
+    {
+      "id": "R4-race-c",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reconfirm detached ownership and membership before terminating job instances",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously published mechanical repair preserved: fresh ASG validation and bounded transition retries.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Previously published mechanical repair preserved: fresh ASG validation and bounded transition retries."
+    },
+    {
+      "id": "R4-race-t",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Exercise launch interleavings and bounded detached-instance confirmation",
+      "status": "done",
+      "covers": [
+        "R4-race-c"
+      ],
+      "files": [],
+      "note": "Prior interleaving, bounded-retry and ownership-drift regression completion status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior interleaving, bounded-retry and ownership-drift regression completion status preserved."
+    },
+    {
+      "id": "R5-c",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Retain terminated IDs until ASG membership reconciliation converges",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously published mechanical repair preserved unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Previously published mechanical repair preserved unchanged."
+    },
+    {
+      "id": "R5-t",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify terminating ASG membership cannot prevent another stale group from draining",
+      "status": "done",
+      "covers": [
+        "R5-c"
+      ],
+      "files": [],
+      "note": "Prior two-group regression completion status preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Bound job capacity and remove owned instances after manager loss"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior two-group regression completion status preserved."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Retain runners-only state and read-only platform and group discovery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; this batch changes only a lifecycle test.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep runner infrastructure separate from the existing GitLab instance"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; this batch changes only a lifecycle test."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run Terraform state-separation and post-S1 source-diff checks",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior completion status preserved; Terraform was not rerun. Live saved plans remain with #9291.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep runner infrastructure separate from the existing GitLab instance"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved; Terraform was not rerun. Live saved plans remain with #9291."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Start manager and helper with runtime-only CA and token and strict TLS",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; actual helper transfers remain external.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed on credentials, TLS and missing release evidence"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; actual helper transfers remain external."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Wire actual rendered manager readiness to verified loader output",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and registration-name repair preserved unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed on credentials, TLS and missing release evidence"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and registration-name repair preserved unchanged."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run required pytest loader, rendered manager and host suites with TLS fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion status preserved; rendered-manager tests were not rerun in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed on credentials, TLS and missing release evidence"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved; rendered-manager tests were not rerun in this batch."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run offline secret-canary and insecure-option rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Prior offline completion status preserved; no deployed state inspected.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed on credentials, TLS and missing release evidence"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline completion status preserved; no deployed state inspected."
+    },
+    {
+      "id": "AC-05-c-clone",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Route helper checkout to the verified private GitLab URL",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; live transfers remain AC-05-t7.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed on credentials, TLS and missing release evidence"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; live transfers remain AC-05-t7."
+    },
+    {
+      "id": "AC-05-t3",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Render and test private clone, artifact and LFS routes",
+      "status": "done",
+      "covers": [
+        "AC-05-c-clone"
+      ],
+      "files": [],
+      "note": "Prior offline render evidence preserved; live transfers were not qualified.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed on credentials, TLS and missing release evidence"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline render evidence preserved; live transfers were not qualified."
+    },
+    {
+      "id": "AC-05-t4",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run offline loader, release-lock and real-chart TLS-path tests",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior completion status preserved; real-chart evidence was not recollected.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed on credentials, TLS and missing release evidence"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved; real-chart evidence was not recollected."
+    },
+    {
+      "id": "AC-05-t5",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run offline API-receipt, registered-config and rendered-readiness tests",
+      "status": "done",
+      "covers": [
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion status preserved; rendered-readiness tests were not rerun.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed on credentials, TLS and missing release evidence"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion status preserved; rendered-readiness tests were not rerun."
+    },
+    {
+      "id": "AC-05-t6",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Smoke-test committed system-ID wiring with the actual pinned manager image",
+      "status": "done",
+      "covers": [
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Prior operator-reported image-test status preserved, not reverified in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed on credentials, TLS and missing release evidence"
+      },
+      "started_at": "2026-11-01T22:55:47.291Z",
+      "finished_at": "2026-11-01T22:55:47.291Z",
+      "run_id": "2542ce54-b96c-5c15-86ca-3d1a0f7d0d04",
+      "attempt": 1,
+      "checkpoint_note": "Prior operator-reported image-test status preserved, not reverified in this batch."
+    },
+    {
+      "id": "AC-05-t7",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Qualify live private clone, artifact and LFS transfers through the reviewed helper",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c-clone"
+      ],
+      "files": [],
+      "note": "Preserved deployed-target task: S3 artifact publication and #9291 protected-job transfer qualification remain external.",
+      "planStep": {
+        "id": "P5",
+        "title": "Fail closed on credentials, TLS and missing release evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved deployed-target task: S3 artifact publication and #9291 protected-job transfer qualification remain external."
+    }
+  ]
+}

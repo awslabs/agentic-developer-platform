@@ -29,6 +29,27 @@ publication happens after the SQL transition commits. Deployment of the factory,
 queue mapping and IAM transport is owned by SA15; this package does not infer
 provider credentials or a public caller from the queue payload.
 
+For Well-Architected later-task reuse, the gateway accepts an optional trusted
+`app.state.l5_wa_consumer_resolver(scope)` returning qualified
+`WellArchitectedConsumerClient` instances keyed by `product-context` and
+`engineering-insights`. The scope contains tenant, Product and project IDs;
+the gateway passes clients to result reads only when their admitted destination,
+scope and task-fencing paths match. An absent or unqualified peer cannot enable
+reuse. Worker-side publication requires separately configured, peer-admitted
+clients; the gateway resolver does not create a second publication path.
+
+For WA07 handoff, keep the revision-pinned acceptance/cost/cleanup ledger in a
+private operator store **outside this repository**. From `modules/L5-services/`,
+run `uv run --no-sync python scripts/wa07-acceptance.py --private-ledger PRIVATE_LEDGER`
+where `PRIVATE_LEDGER` is the authorized private JSON file. The checker requires
+every epic, story and scenario row, separate known/unknown ADP, provider and
+ancillary cost categories, and terminal/readback proof before marking owned
+resources removed. It prints only allowlisted acceptance, cost and resource
+states, owner aliases and blocker codes; it does not print private resource
+identities or receipt locations.
+A validated ledger is not itself installed acceptance: required blocked and
+not-run rows keep the issue incomplete until their named owners verify them.
+
 The gateway admits DevOps investigations only when a linked, ready Product
 configuration selects the exact ready binding, pinned source references and
 current execution delegation. The deployment must supply `L5_DEVOPS_WORK_QUEUE_URL`

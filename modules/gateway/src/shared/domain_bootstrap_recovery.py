@@ -3,38 +3,41 @@
 import re
 from datetime import UTC, datetime, timedelta
 
+from src.shared import domain_bootstrap_components_repeat as repeated_components
 from src.shared.domain_bootstrap_acquisition import KIND as ACQUISITION_KIND
-from src.shared.domain_bootstrap_acquisition import extension_boundary, validate_source_prefix
+from src.shared.domain_bootstrap_acquisition import extension_boundary, validate_precomponent_failures, validate_source_prefix
 from src.shared.domain_bootstrap_boundary import qualified_source, validate_attempt_extension
 from src.shared.domain_bootstrap_components import KIND as COMPONENTS_KIND
 from src.shared.domain_bootstrap_components import validate as validate_components
 from src.shared.domain_bootstrap_components import validate_source as validate_components_source
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import validate_denial
+from src.shared.domain_bootstrap_evidence import IDENTITY as IDENTITY
+from src.shared.domain_bootstrap_evidence import framing, record_id
 from src.shared.domain_bootstrap_retained import KIND as RETAINED_KIND
 from src.shared.domain_bootstrap_retained import validate_retained
 from src.shared.domain_bootstrap_revoked import KINDS as REVOKED_KINDS
 from src.shared.domain_bootstrap_revoked import NAMESPACE_KIND, validate_revoked
-from src.shared.domain_provider_contract import digest
-
-IDENTITY = ("org_id", "workspace_id", "operation_id", "plan_digest", "source_key", "source_fence")
 
 
-def record_id(value):
-    return "sppr1:bootstrap:" + digest({key: value[key] for key in IDENTITY})
+def validate(value, *, require_fresh=True):
+    from src.internal.domain_operation_store import harness
 
-
-def validate(value):
+    harness("bootstrap_provenance_assumption").validate_owner(value)
+    framing(value, require_fresh=require_fresh)
     source = qualified_source(value.get("source_image", ""))
     checked = datetime.fromisoformat(value["checked_at"])
     expiry = datetime.fromisoformat(value["expires_at"])
     if (
         value.get("version") != 1
-        or value.get("evidence_kind") not in {"bootstrap-journal-barrier-v1", DENIED_KIND, RETAINED_KIND, COMPONENTS_KIND, *REVOKED_KINDS}
+        or value.get("evidence_kind")
+        not in {"bootstrap-journal-barrier-v1", DENIED_KIND, RETAINED_KIND, COMPONENTS_KIND, repeated_components.KIND, *REVOKED_KINDS}
         or value.get("record_id") != record_id(value)
         or checked.tzinfo is None
         or expiry.tzinfo is None
-        or not checked <= datetime.now(UTC) < expiry <= checked + timedelta(hours=1)
+        or not checked <= datetime.now(UTC)
+        or not checked < expiry <= checked + timedelta(hours=1)
+        or (require_fresh and not datetime.now(UTC) < expiry)
         or source is None
         or value.get("source_revision") != source["revision"]
         or value.get("source_hashes") != source["hashes"]
@@ -61,7 +64,10 @@ def validate(value):
         )
     ):
         raise ValueError("bootstrap source boundary is unavailable or expired")
-    if value["evidence_kind"] == COMPONENTS_KIND:
+    if value["evidence_kind"] == repeated_components.KIND:
+        repeated_components.validate_source(source)
+        repeated_components.validate(value)
+    elif value["evidence_kind"] == COMPONENTS_KIND:
         validate_components_source(source)
         validate_components(value)
     elif value["evidence_kind"] in REVOKED_KINDS:
@@ -72,6 +78,7 @@ def validate(value):
         if value["evidence_kind"] == ACQUISITION_KIND and source.get("acquisition_prefix") is not True:
             raise ValueError("source lacks grant acquisition qualification")
         validate_revoked(value)
+        validate_precomponent_failures(source, value, value["revoked_bootstrap"]["journals"])
         if value["evidence_kind"] == ACQUISITION_KIND:
             for journal in value["revoked_bootstrap"]["journals"]:
                 if "acquisition_prefix" in journal:
@@ -91,7 +98,7 @@ def validate(value):
 
         closure = harness("settled_bootstrap").validate(value["settled_bootstrap"])
         if (
-            value["evidence_kind"] not in {ACQUISITION_KIND, COMPONENTS_KIND}
+            value["evidence_kind"] not in {ACQUISITION_KIND, COMPONENTS_KIND, repeated_components.KIND}
             or any(closure["operation"][k] != value[k] for k in ("operation_id", "org_id", "workspace_id", "plan_digest"))
             or closure["call"]["idempotency_key"] != value["source_key"]
             or closure["call"]["fence_token"] != value["source_fence"]

@@ -1,3 +1,4 @@
+# ruff: noqa: F811 -- imported pytest fixtures are injected by name.
 """Project caps cover durable provider calls and survive interrupted dispatch."""
 
 from dataclasses import replace
@@ -17,10 +18,14 @@ from src.shared.models.budget import BudgetConfig
 from src.shared.models.organization import Organization, User
 from src.shared.models.usage import UsageLog
 from tests.budget.test_metering_scope_admission import BODY, admission_for, context, prepare
+from tests.budget.test_metering_scope_admission import journal as journal
+from tests.budget.test_metering_scope_admission import metering_db as metering_db
 from tests.budget.test_metering_settlement_receipts import DESTINATION, complete
 from tests.proxy.test_mantle_metering_admission import MODEL
 
-pytest_plugins = ("tests.budget.test_metering_scope_admission",)
+# Bind fixtures locally: when their test module is collected before this one,
+# registering it later as a plugin does not make its fixtures globally visible.
+pytest_plugins = ("tests.migrations.conftest_postgres",)
 
 
 async def setup_project(admission):

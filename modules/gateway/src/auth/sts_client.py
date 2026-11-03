@@ -151,6 +151,7 @@ class STSClient:
         external_id: str | None = None,
         *,
         tags: list[dict[str, str]] | None = None,
+        session_policy: str | None = None,
     ) -> dict[str, Any]:
         """
         Assume an AWS IAM role.
@@ -190,6 +191,8 @@ class STSClient:
             params["ExternalId"] = external_id
         if tags is not None:
             params["Tags"] = tags
+        if session_policy is not None:
+            params["Policy"] = session_policy
 
         try:
             loop = asyncio.get_event_loop()
@@ -220,6 +223,7 @@ class STSClient:
         user_id: str,
         agent_id: str,
         task_id: str,
+        session_policy: str | None = None,
     ) -> dict[str, Any]:
         """Broker an ADP-created workspace role using authorized stored metadata.
 
@@ -254,6 +258,7 @@ class STSClient:
                 {"Key": "adp:task_id", "Value": task_id},
                 {"Key": "adp:persona", "Value": agent_id},
             ],
+            **({"session_policy": session_policy} if session_policy is not None else {}),
         )
         credentials = response.get("Credentials")
         required = ("AccessKeyId", "SecretAccessKey", "SessionToken", "Expiration")

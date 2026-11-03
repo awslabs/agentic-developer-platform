@@ -6,11 +6,12 @@ from sqlalchemy import create_engine, inspect, select, text
 
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def test_profile_claims_and_retry_receipts_join_without_rewriting_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["166_l5_wa_generation"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("157_merge_wa_finops_inquiry").down_revision == (
         "156_merge_wa_publication_retry",
         "156_l5_finops_inquiry",
@@ -59,13 +60,13 @@ def test_upgrade_from_either_parent_preserves_claims_and_retry_history(pg_url, p
                     expected_model.__table__.columns.keys()
                 )
             assert connection.execute(select(model)).mappings().one() == before
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
 
         refused = run_alembic(pg_url, "downgrade", "154_l5_finops_ownership")
         assert refused.returncode != 0
-        assert "The L5 release retains work history and cannot safely be reversed" in refused.stderr
+        assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert connection.execute(select(model)).mappings().one() == before
     finally:
         engine.dispose()

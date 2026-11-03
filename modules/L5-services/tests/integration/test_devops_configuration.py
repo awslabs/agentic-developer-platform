@@ -17,8 +17,8 @@ from src.internal.l5_credential_routes import L5WorkPermit, get_l5_work_authoriz
 from src.products.models import ProductSourceBinding
 from src.products.source_snapshots import store_snapshot
 from tests.products.test_l5_snapshots import snapshot_fixture
-from tests.products.conftest import source_member
-from test_configuration import configuration_scenario
+from tests.products.conftest import source_member as source_member
+from test_configuration import configuration_scenario as configuration_scenario
 
 
 @pytest.fixture
@@ -69,10 +69,21 @@ async def test_configuration_readiness(devops_readiness_scenario):
         assert (await client.get(path)).json() == configuration
         checked = await client.post(path + "/check")
         assert checked.status_code == 200, checked.text
-        assert checked.json()["gaps"] == configuration["gaps"]
-        assert missing in checked.json()["gaps"]
-        assert all(gap.startswith(capability + ".") for gap in checked.json()["gaps"])
-        assert checked.json()["ready"] is False and checked.json()["provider_contacted"] is False
+        expected = {"ready": False, "gaps": configuration["gaps"],
+                    "provider_contacted": False, "integrations": []}
+        if capability == "investigation":
+            expected.update(
+                gaps=["configuration_disabled_or_unlinked", *configuration["gaps"]],
+                scope=configuration["scope"], configuration_id=configuration["configuration_id"],
+                configuration_revision=configuration["revision"], configuration_hash=configuration["hash"],
+                capability="investigation",
+            )
+        else:
+            # Sibling capabilities retain their own readiness contract.
+            assert "capability" not in checked.json() and "configuration_hash" not in checked.json()
+        assert checked.json() == expected
+        assert missing in configuration["gaps"]
+        assert all(gap.startswith(capability + ".") for gap in configuration["gaps"])
     assert scenario["provider_attempts"] == []
 
 
@@ -385,11 +396,130 @@ async def test_delegation_denial(devops_denial_scenario, test_client, db_session
 
 
 @pytest.fixture
-async def devops_portability_scenario(configuration_scenario):
+async def devops_portability_scenario(configuration_scenario, monkeypatch):
     scenario = configuration_scenario
     first_actor, second_actor = scenario["actors"]
     first = await scenario["prepare"](first_actor, "portable-first", "internal", ["devops"])
     second = await scenario["prepare"](second_actor, "portable-second", "confidential", ["devops"])
+
+    from dataclasses import asdict
+    from uuid import uuid4
+
+    from l5_services.adapters.devops.spaces import SpaceSelection
+    from l5_services.devops.resource_scope import ResourceSelection, policy_digest
+    from l5_services.models.binding import Binding
+    from l5_services.models.devops_space import DevopsSpaceIntent
+    from src import l5_devops_access_policy, l5_integration
+    from src.auth.aws_connection_authority import connection_binding
+
+    source_connections = l5_integration.authorized_connections
+
+    async def owned_connections(db, actor):
+        credentials = (await db.scalars(select(UserCredential).where(
+            UserCredential.org_id == actor.org_id, UserCredential.user_id == actor.user_id,
+            UserCredential.service == "aws",
+        ))).all()
+        return [*await source_connections(db, actor), *[
+            ({"provider": "aws", "connection_ref": {"kind": "credential", "id": row.id}}, row)
+            for row in credentials]]
+
+    monkeypatch.setattr(l5_integration, "authorized_connections", owned_connections)
+    monkeypatch.setattr(l5_devops_access_policy.SecretsManagerHelper, "current_version_id", lambda *_: "revision-1")
+
+    async def select_retained_policy(product, region, capability):
+        """Select an API-produced reference backed by retained offline association evidence."""
+        actor = product["actor"]
+        scenario["switch"](actor)
+        client = scenario["client"]
+        path = product["profile_path"] + "/services/devops/configuration"
+        account = "123456789012" if actor == first_actor else "210987654321"
+        role = f"arn:aws:iam::{account}:role/portable-hosting"
+        credential_id = str(uuid4())
+        connection = {"tenant_id": actor.org_id, "project_id": product["project_id"],
+                      "source_connection_id": credential_id, "record_type": "connection",
+                      "record_id": credential_id, "record_revision": "revision-1"}
+        scenario["permissions"][(actor.org_id, product["project_id"])].add((credential_id, credential_id))
+        async with scenario["sessions"]() as db:
+            credential = UserCredential(
+                id=credential_id, org_id=actor.org_id, user_id=actor.user_id, service="aws",
+                credential_type="aws_role", label="portable-" + product["project_id"],
+                secret_arn=f"arn:aws:secretsmanager:us-east-1:{account}:secret:portable-fixture",
+                aws_external_id="offline-fixture", aws_verified_at=datetime.now(UTC),
+                aws_verification_attempt=str(uuid4()), aws_verified_version_id="revision-1",
+                scopes={"account_id": account, "role_arn": role, "status": "verified"},
+            )
+            db.add(credential)
+            await db.flush()
+            credential.aws_verified_binding = connection_binding(credential)
+            await db.commit()
+        choices = {"service_id": "devops", "capabilities": [capability], "enabled": False,
+                   "triggers": [], "devops": {"space_mode": "create", "region": region,
+                   "hosting_connection_ref": connection, "accounts": [], "integrations": []}}
+        created = await client.put(path, json=choices, headers={
+            "Idempotency-Key": "portable_retained_draft_0001", "If-None-Match": "*"})
+        assert created.status_code == 201, created.text
+        configuration = created.json()
+        selection = SpaceSelection(actor.org_id, product["product_id"], product["project_id"],
+                                   str(uuid4()), account, region)
+        resource = ResourceSelection(account, region, f"arn:aws:iam::{account}:role/portable-resources",
+            role, {**connection, "record_type": "credential"}, "lambda",
+            resource_arn=f"arn:aws:lambda:{region}:{account}:function:portable",
+            telemetry_arn=f"arn:aws:logs:{region}:{account}:log-group:/aws/lambda/portable:*")
+        policy_snapshot = {"version": 1, "role_arn": resource.role_arn, "selected_resources": {
+            "lambda:GetFunction": [resource.resource_arn], "logs:FilterLogEvents": [resource.telemetry_arn]}}
+        operation_id = str(uuid4())
+        observation = {"status": "verifying", "account_id": account, "region": region,
+            "role_arn": resource.role_arn, "resource_selection": asdict(resource),
+            "native_space_id": "portable-space", "space_fingerprint": selection.fingerprint(),
+            "scope_fingerprint": resource.fingerprint(), "association_id": str(uuid4()),
+            "association_status": "valid", "effective_scope": {"trust": "selected_space",
+            "policy_snapshot": policy_snapshot, "policy_sha256": policy_digest(policy_snapshot)},
+            "checked_at": datetime.now(UTC).isoformat(),
+            "expires_at": (datetime.now(UTC) + timedelta(minutes=10)).isoformat()}
+        async with scenario["sessions"]() as db:
+            db.add_all([
+                Binding(tenant_id=actor.org_id, binding_id=selection.binding_id,
+                    configuration_id=configuration["configuration_id"], product_id=product["product_id"],
+                    project_id=product["project_id"], service_id="devops", scope=configuration["scope"],
+                    revision=1, generation=1, state="ready", ownership="adopted", connection_ref=connection,
+                    connection_key=credential_id, native_key=selection.binding_id,
+                    native_resource_ref={"record_type": "agent_space", "source_connection_id": credential_id,
+                                         "record_id": "portable-space"},
+                    provider_identity={"account_id": account, "region": region, "role_arn": role}, readiness=[], gaps=[]),
+                DevopsSpaceIntent(tenant_id=actor.org_id, operation_id=operation_id, selection=asdict(selection),
+                    configuration_revision=configuration["revision"], intent_hash=configuration["hash"],
+                    state="ready", native_space_id="portable-space", ownership="adopted",
+                    scope_fingerprint=selection.fingerprint(), resource_observation=observation),
+            ])
+            await db.commit()
+        policy_read = await client.get(product["profile_path"] +
+            f"/services/devops/bindings/{selection.binding_id}/access-policy")
+        assert policy_read.status_code == 200, policy_read.text
+        policy = policy_read.json()["policy_ref"]
+        scenario["permissions"][(actor.org_id, product["project_id"])].add((
+            policy["source_connection_id"], policy["record_id"]))
+        assert policy["record_id"] == operation_id and len(policy["record_revision"]) == 64
+        assert policy_read.json()["native_readiness"] == "verifying"
+        invented = await client.put(path, json={"devops": {**choices["devops"],
+            "access_policy_ref": {**policy, "record_id": str(uuid4())}}}, headers={
+            "Idempotency-Key": "portable_invented_policy_0001", "If-Match": created.headers["etag"]})
+        assert invented.status_code == 404
+        assert (await client.get(path)).json() == configuration
+        profile = (await client.get(product["profile_path"])).json()
+        selected = await client.patch(product["profile_path"] + "/configuration", json={"configuration": {
+            **profile["configuration"], "advanced": {**profile["configuration"].get("advanced", {}),
+                                                       "agent_policy_ref": policy}}}, headers={
+            "Idempotency-Key": "portable_verified_policy_profile_" + product["project_id"],
+            "If-Profile-Revision": str(profile["revision"])})
+        assert selected.status_code == 200, selected.text
+        refreshed = await client.post(path + "/refresh", json={"profile_ref": {
+            **configuration["settings"]["profile_ref"], "record_revision": str(selected.json()["revision"])}}, headers={
+            "Idempotency-Key": "portable_verified_policy_refresh_0001", "If-Match": created.headers["etag"]})
+        assert refreshed.status_code == 200, refreshed.text
+        saved = await client.put(path, json={"devops": {**choices["devops"], "access_policy_ref": policy}}, headers={
+            "Idempotency-Key": "portable_verified_policy_select_0001", "If-Match": refreshed.headers["etag"]})
+        assert saved.status_code == 200, saved.text
+        return saved, policy, selected.json()["revision"], connection
 
     async def prepare_sibling():
         scenario["switch"](first_actor)
@@ -404,39 +534,35 @@ async def devops_portability_scenario(configuration_scenario):
         sibling_profile_path = f"/v1/products/{first['product_id']}/projects/{sibling_id}"
         environment = first["references"][0] | {
             "project_id": sibling_id, "record_type": "environment", "record_id": "portable-sibling-environment"}
-        policy = first["references"][1] | {
-            "project_id": sibling_id, "record_type": "policy", "record_id": "portable-sibling-policy"}
         scenario["permissions"][(first_actor.org_id, sibling_id)] = {
-            (reference["source_connection_id"], reference["record_id"]) for reference in (environment, policy)}
+            (environment["source_connection_id"], environment["record_id"])}
         current_sibling = (await client.get(sibling_profile_path)).json()
         selected = await client.patch(sibling_profile_path + "/configuration", json={"configuration": {
             "selected_capabilities": [{"capability": "devops", "ownership_mode": "managed"}],
-            "advanced": {"environments": [environment], "agent_policy_ref": policy}}}, headers={
+            "advanced": {"environments": [environment]}}}, headers={
             "Idempotency-Key": "portable_sibling_profile_0001",
             "If-Profile-Revision": str(current_sibling["revision"])})
         assert selected.status_code == 200, selected.text
-        return sibling_id, sibling_profile_path + "/services/devops/configuration", environment, policy, selected.json()["revision"]
+        sibling_product = {"actor": first_actor, "product_id": first["product_id"],
+                           "project_id": sibling_id, "profile_path": sibling_profile_path}
+        return sibling_product, environment
 
-    return scenario, first, second, prepare_sibling
+    return scenario, first, second, prepare_sibling, select_retained_policy
 
 
 @pytest.mark.asyncio
 async def test_project_configuration(devops_portability_scenario):
-    scenario, first, second, prepare_sibling = devops_portability_scenario
+    scenario, first, second, prepare_sibling, select_retained_policy = devops_portability_scenario
     client = scenario["client"]
     first_actor, second_actor = scenario["actors"]
     saved = []
     for product, region in ((first, "example-region-one"), (second, "example-region-two")):
         scenario["switch"](product["actor"])
         environment = product["references"][0] | {"record_type": "environment"}
-        policy = product["references"][1] | {"record_type": "policy",
-                                             "record_id": "policy-" + product["project_id"]}
-        scenario["permissions"][(product["actor"].org_id, product["project_id"])].add((
-            policy["source_connection_id"], policy["record_id"]))
         current_profile = (await client.get(product["profile_path"])).json()
         patch = await client.patch(product["profile_path"] + "/configuration", json={"configuration": {
             **current_profile["configuration"], "advanced": {
-                "environments": [environment], "agent_policy_ref": policy}}}, headers={
+                "environments": [environment]}}}, headers={
             "Idempotency-Key": "portable_profile_source_0001",
             "If-Profile-Revision": str(current_profile["revision"])})
         assert patch.status_code == 200, patch.text
@@ -455,20 +581,15 @@ async def test_project_configuration(devops_portability_scenario):
             "Idempotency-Key": "portable_foreign_source_0001", "If-None-Match": "*"})
         assert denied.status_code == 404
         assert (await client.get(path)).status_code == 404
-        response = await client.put(path, json={"service_id": "devops", "capabilities": ["investigation"],
-            "enabled": False, "triggers": [], "devops": {
-                "space_mode": "create", "region": region, "access_policy_ref": policy,
-                "accounts": [], "integrations": []}},
-            headers={"Idempotency-Key": "portable_configuration_0001", "If-None-Match": "*"})
-        assert response.status_code == 201, response.text
+        response, policy, policy_profile_revision, hosting = await select_retained_policy(product, region, "investigation")
         configuration = response.json()
         assert configuration["scope"]["product_id"] == product["product_id"]
         assert configuration["scope"]["project_id"] == product["project_id"]
         assert configuration["settings"]["devops"]["region"] == region
         assert configuration["settings"]["devops"]["access_policy_ref"] == policy
-        assert configuration["settings"]["profile_ref"]["record_revision"] == str(patch.json()["revision"])
+        assert configuration["settings"]["profile_ref"]["record_revision"] == str(policy_profile_revision)
         assert configuration["settings"]["source_refs"] == [environment]
-        assert "hosting_connection_ref" not in configuration["settings"]["devops"]
+        assert configuration["settings"]["devops"]["hosting_connection_ref"] == hosting
         assert "connection_ref" not in configuration["settings"]
         assert configuration["handoff_state"] == "linked"
         assert (await client.get(path)).json() == configuration
@@ -479,7 +600,16 @@ async def test_project_configuration(devops_portability_scenario):
                 "record_id": "ADP", "record_revision": "1"}}}, headers={
             "Idempotency-Key": "portable_no_platform_default_0001",
             "If-Match": response.headers["etag"]})
-        assert forbidden_default.status_code == 404
+        assert forbidden_default.status_code == 409
+        assert forbidden_default.json()["detail"]["code"] == "access_policy_selection_changed"
+        unpinned_default = await client.put(path, json={"devops": {
+            **{key: value for key, value in configuration["settings"]["devops"].items()
+               if key != "access_policy_ref"}, "hosting_connection_ref": {
+                "tenant_id": product["actor"].org_id, "project_id": product["project_id"],
+                "source_connection_id": "adp.profile", "record_type": "connection",
+                "record_id": "ADP", "record_revision": "1"}}}, headers={
+            "Idempotency-Key": "portable_no_unpinned_default_0001", "If-Match": response.headers["etag"]})
+        assert unpinned_default.status_code == 404
         assert (await client.get(path)).json() == configuration
         checked = await client.post(path + "/check")
         assert checked.json()["ready"] is False and checked.json()["provider_contacted"] is False
@@ -493,15 +623,13 @@ async def test_project_configuration(devops_portability_scenario):
     scenario["switch"](first_actor)
     assert (await client.get(saved[1][0])).status_code == 404
     assert (await client.get(saved[0][0])).json()["settings"]["devops"]["region"] == "example-region-one"
-    sibling_id, sibling_path, sibling_environment, sibling_policy, sibling_revision = await prepare_sibling()
+    sibling, sibling_environment = await prepare_sibling()
+    sibling_id = sibling["project_id"]
+    sibling_path = sibling["profile_path"] + "/services/devops/configuration"
     sibling_options = await client.get(sibling_path + "/options")
     assert sibling_options.status_code == 200 and sibling_options.json()["sources"] == [sibling_environment]
-    sibling_saved = await client.put(sibling_path, json={
-        "service_id": "devops", "capabilities": ["release_readiness"], "enabled": False,
-        "triggers": [], "devops": {"space_mode": "create", "region": "example-region-three",
-                                  "access_policy_ref": sibling_policy, "accounts": [], "integrations": []}}, headers={
-        "Idempotency-Key": "portable_sibling_configuration_0001", "If-None-Match": "*"})
-    assert sibling_saved.status_code == 201, sibling_saved.text
+    sibling_saved, sibling_policy, sibling_revision, _ = await select_retained_policy(
+        sibling, "example-region-three", "release_readiness")
     assert sibling_saved.json()["handoff_state"] == "linked"
     assert sibling_saved.json()["scope"]["project_id"] == sibling_id
     assert sibling_saved.json()["settings"]["source_refs"] == [sibling_environment]
@@ -533,19 +661,33 @@ async def test_integration_limits_reach_gateway_configuration_check():
 
     selection, evidence, native = await readiness_fixture()
     selection["event_support"] = True
-    settings = {"devops": {"integrations": [selection]}}
+    # Exercise repository/pipeline integration limits through the release path,
+    # independently of Investigation's manual binding/owner-consent preflight.
+    settings = {"service_id": "devops", "capabilities": ["release_readiness"], "enabled": True,
+                "visibility": "only_me", "source_refs": [*selection["repository_refs"], *selection["workflow_refs"]],
+                "devops": {"integrations": [selection]}}
+    configuration = Configuration(
+        tenant_id="tenant-example", configuration_id="integration-limits", product_id="product",
+        project_id="alpha", service_id="devops", relationship_revision="1", owner_id="owner-example",
+        current_revision=3, handoff_state="linked",
+    )
+    version = ConfigurationVersion(
+        tenant_id=configuration.tenant_id, configuration_id=configuration.configuration_id, revision=3,
+        state="ready", gaps=[], settings=settings, inherited_fields=[], hash="c" * 64,
+    )
     backend = object.__new__(GatewayConfigurationBackend)
     backend.store = SimpleNamespace(tenant_id="tenant-example")
 
     async def current(product_id, project_id, service_id):
         assert (product_id, project_id, service_id) == ("product", "alpha", "devops")
-        return (SimpleNamespace(handoff_state="linked"),
-                SimpleNamespace(state="ready", gaps=[], revision=3, settings=settings))
+        return configuration, version
 
     backend.current = current
     backend.devops_integration_observer = None
     missing = await backend.check("product", "alpha", "devops")
     assert missing["ready"] is False and missing["provider_contacted"] is False
+    assert "capability" not in missing and "configuration_hash" not in missing
+    assert missing["gaps"] == ["integration_not_ready"]
     assert missing["integrations"][0]["reason"] == "integration_readback_missing"
 
     calls = []
@@ -560,9 +702,13 @@ async def test_integration_limits_reach_gateway_configuration_check():
     native["connection_mode"] = "pat"
     unsupported = await backend.check("product", "alpha", "devops")
     assert unsupported["ready"] is False and unsupported["provider_contacted"] is True
+    assert unsupported["gaps"] == ["integration_not_ready"]
     assert unsupported["integrations"][0]["events"]["reason"] == "pat_events_unavailable"
     native["connection_mode"] = "app"
-    assert (await backend.check("product", "alpha", "devops"))["ready"] is True
+    ready = await backend.check("product", "alpha", "devops")
+    assert ready["ready"] is True and ready["gaps"] == []
+    assert "capability" not in ready and "configuration_hash" not in ready
     native["indexing"] = {"status": "uploaded"}
-    assert (await backend.check("product", "alpha", "devops"))["ready"] is False
+    unindexed = await backend.check("product", "alpha", "devops")
+    assert unindexed["ready"] is False and unindexed["gaps"] == ["integration_not_ready"]
     assert calls == [("tenant-example", "product", "alpha", 3)] * 3

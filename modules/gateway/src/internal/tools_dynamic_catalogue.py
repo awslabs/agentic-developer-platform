@@ -138,6 +138,15 @@ def target_binding(gateway_id: str, target: dict, gateway: dict, *, metadata_onl
     }
 
 
+def atlassian_tool_names():
+    names = {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
+    if os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true":
+        names.update({"create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"})
+    if os.environ.get("ADP_TOOLS_ATLASSIAN_SYSTEM_ENABLED") == "true":
+        names.add("get_project_context")
+    return names
+
+
 def validate_tools(tools: list, *, namespace=None) -> list:
     max_bytes = 8 * MAX_BYTES + 8192 if namespace == "atlassian" else MAX_BYTES
     if not isinstance(tools, list) or not tools or len(tools) > MAX_TOOLS or len(canonical(tools)) > max_bytes:
@@ -260,17 +269,9 @@ def read_catalogue(gateway_id: str, target: dict, gateway: dict) -> list | None:
                 binding["target_name"] != "atlassian"
                 or type(record.get("tool_digests")) is not dict
                 or type(record.get("tool_order")) is not list
-                or len(record["tool_order"]) != (8 if os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true" else 4)
+                or len(record["tool_order"]) != len(atlassian_tool_names())
                 or set(record["tool_order"]) != set(record["tool_digests"])
-                or set(record["tool_digests"])
-                != (
-                    {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
-                    | (
-                        {"create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"}
-                        if os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true"
-                        else set()
-                    )
-                )
+                or set(record["tool_digests"]) != atlassian_tool_names()
             ):
                 return None
             tools = []
@@ -294,9 +295,7 @@ def read_catalogue(gateway_id: str, target: dict, gateway: dict) -> list | None:
         if binding["target_name"] == "atlassian":
             writes = os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_ENABLED") == "true"
             expected = os.environ.get("ADP_TOOLS_ATLASSIAN_WRITES_SHA256" if writes else "ADP_TOOLS_ATLASSIAN_READS_SHA256", "")
-            names = {"search_jira", "get_jira_issue", "search_confluence", "get_confluence_page"}
-            if writes:
-                names.update({"create_jira_issue", "update_jira_issue", "comment_jira_issue", "transition_jira_issue"})
+            names = atlassian_tool_names()
             if not re.fullmatch(r"[a-f0-9]{64}", expected) or digest != expected or {tool["name"] for tool in tools} != names:
                 return None
         return tools

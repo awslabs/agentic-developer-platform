@@ -239,6 +239,31 @@ def request_body(*, claims_update=None, release=None, connection=None, operation
     }
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write_consent", [False, True])
+async def test_tool_identity_lookup_preserves_consent_scopes_and_site_authorization(authority, write_consent):
+    client, db, credential, binding, _ = authority
+    consent_scopes = list(atlassian_mcp_routes.WRITE_SCOPES if write_consent else atlassian_mcp_routes.SCOPES)
+    credential.scopes = {"oauth_scopes": consent_scopes}
+    binding.credential_digest = credential_digest(credential)
+    binding.observed_scopes = ["read:me", "read:account", "read:jira:agent-interface", "search:jira:agent-interface"]
+    binding.observed_resources = [{"site_id": "site-1", "scopes": ["read:jira:agent-interface", "search:jira:agent-interface"]}]
+    await db.commit()
+
+    admitted = client.post("/internal/v1/tool-adapters/authorize", json=request_body())
+    assert admitted.status_code == 200, admitted.text
+    # Identity indexes the saved OAuth grant by its original requested scopes.
+    # The narrower scopes returned for this Jira site identify a different grant.
+    assert admitted.json()["context"]["scopes"] == consent_scopes
+    assert admitted.json()["context"]["site_id"] == "site-1"
+
+    binding.observed_resources = [{"site_id": "site-1", "scopes": ["search:jira:agent-interface"]}]
+    await db.commit()
+    refused = client.post("/internal/v1/tool-adapters/authorize", json=request_body())
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["error"] == "connection_changed"
+
+
 def write_request_body(operation):
     body = request_body(operation=operation)
     envelope = json.loads(base64.urlsafe_b64decode(body["signed_assertion"] + "=="))
@@ -626,6 +651,7 @@ async def test_gateway_lists_and_calls_all_pinned_multi_page_reads(authority, re
 
     catalogue_state = request.getfixturevalue(deployed.__name__)
     root = Path(__file__).resolve().parents[4]
+    monkeypatch.syspath_prepend(str(root / "modules/tools"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/facade"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/adapters"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/interceptor"))
@@ -808,9 +834,10 @@ async def test_gateway_lists_and_calls_all_pinned_multi_page_reads(authority, re
                     raise ProviderResponseError("provider_unavailable")
             return ProviderTransport.send(self, method, params, token)
 
-    def provider_read(token, alias, arguments, pins, *, deadline):
+    def provider_read(token, alias, arguments, pins, *, deadline, reviewed_schemas=None):
+        assert reviewed_schemas == config.observation.read_schemas
         transport = FaultTransport if fault_state["name"] is not None else ProviderTransport
-        return read_tool(token, alias, arguments, pins, deadline=deadline, transport_factory=transport)
+        return read_tool(token, alias, arguments, pins, deadline=deadline, transport_factory=transport, reviewed_schemas=reviewed_schemas)
 
     async def identity(admission, configuration):
         assert admission.context.canonical_user_id == "alice" and admission.context.site_id == site_state["id"]
@@ -1312,6 +1339,7 @@ async def test_cached_or_forged_atlassian_read_is_denied_before_provider(authori
     import httpx
 
     root = Path(__file__).resolve().parents[4]
+    monkeypatch.syspath_prepend(str(root / "modules/tools"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/facade"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/adapters"))
     monkeypatch.syspath_prepend(str(root / "modules/tools/interceptor"))
@@ -1368,10 +1396,11 @@ async def test_cached_or_forged_atlassian_read_is_denied_before_provider(authori
 
     provider_calls = []
 
-    def provider_read(token, alias, arguments, pins, *, deadline):
+    def provider_read(token, alias, arguments, pins, *, deadline, reviewed_schemas=None):
         assert token == "fixture-transient-token" and alias == "get_jira_issue"
         assert arguments == {"cloudId": "site-1", "id": "fixture-id"}
         assert pins == config.observation.read_schemas_sha256 and deadline > time.monotonic()
+        assert reviewed_schemas == config.observation.read_schemas
         provider_calls.append(alias)
         return {"structuredContent": {"id": "JIRA-ISSUE-42"}}
 
@@ -2141,7 +2170,7 @@ async def test_jira_reconciliation_requires_signed_original_generation_and_curre
     granted = send()
     assert granted.status_code == 200, granted.text
     assert granted.json()["purpose"] == "reconcile"
-    assert granted.json()["context"]["scopes"] == ["read:jira:agent-interface"]
+    assert granted.json()["context"]["scopes"] == credential.scopes["oauth_scopes"]
     assert granted.json()["binding"]["release"]["backend_generation"] == 1
     for denied in (
         send(arguments={"cloudId": "site-2", "issueIdOrKey": "ISSUE-42"}),

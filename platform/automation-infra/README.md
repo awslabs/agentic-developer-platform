@@ -371,6 +371,14 @@ networking disabled, and only that project's declared artifact prefix is
 writable. The publishing dispatcher updates only the exact worker build-tag
 parameter; no Docker daemon is mounted into the protected ARC runner.
 
+L5 Transform image publication alone uses an isolated `ubuntu-24.04` hosted
+runner because ARC has no Docker daemon. The job still requires protected main,
+the selected deployment environment, OIDC authority and reviewed source checks.
+All other L5 publication, installation, diagnostics and qualification jobs stay
+on ARC. A hosted assignment failure reports the exact run/attempt and requires
+repairing the reported runner availability; it never attaches Docker to ARC or
+falls back to forwarding cloud credentials to a remote builder.
+
 The GitLab required PR check executes the real handler/helper unit contracts
 without live credentials. Deployed webhook-contract and fleet checks run on
 protected main with the checks identity. Configure their exact
@@ -500,6 +508,60 @@ only through SSM for the trusted-image parameter. Rollout preserves that
 parameter's existing encryption key. Kubernetes RBAC names the worker templates and gateway config;
 it grants neither cluster administration nor IAM mutation. Bootstrap this once
 per deployment target before enabling automatic releases.
+
+Keep this RBAC manifest current when upgrading the rollout script. Writer
+discovery requires namespace-wide `get`/`list` for Deployments, ReplicaSets and
+Pods in `adp-gateway`, so an unregistered process cannot escape inspection.
+Deployment `patch` remains restricted to `bedrockgateway` and the optional
+`chat-sandbox-gateway`. Existing Pod exec permissions are unchanged; no Secret,
+ServiceAccount, Role or cluster-wide permission is added.
+
+For each additional writer in the protected `ADP_GATEWAY_WRITER_INVENTORY`, an
+operator must install an explicit supplemental grant in the same namespace.
+Review the inventory's Deployment name and live UID first; replace the example
+name below with only the enrolled Deployment names. Kubernetes RBAC binds names;
+the rollout separately enforces the inventory's UID, container and entrypoint
+before changing trust. Do not grant wildcard Deployment mutation or grant the
+release identity permission to install its own RBAC. Save the target-specific
+manifest privately, review its server dry run and diff, and apply it using the
+operator's existing authorized identity:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: adp-worker-release-enrolled-writers
+  namespace: adp-gateway
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [operator-gateway]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adp-worker-release-enrolled-writers
+  namespace: adp-gateway
+subjects:
+  - kind: Group
+    name: adp:worker-release
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: adp-worker-release-enrolled-writers
+```
+
+Before retrying, verify the release identity can read the namespace inventory,
+patch each exact enrolled writer and access only the existing authority
+ConfigMap. Verify unrelated Deployment patches and Secret reads remain denied.
+For exec, use `kubectl -n adp-gateway auth can-i create pods --subresource=exec`
+and the corresponding `get` check. `pods/exec` in this CLI is a Pod name, not
+the exec subresource; do not add Pod creation rights to satisfy that check.
+A denied check reports the missing verb, resource and namespace. Authentication
+or API connection failures are reported separately and must be resolved before
+changing RBAC. Save the prior Roles and bindings privately so an operator can
+restore their rules if needed; rolling back RBAC does not roll back image trust.
 
 Successful rollout records the source SHA and digest in
 `/adp/<environment>/webhook-ingress/deployed-worker-image`. Webhook CI reads that

@@ -11,8 +11,8 @@ vi.mock('@/services/l5Services', async (importOriginal) => ({
 }));
 
 const connection = { tenant_id: 'tenant-one', project_id: 'project-one', source_connection_id: 'connection-one', record_type: 'connection', record_id: 'connection-one', record_revision: '7' };
-const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, revision: 4, settings: { connection_ref: connection, region: 'us-east-1' } }, etag: '"configuration-four"' } as never;
-const binding = { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, binding_id: 'binding-one', configuration_id: 'config-one', revision: 2, generation: 2, state: 'ready', ownership: 'adp_created', connection_ref: connection, gaps: [], readiness: [{ capability: 'threat_model', state: 'ready', reason_codes: [] }] };
+const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, revision: 4, settings: { connection_ref: connection, region: 'us-east-1', capabilities: ['threat_model', 'code_review'] } }, etag: '"configuration-four"' } as never;
+const binding = { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, binding_id: 'binding-one', configuration_id: 'config-one', revision: 2, generation: 2, state: 'ready', ownership: 'adp_created', connection_ref: connection, gaps: [], readiness: [{ kind: 'code_review_source_registration', registration: { service_role: 'arn:aws:iam::111122223333:role/adp-security' }, observed_at: '2026-10-31T09:40:00+00:00' }, { kind: 'threat_model', native_model_ref: { ...connection, record_type: 'threat_model', record_id: 'model-one', record_revision: '2026-10-01T00:00:00+00:00' }, observed_at: '2026-10-31T09:40:01+00:00' }] };
 const operation = { operation_id: 'operation-one', action: 'cleanup', state: 'accepted', revision: 1, gaps: [], binding_id: 'binding-one' };
 
 const mount = (current = configuration) => render(<SecurityBindings productId="product-one" projectId="project-one" configuration={current} />);
@@ -140,6 +140,42 @@ describe('Security binding lifecycle', () => {
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalled());
     expect(screen.queryByRole('option', { name: /binding-one/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Binding state:/)).not.toBeInTheDocument();
+  });
+
+  it('selects an existing model with binding scope and retains its exact request after an uncertain response', async () => {
+    vi.mocked(startSecurityBindingOperation).mockRejectedValueOnce({ status: 503 });
+    mount();
+    await userEvent.selectOptions(await screen.findByLabelText('Existing bindings'), 'binding-one');
+    await screen.findByText(/Binding state: ready/);
+    expect(screen.getByText(/may initialize the first threat model/)).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Select an existing threat model'));
+    expect(screen.getByRole('button', { name: 'Select and verify existing threat model' })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Existing threat model ID'), 'model-existing');
+    await userEvent.type(screen.getByLabelText('Threat model revision'), '2026-10-01T00:00:00+00:00');
+    await userEvent.click(screen.getByRole('button', { name: 'Select and verify existing threat model' }));
+    expect(startSecurityBindingOperation).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one', {
+      action: 'check', configuration_revision: 4, binding_id: 'binding-one',
+      native_model_ref: { ...connection, record_type: 'threat_model', record_id: 'model-existing', record_revision: '2026-10-01T00:00:00+00:00' },
+    }, '"binding-two"', expect.any(String));
+    expect(screen.getByLabelText('Existing threat model ID')).toBeDisabled();
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry original receipt' }));
+    await waitFor(() => expect(startSecurityBindingOperation).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(startSecurityBindingOperation).mock.calls[1]).toEqual(vi.mocked(startSecurityBindingOperation).mock.calls[0]);
+  });
+
+  it('clears model selection when a different binding is selected', async () => {
+    const other = { ...binding, binding_id: 'binding-two' };
+    vi.mocked(listSecurityBindings).mockResolvedValue({ items: [binding, other] });
+    vi.mocked(getSecurityBinding).mockImplementation(async (_product, _project, id) => ({ value: id === 'binding-one' ? binding : other, etag: '"binding-two"' }));
+    mount();
+    await userEvent.selectOptions(await screen.findByLabelText('Existing bindings'), 'binding-one');
+    await screen.findByText(/Binding state: ready/);
+    await userEvent.click(screen.getByText('Select an existing threat model'));
+    await userEvent.type(screen.getByLabelText('Existing threat model ID'), 'model-for-first-binding');
+    await userEvent.selectOptions(screen.getByLabelText('Existing bindings'), 'binding-two');
+    await screen.findByText(/Binding state: ready/);
+    expect(screen.getByLabelText('Existing threat model ID')).toHaveValue('');
+    expect(startSecurityBindingOperation).not.toHaveBeenCalled();
   });
 
 });

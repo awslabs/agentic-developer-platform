@@ -11,7 +11,8 @@ from sqlalchemy import delete, select
 from src.auth.dependencies import get_current_user
 from src.internal import connector_context_routes
 from src.internal.auth_deps import verify_internal_or_irsa
-from src.internal.l5_credential_routes import L5WorkPermit, get_l5_work_authorizer
+from src.internal.connector_work_authority import get_connector_work_authorizer
+from src.internal.l5_credential_routes import L5WorkPermit
 from src.products.models import (
     ConnectorCell,
     ConnectorCollectionGrant,
@@ -90,7 +91,7 @@ async def operation_authority(test_client, db_session, app, source_member, monke
             raise HTTPException(404, detail={"code": "not_found"})
         return L5WorkPermit(*allowed, lease_fence=2, binding_generation=1, expires_at=datetime.now(UTC) + timedelta(hours=1))
 
-    app.dependency_overrides[get_l5_work_authorizer] = lambda: fixed_permit
+    app.dependency_overrides[get_connector_work_authorizer] = lambda: fixed_permit
     return {
         "body": {
             "product_id": product_id,
@@ -192,7 +193,7 @@ async def test_replay_preserves_cell_local_identity_without_disclosing_other_cel
             expires_at=datetime.now(UTC) + timedelta(hours=1),
         )
 
-    app.dependency_overrides[get_l5_work_authorizer] = lambda: fixed_permit
+    app.dependency_overrides[get_connector_work_authorizer] = lambda: fixed_permit
     endpoint = "/internal/v1/connector-contexts/resolve"
     first_created = await test_client.post(endpoint, json=first["body"])
     assert first_created.status_code == 201, first_created.text
@@ -326,7 +327,7 @@ async def test_module_transition_revokes_contexts_grants_and_cell_generation(tes
             expires_at=datetime.now(UTC) + timedelta(hours=1),
         )
 
-    app.dependency_overrides[get_l5_work_authorizer] = lambda: fresh_permit
+    app.dependency_overrides[get_connector_work_authorizer] = lambda: fresh_permit
     new_body = {**authority["body"], "grant_id": fresh_grant.id, "delegation_id": fresh_delegation.id}
     stale_replay = await test_client.post("/internal/v1/connector-contexts/resolve", json=new_body)
     assert stale_replay.status_code == 409 and "handle" not in stale_replay.json()
@@ -467,9 +468,9 @@ async def test_context_route_denies_forged_scope_and_unbound_workload(test_clien
 
 @pytest.mark.asyncio
 async def test_registered_workload_without_current_work_permit_gets_no_context(test_client, db_session, app, operation_authority):
-    app.dependency_overrides.pop(get_l5_work_authorizer)
+    app.dependency_overrides.pop(get_connector_work_authorizer)
     response = await test_client.post("/internal/v1/connector-contexts/resolve", json=operation_authority["body"])
-    assert response.status_code == 503 and response.json()["detail"]["code"] == "work_authority_unavailable"
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "stale_collection_work"
     assert (await db_session.scalars(select(ConnectorOperationContext))).all() == []
 
 
@@ -623,7 +624,7 @@ async def test_context_authority_across_tenants_projects_and_workers(
             raise HTTPException(404, detail={"code": "not_found"})
         return L5WorkPermit(*key, lease_fence=2, binding_generation=1, expires_at=datetime.now(UTC) + timedelta(hours=1))
 
-    app.dependency_overrides[get_l5_work_authorizer] = lambda: permit
+    app.dependency_overrides[get_connector_work_authorizer] = lambda: permit
     handles = []
     for collection, binding, _, body in scopes:
         selected_actor["identity"] = base["service"].model_copy(
@@ -850,7 +851,7 @@ async def test_shared_cell_requires_shared_connection_and_compatible_policy(test
             expires_at=datetime.now(UTC) + timedelta(hours=1),
         )
 
-    app.dependency_overrides[get_l5_work_authorizer] = lambda: fixed_permit
+    app.dependency_overrides[get_connector_work_authorizer] = lambda: fixed_permit
     body = {
         "product_id": delegation.product_id,
         "project_id": project_id,
@@ -897,3 +898,68 @@ async def test_shared_cell_requires_shared_connection_and_compatible_policy(test
     for request in ({"root": root, "asserted_audience": "shared"}, {"root": root}, {"root": {**root, "record_id": "unknown"}}):
         denied = await test_client.post(derive_path, json=request)
         assert denied.status_code == 409 and denied.json()["detail"]["code"] == "policy_denied"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["none", "expired", "cancelled", "attempt", "fence", "source", "cell", "grant", "consumer", "binding"])
+async def test_collection_context_reads_durable_product_work_lease(test_client, db_session, app, operation_authority, change):
+    from src.products.models import ProductOperation
+
+    authority = operation_authority
+    delegation = authority["delegation"]
+    body = authority["body"]
+    operation = ProductOperation(
+        tenant_id=delegation.tenant_id,
+        id=body["operation_id"],
+        product_id=delegation.product_id,
+        project_id=delegation.project_id,
+        binding_id=authority["binding"].id,
+        binding_generation=authority["binding"].generation,
+        actor_id=delegation.created_by,
+        operation="collectConnectorSource",
+        key_hash="a" * 64,
+        request_hash="b" * 64,
+        state="running",
+        lease_owner=body["attempt_id"],
+        lease_until=datetime.now(UTC) + timedelta(seconds=60),
+        attempt_count=2,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+        request={
+            "consumer": authority["service"].agent_registry_id,
+            "delegation_id": delegation.id,
+            "delegation_revision": delegation.revision,
+            "source_ref": authority["collection"].source_selections[0],
+            "cell_id": authority["collection"].cell_id,
+            "grant_id": authority["collection"].id,
+        },
+    )
+    db_session.add(operation)
+    await db_session.commit()
+    app.dependency_overrides.pop(get_connector_work_authorizer)
+    created = await test_client.post("/internal/v1/connector-contexts/resolve", json=body)
+    assert created.status_code == 201, created.text
+    endpoint = "/internal/v1/connector-contexts/" + created.json()["handle"]
+    current = await test_client.get(endpoint)
+    assert current.status_code == 200, current.text
+    assert current.json()["lease_fence"] == 2
+    assert current.json()["binding_id"] == authority["binding"].id
+    assert current.json()["module_generation"] == 1
+    assert datetime.fromisoformat(current.json()["expires_at"]) <= operation.lease_until.replace(tzinfo=UTC)
+    if change == "none":
+        return
+    if change == "expired":
+        operation.lease_until = datetime.now(UTC) - timedelta(seconds=1)
+    elif change == "cancelled":
+        operation.state = "cancelled"
+    elif change == "attempt":
+        operation.lease_owner = "new-attempt"
+    elif change == "fence":
+        operation.attempt_count += 1
+    elif change == "binding":
+        operation.binding_generation += 1
+    else:
+        field = {"source": "source_ref", "cell": "cell_id", "grant": "grant_id", "consumer": "consumer"}[change]
+        operation.request = {**operation.request, field: "foreign"}
+    await db_session.commit()
+    denied = await test_client.get(endpoint)
+    assert denied.status_code == 409 and denied.json()["detail"]["code"] == "stale_collection_work"

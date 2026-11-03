@@ -303,12 +303,33 @@ async def test_preview_accept_and_replay_preserve_generation_review_attempts_spe
     assert ctx.calls == calls and not ctx.mutations
     assert ctx.store._read(f"TENANT#{ORG}", f"EXEC#{req.expected_run_id}") == raw
     after_history = await history(ctx)
-    assert [r for r in after_history[0] if r["kind"] != MERGE_KIND] == old_history[0]
+    from src.orchestration.story_acceptance import KIND as ACCEPTANCE_KIND
+
+    assert [r for r in after_history[0] if r["kind"] not in {MERGE_KIND, ACCEPTANCE_KIND}] == old_history[0]
+    acceptance = [r for r in after_history[0] if r["kind"] == ACCEPTANCE_KIND]
+    assert len(acceptance) == 1 and acceptance[0]["detail"]["completed_at"] is not None
     action = next(r for r in after_history[0] if r["kind"] == MERGE_KIND)
     receipt = MergeReceipt.model_validate(action["detail"]["merge_receipt"])
     assert receipt.claim_generation == 2 and receipt.accepted_plan_version == 2 and receipt.adopted
     assert action["detail"]["merge_mutation_performed"] is False and action["attempt"] == before[0].attempts
-    assert len(after_history[1]) == len(old_history[1]) + 2
+    assert len(after_history[1]) == len(old_history[1]) + 3
+    async with ctx.factory() as db:
+        created = list(await db.scalars(select(OrchestrationDecision).where(OrchestrationDecision.id.not_in(old_history[1]))))
+        assert {event.kind for event in created} == {"result_observed", "merged_delivery_settled", "execution_phase_changed"}
+        phase_event = next(event for event in created if event.kind == "execution_phase_changed")
+        assert phase_event.actor_id == "system:execution-store" and phase_event.actor_kind == "service"
+        assert json.loads(phase_event.reason) == {
+            "execution_id": execution.id,
+            "cycle": execution.cycle,
+            "previous_revision": before[0].revision,
+            "revision": execution.revision,
+            "from_phase": phase,
+            "from_status": status,
+            "to_phase": "concluded",
+            "to_status": "concluded",
+            "claim_id": claim.id,
+            "claim_generation": claim.generation,
+        }
     assert (await call(ctx, req, accept=True))["created"] is False
     assert await history(ctx) == after_history
     req.reason = "A changed request cannot replay the original owner settlement."

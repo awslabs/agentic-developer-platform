@@ -6,7 +6,7 @@ const catalogue = await readFile(source);
 const target = new URL('./report-probe-catalogue.json', import.meta.url);
 if (process.argv.includes('--check')) assert.deepEqual(await readFile(target), catalogue);
 else await writeFile(target, catalogue);
-const manifest = { schema_version: 1, sdk: '0.155.1', normalization: 'codex-report-probe-v1', personas: {} };
+const manifest = { schema_version: 1, sdk: '0.155.1', normalization: 'codex-report-probe-v2', personas: {} };
 for (const persona of Object.keys(REPORT_PROBE_PERSONAS)) {
   manifest.personas[persona] = {};
   for (const model of ['openai.gpt-6-astra', 'openai.gpt-6-sol', 'openai.gpt-6-luna']) {

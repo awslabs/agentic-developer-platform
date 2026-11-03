@@ -11,11 +11,12 @@ from l5_services.events.schedules import finops_admissions_enabled
 from l5_services.models.event import EventReceipt
 from l5_services.models.receipt import RunReceipt
 from l5_services.models.run import Run
+from l5_services.events.observations import observe
 
 LOGGER = logging.getLogger(__name__)
 
 
-async def repair_committed_events(sessions, *, limit=50):
+async def repair_committed_events(sessions, *, limit=50, service_id=None):
     if not 1 <= limit <= 50:
         raise ValueError("repair limit must be between 1 and 50")
     async with sessions() as session:
@@ -28,7 +29,8 @@ async def repair_committed_events(sessions, *, limit=50):
                 RunReceipt.idempotency_key == EventReceipt.idempotency_key,
                 RunReceipt.operation == "submit",
             ),
-        ).where(EventReceipt.state == "pending").order_by(
+        ).where(EventReceipt.state == "pending",
+                EventReceipt.service_id == service_id if service_id else True).order_by(
             EventReceipt.received_at, EventReceipt.tenant_id, EventReceipt.trigger_id, EventReceipt.event_id,
         ).limit(limit))).all()
         repaired = 0
@@ -42,6 +44,7 @@ async def repair_committed_events(sessions, *, limit=50):
                 receipt.state, receipt.reason = "conflict", "event_lineage_conflict"
             else:
                 receipt.run_id, receipt.state, receipt.reason = run_id, "admitted", None
+                observe(session, receipt, "recovered_commit", datetime.now(UTC))
                 repaired += 1
             await session.commit()
         return repaired
@@ -49,7 +52,8 @@ async def repair_committed_events(sessions, *, limit=50):
 
 async def repair_pending_events(service, *, now=None, limit=50):
     verify_target = getattr(service, "verify_event_target", None)
-    if verify_target is None:
+    admit_event = getattr(service, "admit_event", None)
+    if verify_target is None and not callable(admit_event):
         return 0
     if not 1 <= limit <= 50:
         raise ValueError("repair limit must be between 1 and 50")
@@ -61,6 +65,8 @@ async def repair_pending_events(service, *, now=None, limit=50):
         ).where(EventReceipt.state == "pending", or_(
             EventReceipt.retry_at.is_(None), EventReceipt.retry_at <= now,
         ))
+        if getattr(service, "service_id", None):
+            pending = pending.where(EventReceipt.service_id == service.service_id)
         if not finops_admissions_enabled():
             pending = pending.where(EventReceipt.service_id != "finops")
         keys = (await session.execute(pending.order_by(
@@ -77,9 +83,16 @@ async def repair_pending_events(service, *, now=None, limit=50):
             receipt.retry_at = now + timedelta(seconds=min(900, 60 * 2 ** min(receipt.recovery_attempts - 1, 4)))
             await session.commit()
             try:
-                await admit_source_receipt(session, service.sessions, receipt, verify_target, service.publish,
-                                           now=now, budget_guard=getattr(service, "budget_guard", None))
+                if callable(admit_event):
+                    await admit_event(receipt)
+                    await session.refresh(receipt)
+                    if receipt.state != "admitted" or not receipt.run_id:
+                        raise HTTPException(503, detail={"code": "schedule_admission_unverified"})
+                else:
+                    await admit_source_receipt(session, service.sessions, receipt, verify_target, service.publish,
+                                               now=now, budget_guard=getattr(service, "budget_guard", None))
                 receipt.reason = None
+                observe(session, receipt, "repair_admitted", now)
                 await session.commit()
                 admitted += 1
             except HTTPException as error:
@@ -87,12 +100,21 @@ async def repair_pending_events(service, *, now=None, limit=50):
                 receipt = await session.get(EventReceipt, tuple(key))
                 if receipt.state != "pending":
                     continue
-                if error.status_code in {404, 409, 410, 422}:
-                    code = error.detail.get("code") if isinstance(error.detail, dict) else None
+                code = error.detail.get("code") if isinstance(error.detail, dict) else None
+                # A permanent authorization denial stays actionable instead of
+                # retrying a nightly schedule forever; transport faults retry.
+                if error.status_code in {404, 409, 410, 422} or error.status_code == 403 and receipt.service_id in {
+                        "well_architected", "transform", "security"}:
                     receipt.reason = code if isinstance(code, str) and len(code) <= 64 else "admission_rejected"
                     receipt.state = "rejected"
                 else:
-                    receipt.reason = "retryable_dependency"
+                    receipt.reason = (code if receipt.service_id in {"well_architected", "transform", "security"} and code in {
+                        "native_readback_unavailable", "schedule_gateway_unavailable", "work_queue_unavailable", "branch_resolution_unavailable",
+                        "selected_connection_unavailable", "schedule_admission_unavailable", "schedule_admission_unverified",
+                        "transform_qualification_unavailable", "transform_configuration_unavailable",
+                        "security_native_refresh_unavailable", "security_provider_identity_unavailable",
+                    } else "retryable_dependency")
+                observe(session, receipt, "repair_denied", now)
                 await session.commit()
             except Exception:
                 await session.rollback()

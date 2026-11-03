@@ -1,5 +1,26 @@
 # Superplane authoritative design
 
+Dedicated EKS reader verification recognizes the exact managed-EKS diagnostic
+`webhook authorizer does not support user rule resolution` only after a live
+SelfSubjectReview proves the expected native ServiceAccount, its UID, and exactly
+the standard ServiceAccount groups. The target must be a TLS-verified EKS
+endpoint in the region of its native cluster ARN. EKS access policies authorize
+IAM principals; they do not add permissions to a native Kubernetes ServiceAccount
+([AWS access-entry contract](https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html)).
+The complete RBAC rule listing still passes the existing strict reader allowlist.
+Unknown/multiple resolution errors, unsafe rules, IAM identities and other
+providers remain refused. The issuer checks every namespace before projection;
+the manager independently verifies the authenticated reader. Shared membership
+rules and the existing paused rollout/admission gates remain unchanged.
+
+An installed dedicated reader can receive an independently qualified image through
+`installation.dedicated_reader_runtime`. This image-only saved-plan maintenance
+uses the native installation lock while dispatch and workers are paused. It
+preserves API/worker images, credentials, IAM, registration and admission gates;
+success requires the owned reader pods to serve the exact image and become ready.
+The reader seeds its Kubernetes authentication entry before its first request,
+then rereads the projected management token for each authenticated request.
+
 An interrupted original initial Terraform plan with no saved proposal has a distinct
 `interrupted-planning` recovery scope. Qualified read-only source, original pod and
 protected audit, retained cache, unchanged storage and empty versioned backend must

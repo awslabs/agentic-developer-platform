@@ -45,6 +45,7 @@ class Preparation(WireModel):
     owner_id: Reference
     expected_provider_user_id: Reference
     site_id: Reference
+    enable_system_context: bool = Field(default=False, strict=True)
     enable_reads: bool = Field(default=False, strict=True)
     enable_writes: bool = Field(default=False, strict=True)
 
@@ -66,7 +67,7 @@ class Preparation(WireModel):
                 and self.bindings.legacy_identity_workload != prefix + "-oauth-user"
             )
             or (self.enable_reads and self.bindings.gateway_role_arn is None)
-            or (self.enable_writes and not self.enable_reads)
+            or ((self.enable_writes or self.enable_system_context) and not self.enable_reads)
         ):
             raise ValueError("adapter_observation_authority_mismatch")
         return self
@@ -176,6 +177,7 @@ def prepare(request, *, sts_client, identity_client, transport_factory=ReadMCPTr
         "subject_schema_sha256": _schema(tools, SUBJECT_TOOL)[1],
         "sites_schema_sha256": _schema(tools, SITES_TOOL)[1],
         "write_enabled": request.enable_writes,
+        "system_context_enabled": request.enable_system_context,
     }
     for enabled, name, operations in (
         (request.enable_reads, "read", READ_TOOLS),

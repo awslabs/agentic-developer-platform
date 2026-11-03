@@ -6,13 +6,14 @@ from sqlalchemy import create_engine, inspect, text
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_admin_and_source_branches_have_one_merged_head():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["166_l5_wa_generation"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert set(scripts.get_revision("139_merge_admin_sources").down_revision) == {
         "137_platform_admin_grants",
         "138_product_source_snapshots",

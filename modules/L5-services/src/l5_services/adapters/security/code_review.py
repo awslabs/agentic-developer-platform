@@ -1,6 +1,7 @@
 """Product-scoped static code review against a sealed repository ZIP."""
 
 import asyncio
+import base64
 import json
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -8,8 +9,9 @@ from hashlib import sha256
 from botocore.exceptions import ClientError
 
 from l5_services.adapters.protocol import AdapterOutcome
+from l5_services.security_registration import bucket_name
 from l5_services.source_archive import verify_review_event, verify_review_selection
-from l5_services.source_manifest import SourceIntegrityError, _verify_artifact
+from l5_services.source_manifest import SourceIntegrityError, verify_archive_file
 
 
 def _selection(run, manifest, provider_session):
@@ -129,6 +131,44 @@ def _progress(client, space_id, native_ref, job):
     return phases, tasks, coverage, fingerprint
 
 
+def _stage_archive(s3, bucket, key, path, reference):
+    """Create one immutable native input; retry collisions require byte verification."""
+    with open(path, "rb") as content:
+        try:
+            s3.put_object(Bucket=bucket, Key=key, Body=content, ContentLength=reference["bytes"],
+                          IfNoneMatch="*", Metadata={"sha256": reference["sha256"]},
+                          ChecksumSHA256=base64.b64encode(bytes.fromhex(reference["sha256"])).decode())
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") not in {"PreconditionFailed", "412"}:
+                raise
+    head = s3.head_object(Bucket=bucket, Key=key)
+    if (head.get("ContentLength") != reference["bytes"]
+            or (head.get("Metadata") or {}).get("sha256") != reference["sha256"]):
+        raise SourceIntegrityError("staged archive integrity unverified")
+    version = head.get("VersionId")
+    selection = {"VersionId": version} if version and version != "null" else {}
+    if not selection:
+        if not head.get("ETag"):
+            raise SourceIntegrityError("staged archive identity unverified")
+        selection = {"IfMatch": head["ETag"]}
+    stored = s3.get_object(Bucket=bucket, Key=key, **selection)
+    body = stored["Body"]
+    try:
+        if (stored.get("ContentLength") != reference["bytes"]
+                or ("VersionId" in selection and stored.get("VersionId") != version)):
+            raise SourceIntegrityError("staged archive identity changed")
+        digest, size = sha256(), 0
+        while chunk := body.read(64 * 1024):
+            size += len(chunk)
+            if size > reference["bytes"]:
+                raise SourceIntegrityError("staged archive exceeds receipt")
+            digest.update(chunk)
+        if size != reference["bytes"] or digest.hexdigest() != reference["sha256"]:
+            raise SourceIntegrityError("staged archive content changed")
+    finally:
+        body.close()
+
+
 class CodeReviewAdapter:
     def __init__(self, archive_store, *, clock=None):
         self.archive_store = archive_store
@@ -152,7 +192,7 @@ class CodeReviewAdapter:
         if role not in roles:
             roles.append(role)
         bucket_arn = f"arn:aws:s3:::{bucket}"
-        if bucket_arn not in buckets:
+        if not any(bucket_name(value) == bucket for value in buckets):
             buckets.append(bucket_arn)
         try:
             updated = await asyncio.to_thread(
@@ -168,17 +208,15 @@ class CodeReviewAdapter:
             return AdapterOutcome("unknown")
         if not isinstance(updated, dict) or updated.get("agentSpaceId") != space_id:
             return AdapterOutcome("unknown")
-        archived = await self.archive_store.get_archive(run.run_id, manifest["archive"])
-        _verify_artifact(archived, manifest["archive"], run.capture_limits["max_bytes"] + 64 * 1024 * 1024)
-        if not archived.startswith(b"PK"):
-            raise SourceIntegrityError("source archive is not a ZIP")
-        s3 = provider_session.client("s3")
-        await asyncio.to_thread(s3.put_object, Bucket=bucket, Key=key, Body=archived,
-                                Metadata={"sha256": manifest["archive"]["sha256"]})
-        head = await asyncio.to_thread(s3.head_object, Bucket=bucket, Key=key)
-        if (head.get("ContentLength") != len(archived)
-                or (head.get("Metadata") or {}).get("sha256") != manifest["archive"]["sha256"]):
-            raise SourceIntegrityError("staged archive integrity unverified")
+        reference = manifest["archive"]
+        async with self.archive_store.get_archive_file(run.run_id, reference) as archived:
+            await asyncio.to_thread(verify_archive_file, archived, reference,
+                                    run.capture_limits["max_bytes"] + 64 * 1024 * 1024)
+            with open(archived, "rb") as content:
+                if content.read(2) != b"PK":
+                    raise SourceIntegrityError("source archive is not a ZIP")
+            await asyncio.to_thread(_stage_archive, provider_session.client("s3"),
+                                    bucket, key, archived, reference)
         review = await asyncio.to_thread(
             client.create_code_review, title=f"adp-{run.run_id}", agentSpaceId=space_id,
             assets={"sourceCode": [{"s3Location": f"s3://{bucket}/{key}"}]},

@@ -106,6 +106,22 @@ export class ApiClient {
     return new TextDecoder('utf-8', { fatal: true }).decode(contents);
   }
 
+  async requestVerifiedJson(endpoint: string, reference: { sha256: string; bytes: number }, signal?: AbortSignal): Promise<unknown> {
+    if (!/^[a-f0-9]{64}$/.test(reference.sha256) || !Number.isSafeInteger(reference.bytes)
+      || reference.bytes < 1 || reference.bytes > 8 * 1024 * 1024) throw new Error('Report artifact identity is invalid.');
+    const response = await this.send(endpoint, { signal });
+    if (!response.ok) return this.handleResponse<unknown>(response);
+    if (response.headers.get('Content-Type')?.split(';')[0] !== 'application/json'
+      || response.headers.get('X-Adp-Content-Sha256') !== reference.sha256) throw new Error('Report artifact metadata changed.');
+    const contents = await response.arrayBuffer();
+    if (contents.byteLength !== reference.bytes) throw new Error('Report artifact length changed.');
+    const digest = await crypto.subtle.digest('SHA-256', contents);
+    const observed = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    if (observed !== reference.sha256) throw new Error('Report artifact digest changed.');
+    signal?.throwIfAborted();
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(contents));
+  }
+
   async request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
     const response = await this.send(endpoint, options);
     return this.handleResponse<T>(response, options.preserveSessionOnUnauthorized);

@@ -48,7 +48,10 @@ class TransformConfigurationInput(BaseModel):
     def scoped_repository(self):
         if len(set(self.capabilities)) != len(self.capabilities):
             raise ValueError("capabilities must be distinct")
-        if any(source.record_type != "repository_commit" for source in self.source_refs):
+        allowed = ({"repository", "repository_commit"}
+                   if isinstance(self, TransformConfigurationDraftInput) and not self.enabled
+                   else {"repository_commit"})
+        if any(source.record_type not in allowed for source in self.source_refs):
             raise ValueError("transform requires immutable repository sources")
         if self.transform.goal_defaults.kind not in self.capabilities:
             raise ValueError("default goal must be configured")

@@ -241,18 +241,20 @@ async def _verify_operations_runtime(
             binding, entry.workflow, pins["source_revision"], for_dispatch=False, **({"generic_delivery": True} if delivery is not None else {})
         )
         head = raw_run.get("head_sha")
-        pinned_heads = {pins["definition_revision"], pins["source_revision"], getattr(definition, "dispatch_revision", None)}
-        if raw_run.get("event") == "workflow_dispatch" and isinstance(head, str) and head not in pinned_heads:
-            # A dispatched run executes at the default branch head of its moment
-            # (#7662). Accept it when that head contains the pinned source and the
-            # workflow definition is byte-identical there; observe() then binds the
-            # run to that head.
-            await provider.contains(binding, pins["source_revision"], head)
-            require(
-                await provider.workflow_content_matches(binding, entry.workflow, pins["definition_revision"], head),
-                "operations_runtime_definition_changed",
-            )
+        workflow_revision = pins["definition_revision"]
+        if raw_run.get("event") == "workflow_dispatch" and isinstance(head, str):
+            # Artifact and workflow revisions can differ during a rollback.
+            # Bind observation to the actual approved workflow head, including
+            # when it equals the definition or source pin. Other heads must
+            # contain the source and preserve the approved workflow bytes.
+            if head != workflow_revision:
+                await provider.contains(binding, pins["source_revision"], head)
+                require(
+                    await provider.workflow_content_matches(binding, entry.workflow, workflow_revision, head),
+                    "operations_runtime_definition_changed",
+                )
             definition = replace(definition, dispatch_revision=head)
+            workflow_revision = head
         run, _ = await provider.observe(
             binding,
             workflow=entry.workflow,
@@ -292,8 +294,7 @@ async def _verify_operations_runtime(
             )
             and (delivery is not None or components != ["tool-adapters"] or run.context.inputs.get("stage") == "tool-adapters")
             and (proof_phase == "none" or run.context.inputs.get("environment") == "dev")
-            and run.context.workflow_revision
-            == (head if raw_run.get("event") == "workflow_dispatch" and head not in pinned_heads else pins["definition_revision"])
+            and run.context.workflow_revision == workflow_revision
             and (run.context.account_id, run.context.region, run.context.resource_kind, run.context.resource_id)
             == (first.physical.account_id, first.physical.region, first.physical.resource_kind, first.physical.resource_id),
             "operations_runtime_run_changed",

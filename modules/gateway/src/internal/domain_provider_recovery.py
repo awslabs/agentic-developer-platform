@@ -80,7 +80,7 @@ async def expired_execution_proof(store, binding, operation, lease, *, source_pr
     return checked
 
 
-async def prove_no_credentials(db, store, binding, operation, lease, call, *, unstarted=False, completion=False):
+async def prove_no_credentials(db, store, binding, operation, lease, call, *, unstarted=False, completion=False, interrupted=False):
     request = harness("identity").decode_payload(operation["request_payload"])
     steps = harness("execution_descriptors").parse_execution_steps(request.parameters.get("execution_steps", ""))
     lifecycle = json.loads(request.parameters.get("lifecycle_request", "{}"))
@@ -114,7 +114,7 @@ async def prove_no_credentials(db, store, binding, operation, lease, call, *, un
             )
         )
     mappings = await expired_execution_proof(store, binding, operation, lease)
-    if unstarted or completion:
+    if unstarted or completion or interrupted:
         from src.internal.domain_planning_recovery import prove_unstarted
 
         return await prove_unstarted(
@@ -129,6 +129,7 @@ async def prove_no_credentials(db, store, binding, operation, lease, call, *, un
             region=lifecycle["region"],
             mappings=mappings,
             completion=completion,
+            interrupted=interrupted,
         )
     # All prior grants are now proven expired. The issuing handler commits this
     # audit before returning credentials, and rechecks the grant after commit.
@@ -156,12 +157,16 @@ async def prove_no_credentials(db, store, binding, operation, lease, call, *, un
     }
 
 
-async def recover(binding, body, store, db, *, authorize_producer, unstarted=False, completion=False, bootstrap=False, settled=False):
-    require(binding.current_identity_enforced and sum((unstarted, completion, bootstrap)) <= 1)
+async def recover(
+    binding, body, store, db, *, authorize_producer, unstarted=False, completion=False, bootstrap=False, settled=False, interrupted=False
+):
+    require(binding.current_identity_enforced and sum((unstarted, completion, bootstrap, interrupted)) <= 1)
     require(not settled or bootstrap)
     scope = (
         "unstarted-bootstrap"
         if bootstrap
+        else "interrupted-planning"
+        if interrupted
         else "saved-plan-completion"
         if completion
         else "unstarted-planning"
@@ -203,10 +208,13 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
             terms, deadline, settled_review = runtime_review[0]
             if settled:
                 require(harness("settled_bootstrap").digest(proof["settled_bootstrap"]) == settled_review["closure_sha256"])
+                require(proof.get("provenance_assumption") == settled_review.get("provenance_assumption"))
             if terms is not None:
                 proof.update(runtime_amendment=terms, runtime_authority_expires_at=deadline.isoformat())
             return proof
-        return await prove_no_credentials(db, store, binding, current, lease, call, unstarted=unstarted, completion=completion)
+        return await prove_no_credentials(
+            db, store, binding, current, lease, call, unstarted=unstarted, completion=completion, interrupted=interrupted
+        )
 
     async with operation_connect(binding) as connection:
         receipt = await harness("provider_retry").recover_uncredentialed(
@@ -238,7 +246,7 @@ async def recovered_delivery(binding, envelope, store):
     if not isinstance(envelope, dict) or "kind" in envelope:
         return False
     identity = envelope.get("domain_operation")
-    if not isinstance(identity, dict) or identity.get("mode") != "execution":
+    if not isinstance(identity, dict) or identity.get("mode") not in {"execution", "recovery"}:
         return False
     if (identity.get("domain"), identity.get("org_id"), envelope.get("tenant_id")) != (binding.domain, binding.org_id, binding.adp_org_id):
         return False
@@ -251,7 +259,7 @@ async def recovered_delivery(binding, envelope, store):
             return False
         operation = await paid_operation(binding, operation_id, connection=connection)
         expected = {key: operation[key] for key in ("operation_id", "job_id", "attempt_id", "org_id", "workspace_id")}
-        expected.update(domain=binding.domain, domain_org_id=binding.org_id, adp_org_id=binding.adp_org_id, mode="execution")
+        expected.update(domain=binding.domain, domain_org_id=binding.org_id, adp_org_id=binding.adp_org_id, mode=identity["mode"])
         if (
             identity != expected
             or receipt["original_approval_id"] != operation["approval_id"]
@@ -271,6 +279,8 @@ async def recovered_delivery(binding, envelope, store):
             and proof.get("planning_started") is False
             and proof.get("issued_sessions_expired") is True
             and proof.get("owner_evidence_id")
+            or receipt["recovery_scope"] == "interrupted-planning"
+            and harness("interrupted_plan").valid_proof(proof)
             or proof.get("evidence_kind") == "saved-plan-finalization-v1"
             and receipt["recovery_scope"] == "saved-plan-completion"
             and proof.get("planning_started") is True
@@ -291,6 +301,20 @@ async def recovered_delivery(binding, envelope, store):
     ):
         return False
     matches = [item for item in proof.get("mappings", []) if item.get("principal") == invocation + "#1"]
+    if identity["mode"] == "recovery":
+        # Recovery deliveries have their own protected mappings. They cannot
+        # execute once the receipt has superseded their exact source fence and
+        # their grant has expired. Retire only the old queue delivery; preserve
+        # its execution, grant, pod binding and all operation/attempt history.
+        # Never scan or include the current/successor recovery generation.
+        matches = []
+        for retry in range(5):
+            digest = hashlib.sha256(canonical({**expected, "generation": receipt["source_fence"], "bootstrap_retry": retry}).encode()).hexdigest()
+            raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + digest)
+            if raw is not None:
+                mapping = json.loads(raw["mapping"]["S"])
+                if mapping.get("envelope") == envelope:
+                    matches.append({"mapping_digest": digest, "expired_at": mapping["not_after"]})
     if len(matches) != 1:
         return False
     evidence = matches[0]

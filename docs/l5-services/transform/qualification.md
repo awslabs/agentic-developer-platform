@@ -48,3 +48,28 @@ never publish operational identities or private output here. No paid probe has
 been run or authorized by this PR. TF01 owns qualification and defect repair;
 TF07 owns installation and integrated live acceptance. Missing live receipts
 remain blocked, not passed by the local synthetic tests.
+
+## Installed provider evidence collector
+
+`qualification_transform_provider.InstalledProvider` consumes only the
+post-verification callback from the original source, patch and detached-test
+evaluator. It reads the current protected worker/node/image pins and original
+provider checkpoint, then validates the bounded provider trace. It also requires
+the existing executor-isolation producer to have run or reverified both exact
+images during the same release collection. A historical journal row or stored
+`qualified` flag cannot substitute for those observations.
+
+The direct `provider-executor-qualified` release check can be issued only after
+both original refactor and dependency-upgrade cases show actual original-session
+continuation, cumulative usage, allowed source reads/writes, denied shell tools,
+and denied source access outside the admitted policy. Each case must retain the
+same current installed executor controls and independent before/after tests.
+The collector reports missing trace/control components and a specific next
+action; it never starts work, changes qualification, obtains provider credentials
+or invokes a UI. EC-01 and EC-02 remain incomplete until their other original
+requirements are independently observed.
+
+The collector and runtime receipt producer do not bypass admission's initial
+qualification requirement. A first-ever qualification still requires a separate
+reviewed bootstrap authority. Neither source implementation nor offline tests
+authorize installing synthetic qualification records or enabling consumers.

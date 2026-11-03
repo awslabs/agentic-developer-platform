@@ -6,7 +6,8 @@ import pytest
 
 QUALIFICATION = Path(__file__).resolve().parents[4] / "docs/l5-services/finops/qualification.json"
 REQUIRED_FACTS = {
-    "provider_version", "supported_surface", "automation_terms", "eligibility",
+    "provider_version", "supported_surface", "native_iam_resource_scope",
+    "native_console_policy", "automation_terms", "eligibility",
     "regional_availability", "limits_pricing", "agent_identity", "conversation_identity",
     "turn_identity", "read_only_observation", "restart_session_expiry",
     "data_role_actions", "billing_view_isolation",

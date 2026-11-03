@@ -181,6 +181,44 @@
         "record_revision"
       ]
     },
+    "TestProfileRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tenant_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "project_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "source_connection_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "record_type": {
+          "const": "test_profile"
+        },
+        "record_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_.-]+$"
+        },
+        "record_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10,
+          "pattern": "^[1-9][0-9]*$"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "project_id",
+        "source_connection_id",
+        "record_type",
+        "record_id",
+        "record_revision"
+      ]
+    },
     "Scope": {
       "type": "object",
       "additionalProperties": false,
@@ -828,6 +866,9 @@
           },
           "maxItems": 100
         },
+        "test_profile_ref": {
+          "$ref": "#/$defs/TestProfileRef"
+        },
         "severities": {
           "type": "array",
           "items": {
@@ -878,6 +919,158 @@
               "environment_refs"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "capability": {
+                "const": "release_verification"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "test_profile_ref"
+            ],
+            "properties": {
+              "kind": {
+                "const": "manual"
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "test_profile_ref"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "DevopsKnowledgeAgentType": {
+      "type": "string",
+      "enum": [
+        "GENERIC",
+        "CHAT",
+        "INCIDENT_TRIAGE",
+        "INCIDENT_RCA",
+        "INCIDENT_MITIGATION",
+        "INCIDENT_UI",
+        "PREVENTION",
+        "RELEASE_READINESS_REVIEW",
+        "RELEASE_TESTING"
+      ]
+    },
+    "DevopsSkillMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "agent_types": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DevopsKnowledgeAgentType"
+          },
+          "maxItems": 9,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ACTIVE",
+            "INACTIVE"
+          ]
+        },
+        "skill_type": {
+          "const": "USER"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "agent_types"
+      ]
+    },
+    "DevopsKnowledgePublication": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "instruction",
+            "skill"
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "global",
+            "agent"
+          ]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "native_metadata": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "source_ref",
+        "kind",
+        "scope",
+        "active",
+        "native_metadata"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "skill"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "native_metadata": {
+                "$ref": "#/$defs/DevopsSkillMetadata"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "active": {
+                "const": true
+              },
+              "native_metadata": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "agent_type": {
+                    "$ref": "#/$defs/DevopsKnowledgeAgentType"
+                  }
+                },
+                "required": [
+                  "agent_type"
+                ]
+              }
+            }
+          }
         }
       ]
     },
@@ -904,6 +1097,14 @@
             "manual",
             "on_change"
           ]
+        },
+        "publications": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DevopsKnowledgePublication"
+          },
+          "maxItems": 20,
+          "minItems": 1
         }
       },
       "required": [
@@ -911,6 +1112,25 @@
         "visibility",
         "publish_results",
         "refresh"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "publications"
+            ]
+          },
+          "then": {
+            "properties": {
+              "visibility": {
+                "const": "product_team"
+              },
+              "refresh": {
+                "const": "manual"
+              }
+            }
+          }
+        }
       ]
     },
     "DevopsPreventionPolicy": {
@@ -2331,7 +2551,8 @@
         "suspend",
         "resume",
         "unlink",
-        "cleanup"
+        "cleanup",
+        "sync_knowledge"
       ]
     },
     "BindingInput": {
@@ -2352,6 +2573,12 @@
         },
         "owned_cleanup_confirmed": {
           "const": true
+        },
+        "binding_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "binding_generation": {
+          "$ref": "#/$defs/Version"
         }
       },
       "required": [
@@ -2383,7 +2610,8 @@
                   "suspend",
                   "resume",
                   "unlink",
-                  "cleanup"
+                  "cleanup",
+                  "sync_knowledge"
                 ]
               }
             }
@@ -2406,6 +2634,51 @@
             "required": [
               "owned_cleanup_confirmed"
             ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "sync_knowledge"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "binding_revision",
+              "binding_generation"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "native_resource_ref"
+                  ]
+                },
+                {
+                  "required": [
+                    "owned_cleanup_confirmed"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "binding_revision"
+                  ]
+                },
+                {
+                  "required": [
+                    "binding_generation"
+                  ]
+                }
+              ]
+            }
           }
         }
       ]
@@ -2486,7 +2759,25 @@
           "maxItems": 100
         },
         "provider_identity": {
-          "$ref": "#/$defs/ProviderIdentity"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderIdentity"
+            },
+            {
+              "$ref": "#/$defs/FinopsProviderIdentity"
+            }
+          ]
+        },
+        "native_agent_display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "native_configuration_revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "billing_scope": {
+          "$ref": "#/$defs/FinopsBillingScope"
         }
       },
       "required": [
@@ -2588,7 +2879,9 @@
             "succeeded",
             "blocked",
             "failed",
-            "outcome_unknown"
+            "outcome_unknown",
+            "cancelled",
+            "abandoned"
           ]
         },
         "binding_id": {
@@ -2611,6 +2904,11 @@
         },
         "readback_ref": {
           "$ref": "#/$defs/RecordRef"
+        },
+        "next_action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
         }
       },
       "required": [
@@ -2733,7 +3031,8 @@
                       "suspend",
                       "resume",
                       "unlink",
-                      "cleanup"
+                      "cleanup",
+                      "sync_knowledge"
                     ]
                   }
                 }
@@ -2935,12 +3234,53 @@
         "credential_ref": {
           "$ref": "#/$defs/RecordRef"
         },
+        "test_profile_ref": {
+          "$ref": "#/$defs/TestProfileRef"
+        },
         "scenarios": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/ArtifactRef"
           },
-          "maxItems": 100,
+          "maxItems": 20,
+          "minItems": 1
+        }
+      },
+      "required": [
+        "kind",
+        "source_ref",
+        "deployment_ref",
+        "target_ref",
+        "credential_ref",
+        "test_profile_ref",
+        "scenarios"
+      ]
+    },
+    "HistoricalDevopsVerificationInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "release_verification"
+        },
+        "source_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "deployment_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "target_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "credential_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          },
+          "maxItems": 20,
           "minItems": 1
         }
       },
@@ -2951,6 +3291,41 @@
         "target_ref",
         "credential_ref",
         "scenarios"
+      ]
+    },
+    "StoredRunInput": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RunInput"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "service_id": {
+              "const": "devops"
+            },
+            "configuration_revision": {
+              "$ref": "#/$defs/Version"
+            },
+            "binding_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "capability": {
+              "const": "release_verification"
+            },
+            "devops_input": {
+              "$ref": "#/$defs/HistoricalDevopsVerificationInput"
+            }
+          },
+          "required": [
+            "service_id",
+            "configuration_revision",
+            "binding_id",
+            "capability",
+            "devops_input"
+          ]
+        }
       ]
     },
     "DevopsRunOptions": {
@@ -3811,6 +4186,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "source_manifest": {
+          "$ref": "#/$defs/WellArchitectedSourceManifest"
+        },
         "run_id": {
           "$ref": "#/$defs/Id"
         },
@@ -3821,7 +4199,7 @@
           "$ref": "#/$defs/Version"
         },
         "input": {
-          "$ref": "#/$defs/RunInput"
+          "$ref": "#/$defs/StoredRunInput"
         },
         "state": {
           "type": "string",
@@ -4115,6 +4493,163 @@
             }
           }
         }
+      ]
+    },
+    "WellArchitectedSourceManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "archive": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "provider_source_uri": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^s3://"
+        },
+        "provider_coverage": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "provider_coverage_unverified"
+          ]
+        },
+        "architecture": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema_version": {
+              "const": "1.0"
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "source_ref": {
+                    "$ref": "#/$defs/WellArchitectedSourceRef"
+                  },
+                  "snapshot_id": {
+                    "$ref": "#/$defs/Id"
+                  },
+                  "revision": {
+                    "$ref": "#/$defs/Revision"
+                  },
+                  "selected_paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1024
+                    },
+                    "maxItems": 100000
+                  },
+                  "selected_hashes": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/$defs/Hash"
+                    }
+                  },
+                  "unresolved": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "maxItems": 100000
+                  }
+                },
+                "required": [
+                  "source_ref",
+                  "snapshot_id",
+                  "revision",
+                  "selected_paths",
+                  "selected_hashes",
+                  "unresolved"
+                ]
+              },
+              "maxItems": 100000
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "source_ref": {
+                    "$ref": "#/$defs/WellArchitectedSourceRef"
+                  },
+                  "snapshot_id": {
+                    "$ref": "#/$defs/Id"
+                  },
+                  "revision": {
+                    "$ref": "#/$defs/Revision"
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "sha256": {
+                    "$ref": "#/$defs/Hash"
+                  },
+                  "bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "entry_point": {
+                    "type": "boolean"
+                  },
+                  "component": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "exclusion": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "archive_path": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "source_ref",
+                  "snapshot_id",
+                  "revision",
+                  "path",
+                  "sha256",
+                  "bytes",
+                  "entry_point",
+                  "component",
+                  "exclusion",
+                  "archive_path"
+                ]
+              },
+              "maxItems": 100000
+            }
+          },
+          "required": [
+            "schema_version",
+            "sources",
+            "files"
+          ]
+        }
+      },
+      "required": [
+        "archive",
+        "provider_source_uri",
+        "provider_coverage",
+        "architecture"
       ]
     },
     "MonitoringError": {
@@ -5178,6 +5713,66 @@
         }
       ]
     },
+    "ResultPublicationConsumer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "type": "string",
+          "enum": [
+            "product-context",
+            "engineering-insights"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projection_verified_on_ack": {
+          "type": "boolean"
+        },
+        "publication_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "last_error": {
+          "type": "string"
+        },
+        "receipt_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "consumer_revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "destination",
+        "state",
+        "projection_verified_on_ack"
+      ]
+    },
+    "ResultPublicationStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "result_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "consumers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResultPublicationConsumer"
+          }
+        }
+      },
+      "required": [
+        "result_id",
+        "revision",
+        "consumers"
+      ]
+    },
     "Contribution": {
       "type": "object",
       "additionalProperties": false,
@@ -5646,6 +6241,33 @@
         "role_arn",
         "region",
         "verified_at"
+      ]
+    },
+    "FinopsProviderIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "pattern": "^[0-9]{12}$"
+        },
+        "role_arn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
+        }
+      },
+      "required": [
+        "account_id",
+        "role_arn",
+        "region"
       ]
     },
     "Service": {
@@ -6522,6 +7144,10 @@
               ],
               "minLength": 1
             },
+            "turn_locator": {
+              "type": "string",
+              "minLength": 1
+            },
             "answer_artifact": {
               "anyOf": [
                 {
@@ -6668,6 +7294,11 @@
         "native_agent_ref": {
           "$ref": "#/$defs/Id"
         },
+        "native_agent_display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
         "data_role_ref": {
           "$ref": "#/$defs/Id"
         },
@@ -6698,6 +7329,102 @@
         }
       },
       "required": []
+    },
+    "FinopsTrigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trigger_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "pull_request",
+            "document_revision",
+            "schedule"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "capability": {
+          "const": "cost_inquiry"
+        },
+        "binding_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordRef"
+          },
+          "maxItems": 100
+        },
+        "schedule": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "debounce_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "trigger_id",
+        "kind",
+        "enabled",
+        "source_refs"
+      ],
+      "dependentRequired": {
+        "capability": [
+          "binding_id"
+        ],
+        "binding_id": [
+          "capability"
+        ]
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "capability",
+              "binding_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "schedule"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "schedule"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "schedule"
+              ]
+            }
+          }
+        }
+      ]
     },
     "FinopsConfigurationInput": {
       "type": "object",
@@ -6746,7 +7473,7 @@
         "triggers": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Trigger"
+            "$ref": "#/$defs/FinopsTrigger"
           },
           "maxItems": 20
         },
@@ -6869,6 +7596,10 @@
                 "string",
                 "null"
               ],
+              "minLength": 1
+            },
+            "turn_locator": {
+              "type": "string",
               "minLength": 1
             },
             "answer_artifact": {
@@ -7177,6 +7908,14 @@
         "native_agent_ref": {
           "$ref": "#/$defs/FinopsAgentRef"
         },
+        "native_agent_display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "provider_identity": {
+          "$ref": "#/$defs/FinopsProviderIdentity"
+        },
         "billing_scope": {
           "$ref": "#/$defs/FinopsBillingScope"
         }
@@ -7275,11 +8014,20 @@
         "native_space_ref": {
           "$ref": "#/$defs/RecordRef"
         },
+        "native_model_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
         "provider_identity": {
           "$ref": "#/$defs/ProviderIdentity"
         },
         "monitoring_policy": {
           "$ref": "#/$defs/EffectiveMonitoringPolicy"
+        },
+        "configuration_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "configuration_revision": {
+          "$ref": "#/$defs/Version"
         },
         "source_snapshots": {
           "type": "array",

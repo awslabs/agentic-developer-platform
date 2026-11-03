@@ -1,5 +1,6 @@
 """L5 tool contract and authenticated MCP integration checks."""
 
+import asyncio
 import importlib.util
 import json
 from pathlib import Path
@@ -11,9 +12,9 @@ import boto3
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.internal import tools_l5
+from src.shared.models.organization import Organization, User
 
 CONTRACT = Path(__file__).resolve().parents[4] / "docs/l5-services/contracts/v1/mcp-tools.json"
 
@@ -184,7 +185,7 @@ async def test_http_dispatch_reads_configuration_through_real_router(monkeypatch
         tools_l5.l5_operations.cache_clear()
 
 
-async def test_tool_roundtrip(monkeypatch):
+async def test_tool_roundtrip(monkeypatch, valid_token_context):
     monkeypatch.syspath_prepend(str(CONTRACT.parents[4] / "modules/L5-services/src"))
     with monkeypatch.context() as isolated:
         isolated.setattr(boto3, "client", lambda *args, **kwargs: object())
@@ -200,20 +201,28 @@ async def test_tool_roundtrip(monkeypatch):
             return {"configuration_id": "config-one", "hash": "private-etag"}
 
     delegation_ids = []
+    normalized_owner = valid_token_context.model_copy(update={"user_id": "owner-one"})
 
-    def selected(service_id, *, request, db, actor, x_l5_delegation_id):
+    async def normalized_actor(db, actor):
+        # This dispatch-only test supplies the host identity seam. Canonical
+        # workspace resolution is exercised independently by the real DB tests.
+        return normalized_owner if actor.account_type == "human" else actor
+
+    normalization = AsyncMock(side_effect=normalized_actor)
+    monkeypatch.setattr(l5_integration, "l5_actor", normalization)
+
+    def selected(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert service_id == "security"
         assert request.app is application
+        if actor.account_type == "human":
+            assert actor is normalized_owner
         delegation_ids.append(x_l5_delegation_id)
         return Backend()
 
     monkeypatch.setattr(l5_integration, "backend", selected)
     application = FastAPI()
     application.include_router(l5_integration.router)
-    application.dependency_overrides[l5_integration.get_current_user] = lambda: SimpleNamespace(
-        account_type="human",
-        agent_registry_id=None,
-    )
+    application.dependency_overrides[l5_integration.get_current_user] = lambda: valid_token_context
     application.dependency_overrides[l5_integration.get_db] = lambda: object()
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://test") as client:
@@ -237,10 +246,8 @@ async def test_tool_roundtrip(monkeypatch):
             assert result["structuredContent"]["etag"] == '"private-etag"'
             assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
             assert delegation_ids == [None]
-            application.dependency_overrides[l5_integration.get_current_user] = lambda: SimpleNamespace(
-                account_type="service",
-                org_id="tenant-one",
-                agent_registry_id="registered-principal",
+            application.dependency_overrides[l5_integration.get_current_user] = lambda: valid_token_context.model_copy(
+                update={"account_type": "service", "agent_registry_id": "registered-principal"}
             )
 
             class ProductGrants:
@@ -262,6 +269,7 @@ async def test_tool_roundtrip(monkeypatch):
             )
             assert delegated.status_code == 200
             assert delegation_ids == [None, "verified-grant"]
+            assert normalization.await_count == 2
     finally:
         tools_l5.l5_tool_catalogue.cache_clear()
         tools_l5.l5_operations.cache_clear()
@@ -277,7 +285,7 @@ async def test_tool_roundtrip(monkeypatch):
         ("/internal/v1/tools/l5-call", "human", [], 200),
     ],
 )
-async def test_security_tool_routes_construct_real_backend(monkeypatch, path, account_type, grants, status):
+async def test_security_tool_routes_construct_real_backend(monkeypatch, db_session, valid_token_context, path, account_type, grants, status):
     monkeypatch.syspath_prepend(str(CONTRACT.parents[4] / "modules/L5-services/src"))
     with monkeypatch.context() as isolated:
         isolated.setattr(boto3, "client", lambda *args, **kwargs: object())
@@ -294,14 +302,20 @@ async def test_security_tool_routes_construct_real_backend(monkeypatch, path, ac
         "verified_caller_identity",
         lambda request, settings: "arn:aws:sts::123456789012:assumed-role/tools-facade/pod",
     )
-    actor = SimpleNamespace(
-        account_type=account_type,
-        auth_source="jwt",
-        org_id="tenant-one",
-        user_id="owner-one",
-        agent_registry_id="registered-principal" if account_type == "service" else None,
+    actor = valid_token_context.model_copy(
+        update={"account_type": account_type, "agent_registry_id": "registered-principal" if account_type == "service" else ""}
     )
-    member = SimpleNamespace(user_kind="human", is_shadow=False, team_id="team-one")
+    actor._authenticated_subject_id = actor.user_id
+    member = User(
+        id="owner-one",
+        cognito_sub=actor.user_id,
+        org_id=actor.org_id,
+        team_id=actor.team_id,
+        email="l5-tool-owner@example.test",
+        user_kind="human",
+    )
+    db_session.add_all([Organization(id=actor.org_id, name="Tool test workspace"), member])
+    await db_session.commit()
     monkeypatch.setattr(tools_authorize, "validate_cognito_jwt", AsyncMock(return_value=actor))
     monkeypatch.setattr(tools_authorize, "membership", AsyncMock(return_value=(member, None, None)))
     application = FastAPI()
@@ -310,15 +324,21 @@ async def test_security_tool_routes_construct_real_backend(monkeypatch, path, ac
     application.state.l5_devops_verification_reader = object()
     application.dependency_overrides[l5_integration.get_current_user] = lambda: actor
     application.dependency_overrides[tools_authorize.require_agent_transport] = lambda: None
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    session = db_session
     calls = []
     try:
-        async with async_sessionmaker(engine)() as session:
+        with monkeypatch.context() as database_mocks:
             application.dependency_overrides[l5_integration.get_db] = lambda: session
-            monkeypatch.setattr(session, "scalars", AsyncMock(return_value=SimpleNamespace(all=lambda: grants)))
+            database_mocks.setattr(session, "scalars", AsyncMock(return_value=SimpleNamespace(all=lambda: grants)))
 
             async def get(selected, product_id, project_id, service_id):
-                assert selected.db is session and selected.actor is actor
+                assert selected.db is session
+                if account_type == "human":
+                    assert selected.actor is not actor
+                    assert selected.actor.user_id == member.id != actor.user_id
+                    assert selected.actor._authenticated_subject_id == actor.user_id
+                else:
+                    assert selected.actor is actor
                 assert selected.store.tenant_id == actor.org_id
                 assert selected.verification_reader is None
                 assert selected.delegation_id == (grants[0] if account_type == "service" else None)
@@ -346,7 +366,6 @@ async def test_security_tool_routes_construct_real_backend(monkeypatch, path, ac
             else:
                 assert calls == []
     finally:
-        await engine.dispose()
         tools_l5.l5_tool_catalogue.cache_clear()
         tools_l5.l5_operations.cache_clear()
 
@@ -591,7 +610,7 @@ async def test_tool_authority(monkeypatch):
     allowed = {("tenant-a", "registry-a", "product-a", "project-a"): ["grant-a"], ("tenant-b", "registry-b", "product-b", "project-b"): ["grant-b"]}
     queries = []
     selected = []
-    faults = {"status": None, "revoked_source": False}
+    faults = {"status": None, "code": "private_leak", "revoked_source": False}
 
     class ProductGrants:
         async def scalars(self, statement):
@@ -615,7 +634,7 @@ async def test_tool_authority(monkeypatch):
                 raise HTTPException(
                     faults["status"],
                     detail={
-                        "code": "private_leak",
+                        "code": faults["code"],
                         "message": "private-source.py",
                         "count": 17,
                         "retryable": faults["status"] == 503,
@@ -629,7 +648,7 @@ async def test_tool_authority(monkeypatch):
                 404, detail={"code": "private_leak", "message": "private-source.py", "count": 17, "source_ref": "confidential-repository"}
             )
 
-    def select_backend(service_id, *, request, db, actor, x_l5_delegation_id):
+    def select_backend(service_id, *, request, db, actor, x_l5_delegation_id, response):
         assert service_id == "security"
         assert request.app is app
         selected.append(x_l5_delegation_id)
@@ -674,6 +693,12 @@ async def test_tool_authority(monkeypatch):
             assert_safe_error(await call(args), 403, "forbidden")
             faults["status"] = 503
             assert assert_safe_error(await call(args), 503, "service_unavailable")["retryable"] is True
+            faults["code"] = "source_capture_preparing"
+            pending = assert_safe_error(await call(args), 503, "source_capture_preparing")
+            assert pending["message"] == "Repository source preparation is in progress; check the original request receipt."
+            faults["status"] = 500
+            assert_safe_error(await call(args), 500, "service_unavailable")
+            faults["code"] = "private_leak"
             faults["status"] = None
             transport_request = httpx.ASGITransport.handle_async_request
 
@@ -705,7 +730,7 @@ async def test_tool_authority(monkeypatch):
             allowed[("tenant-a", "registry-a", "product-a", "project-a")] = []
             revoked = await call(args)
             assert revoked.status_code == 404
-            assert selected == ["grant-a"] * 5 + ["grant-b"]
+            assert selected == ["grant-a"] * 7 + ["grant-b"]
     finally:
         tools_l5.l5_tool_catalogue.cache_clear()
         tools_l5.l5_operations.cache_clear()
@@ -769,3 +794,93 @@ async def test_tool_unsupported_version_is_not_advertised_or_dispatched(monkeypa
     finally:
         tools_l5.l5_tool_catalogue.cache_clear()
         tools_l5.l5_operations.cache_clear()
+
+
+DISPATCH_ARGUMENTS = {"product_id": "product-example", "project_id": "project-example", "service_id": "finops"}
+
+
+@pytest.fixture
+def compiled_dispatch_catalogue(monkeypatch):
+    monkeypatch.syspath_prepend(str(CONTRACT.parents[4] / "modules/L5-services/src"))
+    monkeypatch.setattr(tools_l5, "files", lambda _: Path(__file__).resolve().parents[4] / "docs/l5-services")
+    for cache in (tools_l5.l5_tool_catalogue, tools_l5.l5_operations, tools_l5._l5_application):
+        cache.cache_clear()
+    yield
+    for cache in (tools_l5.l5_tool_catalogue, tools_l5.l5_operations, tools_l5._l5_application):
+        cache.cache_clear()
+
+
+async def test_concurrent_calls_keep_their_admitted_backend(compiled_dispatch_catalogue, monkeypatch):
+    from l5_services.api.router import create_router
+
+    entered = 0
+    both_entered = asyncio.Event()
+    built = []
+
+    def build(dependency):
+        built.append(dependency)
+        return create_router(dependency)
+
+    monkeypatch.setattr("l5_services.api.router.create_router", build)
+
+    class Backend:
+        def __init__(self, tenant):
+            self.tenant = tenant
+            self.calls = []
+
+        async def get(self, product_id, project_id, service_id):
+            nonlocal entered
+            self.calls.append((product_id, project_id, service_id))
+            entered += 1
+            if entered == 2:
+                both_entered.set()
+            await both_entered.wait()
+            return {"hash": self.tenant, "tenant_id": self.tenant}
+
+    first, second = Backend("tenant-first"), Backend("tenant-second")
+    results = await asyncio.gather(
+        tools_l5.dispatch_l5("l5___get_configuration", DISPATCH_ARGUMENTS, first),
+        tools_l5.dispatch_l5("l5___get_configuration", DISPATCH_ARGUMENTS, second),
+    )
+    for backend, result in zip((first, second), results, strict=True):
+        assert result["structuredContent"]["data"]["tenant_id"] == backend.tenant
+        assert result["structuredContent"]["etag"] == f'"{backend.tenant}"'
+        assert backend.calls == [("product-example", "project-example", "finops")]
+    assert len(built) == 1
+
+
+async def test_cancelled_or_failed_call_cannot_supply_the_next_backend(compiled_dispatch_catalogue):
+    from l5_services.api.router import create_router
+
+    started = asyncio.Event()
+
+    class Cancelled:
+        async def get(self, *args):
+            started.set()
+            await asyncio.Event().wait()
+
+    pending = asyncio.create_task(tools_l5.dispatch_l5("l5___get_configuration", DISPATCH_ARGUMENTS, Cancelled()))
+    await started.wait()
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+
+    class Denied:
+        async def get(self, *args):
+            raise HTTPException(403, detail={"code": "forbidden", "private": "must-not-escape"})
+
+    refused = await tools_l5.dispatch_l5("l5___get_configuration", DISPATCH_ARGUMENTS, Denied())
+    assert refused["structuredContent"]["http_status"] == 403
+    assert "must-not-escape" not in str(refused)
+
+    class Allowed:
+        async def get(self, *args):
+            return {"hash": "next-tenant", "tenant_id": "next-tenant"}
+
+    accepted = await tools_l5.dispatch_l5("l5___get_configuration", DISPATCH_ARGUMENTS, Allowed())
+    assert accepted["structuredContent"]["data"]["tenant_id"] == "next-tenant"
+
+    # Calling the shared router without a transport-bound backend must fail.
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=tools_l5._l5_application(create_router)), base_url="http://test") as client:
+        response = await client.get("/v1/products/product-example/projects/project-example/services/finops/configuration")
+    assert response.status_code == 503

@@ -222,6 +222,83 @@
     }
   },
   {
+    "schema": "BindingInput",
+    "valid": true,
+    "value": {
+      "action": "sync_knowledge",
+      "configuration_revision": 1,
+      "binding_id": "binding-example",
+      "binding_revision": 2,
+      "binding_generation": 1
+    }
+  },
+  {
+    "schema": "BindingInput",
+    "valid": false,
+    "value": {
+      "action": "sync_knowledge",
+      "configuration_revision": 1,
+      "binding_id": "binding-example"
+    }
+  },
+  {
+    "schema": "DevopsKnowledgePolicy",
+    "valid": true,
+    "value": {
+      "source_refs": [
+        {
+          "tenant_id": "example-team",
+          "project_id": "project-example",
+          "source_connection_id": "connection-example",
+          "record_type": "document",
+          "record_id": "repository-example",
+          "record_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "visibility": "product_team",
+      "publish_results": false,
+      "refresh": "manual",
+      "publications": [
+        {
+          "source_ref": {
+            "tenant_id": "example-team",
+            "project_id": "project-example",
+            "source_connection_id": "connection-example",
+            "record_type": "document",
+            "record_id": "repository-example",
+            "record_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "kind": "instruction",
+          "scope": "agent",
+          "active": true,
+          "native_metadata": {
+            "agent_type": "CHAT"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "schema": "DevopsKnowledgePublication",
+    "valid": false,
+    "value": {
+      "source_ref": {
+        "tenant_id": "example-team",
+        "project_id": "project-example",
+        "source_connection_id": "connection-example",
+        "record_type": "repository_commit",
+        "record_id": "repository-example",
+        "record_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "kind": "context",
+      "scope": "agent",
+      "active": true,
+      "native_metadata": {
+        "agent_type": "CHAT"
+      }
+    }
+  },
+  {
     "schema": "Publication",
     "valid": false,
     "value": {

@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from src.proxy.metered_transport import MeteredHTTPTransport, MeteredProvenUnsentError, MeteredUnsentCancelled
+from tests.budget import test_metering_scope_admission as scope_fixtures
 from tests.budget.test_metering_scope_admission import BODY, MODEL, admission_for, context, prepare
 from tests.proxy.test_mantle_metering_admission import metering_clock as metering_clock_fixture
 from tests.proxy.test_metered_transport import loopback
@@ -24,6 +25,16 @@ from tests.proxy.test_metered_transport import loopback
 pytest_plugins = ("tests.budget.test_metering_scope_admission",)
 
 metering_clock = metering_clock_fixture
+
+
+@pytest.fixture
+def metering_db(pg_head_url):
+    return scope_fixtures.metering_db.__wrapped__(pg_head_url)
+
+
+@pytest.fixture
+def journal():
+    yield from scope_fixtures.journal.__wrapped__()
 
 
 @asynccontextmanager

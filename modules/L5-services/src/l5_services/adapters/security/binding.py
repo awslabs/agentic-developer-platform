@@ -5,6 +5,9 @@ from datetime import UTC, datetime
 
 from botocore.exceptions import BotoCoreError, ClientError
 
+from l5_services.adapters.security.model_binding import read_model
+from l5_services.security_registration import observed_registration
+
 
 class SecurityBindingAdapter:
     def __init__(self, client, provider_identity):
@@ -101,7 +104,7 @@ class SecurityBindingAdapter:
             visited.add(token)
         return None
 
-    async def read(self, reference, verified):
+    async def read(self, reference, verified, *, binding=None, selected_model=None):
         if any(verified[field] != self.provider_identity[field] for field in ("account_id", "role_arn", "region")):
             raise PermissionError("selected provider identity changed")
         response = await self._read(self.client.batch_get_agent_spaces, agentSpaceIds=[reference["record_id"]])
@@ -112,8 +115,31 @@ class SecurityBindingAdapter:
         created_at = matches[0].get("createdAt")
         if not isinstance(created_at, datetime) or created_at.isoformat() != reference["record_revision"]:
             raise ValueError("native_scope_mismatch")
+        registration = observed_registration(matches[0].get("awsResources"), verified["account_id"])
+        if registration is not None:
+            readiness = [{"kind": "code_review_source_registration", "registration": registration,
+                          "observed_at": datetime.now(UTC).isoformat()}]
+            if binding is not None:
+                receipt = binding.creation_receipt or {}
+                native = matches[0]
+                if (binding.ownership == "adp_created" and receipt.get("native_resource_ref") == reference
+                        and receipt.get("provider_identity") == binding.provider_identity
+                        and all(binding.provider_identity.get(field) == self.provider_identity[field]
+                                for field in ("account_id", "role_arn", "region"))
+                        and receipt.get("operation_id") and receipt.get("intent_hash")
+                        and native.get("name") == f'adp-{receipt["operation_id"]}'
+                        and native.get("description") == f'ADP setup {receipt["intent_hash"]}'):
+                    model = await read_model(self.client, reference, registration, binding, selected_model)
+                    if model:
+                        readiness.append(model)
+            return {"native_resource_ref": reference, "provider_identity": self.provider_identity,
+                    "state": "ready", "readiness": readiness, "gaps": []}
+        previous_model = ([item for item in binding.readiness or []
+                           if item.get("kind") in {"threat_model", "threat_model_outcome_unknown",
+                                                   "threat_model_selection_required"}]
+                          if binding is not None else [])
         return {"native_resource_ref": reference, "provider_identity": self.provider_identity,
-                "state": "blocked", "readiness": [], "gaps": ["source_readiness_unverified"]}
+                "state": "blocked", "readiness": previous_model, "gaps": ["source_readiness_unverified"]}
 
     async def cleanup(self, reference, verified, receipt):
         if any(verified[field] != self.provider_identity[field] for field in ("account_id", "role_arn", "region")):

@@ -1523,3 +1523,40 @@ def test_installed_product_cli_offers_transform_without_provider_setup(installed
         )
         assert completed.returncode == 0, completed.stderr
         assert "transform" in completed.stdout
+
+
+def test_explicit_effect_challenge_reaches_installed_canonical_cli(tmp_path):
+    client = FakeClient()
+    challenge = "00000000-0000-4000-8000-000000000001"
+    run(client, "check", "--observation-effect", challenge)
+    assert client.calls[-1][3]["extra_headers"] == {"X-ADP-Observation-Effect": challenge}
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"enabled": False}))
+    run(
+        client,
+        "config",
+        "update",
+        "--input",
+        str(settings),
+        "--idempotency-key",
+        "selected-key-0001",
+        "--if-match",
+        '"etag"',
+        "--observation-effect",
+        challenge,
+    )
+    assert client.calls[-1][3]["extra_headers"] == {
+        "X-ADP-Observation-Effect": challenge,
+        "If-Match": '"etag"',
+        "Idempotency-Key": "selected-key-0001",
+    }
+
+
+def test_manual_evidence_registration_and_receipt_use_local_authenticated_routes():
+    client = FakeClient()
+    run(client, "evidence-register", "--request-id", "request-1")
+    assert client.calls[-1][:3] == ("POST", BASE + "/release-evidence/requests/request-1/credentials", {"slot": "cli"})
+    run(client, "evidence-receipt", "--receipt-id", "original_edit_receipt_1")
+    assert client.calls[-1][:3] == ("GET", BASE + "/release-evidence/edits/original_edit_receipt_1", None)
+    with pytest.raises(service.common.CliError, match="requires --service security"):
+        run(client, "evidence-register", "--request-id", "request-1", "--service", "devops")

@@ -7,13 +7,15 @@ zero allowance. Admission holds and model charges use separate reservation keys.
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import replace
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from starlette.concurrency import run_in_threadpool
 
-from .execution_policy import ExecutionPolicy, flow_budget_binding
+from .execution_policy import MAX_WALL_CLOCK_SECONDS, ExecutionPolicy, flow_budget_binding
 from .flow_budget import get_flow_reservations
 from .models import NodeKind
 from .state import NodeState
@@ -30,9 +32,14 @@ def meter_target(*, org_id: str, flow_id: str, policy: ExecutionPolicy):
         period_type=PeriodType.RUN.value,
         period_start="lifetime",
         headroom_usd=policy.limits.max_spend_usd,
-        # The flow's wall-clock limit is at most 24h from its first dispatch.
-        # Two days cannot drop a settled charge while that flow can still act.
-        ttl_seconds=172800,
+        # Keep the earliest charge through any permitted window extension, not
+        # just the initial policy's duration. Renewal cannot exceed this shared
+        # wall-clock ceiling. The expiry also covers policies accepted in advance.
+        # This does not reconstruct or refresh an already-lost accumulator.
+        ttl_seconds=max(
+            MAX_WALL_CLOCK_SECONDS + 86400,
+            math.ceil((policy.expires_at - datetime.now(UTC)).total_seconds()) + 86400,
+        ),
         require_initialization=True,
     )
 
@@ -83,6 +90,8 @@ async def prepare_flow_meter(
             outcome = await store.reserve("__initialized__", Decimal(0), [replace(target, require_initialization=False)])
             if outcome is None or not outcome.admitted:
                 return False
+        if not await store.extend_flow_retention(target):
+            return False
         return await store.snapshot(target) is not None
     except Exception:
         return False
@@ -116,6 +125,10 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
         return None
     target = meter_target(org_id=org_id, flow_id=flow_id, policy=policy)
     try:
+        # Upgrade old field/key deadlines before any receipt can prune a charge.
+        # This retains existing accounting only; an absent meter stays refused.
+        if not await store.extend_flow_retention(target):
+            return None
         ids = await store.unresolved_requests(target)
         # Batch IDs rather than limit matching rows: legacy/untrusted receipts
         # must not starve a later recoverable request.

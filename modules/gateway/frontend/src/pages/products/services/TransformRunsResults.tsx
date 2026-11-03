@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ScheduleAvailability, ServiceSection } from './L5ServiceJourney';
 import {
   checkTransformConfiguration, getTransformArtifact, getTransformResult, getTransformRun, listTransformBindings, listTransformResults, listTransformRuns,
   mutateTransformRun, readTransformPatch, submitTransformRun, type SecurityBinding, type SecurityScope,
@@ -169,13 +170,15 @@ export default function TransformRunsResults({ productId, projectId, tenantId, c
   }
 
   return <div className="space-y-4" aria-label="Transform runs and evidence">
-    <h3>Transform runs and retained results</h3>
-    <p>Repository PR publication is unavailable: no separately authorized SCM handoff is installed. Inspecting a patch never pushes, merges or deploys.</p>
+    <ServiceSection service="transform" step="runs" description="Start work from a saved configuration and follow its observed progress.">
+    <ScheduleAvailability service="transform" />
+    <p>Manual runs use an existing linked, qualified binding. New Transform binding setup: Not available yet. Saving executor references alone does not establish readiness.</p>
     <button type="button" disabled={busy} onClick={() => void load()}>Refresh Transform status</button>
     {message && <p role="status">{message}</p>}
     {runError && <p role="alert">Runs: {runError}</p>}
     {executionError && <p role="alert">Execution: {executionError}</p>}
     {readiness && <p>Current configuration readiness: {readiness.ready ? 'ready' : 'not ready'}; gaps: {readiness.gaps.join(', ') || 'none'}.</p>}
+    {readiness?.gaps.some(gap => ['executor_unqualified', 'executor_qualification_stale'].includes(gap)) && <p>Ask the Transform service operator to qualify the saved executor and test policy for this existing binding, then choose Refresh Transform status. Saving the references again does not qualify the executor.</p>}
     <form onSubmit={event => void submit(event)}>
       <label>Ready Transform binding <select value={bindingId} onChange={event => setBindingId(event.target.value)}>
         <option value="">Choose a ready binding</option>
@@ -196,6 +199,9 @@ export default function TransformRunsResults({ productId, projectId, tenantId, c
       <button type="button" disabled={!reason.trim() || busy} onClick={() => void mutate('cancel')}>Cancel run</button>
       <button type="button" disabled={!reason.trim() || busy} onClick={() => void mutate('reconcile')}>Reconcile run</button>
     </div>}
+    </ServiceSection>
+    <ServiceSection service="transform" step="results" description="Inspect retained patches, independent checks, and limitations.">
+    <p>Repository PR publication is unavailable: no separately authorized SCM handoff is installed. Inspecting a patch never pushes, merges or deploys.</p>
     {resultError && <p role="alert">Results: {resultError}</p>}
     {!resultError && !results.length && <p>No retained Transform results are visible.</p>}
     {results.map(item => <button type="button" key={item.result_id} disabled={busy} onClick={() => void inspectResult(item.result_id)}>
@@ -216,5 +222,6 @@ export default function TransformRunsResults({ productId, projectId, tenantId, c
       {!result.value.tests_after.length && <p>No after-patch tests observed.</p>}
       <h4>Limitations</h4><p>{result.value.limitations.join(', ') || 'None reported'}</p>
     </div>}
+    </ServiceSection>
   </div>;
 }

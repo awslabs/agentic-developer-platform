@@ -9,6 +9,7 @@ from hashlib import sha256
 from datetime import UTC, datetime
 
 from l5_services.work_store import claim_work, finish_work
+from l5_services.workers.diagnostics import log_record_failure
 
 
 LOGGER = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ class AuthorityRevoked(PermissionError):
     """Current delegated authority no longer permits this effect."""
 
 
-async def execute_once(sessions, envelope, transition, publish=None, *, now=None, clock=None):
+async def execute_once(sessions, envelope, transition, publish=None, *, now=None, clock=None, service_id=None):
     # An explicit instant remains a frozen clock for callers testing one step.
     # The service supplies its clock so provider latency cannot extend a lease.
     if clock is None:
@@ -26,7 +27,7 @@ async def execute_once(sessions, envelope, transition, publish=None, *, now=None
     claimed_at = now if now is not None else clock()
     if not isinstance(envelope, dict) or envelope.get("schema_version") != "1.0":
         return False
-    claim = await claim_work(sessions, envelope.get("work_id"), envelope.get("generation"), now=claimed_at)
+    claim = await claim_work(sessions, envelope.get("work_id"), envelope.get("generation"), now=claimed_at, service_id=service_id)
     if claim is None:
         return False
     outcome = await transition(claim)
@@ -37,7 +38,7 @@ async def execute_once(sessions, envelope, transition, publish=None, *, now=None
         from l5_services.dispatcher import dispatch_work
 
         try:
-            await dispatch_work(sessions, claim.tenant_id, next_id, publish, now=clock())
+            await dispatch_work(sessions, claim.tenant_id, next_id, publish, now=clock(), service_id=service_id)
         except Exception:
             LOGGER.exception("Post-commit publication failed; SQL work remains owed")
     return True
@@ -47,21 +48,30 @@ class ExecutionService:
     """One provider action per claimed message, with SQL-owned follow-up work."""
 
     def __init__(self, sessions, source_client, adapter, publish, authorize,
-                 *, archive_store=None, clock=None, binding_authorize=None, verify_event_target=None,
+                 *, archive_store=None, clock=None, binding_authorize=None, knowledge_execute=None, verify_event_target=None,
                  context_client=None, verify_source_revocation=None, finops_adapter=None,
+                 devops_context_client=None, devops_insights_client=None,
                  finops_context_client=None, finops_insights_client=None, budget_guard=None,
                  transform_adapter=None, transform_context_client=None, transform_insights_client=None,
-                 well_architected_adapter=None):
+                 well_architected_adapter=None, well_architected_verifier=None,
+                 well_architected_context_client=None, well_architected_insights_client=None,
+                 security_threat_adapter=None, well_architected_preflight=None, service_id=None, admit_event=None):
+        self.service_id = service_id
         self.sessions = sessions
         self.source_client = source_client
         self.adapter = adapter
+        self.security_threat_adapter = security_threat_adapter
         self.publish = publish
         self.authorize = authorize
         self.archive_store = archive_store
         self.clock = clock or (lambda: datetime.now(UTC))
         self.binding_authorize = binding_authorize
+        self.knowledge_execute = knowledge_execute
         self.verify_event_target = verify_event_target
+        self.admit_event = admit_event
         self.context_client = context_client
+        self.devops_context_client = devops_context_client
+        self.devops_insights_client = devops_insights_client
         self.finops_context_client = finops_context_client
         self.finops_insights_client = finops_insights_client
         self.transform_context_client = transform_context_client
@@ -70,13 +80,48 @@ class ExecutionService:
         self.verify_source_revocation = verify_source_revocation
         self.finops_adapter = finops_adapter
         self.transform_adapter = transform_adapter
+        if service_id == "well_architected" and not callable(well_architected_preflight):
+            raise ValueError("installed Well-Architected worker requires scoped preflight")
+        self.well_architected_preflight = well_architected_preflight
         self.well_architected_adapter = well_architected_adapter
+        self.well_architected_verifier = well_architected_verifier
+        self.well_architected_context_client = well_architected_context_client
+        self.well_architected_insights_client = well_architected_insights_client
+
+    def _adapter_for(self, run):
+        if run.service_id == "security" and run.input.get("capability") == "threat_model":
+            if self.security_threat_adapter is None:
+                raise AuthorityRevoked("installed threat model adapter unavailable")
+            return self.security_threat_adapter
+        return self.adapter
+
+    async def _submit_security_threat(self, run, claim, attempt, provider_session, adapter):
+        from sqlalchemy import text
+
+        from l5_services.work_store import current_work_fence
+
+        space_id = run.admission["native_space_ref"]["record_id"]
+        model_id = run.admission["native_model_ref"]["record_id"]
+        if not all(isinstance(value, str) and value for value in (space_id, model_id)):
+            raise AuthorityRevoked("selected threat model unavailable")
+        async with self.sessions() as session:
+            connection = await session.connection()
+            if connection.dialect.name == "postgresql":
+                await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:space), hashtext(:model))"),
+                                      {"space": space_id, "model": model_id})
+            elif connection.dialect.name == "sqlite":
+                await session.execute(text("BEGIN IMMEDIATE"))
+            else:
+                raise RuntimeError("database cannot serialize threat-model submissions")
+            if not await current_work_fence(self.sessions, claim, now=self.clock()):
+                raise AuthorityRevoked("Security provider lease changed")
+            return await adapter.submit(run, run.manifest, attempt, provider_session)
 
     async def _collect_billing_page(self, run, claim, now):
         from l5_services.adapters.finops.billing import normalize_pages
         from l5_services.billing_collection import (BillingCursorExpired, BillingUnavailable, active_collection,
             checkpoint_page, close_collection, query_identity, request_limit, reserve_request, supersede)
-        from l5_services.finops_reconciliation import compare_cost_series
+        from l5_services.finops_reconciliation import compare_cost_series, unavailable_native_cost
 
         adapter = self.finops_adapter
         limit = request_limit(run)
@@ -133,6 +178,8 @@ class ExecutionService:
                     await close_collection(session, collection, now,
                                            "request_limit" if not reserved or page is not None else "billing_unavailable")
             native = await adapter.read_native_cost(run, claim, provider_session)
+            if native is None:
+                native = unavailable_native_cost(run, digest)
             if hasattr(adapter, "read_billing_metadata"):
                 billing.update(await adapter.read_billing_metadata(run, claim, provider_session,
                                                                   collection.collection_id))
@@ -168,16 +215,19 @@ class ExecutionService:
         from sqlalchemy import select
 
         from l5_services.models.setup import SetupWork
+        from l5_services.dispatcher import service_work_condition
         from l5_services.workers.bindings import execute_setup_work
 
         if isinstance(envelope, dict) and isinstance(envelope.get("work_id"), str):
             async with self.sessions() as session:
                 setup = await session.scalar(select(SetupWork.work_id).where(
-                    SetupWork.work_id == envelope["work_id"]))
+                    SetupWork.work_id == envelope["work_id"],
+                    service_work_condition(SetupWork, self.service_id)))
             if setup is not None:
                 if self.binding_authorize is None:
                     raise RuntimeError("setup work requires a scoped provider authority")
-                return await execute_setup_work(self.sessions, envelope, self.binding_authorize, now=self.clock())
+                return await execute_setup_work(self.sessions, envelope, self.binding_authorize,
+                                                now=self.clock(), clock=self.clock, knowledge_execute=self.knowledge_execute)
         now = self.clock()
 
         active_claim = None
@@ -207,7 +257,7 @@ class ExecutionService:
                     expiring = deadline is not None and deadline.replace(tzinfo=deadline.tzinfo or UTC) <= now
                     recovering = claim.kind in {"poll", "collect"} or (
                         claim.kind == "reconcile" and initial.state in {"cancelled", "expired"})
-                    if claim.kind != "cancel" and not expiring and not recovering:
+                    if claim.kind not in {"execute", "cancel"} and not expiring and not recovering:
                         if claim.kind not in {"submit", "reconcile"}:
                             raise RuntimeError("Transform observation stage is not qualified")
                         has_attempt = await session.scalar(select(WorkerAttempt.attempt_id).where(
@@ -296,6 +346,11 @@ class ExecutionService:
             if not guarded and not already_accepted and not finops_native_reconcile and claim.kind in {"submit", "reconcile"}:
                 attempt, created = await prepare_submit_attempt(
                     self.sessions, claim, now=self.clock() if initial.service_id == "transform" else now)
+            devops_release_read = (initial.service_id == "devops"
+                                   and initial.input.get("capability") in {"release_verification", "release_readiness"}
+                                   and claim.kind in {"poll", "collect"})
+            if not guarded and devops_release_read:
+                attempt = await self._devops_release_attempt(initial, claim)
             if not guarded and initial.service_id != "transform" and (claim.kind == "poll" or finops_native_reconcile
                                 or finops_late and claim.kind == "collect"):
                 can_poll = await record_poll_attempt(self.sessions, claim, now=now)
@@ -349,7 +404,9 @@ class ExecutionService:
                                     "question_hash": sha256(run.input["question"].encode()).hexdigest(),
                                     "query": run.input["query"], "sources": run.input.get("sources", []),
                                     "native_agent_ref": run.admission["native_agent_ref"],
-                                    "billing_scope": run.admission["billing_scope"]}
+                                    "billing_scope": run.admission["billing_scope"],
+                                    **({"native_agent_display_name": run.admission["native_agent_display_name"]}
+                                       if "native_agent_display_name" in run.admission else {})}
                     elif run.service_id == "devops" and run.input["capability"] in {"investigation", "release_verification"}:
                         options = run.input["devops_input"]
                         manifest = {"schema_version": "1.0", "scope": run.admission["scope"],
@@ -360,6 +417,11 @@ class ExecutionService:
                             manifest.update(verification=run.admission["verification"],
                                             scenarios=options["scenarios"],
                                             coverage_mode="deployment_verification")
+                            if "test_profile_ref" in options:
+                                manifest.update(adapter_revision=run.admission["adapter_revision"],
+                                                test_profile_ref=options["test_profile_ref"])
+                                if "test_profile_preparation" in run.admission:
+                                    manifest["test_profile_preparation"] = run.admission["test_profile_preparation"]
                         else:
                             manifest.update(resource_refs=options["resource_refs"],
                                             telemetry_refs=options["telemetry_refs"])
@@ -374,7 +436,10 @@ class ExecutionService:
                         except SourceIntegrityError:
                             if run.input.get("capability") != "code_review":
                                 raise
-                            return {"state": "blocked", "provider_state": "not_started"}
+                            return {"state": "blocked", "provider_state": "not_started", "poll_error": {
+                                "code": "repository_snapshot_integrity_failed",
+                                "message": "The full repository snapshot could not be verified. Check source access and capture limits; no code scan was submitted.",
+                            }}
                         if run.service_id == "devops":
                             files = manifest["files"]
                             base, head = manifest["sources"]
@@ -424,13 +489,6 @@ class ExecutionService:
                                     retention["policy_expires_at"].replace("Z", "+00:00")), now=now,
                             )
                             await session.commit()
-                            from l5_services.source_manifest import verify_provider_source_receipt
-
-                            try:
-                                manifest.update(await verify_provider_source_receipt(
-                                    manifest, self.well_architected_adapter))
-                            except (SourceIntegrityError, ConnectionError, TimeoutError, ValueError):
-                                return {"state": "blocked", "provider_state": "not_started", "manifest": manifest}
                             return {"state": "queued", "manifest": manifest,
                                     "next_kind": "submit", "due_at": now}
                     return {"state": "queued", "manifest": manifest,
@@ -438,18 +496,35 @@ class ExecutionService:
                 if claim.kind in {"submit", "reconcile"} and not finops_native_reconcile:
                     adapter = (self.transform_adapter if run.service_id == "transform" else
                                self.finops_adapter if run.service_id == "finops" else
-                               self.well_architected_adapter if run.service_id == "well_architected" else self.adapter)
+                               self.well_architected_adapter if run.service_id == "well_architected" else self._adapter_for(run))
                     if not created and not attempt.can_reconcile:
                         return {"state": run.state if finops_late else "outcome_unknown",
                                 "provider_state": "unknown",
                                 "attempt_id": attempt.attempt_id, "attempt_status": "outcome_unknown"}
-                    provider_session = await self._authorize(run, claim, "submit" if created else "reconcile")
-                    if run.service_id in {"transform", "well_architected"} and not await current_work_fence(
-                            self.sessions, claim, now=self.clock()):
-                        raise AuthorityRevoked("Transform provider lease changed")
+                    if created and run.service_id == "well_architected" and self.well_architected_preflight is not None:
+                        try:
+                            provider_session = await self._authorize(run, claim, "submit")
+                            if not await current_work_fence(self.sessions, claim, now=self.clock()):
+                                raise AuthorityRevoked("native provider lease changed")
+                            await self.well_architected_preflight(run, claim, provider_session)
+                            if not await current_work_fence(self.sessions, claim, now=self.clock()):
+                                raise AuthorityRevoked("native provider lease changed")
+                        except AuthorityRevoked:
+                            return {"state": "blocked", "provider_state": "not_started",
+                                    "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
+                    else:
+                        provider_session = await self._authorize(run, claim, "submit" if created else "reconcile")
+                        if (run.service_id in {"transform", "well_architected"}
+                                or run.service_id == "security" and run.input.get("capability") == "threat_model") and not await current_work_fence(
+                                self.sessions, claim, now=self.clock()):
+                            raise AuthorityRevoked("Transform provider lease changed")
                     try:
                         if created:
-                            outcome = await adapter.submit(run, run.manifest, attempt, provider_session)
+                            if run.service_id == "security" and run.input.get("capability") == "threat_model":
+                                outcome = await self._submit_security_threat(
+                                    run, claim, attempt, provider_session, adapter)
+                            else:
+                                outcome = await adapter.submit(run, run.manifest, attempt, provider_session)
                         else:
                             outcome = await adapter.reconcile_submit(run, attempt, provider_session)
                     except SourceIntegrityError:
@@ -472,11 +547,16 @@ class ExecutionService:
                         native = outcome.native_job_ref
                         if run.service_id == "finops" and (not isinstance(native, dict)
                                 or not all(isinstance(native.get(field), str) and native[field] for field in (
-                                    "conversation_id", "turn_id", "agent_id"))
+                                    "conversation_id", "agent_id", "tenant_id", "product_id", "project_id", "question_hash"))
+                                or not (isinstance(native.get("turn_id") or native.get("turn_locator"), str)
+                                        and (native.get("turn_id") or native.get("turn_locator")))
                                 or native.get("agent_id") != run.admission["native_agent_ref"]["record_id"]
+                                or native.get("product_id") != run.product_id
                                 or native.get("question_hash") != attempt.question_hash
-                                or set(native) != {"tenant_id", "project_id", "agent_id",
-                                                   "conversation_id", "turn_id", "question_hash"}):
+                                or set(native) not in ({"tenant_id", "product_id", "project_id", "agent_id", "conversation_id",
+                                                       "turn_id", "question_hash"},
+                                                      {"tenant_id", "product_id", "project_id", "agent_id", "conversation_id",
+                                                       "turn_locator", "question_hash"})):
                             return {"state": run.state if finops_late else "outcome_unknown",
                                     "provider_state": "unknown",
                                     "attempt_id": attempt.attempt_id, "attempt_status": "outcome_unknown",
@@ -513,7 +593,8 @@ class ExecutionService:
                                         "code", "verification_target_unverified")}}
                         if run.service_id == "devops" and run.input.get("capability") == "release_readiness":
                             return {"state": "blocked", "provider_state": "not_started",
-                                    "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
+                                    "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure",
+                                    "poll_error": outcome.observation}
                         return {"state": "failed", "provider_state": "failed",
                                 "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
                     retry_seconds = (run.admission["monitoring_policy"]["poll_interval_seconds"]
@@ -541,8 +622,9 @@ class ExecutionService:
                     try:
                         provider_session = await self._authorize(run, claim, "observe")
                         adapter = (self.finops_adapter if run.service_id == "finops" else
-                                   self.well_architected_adapter if run.service_id == "well_architected" else self.adapter)
-                        outcome = await adapter.observe(run, claim.native_job_ref, claim, provider_session)
+                                   self.well_architected_adapter if run.service_id == "well_architected" else self._adapter_for(run))
+                        outcome = await adapter.observe(run, claim.native_job_ref,
+                                                        attempt if devops_release_read else claim, provider_session)
                     except AuthorityRevoked:
                         if run.service_id == "well_architected":
                             return retry_poll("status_read_denied")
@@ -627,8 +709,9 @@ class ExecutionService:
                     provider_session = await self._authorize(run, claim, "collect")
                     adapter = (self.transform_adapter if run.service_id == "transform" else
                                self.finops_adapter if run.service_id == "finops" else
-                               self.well_architected_adapter if run.service_id == "well_architected" else self.adapter)
-                    outcome = await adapter.collect(run, claim.native_job_ref, claim, provider_session)
+                               self.well_architected_adapter if run.service_id == "well_architected" else self._adapter_for(run))
+                    outcome = await adapter.collect(run, claim.native_job_ref,
+                                                    attempt if devops_release_read else claim, provider_session)
                     if run.service_id == "finops":
                         answer = outcome.result or {}
                         artifact = answer.get("answer_artifact") or {}
@@ -671,6 +754,13 @@ class ExecutionService:
                                                     "artifact_refs": outcome.result,
                                                     "observed_at": now.isoformat().replace("+00:00", "Z")}}
                         return await self._retain_transform_result(run, outcome.result, provider_session, now)
+                    if run.service_id == "devops" and run.input.get("capability") == "release_readiness":
+                        from l5_services.adapters.devops.release_readiness import (
+                            QUALIFICATION_CODE, QUALIFICATION_MESSAGE,
+                        )
+
+                        return {"state": "partial", "provider_state": "completed", "result": outcome.result,
+                                "poll_error": {"code": QUALIFICATION_CODE, "message": QUALIFICATION_MESSAGE}}
                     verification = (run.service_id == "devops"
                                     and run.input.get("capability") == "release_verification")
                     native_failed = verification and run.provider_state == "failed"
@@ -682,10 +772,26 @@ class ExecutionService:
 
         async def leased_transition(claim):
             nonlocal active_claim
+            from datetime import timedelta
             from l5_services.adapters.transform.baseline import pinned_test_policy
+            from l5_services.adapters.transform.verification import DetachedCheckPending
             from l5_services.models.run import Run
             from l5_services.work_store import renew_work_lease
 
+            if (self.service_id == "security" and claim.run_input.get("capability") == "code_review"
+                    and claim.kind in {"execute", "submit"}):
+                active_claim = claim
+                if not await renew_work_lease(self.sessions, claim, now=self.clock(), lease_seconds=960):
+                    raise AuthorityRevoked("Security repository work lease changed")
+                try:
+                    return await asyncio.wait_for(transition(claim), timeout=840)
+                except TimeoutError:
+                    if claim.kind != "execute":
+                        raise
+                    return {"state": "blocked", "provider_state": "not_started", "poll_error": {
+                        "code": "repository_transfer_timed_out",
+                        "message": "Preparing the complete repository exceeded the transfer window. No code scan was submitted. Check Product source connectivity before retrying this run.",
+                    }}
             if self.transform_adapter is None or claim.kind not in {"submit", "collect"}:
                 return await transition(claim)
             async with self.sessions() as session:
@@ -693,6 +799,14 @@ class ExecutionService:
                     Run.tenant_id == claim.tenant_id, Run.run_id == claim.run_id))
             if service_id != "transform":
                 return await transition(claim)
+            if getattr(self.transform_adapter.detached_runner, "nonblocking", False):
+                try:
+                    return await transition(claim)
+                except DetachedCheckPending:
+                    async with self.sessions() as session:
+                        current = await session.get(Run, (claim.tenant_id, claim.run_id))
+                        return {"state": current.state, "provider_state": current.provider_state,
+                                "next_kind": claim.kind, "due_at": self.clock() + timedelta(seconds=15)}
             try:
                 policy, _ = pinned_test_policy(claim.admission)
             except (ValueError, TypeError):
@@ -707,7 +821,32 @@ class ExecutionService:
             return await asyncio.wait_for(transition(claim), timeout=timeout_seconds)
 
         try:
-            return await execute_once(self.sessions, envelope, leased_transition, self.publish, now=now, clock=self.clock)
+            completed = await execute_once(self.sessions, envelope, leased_transition,
+                                           self.publish, now=now, clock=self.clock, service_id=self.service_id)
+            if (completed and active_claim is not None and active_claim.kind == "collect"
+                    and isinstance(active_claim.admission, dict)
+                    and active_claim.admission.get("native_profile_ref") is not None
+                    and self.well_architected_verifier is not None):
+                from l5_services.adapters.well_architected.results import persist_wa_comparison
+                from l5_services.models.evidence import AssessmentResult
+
+                async with self.sessions() as session:
+                    original = await session.scalar(select(AssessmentResult.result_id).where(
+                        AssessmentResult.tenant_id == active_claim.tenant_id,
+                        AssessmentResult.run_id == active_claim.run_id,
+                        AssessmentResult.version == 1))
+                if original is None:
+                    return completed
+
+                clients = {"product-context": self.well_architected_context_client,
+                           "engineering-insights": self.well_architected_insights_client}
+                try:
+                    await persist_wa_comparison(
+                        self.sessions, active_claim.tenant_id, active_claim.run_id, self.archive_store,
+                        self.well_architected_verifier, now=self.clock(), clients=clients)
+                except (ValueError, TimeoutError, ConnectionError):
+                    LOGGER.exception("Post-commit WA comparison failed; original result remains durable")
+            return completed
         except AuthorityRevoked:
             from l5_services.models.run import Run
 
@@ -782,7 +921,7 @@ class ExecutionService:
                 raise AuthorityRevoked("Transform recovery lease changed")
             try:
                 outcome = await self.transform_adapter.reconcile_submit(run, attempt, session)
-            except (TimeoutError, ConnectionError):
+            except (TimeoutError, ConnectionError, httpx.TransportError):
                 outcome = None
             except (HTTPException, httpx.HTTPStatusError) as error:
                 status = error.status_code if isinstance(error, HTTPException) else error.response.status_code
@@ -835,7 +974,7 @@ class ExecutionService:
                 outcome = await self.transform_adapter.collect(run, claim.native_job_ref, attempt, authority)
             else:
                 outcome = await self.transform_adapter.observe(run, claim.native_job_ref, attempt, authority)
-        except (TimeoutError, ConnectionError):
+        except (TimeoutError, ConnectionError, httpx.TransportError):
             outcome = None
         except (HTTPException, httpx.HTTPStatusError) as error:
             status = error.status_code if isinstance(error, HTTPException) else error.response.status_code
@@ -971,7 +1110,8 @@ class ExecutionService:
                     page = outcome.result
                     checkpoint = await checkpoint_generation_page(
                         self.sessions, claim, request_token, page.get("next_token"), page.get("recommendations"),
-                        pending_recommendations=page.get("pending_recommendations"), now=self.clock())
+                        pending_recommendations=page.get("pending_recommendations"),
+                        excluded=page.get("excluded"), now=self.clock())
                 if checkpoint["pending_recommendations"] or checkpoint["next_token"] is not None:
                     return {"state": run.state, "provider_state": "completed",
                             "next_kind": "collect", "due_at": self.clock()}
@@ -981,6 +1121,8 @@ class ExecutionService:
                     "provider_state": "completed", "result": {
                         "native_job_ref": claim.native_job_ref,
                         "recommendations": checkpoint["recommendations"],
+                        "excluded": checkpoint["excluded"],
+                        "page_count": checkpoint["page_count"],
                         "observed_at": self.clock().isoformat()}}
         if claim.kind not in {"poll", "reconcile"}:
             raise ValueError("unsupported native recovery kind")
@@ -1011,6 +1153,19 @@ class ExecutionService:
             return retry("status_unknown")
         return {"state": run.state, "provider_state": "running", "observation": outcome.observation,
                 "next_kind": "poll" if due_at > now and not manual_read else None, "due_at": due_at}
+
+    async def _devops_release_attempt(self, run, claim):
+        from sqlalchemy import select
+        from l5_services.models.attempt import WorkerAttempt
+
+        async with self.sessions() as session:
+            attempt = await session.scalar(select(WorkerAttempt).where(
+                WorkerAttempt.tenant_id == claim.tenant_id,
+                WorkerAttempt.run_id == claim.run_id, WorkerAttempt.operation == "submit"))
+        if (attempt is None or attempt.native_job_ref != claim.native_job_ref
+                or run.native_job_ref != claim.native_job_ref):
+            raise ValueError("release read requires the original accepted attempt")
+        return attempt
 
     async def _stop_remote(self, run, claim, now, reason):
         from datetime import timedelta
@@ -1085,7 +1240,7 @@ class ExecutionService:
                 return {"state": "expired" if reason == "expired" else "outcome_unknown",
                         "provider_state": "unknown"}
             provider_session = await self._authorize(run, claim, "reconcile")
-            outcome = await self.adapter.reconcile_submit(run, attempt, provider_session)
+            outcome = await self._adapter_for(run).reconcile_submit(run, attempt, provider_session)
             if outcome.classification == "definitive_failure":
                 return {"state": reason, "provider_state": "not_started"}
             native = outcome.native_job_ref
@@ -1098,18 +1253,21 @@ class ExecutionService:
                     "provider_state": "running", "native_job_ref": native,
                     "attempt_id": attempt.attempt_id, "attempt_status": "accepted",
                     "next_kind": "cancel", "due_at": now}
-        if not callable(getattr(self.adapter, "cancel", None)):
+        if not callable(getattr(self._adapter_for(run), "cancel", None)):
             return {"state": "expired" if reason == "expired" else "outcome_unknown",
                     "provider_state": run.provider_state}
+        adapter_attempt = (await self._devops_release_attempt(run, claim)
+                           if run.service_id == "devops" and run.input.get("capability") in {
+                               "release_readiness", "release_verification"} else claim)
         if claim.kind == "cancel" and claim.fence > 1:
             provider_session = await self._authorize(run, claim, "observe")
-            outcome = await self.adapter.observe(run, claim.native_job_ref, claim, provider_session)
+            outcome = await self._adapter_for(run).observe(run, claim.native_job_ref, adapter_attempt, provider_session)
             if outcome.observation is None:
                 return {"state": "expired" if reason == "expired" else "outcome_unknown",
                         "provider_state": "unknown"}
         else:
             provider_session = await self._authorize(run, claim, "cancel")
-            outcome = await self.adapter.cancel(run, claim.native_job_ref, claim, provider_session)
+            outcome = await self._adapter_for(run).cancel(run, claim.native_job_ref, adapter_attempt, provider_session)
         if (outcome.observation is not None
                 and outcome.observation.get("native_job_ref") != claim.native_job_ref):
             raise ValueError("cancellation does not match pinned job")
@@ -1128,16 +1286,20 @@ class ExecutionService:
                 "provider_state": "unknown", "observation": outcome.observation}
 
 
-async def process_batch(event, service):
+async def process_batch(event, service, *, request_id=None):
     """Report only failed SQS records; never retry a committed batch neighbor."""
     import json
 
     failures = []
     for record in event["Records"]:
+        envelope = None
         try:
-            await service.execute(json.loads(record["body"]))
-        except Exception:
+            envelope = json.loads(record["body"])
+            await service.execute(envelope)
+        except Exception as error:
             failures.append({"itemIdentifier": record["messageId"]})
+            log_record_failure(LOGGER, error, record=record, envelope=envelope,
+                               service=service, request_id=request_id)
     return {"batchItemFailures": failures}
 
 
@@ -1148,11 +1310,27 @@ def load_service():
     module_name, separator, factory_name = os.environ["L5_WORKER_FACTORY"].partition(":")
     if not separator or not module_name or not factory_name:
         raise ValueError("L5_WORKER_FACTORY must be module:factory")
-    return getattr(importlib.import_module(module_name), factory_name)()
+    service = getattr(importlib.import_module(module_name), factory_name)()
+    selected = os.environ.get("L5_SERVICE_ID")
+    if selected and getattr(service, "service_id", None) != selected:
+        raise ValueError("Installed factory does not own the selected L5 service")
+    return service
 
 
 def lambda_handler(event, context, *, service=None):
     """Packaged SQS Lambda entry point; deployment supplies its runtime factory."""
     import asyncio
 
-    return asyncio.run(process_batch(event, service or load_service()))
+    from l5_services.workers.database_probe import REQUEST_KEY, run_probe
+
+    if isinstance(event, dict) and REQUEST_KEY in event:
+        return asyncio.run(run_probe(event))
+    selected = service or load_service()
+    if event == {"l5_runtime_probe": 1}:
+        return {"service_id": selected.service_id}
+    if event == {"l5_runtime_probe": 1, "connectivity": "transform"}:
+        probe = getattr(selected, "runtime_connectivity_probe", None)
+        if selected.service_id != "transform" or not callable(probe):
+            raise ValueError("Transform connectivity probe is unavailable in the selected worker")
+        return {"service_id": selected.service_id, "connectivity": probe()}
+    return asyncio.run(process_batch(event, selected, request_id=getattr(context, "aws_request_id", None)))

@@ -27,6 +27,79 @@ from tests.orchestration.test_review_cycle import cycle, pg_server, pg_url, stor
 pytestmark = pytest.mark.integration
 
 
+@pytest.mark.parametrize("boundary", [None, "repository", "attempt", "run", "conclusion", "boolean", "shape"])
+async def test_recorded_terminal_receipt_retains_exact_dispatch_identity(boundary):
+    from src.orchestration.generic_delivery_recovery import _terminal_run
+
+    binding = SimpleNamespace(repo="example/repository", provider_repository_id=17)
+    terminal = {"run_id": 42, "run_attempt": 2, "conclusion": "failure"}
+    saved = {
+        "repo": binding.repo,
+        "provider_repository_id": 17,
+        "dispatch_revision": "a" * 40,
+        "workflow": ".github/workflows/release.yml",
+        "correlation": "selected-dispatch",
+        "run_id": 42,
+        "run_attempt": 1,
+        "terminal_run": terminal,
+    }
+    if boundary == "repository":
+        saved["provider_repository_id"] = 18
+    elif boundary == "attempt":
+        terminal["run_attempt"] = 1
+    elif boundary == "run":
+        terminal["run_id"] = 43
+    elif boundary == "conclusion":
+        terminal["conclusion"] = "in_progress"
+    elif boundary == "boolean":
+        terminal["run_id"] = True
+    elif boundary == "shape":
+        saved["terminal_run"] = []
+    provider = SimpleNamespace(request=AsyncMock(side_effect=AssertionError("stored receipt must not use the latest attempt")))
+    assert await _terminal_run(provider, binding, saved, "test-token", allow_success=True, reuse_terminal=True) == (None if boundary else terminal)
+    provider.request.assert_not_awaited()
+
+
+async def test_target_readback_returns_only_second_authorized_snapshot(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    @asynccontextmanager
+    async def factory():
+        yield SimpleNamespace(commit=AsyncMock())
+
+    candidate = SimpleNamespace(id="selected-action")
+    selected = {
+        "connection_id": "authorized-connection",
+        "resource_kind": "service",
+        "resource_id": "preview/payments",
+        "account_id": "123456789012",
+        "region": "us-east-1",
+    }
+
+    async def snapshot(service, session, body, claims, *, expected_action=None, started_at=None):
+        assert expected_action == (candidate.id if started_at else None)
+        return candidate, SimpleNamespace(target_identity=selected if started_at else {"connection_id": "old"})
+
+    monkeypatch.setattr(generic, "snapshot", snapshot)
+    service = SimpleNamespace(factory=factory, verify_run=AsyncMock(return_value=datetime.now(UTC)))
+    body, claims = SimpleNamespace(), {"run_id": "42", "run_attempt": "1"}
+    assert await generic.authorize_job(service, body, claims, include_target=True) == selected
+    assert service.verify_run.await_count == 1
+    assert await generic.authorize_job(service, body, claims) is None
+
+    async def refused(service, session, body, claims, *, expected_action=None, started_at=None):
+        if started_at:
+            raise CycleBlockedError("selected_scope_revoked")
+        return candidate, SimpleNamespace(target_identity=selected)
+
+    monkeypatch.setattr(generic, "snapshot", refused)
+    with pytest.raises(HTTPException) as error:
+        await generic.authorize_job(service, body, claims, include_target=True)
+    assert error.value.status_code == 403
+
+
 @pytest.fixture
 async def generic_job(retained_job, monkeypatch):  # noqa: F811
     ctx, prepared, body, guard = retained_job
@@ -137,6 +210,14 @@ def test_optional_job_authority_preserves_existing_delivery_digest():
 @pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
 async def test_generic_job_replays_authority_and_publication_without_accepting_deployment(generic_job):
     scenario = generic_job
+    target = await scenario.guard.target_identity(scenario.body, scenario.prepared.claims)
+    assert target == {
+        "connection_id": "delivery-connection",
+        "resource_kind": "service",
+        "resource_id": "preview/payments",
+        "account_id": "123456789012",
+        "region": "us-east-1",
+    }
     await scenario.guard.authorize(scenario.body, scenario.prepared.claims)
     await scenario.guard.authorize(scenario.body, scenario.prepared.claims)
     publication = jobs.NativePublicationRequest(**scenario.body.model_dump(), image_digest="sha256:" + "f" * 64)
@@ -463,3 +544,170 @@ async def test_concurrent_failure_observers_release_once(generic_job):
             select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.owner_action_id == f"delivery:{ctx.execution.id}")
         )
         assert lease.state == "free" and lease.release_reason == "failed"
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+@pytest.mark.parametrize(
+    "obstacle",
+    [
+        None,
+        "active",
+        "foreign_tenant",
+        "foreign_repo",
+        "pending_effect",
+        "pending_action",
+        "running",
+        "ambiguous",
+        "generation",
+        "publication",
+        "rerun",
+        "job_identity",
+    ],
+)
+@pytest.mark.parametrize("rerun", [False, True])
+async def test_retired_successful_dispatch_releases_target_without_passing_runtime(generic_job, obstacle, rerun):
+    from src.orchestration.environment_leases import LeaseHolder, acquire_lease
+    from src.orchestration.generic_delivery_recovery import reconcile_retired_target
+    from src.orchestration.models import OrchestrationExecution, OrchestrationNode
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    ctx = generic_job.ctx
+    async with ctx.factory() as session:
+        old = await session.get(OrchestrationExecution, ctx.execution.id)
+        old.phase = old.status = "concluded"
+        old.pending_action_key = None
+        node = await session.get(OrchestrationNode, ctx.node.id)
+        node.state = "superseded"
+        actions = list(await session.scalars(select(OrchestrationAction).where(OrchestrationAction.execution_id == old.id)))
+        for action in actions:
+            action.status = "succeeded"
+        prior = await session.get(OrchestrationAction, generic_job.reservation["id"])
+        saved = deepcopy(prior.detail)
+        prior.detail = {**saved, "release_job": {"run_id": "42", "run_attempt": "1"}}
+        if rerun:
+            prior.detail = {**prior.detail, "terminal_run": {"run_id": 42, "run_attempt": 1, "conclusion": "failure"}}
+            latest = OrchestrationAction(
+                id="retired-rerun",
+                org_id=prior.org_id,
+                execution_id=prior.execution_id,
+                operation_key="retired-rerun",
+                kind=prior.kind,
+                status="succeeded",
+                detail={**saved, "run_id": 42, "run_attempt": 1, "release_job": {"run_id": "42", "run_attempt": "2"}},
+            )
+            session.add(latest)
+        lease = await session.scalar(
+            select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.owner_action_id == f"delivery:{old.id}")
+        )
+        binding = SimpleNamespace(org_id=ctx.binding.org_id, repo=ctx.binding.repo, provider_repository_id=ctx.binding.provider_repository_id)
+        if obstacle == "active":
+            old.phase, old.status = "delivering", "runnable"
+        elif obstacle == "foreign_tenant":
+            binding.org_id = "other-tenant"
+        elif obstacle == "foreign_repo":
+            binding.provider_repository_id += 1
+        elif obstacle == "pending_effect":
+            next(a for a in actions if a.id != prior.id).status = "unknown"
+        elif obstacle == "pending_action":
+            old.pending_action_key = "unresolved-effect"
+        elif obstacle == "generation":
+            lease.owner_generation += 1
+        elif obstacle == "publication":
+            lease.publication_pending_digest = "sha256:" + "f" * 64
+        elif obstacle == "job_identity":
+            prior.detail = {**prior.detail, "release_job": {"run_id": "43", "run_attempt": "1"}}
+        await session.commit()
+        run = {
+            "id": 42,
+            "run_attempt": (2 if rerun else 1) + (1 if obstacle == "rerun" else 0),
+            "status": "in_progress" if obstacle == "running" else "completed",
+            "conclusion": "success",
+            "event": "workflow_dispatch",
+            "display_title": "ADP deployment " + saved["correlation"],
+            "path": saved["workflow"],
+            "head_sha": saved["dispatch_revision"],
+            "head_branch": saved["branch"],
+            "repository": {"id": ctx.binding.provider_repository_id},
+        }
+        runs = [run, {**run, "id": 43}] if obstacle == "ambiguous" else [run]
+        provider = SimpleNamespace(request=AsyncMock(return_value=SimpleNamespace(json=lambda: {"total_count": len(runs), "workflow_runs": runs})))
+        arguments = dict(binding=binding, target_key=lease.canonical_target_key, provider=provider, token="test-token")
+        if obstacle == "publication":
+            with pytest.raises(CycleBlockedError, match="delivery_target_lease_changed"):
+                await reconcile_retired_target(session, **arguments)
+        else:
+            assert await reconcile_retired_target(session, **arguments) == (0 if obstacle else (2 if rerun else 1))
+        if obstacle:
+            assert lease.state == "held"
+            assert prior.detail.get("terminal_run") == ({"run_id": 42, "run_attempt": 1, "conclusion": "failure"} if rerun else None)
+            if obstacle in {"active", "foreign_tenant", "foreign_repo", "pending_effect", "pending_action", "generation"}:
+                provider.request.assert_not_awaited()
+        else:
+            assert lease.state == "free" and lease.release_reason == "abandoned"
+            assert prior.detail["terminal_run"] == {"run_id": 42, "run_attempt": 1, "conclusion": "failure" if rerun else "success"}
+            if rerun:
+                assert latest.detail["terminal_run"] == {"run_id": 42, "run_attempt": 2, "conclusion": "success"}
+                assert provider.request.await_count == 1
+            assert old.status == old.phase == "concluded" and node.state == "superseded"
+            assert await session.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "deployment_verification")) is None
+            # A different flow/execution can now acquire this authorized target.
+            physical = saved["target"]
+            target = PhysicalTarget(**{**physical, "evidence": TargetEvidence(**physical["evidence"])})
+            assert (
+                await acquire_lease(
+                    session,
+                    target=target,
+                    holder=LeaseHolder(binding.org_id, "delivery:next-flow", 1),
+                    manifest_entry_id="next-service",
+                    release_ref="e" * 40,
+                )
+            ).applied
+            assert lease.owner_action_id == "delivery:next-flow"
+
+
+@pytest.mark.parametrize("cycle", [{"delivery": True, "missing_handoff": True}], indirect=True)
+@pytest.mark.parametrize("revoke_lease", [False, True])
+async def test_observation_export_runs_real_job_authority_before_reading_receipt(generic_job, revoke_lease):
+    """Real job snapshot, provider verifier, target authority and PostgreSQL lease."""
+    from src.orchestration.l5_observation_export import ExportObservation, export_observation
+    from src.orchestration.l5_observation_scope import ObservationError
+
+    c = generic_job
+    # A live export is a reader of an already authorized dispatch, never the
+    # operation that silently establishes its workflow identity.
+    await c.guard.authorize(c.body, c.prepared.claims)
+    async with c.ctx.factory() as session:
+        action = await session.get(OrchestrationAction, c.reservation["id"])
+        action.status = "succeeded"
+        if revoke_lease:
+            lease = await session.scalar(
+                select(OrchestrationEnvironmentLease).where(OrchestrationEnvironmentLease.owner_action_id == f"delivery:{c.ctx.execution.id}")
+            )
+            lease.owner_generation += 1
+        await session.commit()
+    body = ExportObservation.model_validate(
+        {
+            "job": c.body.model_dump(),
+            "challenge_id": "00000000-0000-4000-8000-000000000001",
+            "snapshot_sha256": "a" * 64,
+            "selection": {
+                "product_id": "product",
+                "project_id": "project",
+                "service_id": "devops",
+                "binding_id": "binding",
+                "configuration_id": "configuration",
+                "configuration_revision": 1,
+                "check_id": "ui-cli-mcp-parity",
+                "subject": "configuration",
+            },
+        }
+    )
+    if revoke_lease:
+        with pytest.raises(HTTPException) as error:
+            await export_observation(c.guard, body, c.prepared.claims)
+        assert error.value.status_code == 403
+    else:
+        # With real job authority accepted, receipt selection still fails closed.
+        with pytest.raises(ObservationError, match="not_found") as error:
+            await export_observation(c.guard, body, c.prepared.claims)
+        assert error.value.status == 404

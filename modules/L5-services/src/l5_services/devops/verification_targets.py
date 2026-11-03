@@ -7,13 +7,23 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException
 
 
-def verification_description(scope, verification, scenarios, *, run_id, attempt_id, token):
+def verification_description(scope, verification, scenarios, *, run_id, attempt_id, token,
+                             test_profile_ref=None):
     payload = {"run_id": run_id, "scope": scope,
                "deployment": verification["deployment_ref"], "source": verification["source_ref"],
                "target": verification["target_ref"], "credential_ref": verification["credential_ref"],
                "scenarios": scenarios, "scenario_specs": verification["scenario_specs"],
                "attempt_id": attempt_id, "idempotency_token": token}
     description = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    if test_profile_ref is not None:
+        # The documented ID-only envelope cannot enforce version consumption.
+        # The selected revision remains in the nonempty, bounded requirement.
+        payload["test_profile_ref"] = test_profile_ref
+        payload["requirement"] = "Execute only the admitted scenarios and their bounded scenario_specs."
+        description = json.dumps({
+            "testProfileId": test_profile_ref["record_id"],
+            "webhookEventMessage": json.dumps(payload, sort_keys=True, separators=(",", ":")),
+        }, sort_keys=True, separators=(",", ":"))
     if len(description) > 10000:
         raise ValueError("verification description exceeds provider limit")
     return description
@@ -97,7 +107,7 @@ def verify_observation(options, scope, observation, *, now, deadline):
     return observation
 
 
-async def verify_target(options, scope, reader, *, now, deadline):
+async def verify_target(options, scope, reader, *, now, deadline, clock=None):
     if (reader is None or not callable(getattr(reader, "read_deployment", None))
             or not callable(getattr(reader, "read_scenarios", None))):
         raise HTTPException(503, detail={"code": "deployment_evidence_adapter_unavailable"})
@@ -105,5 +115,7 @@ async def verify_target(options, scope, reader, *, now, deadline):
     if not isinstance(observation, dict):
         raise HTTPException(409, detail={"code": "verification_target_unverified"})
     specs = await reader.read_scenarios(options["scenarios"])
+    # A request-local producer observes after admission starts. Check freshness
+    # at read completion while retaining the original bounded run deadline.
     return verify_observation(options, scope, {**observation, "scenario_specs": specs},
-                              now=now, deadline=deadline)
+                              now=clock() if clock is not None else now, deadline=deadline)

@@ -1,8 +1,8 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-10-27T18:48:22.331Z",
-  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/catalogue-bindings-repair-9120",
+  "updated_at": "2026-11-01T18:50:15.451Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/jira-shared-release-guide",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "plan": [
     {
@@ -75,6 +75,28 @@
       ],
       "completed": 4,
       "total": 5
+    },
+    {
+      "id": "guide",
+      "title": "Explain how to release and verify both shared Jira identities",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "verify",
+      "title": "Validate and publish the documentation without changing the deployment",
+      "status": "done",
+      "taskIds": [
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 2,
+      "total": 2
     }
   ],
   "tasks": [
@@ -86,7 +108,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior status preserved; manifest work was not changed or independently revalidated in this repair. Deployed compatibility remains unverified.",
+      "note": "Prior merged release-pin work retained; deployed compatibility unverified.",
       "planStep": {
         "id": "compatible",
         "title": "Deliver and verify one compatible release across all served components"
@@ -99,7 +121,7 @@
       "finished_at": "2026-10-25T12:10:34.185Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved; manifest work was not changed or independently revalidated in this repair. Deployed compatibility remains unverified."
+      "checkpoint_note": "Prior merged release-pin work retained; deployed compatibility unverified."
     },
     {
       "id": "AC-01-c-wire",
@@ -109,7 +131,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior status preserved; no workflow edits made.",
+      "note": "Prior protected workflow work retained.",
       "planStep": {
         "id": "compatible",
         "title": "Deliver and verify one compatible release across all served components"
@@ -121,7 +143,7 @@
       "finished_at": "2026-10-25T12:21:48.724Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved; no workflow edits made."
+      "checkpoint_note": "Prior protected workflow work retained."
     },
     {
       "id": "AC-01-t1",
@@ -134,7 +156,7 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "Prior status preserved. The 56 tools workflow-contract tests passed; broader release matching was not revalidated.",
+      "note": "Prior passing workflow fixtures retained; not rerun for this documentation change.",
       "planStep": {
         "id": "compatible",
         "title": "Deliver and verify one compatible release across all served components"
@@ -143,7 +165,7 @@
       "finished_at": "2026-10-25T12:21:48.724Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved. The 56 tools workflow-contract tests passed; broader release matching was not revalidated."
+      "checkpoint_note": "Prior passing workflow fixtures retained; not rerun for this documentation change."
     },
     {
       "id": "AC-01-t2",
@@ -156,7 +178,7 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "Prior fixture status preserved; no live observation performed.",
+      "note": "Prior passing stale-target fixtures retained; no live observation.",
       "planStep": {
         "id": "compatible",
         "title": "Deliver and verify one compatible release across all served components"
@@ -168,7 +190,7 @@
       "finished_at": "2026-10-25T12:24:12.382Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior fixture status preserved; no live observation performed."
+      "checkpoint_note": "Prior passing stale-target fixtures retained; no live observation."
     },
     {
       "id": "AC-01-t3",
@@ -181,7 +203,7 @@
         "AC-01-c-wire"
       ],
       "files": [],
-      "note": "Unchanged: release owner in final combined campaign; independent served-state and provider observations outstanding.",
+      "note": "deployed-target: final combined campaign, release owner; independent served-state and provider observations outstanding.",
       "planStep": {
         "id": "compatible",
         "title": "Deliver and verify one compatible release across all served components"
@@ -190,7 +212,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Unchanged: release owner in final combined campaign; independent served-state and provider observations outstanding."
+      "checkpoint_note": "deployed-target: final combined campaign, release owner; independent served-state and provider observations outstanding."
     },
     {
       "id": "AC-02-c1",
@@ -200,7 +222,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior reconciliation status preserved. The repair retains legacy configuration sources through rollback; physical rollback remains unverified.",
+      "note": "Prior reconciliation retained; physical rollback unverified.",
       "planStep": {
         "id": "recovery",
         "title": "Recover or reverse interrupted releases without losing existing authority"
@@ -214,7 +236,7 @@
       "finished_at": "2026-10-25T12:34:58.939Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior reconciliation status preserved. The repair retains legacy configuration sources through rollback; physical rollback remains unverified."
+      "checkpoint_note": "Prior reconciliation retained; physical rollback unverified."
     },
     {
       "id": "AC-02-t1",
@@ -226,7 +248,7 @@
         "AC-02-c1"
       ],
       "files": [],
-      "note": "Prior status preserved. The 70 preparation/handoff/catalogue tests passed, including legacy fallback restoration; no deployed rollback performed.",
+      "note": "Prior passing local recovery fixtures retained; not a deployed rollback.",
       "planStep": {
         "id": "recovery",
         "title": "Recover or reverse interrupted releases without losing existing authority"
@@ -235,7 +257,7 @@
       "finished_at": "2026-10-25T12:34:58.939Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved. The 70 preparation/handoff/catalogue tests passed, including legacy fallback restoration; no deployed rollback performed."
+      "checkpoint_note": "Prior passing local recovery fixtures retained; not a deployed rollback."
     },
     {
       "id": "AC-02-t2",
@@ -247,7 +269,7 @@
         "AC-02-c1"
       ],
       "files": [],
-      "note": "Prior status preserved; focused handoff fixtures passed. No live Jira replay exercised.",
+      "note": "Prior passing fault fixtures retained; no live provider replay.",
       "planStep": {
         "id": "recovery",
         "title": "Recover or reverse interrupted releases without losing existing authority"
@@ -259,7 +281,7 @@
       "finished_at": "2026-10-25T12:37:56.028Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved; focused handoff fixtures passed. No live Jira replay exercised."
+      "checkpoint_note": "Prior passing fault fixtures retained; no live provider replay."
     },
     {
       "id": "AC-02-t3",
@@ -271,7 +293,7 @@
         "AC-02-c1"
       ],
       "files": [],
-      "note": "Unchanged: release owner in final combined campaign; protected execution and disposable fixtures required.",
+      "note": "deployed-target: final combined campaign, release owner; protected execution and disposable fixtures required.",
       "planStep": {
         "id": "recovery",
         "title": "Recover or reverse interrupted releases without losing existing authority"
@@ -280,7 +302,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Unchanged: release owner in final combined campaign; protected execution and disposable fixtures required."
+      "checkpoint_note": "deployed-target: final combined campaign, release owner; protected execution and disposable fixtures required."
     },
     {
       "id": "AC-03-c1",
@@ -290,7 +312,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior status preserved; no documentation edits made.",
+      "note": "Prior versioned guidance retained.",
       "planStep": {
         "id": "guidance",
         "title": "Give users and operators accurate, safe release instructions"
@@ -302,7 +324,7 @@
       "finished_at": "2026-10-25T12:41:04.281Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved; no documentation edits made."
+      "checkpoint_note": "Prior versioned guidance retained."
     },
     {
       "id": "AC-03-t1",
@@ -314,7 +336,7 @@
         "AC-03-c1"
       ],
       "files": [],
-      "note": "Prior status preserved; documentation checker was not rerun because no documentation changed.",
+      "note": "Prior passing checks retained.",
       "planStep": {
         "id": "guidance",
         "title": "Give users and operators accurate, safe release instructions"
@@ -323,7 +345,7 @@
       "finished_at": "2026-10-25T12:41:04.281Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved; documentation checker was not rerun because no documentation changed."
+      "checkpoint_note": "Prior passing checks retained."
     },
     {
       "id": "AC-04-c1",
@@ -333,7 +355,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior source-scoped qualification status preserved; deployed measurements pending.",
+      "note": "Prior source-scoped qualification retained; deployed measurements pending.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -345,7 +367,7 @@
       "finished_at": "2026-10-25T12:46:53.504Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior source-scoped qualification status preserved; deployed measurements pending."
+      "checkpoint_note": "Prior source-scoped qualification retained; deployed measurements pending."
     },
     {
       "id": "AC-04-c-wire",
@@ -354,12 +376,8 @@
       "title": "Wire four-route readiness and group fencing into existing handoff and rollback paths",
       "status": "blocked",
       "covers": [],
-      "files": [
-        "modules/tools/adapters/handoff_release.py",
-        ".github/workflows/tools-platform-deploy.yml",
-        "modules/gateway/k8s/deployment.yaml"
-      ],
-      "note": "F1 repaired locally: optional legacy Secret fallback precedes runtime configuration. Broader integrated handoff confirmation remains with the release owner; task not closed.",
+      "files": [],
+      "note": "Protected routing and gateway bindings exist; #8449 integrated execution and grant parity remain unconfirmed.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -371,7 +389,7 @@
       "finished_at": null,
       "run_id": "orch:b6fb489d-1bf2-5c58-98cd-471f1c641b37",
       "attempt": 2,
-      "checkpoint_note": "F1 repaired locally: optional legacy Secret fallback precedes runtime configuration. Broader integrated handoff confirmation remains with the release owner; task not closed."
+      "checkpoint_note": "Protected routing and gateway bindings exist; #8449 integrated execution and grant parity remain unconfirmed."
     },
     {
       "id": "AC-04-t1",
@@ -383,13 +401,8 @@
         "AC-04-c1",
         "AC-04-c-wire"
       ],
-      "files": [
-        "modules/tools/adapters/tests/test_prepare_handoff.py",
-        "modules/tools/adapters/tests/test_handoff_release.py",
-        "modules/tools/adapters/tests/test_catalogue_binding.py",
-        "modules/gateway/tests/infra/test_gateway_secret_references.py"
-      ],
-      "note": "Repair validation passed: 131 gateway, 70 handoff/catalogue and 56 workflow tests. Complete integrated qualification and Docker image qualification remain outstanding; task not closed.",
+      "files": [],
+      "note": "Complete integrated handoff, redeploy and rollback qualification awaits connector parity; earlier adapter suite results do not close it.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -398,7 +411,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Repair validation passed: 131 gateway, 70 handoff/catalogue and 56 workflow tests. Complete integrated qualification and Docker image qualification remain outstanding; task not closed."
+      "checkpoint_note": "Complete integrated handoff, redeploy and rollback qualification awaits connector parity; earlier adapter suite results do not close it."
     },
     {
       "id": "AC-04-t2",
@@ -411,7 +424,7 @@
         "AC-04-c-wire"
       ],
       "files": [],
-      "note": "Unchanged: release owner in final combined campaign; deployed measurements unverified.",
+      "note": "deployed-target: final combined campaign, release owner; measurements and group rollback unverified.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -420,7 +433,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Unchanged: release owner in final combined campaign; deployed measurements unverified."
+      "checkpoint_note": "deployed-target: final combined campaign, release owner; measurements and group rollback unverified."
     },
     {
       "id": "SCN-02-c1",
@@ -430,7 +443,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior synthetic recovery fixture status preserved; unchanged.",
+      "note": "Prior synthetic recovery fixtures retained.",
       "planStep": {
         "id": "scenarios",
         "title": "Make release, recovery and rollback independently testable in the shared campaign"
@@ -442,7 +455,7 @@
       "finished_at": "2026-10-25T13:05:12.130Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior synthetic recovery fixture status preserved; unchanged."
+      "checkpoint_note": "Prior synthetic recovery fixtures retained."
     },
     {
       "id": "SCN-02-t1",
@@ -454,7 +467,7 @@
         "SCN-02-c1"
       ],
       "files": [],
-      "note": "Prior status preserved; shared campaign suite not rerun and deployed evidence remains pending.",
+      "note": "Prior passing synthetic scenario retained; deployed evidence pending.",
       "planStep": {
         "id": "scenarios",
         "title": "Make release, recovery and rollback independently testable in the shared campaign"
@@ -463,7 +476,7 @@
       "finished_at": "2026-10-25T13:05:12.130Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved; shared campaign suite not rerun and deployed evidence remains pending."
+      "checkpoint_note": "Prior passing synthetic scenario retained; deployed evidence pending."
     },
     {
       "id": "SCN-03-c1",
@@ -473,7 +486,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior three-role walkthrough status preserved; unchanged.",
+      "note": "Prior three-role walkthrough retained.",
       "planStep": {
         "id": "guidance",
         "title": "Give users and operators accurate, safe release instructions"
@@ -485,7 +498,7 @@
       "finished_at": "2026-10-25T12:43:29.966Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior three-role walkthrough status preserved; unchanged."
+      "checkpoint_note": "Prior three-role walkthrough retained."
     },
     {
       "id": "SCN-03-t1",
@@ -497,7 +510,7 @@
         "SCN-03-c1"
       ],
       "files": [],
-      "note": "Unchanged: release owner and independent operator in final combined campaign; final pinned target required.",
+      "note": "deployed-target: final combined campaign, release owner and independent operator; final pinned release required.",
       "planStep": {
         "id": "guidance",
         "title": "Give users and operators accurate, safe release instructions"
@@ -506,7 +519,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Unchanged: release owner and independent operator in final combined campaign; final pinned target required."
+      "checkpoint_note": "deployed-target: final combined campaign, release owner and independent operator; final pinned release required."
     },
     {
       "id": "SCN-04-c1",
@@ -516,7 +529,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Prior synthetic scenario status preserved; unchanged.",
+      "note": "Prior synthetic four-route scenarios retained.",
       "planStep": {
         "id": "scenarios",
         "title": "Make release, recovery and rollback independently testable in the shared campaign"
@@ -528,7 +541,7 @@
       "finished_at": "2026-10-25T13:10:36.456Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior synthetic scenario status preserved; unchanged."
+      "checkpoint_note": "Prior synthetic four-route scenarios retained."
     },
     {
       "id": "SCN-04-t1",
@@ -540,7 +553,7 @@
         "SCN-04-c1"
       ],
       "files": [],
-      "note": "Prior status preserved; shared campaign suite not rerun and no live target exercised.",
+      "note": "Prior passing synthetic fixtures retained; no live target exercised.",
       "planStep": {
         "id": "scenarios",
         "title": "Make release, recovery and rollback independently testable in the shared campaign"
@@ -549,7 +562,7 @@
       "finished_at": "2026-10-25T13:10:36.456Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved; shared campaign suite not rerun and no live target exercised."
+      "checkpoint_note": "Prior passing synthetic fixtures retained; no live target exercised."
     },
     {
       "id": "SCN-04-t2",
@@ -561,7 +574,7 @@
         "SCN-04-c1"
       ],
       "files": [],
-      "note": "Unchanged: release owner in final combined campaign; protected target, manifests and cleanup required.",
+      "note": "deployed-target: final combined campaign, release owner; protected target, pinned manifests and cleanup required.",
       "planStep": {
         "id": "scenarios",
         "title": "Make release, recovery and rollback independently testable in the shared campaign"
@@ -570,7 +583,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Unchanged: release owner in final combined campaign; protected target, manifests and cleanup required."
+      "checkpoint_note": "deployed-target: final combined campaign, release owner; protected target, pinned manifests and cleanup required."
     },
     {
       "id": "AC-01-t4",
@@ -582,7 +595,7 @@
         "AC-01-c1"
       ],
       "files": [],
-      "note": "Prior status and supplied evidence preserved; full receipt coverage was not rerun in this repair.",
+      "note": "Prior receipt validation retained; no live binding checked.",
       "planStep": {
         "id": "compatible",
         "title": "Deliver and verify one compatible release across all served components"
@@ -591,7 +604,7 @@
       "finished_at": "2026-10-25T12:10:34.185Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status and supplied evidence preserved; full receipt coverage was not rerun in this repair."
+      "checkpoint_note": "Prior receipt validation retained; no live binding checked."
     },
     {
       "id": "SCN-03-t2",
@@ -603,7 +616,7 @@
         "SCN-03-c1"
       ],
       "files": [],
-      "note": "Prior status preserved; walkthrough checks were not rerun.",
+      "note": "Prior local fixture retained; not a live walkthrough.",
       "planStep": {
         "id": "guidance",
         "title": "Give users and operators accurate, safe release instructions"
@@ -612,7 +625,7 @@
       "finished_at": "2026-10-25T12:43:29.966Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved; walkthrough checks were not rerun."
+      "checkpoint_note": "Prior local fixture retained; not a live walkthrough."
     },
     {
       "id": "AC-04-t3",
@@ -624,7 +637,7 @@
         "AC-04-c1"
       ],
       "files": [],
-      "note": "Prior status preserved; package/image qualification was not rerun. Explicit Docker qualification remains unverified.",
+      "note": "Prior archive and image-definition evidence retained.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -633,7 +646,7 @@
       "finished_at": "2026-10-25T12:46:53.504Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved; package/image qualification was not rerun. Explicit Docker qualification remains unverified."
+      "checkpoint_note": "Prior archive and image-definition evidence retained."
     },
     {
       "id": "AC-04-t4",
@@ -645,7 +658,7 @@
         "AC-04-c-wire"
       ],
       "files": [],
-      "note": "Prior status preserved; focused handoff fixtures passed. Production transition remains unverified.",
+      "note": "Prior passing fail-closed fixtures retained; not production binding proof.",
       "planStep": {
         "id": "isolation",
         "title": "Hand off four connectors together while leaving core and unrelated tools available"
@@ -654,7 +667,94 @@
       "finished_at": "2026-10-25T12:56:50.857Z",
       "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
       "attempt": 1,
-      "checkpoint_note": "Prior status preserved; focused handoff fixtures passed. Production transition remains unverified."
+      "checkpoint_note": "Prior passing fail-closed fixtures retained; not production binding proof."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Correct historical draft status and document both shared Jira release journeys",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/delivery-flow/plans/atlassian-adapters-8445/README.md",
+        "docs/delivery-flow/plans/atlassian-adapters-8445/shared-jira-release.md"
+      ],
+      "note": "Published at bf6e573e8; distinguishes merged source from served and live evidence.",
+      "planStep": {
+        "id": "guide",
+        "title": "Explain how to release and verify both shared Jira identities"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": "2026-11-01T18:36:37.706Z",
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "Published at bf6e573e8; distinguishes merged source from served and live evidence."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Link Forge setup to the compatible release and verification guide",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/atlassian-forge/README.md"
+      ],
+      "note": "Published at bf6e573e8 with release and evidence table.",
+      "planStep": {
+        "id": "guide",
+        "title": "Explain how to release and verify both shared Jira identities"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": "2026-11-01T18:36:37.706Z",
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "Published at bf6e573e8 with release and evidence table."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run public-documentation, relative-link and source-fixture checks",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "files": [],
+      "note": "Public-doc checker: 2,031 files, zero findings; links and diff passed; 57 Tools CI contract tests passed locally.",
+      "planStep": {
+        "id": "verify",
+        "title": "Validate and publish the documentation without changing the deployment"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": "2026-11-01T18:36:37.706Z",
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "Public-doc checker: 2,031 files, zero findings; links and diff passed; 57 Tools CI contract tests passed locally."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Confirm maintained Tools CI Forge and verify jobs on the ready PR",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "files": [],
+      "note": "At PR #9444 head bf6e573e8, maintained Node 22 CI forge and verify check-runs completed successfully; PR remains open and ready.",
+      "planStep": {
+        "id": "verify",
+        "title": "Validate and publish the documentation without changing the deployment"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": "2026-11-01T18:47:43.684Z",
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "At PR #9444 head bf6e573e8, maintained Node 22 CI forge and verify check-runs completed successfully; PR remains open and ready."
     }
   ]
 }

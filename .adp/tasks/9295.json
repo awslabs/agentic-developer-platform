@@ -1,0 +1,813 @@
+{
+  "version": 2,
+  "issue": 9295,
+  "updated_at": "2026-10-29T15:21:26.338Z",
+  "node_address": "l5-finops-9079/epic-9079/w03-release-qualification/finops-working-integration",
+  "flow_id": "6fe99172-b081-48ce-976b-583b72bcc9e4",
+  "plan": [
+    {
+      "id": "assembly",
+      "title": "Run FinOps work through the installed, authorized worker",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 1,
+      "total": 6
+    },
+    {
+      "id": "authority",
+      "title": "Prevent cross-scope and duplicate native effects",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "qualification",
+      "title": "Prove native answers against independent billing evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "repair",
+      "title": "Repair scoped FinOps adoption and client readback",
+      "status": "in_progress",
+      "taskIds": [
+        "repair-native-scope",
+        "repair-contracts",
+        "repair-adoption-tests",
+        "repair-run-readback",
+        "repair-ci-lint",
+        "repair-ci-admission-schema"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "shared-integration",
+      "title": "Combine the frozen shared runtime with the existing FinOps implementation",
+      "status": "done",
+      "taskIds": [
+        "repair-shared-integration",
+        "repair-shared-integration-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "release-repair",
+      "title": "Make FinOps deployment and browser readback runnable",
+      "status": "done",
+      "taskIds": [
+        "repair-executor-surface",
+        "repair-browser-dependencies",
+        "repair-release-regressions",
+        "repair-executor-user",
+        "repair-executor-user-tests",
+        "repair-first-install",
+        "repair-portable-clients",
+        "repair-first-install-tests"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "ci-readback",
+      "title": "Keep frontend checks synchronized with asynchronous readback",
+      "status": "done",
+      "taskIds": [
+        "repair-ci-binding-readback-wait"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect a fail-closed FinOps worker factory to mounted shared resources",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Prior status retained. Installed-resource qualification remains release-owned and unverified.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run FinOps work through the installed, authorized worker"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior status retained. Installed-resource qualification remains release-owned and unverified."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire the FinOps factory into the normal worker package and release configuration",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained. Installation remains unverified; native console activation is prohibited by the operator’s security constraint.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run FinOps work through the installed, authorized worker"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior implementation retained. Installation remains unverified; native console activation is prohibited by the operator’s security constraint."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mounted-resource factory integration and worker archive load checks",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior status retained. Release-wiring tests pass; installed TLS and resource readback remain unverified.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run FinOps work through the installed, authorized worker"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior status retained. Release-wiring tests pass; installed TLS and resource readback remain unverified."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject missing callbacks and unauthorized allow overrides in integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; unchanged factory authorization was not reopened.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run FinOps work through the installed, authorized worker"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged factory authorization was not reopened."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Route valid durable Product scope through the installed assembly",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Prior offline integration evidence retained. Installed assembly remains unverified.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run FinOps work through the installed, authorized worker"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior offline integration evidence retained. Installed assembly remains unverified."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run valid-scope assembly integration with durable Product fixture",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior status retained. Mocked-boundary tests do not establish installed-target acceptance.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run FinOps work through the installed, authorized worker"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior status retained. Mocked-boundary tests do not establish installed-target acceptance."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Execute only authorized native turns with durable attempts and uncertain-outcome recovery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained. Export performs original-run readback without another native submission. Native console execution remains prohibited.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prevent cross-scope and duplicate native effects"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained. Export performs original-run readback without another native submission. Native console execution remains prohibited."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run durable scope and recovery unit tests with executor boundary fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior executor recovery evidence retained, not rerun in this report-export batch.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prevent cross-scope and duplicate native effects"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior executor recovery evidence retained, not rerun in this report-export batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Deny foreign, revoked, stale, expired and duplicate deliveries without repeated effects",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained. Export regressions verify no additional native submission and no overwrite of an existing report.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prevent cross-scope and duplicate native effects"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Export regressions verify no additional native submission and no overwrite of an existing report."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Carry Product and scope identity across worker submission and recovery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; worker submission and recovery authority are unchanged.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prevent cross-scope and duplicate native effects"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; worker submission and recovery authority are unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run foreign, revoked, stale and duplicate boundary integration fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior evidence and PostgreSQL validation limitation retained; unchanged worker boundary suites were not rerun.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prevent cross-scope and duplicate native effects"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence and PostgreSQL validation limitation retained; unchanged worker boundary suites were not rerun."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Qualify the supported private native executor and reconcile independent billing observations",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Native console automation is prohibited following the operator-reported security ticket. A documented native inquiry API remains unqualified; CE-only output cannot satisfy native acceptance.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Prove native answers against independent billing evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Native console automation is prohibited following the operator-reported security ticket. A documented native inquiry API remains unqualified; CE-only output cannot satisfy native acceptance."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect qualification driver to real Product, executor, billing and retrieval authorities",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Report-export implementation is repaired. Installed authorities and native acceptance remain unverified; native console qualification must not be activated.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Prove native answers against independent billing evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Report-export implementation is repaired. Installed authorities and native acceptance remain unverified; native console qualification must not be activated."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run driver and evaluator integration with mocked external authority boundaries",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/live/finops/test_driver.py",
+        "modules/L5-services/tests/deployment/test_finops_driver_offline.py"
+      ],
+      "note": "Reproduced the missing service_id fixture error, supplied service_id='finops', and passed the complete offline driver/bootstrap suite both directly and through its maintained deployment wrapper.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Prove native answers against independent billing evidence"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the missing service_id fixture error, supplied service_id='finops', and passed the complete offline driver/bootstrap suite both directly and through its maintained deployment wrapper."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject absent, fabricated, wrong-revision or CE-only native observations",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/live/finops/test_release.py"
+      ],
+      "note": "Driver/evaluator regressions pass. New export cases reject rehashed falsified observations, changed authoritative results, invalid release identity and fabricated independent-live validation.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Prove native answers against independent billing evidence"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Driver/evaluator regressions pass. New export cases reject rehashed falsified observations, changed authoritative results, invalid release identity and fabricated independent-live validation."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Emit revision-bound native and billing observations from the actual qualification path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/tests/live/finops/release.py",
+        "modules/L5-services/scripts/emit-finops-qualification.py",
+        "docs/l5-services/finops/qualification-driver.md"
+      ],
+      "note": "Fixed finops-emitter-export: writes protected qualification.json after fresh original-run verification, binds release and fixture identity, and reports F1 criteria, scoped retention and unresolved capabilities honestly. Shared conversion/upload remain root-owned.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Prove native answers against independent billing evidence"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Fixed finops-emitter-export: writes protected qualification.json after fresh original-run verification, binds release and fixture identity, and reports F1 criteria, scoped retention and unresolved capabilities honestly. Shared conversion/upload remain root-owned."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run valid and falsified source-bound observation integration fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/live/finops/test_release.py",
+        "modules/L5-services/tests/live/finops/test_driver.py"
+      ],
+      "note": "Reproduced successful emission without qualification.json before repair. Export regressions now pass for report contents, privacy, identity, falsification, duplicate and symlink rejection, with no extra native submission.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Prove native answers against independent billing evidence"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced successful emission without qualification.json before repair. Export regressions now pass for report contents, privacy, identity, falsification, duplicate and symlink rejection, with no extra native submission."
+    },
+    {
+      "id": "repair-native-scope",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Adopt supported native agents only with verified selected-view authority",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair and verification retained; adoption authority is unchanged.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair scoped FinOps adoption and client readback"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and verification retained; adoption authority is unchanged."
+    },
+    {
+      "id": "repair-contracts",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Keep advertised FinOps contracts consistent with implemented payloads",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; production request contracts and serializer checks were not weakened.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair scoped FinOps adoption and client readback"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production request contracts and serializer checks were not weakened."
+    },
+    {
+      "id": "repair-adoption-tests",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Exercise read-only adoption with the correct FinOps worker identity",
+      "status": "done",
+      "covers": [
+        "repair-native-scope"
+      ],
+      "files": [],
+      "note": "Prior six-case adoption integration evidence retained, not rerun in this export batch.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair scoped FinOps adoption and client readback"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior six-case adoption integration evidence retained, not rerun in this export batch."
+    },
+    {
+      "id": "repair-run-readback",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Allow authorized FinOps run retrieval without accepting other worker grants",
+      "status": "done",
+      "covers": [
+        "repair-adoption-tests"
+      ],
+      "files": [],
+      "note": "Prior scoped retrieval and grant filtering retained without changes.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair scoped FinOps adoption and client readback"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior scoped retrieval and grant filtering retained without changes."
+    },
+    {
+      "id": "repair-ci-lint",
+      "kind": "code",
+      "criterion": "Required CI",
+      "title": "Restore the required Gateway lint gate without changing behavior",
+      "status": "done",
+      "covers": [
+        "repair-native-scope"
+      ],
+      "files": [],
+      "note": "Prior Gateway repair retained. Changed Python files pass Ruff; unchanged Gateway lint was not rerun.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair scoped FinOps adoption and client readback"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior Gateway repair retained. Changed Python files pass Ruff; unchanged Gateway lint was not rerun."
+    },
+    {
+      "id": "repair-ci-admission-schema",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Restore the qualified FinOps admission schema fixture",
+      "status": "done",
+      "covers": [
+        "repair-contracts"
+      ],
+      "files": [],
+      "note": "Prior fixture repair and evidence retained; admission schemas are unchanged.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair scoped FinOps adoption and client readback"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture repair and evidence retained; admission schemas are unchanged."
+    },
+    {
+      "id": "repair-shared-integration",
+      "kind": "code",
+      "criterion": "Base integration",
+      "title": "Reconcile the frozen shared runtime with FinOps authorization and readback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior authorization merge repair retained. This batch repairs the FinOps fixture’s compatibility with the merged serializer without altering production behavior.",
+      "planStep": {
+        "id": "shared-integration",
+        "title": "Combine the frozen shared runtime with the existing FinOps implementation"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior authorization merge repair retained. This batch repairs the FinOps fixture’s compatibility with the merged serializer without altering production behavior."
+    },
+    {
+      "id": "repair-shared-integration-tests",
+      "kind": "test",
+      "criterion": "Base integration",
+      "title": "Verify combined request binding, scoped authority, release dispatch and package loading",
+      "status": "done",
+      "covers": [
+        "repair-shared-integration"
+      ],
+      "files": [],
+      "note": "Current dispatch, release-wiring and offline-driver checks pass in the 149-test affected run. Prior Gateway authority evidence is retained, not rerun.",
+      "planStep": {
+        "id": "shared-integration",
+        "title": "Combine the frozen shared runtime with the existing FinOps implementation"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Current dispatch, release-wiring and offline-driver checks pass in the 149-test affected run. Prior Gateway authority evidence is retained, not rerun."
+    },
+    {
+      "id": "repair-executor-surface",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Forward the supported data-role selector through FinOps deployment",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained. No deployment or console activation was performed.",
+      "planStep": {
+        "id": "release-repair",
+        "title": "Make FinOps deployment and browser readback runnable"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained. No deployment or console activation was performed."
+    },
+    {
+      "id": "repair-browser-dependencies",
+      "kind": "infra",
+      "criterion": "AC-01",
+      "title": "Install matching FinOps browser dependencies before qualification",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained. Root owns the browser-dependency audit; AWS console automation is prohibited. No browser installation or AWS console navigation was initiated.",
+      "planStep": {
+        "id": "release-repair",
+        "title": "Make FinOps deployment and browser readback runnable"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained. Root owns the browser-dependency audit; AWS console automation is prohibited. No browser installation or AWS console navigation was initiated."
+    },
+    {
+      "id": "repair-release-regressions",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Protect adoption-selector forwarding and browser setup ordering",
+      "status": "done",
+      "covers": [
+        "repair-executor-surface",
+        "repair-browser-dependencies"
+      ],
+      "files": [],
+      "note": "Release-wiring and offline browser-discovery regressions pass. Discovery uses a local recording executable, not AWS console automation or live browser acceptance.",
+      "planStep": {
+        "id": "release-repair",
+        "title": "Make FinOps deployment and browser readback runnable"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Release-wiring and offline browser-discovery regressions pass. Discovery uses a local recording executable, not AWS console automation or live browser acceptance."
+    },
+    {
+      "id": "repair-executor-user",
+      "kind": "infra",
+      "criterion": "AC-02",
+      "title": "Enforce non-root execution and runtime-access checks in the executor image",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair retained. No executor image or native console session was started.",
+      "planStep": {
+        "id": "release-repair",
+        "title": "Make FinOps deployment and browser readback runnable"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. No executor image or native console session was started."
+    },
+    {
+      "id": "repair-executor-user-tests",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Protect the executor image user and clear the exact hardening scope",
+      "status": "done",
+      "covers": [
+        "repair-executor-user"
+      ],
+      "files": [],
+      "note": "Prior image-user and hardening evidence retained. No checks or baselines were changed.",
+      "planStep": {
+        "id": "release-repair",
+        "title": "Make FinOps deployment and browser readback runnable"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior image-user and hardening evidence retained. No checks or baselines were changed."
+    },
+    {
+      "id": "repair-first-install",
+      "kind": "code",
+      "criterion": "AC-01, AC-03",
+      "title": "Separate installation access checks from Product setup and native qualification",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior implementation retained. Installation procedures do not authorize native console activation under the current security restriction.",
+      "planStep": {
+        "id": "release-repair",
+        "title": "Make FinOps deployment and browser readback runnable"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained. Installation procedures do not authorize native console activation under the current security restriction."
+    },
+    {
+      "id": "repair-portable-clients",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Transport private client sessions without replacing system HOME",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior implementation retained. Only synthetic test sessions were used; no real client credentials were accessed.",
+      "planStep": {
+        "id": "release-repair",
+        "title": "Make FinOps deployment and browser readback runnable"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained. Only synthetic test sessions were used; no real client credentials were accessed."
+    },
+    {
+      "id": "repair-first-install-tests",
+      "kind": "test",
+      "criterion": "AC-01, AC-03",
+      "title": "Verify empty-install sequencing, portable sessions and retained final evaluation",
+      "status": "done",
+      "covers": [
+        "repair-first-install",
+        "repair-portable-clients"
+      ],
+      "files": [],
+      "note": "The complete offline driver/bootstrap suite passes through the maintained module-CI wrapper after the fixture repair. External authorities remain mocked.",
+      "planStep": {
+        "id": "release-repair",
+        "title": "Make FinOps deployment and browser readback runnable"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "The complete offline driver/bootstrap suite passes through the maintained module-CI wrapper after the fixture repair. External authorities remain mocked."
+    },
+    {
+      "id": "repair-ci-binding-readback-wait",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Wait for asynchronously loaded bindings before selecting them in frontend tests",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior mechanical repair and frontend evidence retained. The unchanged frontend tests were not rerun.",
+      "planStep": {
+        "id": "ci-readback",
+        "title": "Keep frontend checks synchronized with asynchronous readback"
+      },
+      "started_at": "2026-10-29T15:21:26.338Z",
+      "finished_at": "2026-10-29T15:21:26.338Z",
+      "run_id": "459dd7fc-79de-57d3-804c-040513c37bf2",
+      "attempt": 1,
+      "checkpoint_note": "Prior mechanical repair and frontend evidence retained. The unchanged frontend tests were not rerun."
+    }
+  ]
+}

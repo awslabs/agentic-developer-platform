@@ -1,14 +1,15 @@
 """Offline guards for the manually dispatched Security workflow."""
 
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
 import run_security_live as live
+from l5_services.selector_receipts import SCENARIOS, SELECTOR_NODES
 
 
 SHA = "a" * 40
@@ -27,6 +28,10 @@ def authorization(tmp_path):
                           "assessment_journal_file": str(tmp_path / "assessment-two.jsonl")}],
                "limits": {"deadline_seconds": 120}}
     return fixture
+
+
+def test_release_selector_receipts_cover_exactly_the_live_drivers():
+    assert tuple(live.SELECTORS) == SCENARIOS
 
 
 @pytest.mark.parametrize("scenario", list(live.SELECTORS))
@@ -67,7 +72,7 @@ def test_guard_rejects_public_reused_shared_or_outside_checkout_journals(tmp_pat
 def test_runner_passes_only_selected_live_node_and_retains_private_logs(tmp_path, monkeypatch):
     fixture = authorization(tmp_path)
     monkeypatch.setattr(live, "load_live_fixture", lambda path: fixture)
-    monkeypatch.setattr(live, "check_authorization", lambda *args: fixture)
+    monkeypatch.setattr(live, "check_authorization", lambda *args, **kwargs: fixture)
     captured = []
 
     def test_command(command, *, env, cwd, capture_output, timeout, check):
@@ -77,7 +82,9 @@ def test_runner_passes_only_selected_live_node_and_retains_private_logs(tmp_path
     monkeypatch.setattr(live.subprocess, "run", test_command)
     monkeypatch.setenv("GITHUB_RUN_ID", "123")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
-    assert live.run("setup", SHA, str(tmp_path / "fixture.json"), str(tmp_path),
+    selected = tmp_path / "fixture.json"
+    selected.write_text(json.dumps(fixture))
+    assert live.run("setup", SHA, str(selected), str(tmp_path),
                     json.dumps({"TEST_LIVE_TOKEN": "fictional-credential"})) == 0
     assert captured[0][0][-1].endswith("::test_clients_and_setup")
     assert captured[0][1]["ADP_L5_SECURITY_LIVE_ENABLED"] == "I_ACCEPT_PAID_TESTS"
@@ -85,13 +92,22 @@ def test_runner_passes_only_selected_live_node_and_retains_private_logs(tmp_path
     log = tmp_path / "security-123-1-setup.log"
     assert log.exists() and log.stat().st_mode & 0o077 == 0
     assert b"1 passed" in log.read_bytes()
+    receipt = tmp_path / "security-123-1-setup.json"
+    assert receipt.stat().st_mode & 0o077 == 0
+    recorded = json.loads(receipt.read_text())
+    assert datetime.fromisoformat(recorded.pop("observed_at")).tzinfo is not None
+    assert recorded == {
+        "scenario": "setup", "run_id": "123", "run_attempt": "1", "source_revision": SHA,
+        "selector_node": SELECTOR_NODES["setup"],
+        "fixture_sha256": hashlib.sha256(selected.read_bytes()).hexdigest(),
+        "log_sha256": hashlib.sha256(log.read_bytes()).hexdigest(),
+        "result": "passed"}
     assert "TEST_LIVE_TOKEN" not in live.os.environ
-
 
 def test_runner_rejects_skips_and_does_not_retry_paid_work(tmp_path, monkeypatch):
     fixture = authorization(tmp_path)
     monkeypatch.setattr(live, "load_live_fixture", lambda path: fixture)
-    monkeypatch.setattr(live, "check_authorization", lambda *args: fixture)
+    monkeypatch.setattr(live, "check_authorization", lambda *args, **kwargs: fixture)
     calls = []
 
     def skipped(*args, **kwargs):
@@ -106,6 +122,25 @@ def test_runner_rejects_skips_and_does_not_retry_paid_work(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="override"):
         live.run("setup", SHA, "fixture", str(tmp_path), json.dumps({"PATH": "malicious"}))
     assert len(calls) == 1
+
+
+def test_release_preflight_requires_all_scenarios_and_disjoint_journals(tmp_path, monkeypatch):
+    fixture = authorization(tmp_path)
+    fixture["authorization"]["expires_at"] = (datetime.now(UTC) + timedelta(hours=4)).isoformat()
+    monkeypatch.setattr(live, "load_live_fixture", lambda path: fixture)
+    monkeypatch.setattr(live.subprocess, "run", lambda *args, **kwargs: pytest.fail("preflight ran a selector"))
+    credentials = json.dumps({"TEST_LIVE_TOKEN": "fictional-credential"})
+    selected, environment = live.preflight(live.SELECTORS, SHA, str(tmp_path / "fixture.json"),
+                                           str(tmp_path), credentials)
+    assert selected == fixture and environment["TEST_LIVE_TOKEN"] == "fictional-credential"
+    assert "TEST_LIVE_TOKEN" not in live.os.environ
+    fixture["authorization"]["scenarios"] = ["setup"]
+    with pytest.raises(ValueError, match="authorization"):
+        live.preflight(live.SELECTORS, SHA, str(tmp_path / "fixture.json"), str(tmp_path), credentials)
+    fixture["authorization"]["scenarios"] = list(live.SELECTORS)
+    fixture["cases"][0]["recovery"]["journal_file"] = fixture["cases"][0]["journal_file"]
+    with pytest.raises(ValueError, match="separate.*journals"):
+        live.preflight(live.SELECTORS, SHA, str(tmp_path / "fixture.json"), str(tmp_path), credentials)
 
 
 def test_workflow_is_manual_main_only_and_checks_protection_before_targets():

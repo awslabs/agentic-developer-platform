@@ -66,6 +66,10 @@ class Projector:
             ).read_text()
 
         selected.refresh_api_key_hook = refresh
+        # auth_settings() only invokes the refresh hook for registered keys.
+        # Seed the entry before ApiClient copies this configuration; later
+        # requests still reread the projected token through the hook.
+        refresh(selected)
         self.client = client.ApiClient(selected)
         self.core = client.CoreV1Api(self.client)
 
@@ -255,7 +259,9 @@ class Issuer:
                 and authenticated.status.user_info.uid == target["service_account_uid"],
                 "Issued reader authenticated as another identity",
             )
-            self.verify_permissions(client.AuthorizationV1Api(api), api, namespaces)
+            self.verify_permissions(
+                client.AuthorizationV1Api(api), api, namespaces, target=target
+            )
             require(
                 self.namespace_inventory(inventory) == namespaces,
                 "Namespace inventory changed during reader proof",
@@ -284,7 +290,12 @@ class Issuer:
         return sorted((item.metadata.name, item.metadata.uid) for item in listing.items)
 
     @staticmethod
-    def verify_permissions(auth, api, namespaces):
+    def verify_permissions(auth, api, namespaces, *, target=None):
+        from kubernetes import client
+
+        from .eks_rules import known_eks_rules_gap, native_eks_reader_rules
+
+        user = None
         for namespace, _uid in namespaces:
             response = auth.create_self_subject_rules_review(
                 {
@@ -294,7 +305,23 @@ class Issuer:
                 },
                 _request_timeout=8,
             )
+            status = api.sanitize_for_serialization(response)["status"]
+            allowed = readonly(status)
+            if not allowed and target is not None and known_eks_rules_gap(status):
+                if user is None:
+                    user = (
+                        client.AuthenticationV1Api(api)
+                        .create_self_subject_review(
+                            {
+                                "apiVersion": "authentication.k8s.io/v1",
+                                "kind": "SelfSubjectReview",
+                            },
+                            _request_timeout=8,
+                        )
+                        .status.user_info
+                    )
+                allowed = native_eks_reader_rules(status, target, user)
             require(
-                readonly(api.sanitize_for_serialization(response)["status"]),
-                "Issued reader has mutation or secret authority",
+                allowed,
+                "Issued reader has mutation or secret authority, or unverifiable rules",
             )

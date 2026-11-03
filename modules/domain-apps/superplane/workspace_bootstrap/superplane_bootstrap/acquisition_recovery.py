@@ -5,13 +5,115 @@ plan and immutable identity. The resource-lifetime namespace is retained.
 """
 
 import copy
+import re
 
 from .denied_grant import digest
 from .errors import BootstrapRefused
+from .inventory import inventory_from_mapping
 from .registry import SqlRegistrationStore, registration_lock
 from .temporary_authority import TemporaryAuthority
 
 KIND = "bootstrap-acquisition-revoked-v1"
+
+
+def _prerequisites(evidence, original, prefix, journal, require):
+    """Bind the complete typed marker to the owner's qualified failure proof."""
+    marker = original["prerequisite_inventory"]
+    inventory = inventory_from_mapping(marker)
+    require(inventory.workspace_id == journal.target.workspace_id)
+    require(
+        len(inventory.prerequisites) == 3
+        and len(prefix) == (29 if evidence.get("reader_renewal") is True else 25)
+    )
+    items = {item.kind: item for item in inventory.prerequisites}
+    require(
+        set(items)
+        == {"EksAccessEntry", "EksPublicEndpoint", "SecurityGroupRule/private-sts"}
+    )
+    require(
+        items["EksAccessEntry"].ownership == "adp-created"
+        and items["EksAccessEntry"].identifier
+        == original["supervisor-entry"]["identity"]["arn"]
+        and items["EksPublicEndpoint"].ownership == "adopted"
+        and items["EksPublicEndpoint"].identifier == journal.target.cluster_arn
+        and items["SecurityGroupRule/private-sts"].ownership == "adopted"
+        and re.fullmatch(
+            r"sgr-[a-f0-9]{8,17}", items["SecurityGroupRule/private-sts"].identifier
+        )
+    )
+    require(
+        marker == evidence.get("prerequisite_inventory")
+        and original["phase"] == "revoking"
+    )
+    normalized = {"phase": "revoking", "prerequisite_inventory": marker}
+    for spec in prefix:
+        key = spec["key"]
+        status = original[key]
+        require(
+            set(status) == {"phase", "identity"}
+            and isinstance(status["identity"], dict)
+        )
+        if key == "workspace-namespace":
+            normalized[key] = status
+        else:
+            require(status["phase"] in {"granted", "revoke_intent", "revoked"})
+            normalized[key] = {
+                **status,
+                "phase": "revoke_intent" if spec == prefix[-1] else "granted",
+            }
+    require(
+        evidence.get("precomponent_progress_sha256")
+        == digest(normalized)
+        == digest(original)
+    )
+    proofs = evidence.get("precomponent_failures", {})
+    require(set(proofs) == {journal.generation})
+    proof = proofs[journal.generation]
+    source = evidence.get("precomponent_source", {})
+    require(
+        set(source)
+        == {
+            "source_image",
+            "source_revision",
+            "source_hashes",
+            "source_pod_name",
+            "source_pod_uid",
+            "source_audit",
+        }
+    )
+    expected = {
+        "kind": "bootstrap-precomponent-permission-refusal-v1",
+        **{
+            k: source[k]
+            for k in (
+                "source_image",
+                "source_revision",
+                "source_pod_name",
+                "source_pod_uid",
+            )
+        },
+        **{
+            k: evidence[k]
+            for k in (
+                "operation_id",
+                "org_id",
+                "workspace_id",
+                "generation",
+                "plan_sha256",
+            )
+        },
+        "precomponent_progress_sha256": digest(normalized),
+        "prerequisite_inventory_sha256": digest(marker),
+        "source_hashes_sha256": digest(source["source_hashes"]),
+        "source_audit_sha256": digest(source["source_audit"]),
+    }
+    require(all(proof.get(k) == v for k, v in expected.items()))
+    require(
+        all(
+            re.fullmatch(r"[a-f0-9]{64}", proof.get(k, ""))
+            for k in ("failure_message_sha256", "stopped_message_sha256")
+        )
+    )
 
 
 def recover_acquisition(journal, registry, eks, kube, *, revalidate, verify_absence):
@@ -55,8 +157,17 @@ def recover_acquisition(journal, registry, eks, kube, *, revalidate, verify_abse
                 and prefix == plan["grants"][: len(prefix)]
             )
             keys = {s["key"] for s in prefix}
-            require(len(keys) == len(prefix) and set(original) == keys | {"phase"})
+            marker = (
+                {"prerequisite_inventory"}
+                if "prerequisite_inventory" in original
+                else set()
+            )
+            require(
+                len(keys) == len(prefix) and set(original) == keys | marker | {"phase"}
+            )
             require(original["phase"] in {"acquiring", "revoking"})
+            if marker:
+                _prerequisites(evidence, original, prefix, journal, require)
             namespace = prefix[2]
             require(
                 namespace["key"] == "workspace-namespace"
@@ -95,9 +206,15 @@ def recover_acquisition(journal, registry, eks, kube, *, revalidate, verify_abse
                 require(
                     set(progress)
                     == keys
+                    | marker
                     | {"phase"}
                     | ({"complete"} if progress["phase"] == "revoked" else set())
                 )
+                if marker:
+                    require(
+                        progress["prerequisite_inventory"]
+                        == original["prerequisite_inventory"]
+                    )
                 require(progress[namespace["key"]] == original[namespace["key"]])
                 for spec in prefix:
                     key = spec["key"]

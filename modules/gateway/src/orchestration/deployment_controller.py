@@ -429,6 +429,9 @@ class DeploymentServices(WorkflowServices):
             ),
         )
         require(recorded.kind is OutcomeKind.APPLIED, "deployment_verification_superseded")
+        from .story_acceptance import record_deployment_acceptance
+
+        await record_deployment_acceptance(session, context, receipt)
 
 
 class DeploymentController:

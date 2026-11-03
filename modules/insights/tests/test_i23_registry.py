@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -201,6 +202,31 @@ def session(home, gateway_url):
 LATER = "2026-10-21T12:00:00Z"
 
 
+def qualified_shared_policy(snapshot):
+    references = {
+        key: dict(zip(results.projection.REFERENCE_FIELDS, key))
+        for key in results.snapshot_references(snapshot)
+    }
+    identities = list(references.values())
+    return {
+        "schema_version": "results-policy/1.0", "tenant_id": registry.TENANT,
+        "project_id": registry.PROJECT, "dataset_version": snapshot["dataset_version"],
+        "snapshot_sha256": results.snapshot_digest(snapshot), "policy_epoch": 1,
+        "envelopes": [{
+            "envelope_version": 1, "identity": identities[0], "realm_id": "example-shared-realm",
+            "realm_revision": 1, "descriptor_digest": "a" * 64, "audience": "shared",
+            "required_policies": [
+                {"ref": name, "revision": 1, "visibility": "shared",
+                 "audience_expression": "current:project-readers"}
+                for name in ("source-policy", "evidence-policy")
+            ],
+            "dependency_identities": identities,
+            "dependency_versions": [{"identity": identity, "revision": 1, "metadata_digest": "b" * 64}
+                                    for identity in identities],
+        }],
+    }
+
+
 @contextmanager
 def installed_gateway(snapshot, state=None):
     if state is None:
@@ -213,8 +239,35 @@ def installed_gateway(snapshot, state=None):
             "example-viewer",
         )
 
+    initial_policy = qualified_shared_policy(snapshot)
+
+    def published_policy(tenant, project):
+        if "policy" in state:
+            return state["policy"]
+        current = state["snapshot"]
+        if not isinstance(current, dict) or current.get("status") != "complete" or not current.get("facts"):
+            return initial_policy
+        return qualified_shared_policy(current)
+
+    def read_snapshot(tenant, project):
+        if state.get("on_snapshot_load"):
+            state["on_snapshot_load"]()
+        return state["snapshot"]
+
+    def can_read_policy(tenant, project, viewer, policy):
+        if not (granted(tenant, project, viewer)
+                and state.get("source_granted", True) and state.get("evidence_granted", True)):
+            return False
+        try:
+            authority = state.get("policy_authority")
+            return authority(policy) if authority else True
+        except OSError:
+            raise results.ReadError(409, "projection_incomplete") from None
+
     reader = results.ResultsReader(
-        lambda tenant, project: state["snapshot"], granted, "example-signing-secret"
+        read_snapshot, granted, "example-signing-secret",
+        read_policy=published_policy,
+        can_read_policy=can_read_policy,
     )
     with tempfile.TemporaryDirectory(prefix="adp-i23-") as temporary:
         root = Path(temporary)
@@ -230,6 +283,11 @@ def installed_gateway(snapshot, state=None):
         environment = {
             **os.environ,
             "HOME": str(home),
+            # The installer deliberately honors inherited deployment stores.
+            # Keep both legacy and named stores inside this run-owned fixture.
+            "ADP_HOME": str(home / ".adp"),
+            "BG_CONFIG_DIR": str(home / ".bedrock-gateway"),
+            "ADP_LEGACY_CONFIG_DIR": str(home / ".bedrock-gateway"),
             "AWS_CONFIG_FILE": "/dev/null",
             "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
             "AWS_EC2_METADATA_DISABLED": "true",
@@ -241,6 +299,9 @@ def installed_gateway(snapshot, state=None):
             "ADP_TENANT",
             "ADP_DEPLOYMENT",
             "ADP_DEPLOYMENT_ID",
+            "ADP_DEPLOYMENT_NAME",
+            "ADP_DEPLOYMENT_SOURCE",
+            "ADP_DEPLOYMENT_URL",
         ):
             environment.pop(name, None)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -677,6 +738,36 @@ def insights_cli_denial_coverage():
 
 
 class I23Scenarios(unittest.TestCase):
+    def test_installed_cli_does_not_use_inherited_operator_stores(self):
+        with tempfile.TemporaryDirectory(prefix="adp-foreign-fixture-") as temporary:
+            foreign = Path(temporary)
+            config = foreign / "config"
+            config.mkdir(mode=0o700)
+            (config / "config.json").write_text(json.dumps({
+                "gateway_url": "https://foreign.example/api",
+            }))
+            (config / "tokens.json").write_text('{"refresh_token":"fixture-only"}')
+            expected = {path.name: path.read_bytes() for path in config.iterdir()}
+            with patch.dict(os.environ, {
+                "ADP_HOME": str(foreign / "adp"),
+                "BG_CONFIG_DIR": str(config),
+                "ADP_LEGACY_CONFIG_DIR": str(config),
+                "ADP_DEPLOYMENT_ID": "foreign-id",
+                "ADP_DEPLOYMENT_NAME": "foreign",
+                "ADP_DEPLOYMENT_SOURCE": "inherited",
+                "ADP_DEPLOYMENT_URL": "https://foreign.example/api",
+            }):
+                snapshot = fixed_snapshot()[0]
+                with installed_gateway(snapshot) as (binary, environment, token, gateway_url):
+                    home = Path(environment["HOME"])
+                    self.assertEqual(environment["BG_CONFIG_DIR"], str(home / ".bedrock-gateway"))
+                    self.assertEqual(environment["ADP_LEGACY_CONFIG_DIR"], str(home / ".bedrock-gateway"))
+                    self.assertEqual(environment["ADP_HOME"], str(home / ".adp"))
+                    observed = read_result(binary, environment, token, gateway_url, registry.EVENT_TIME)
+                    self.assertEqual(observed["dataset_version"], snapshot["dataset_version"])
+            self.assertEqual({path.name: path.read_bytes() for path in config.iterdir()}, expected)
+            self.assertFalse((foreign / "adp").exists())
+
     def test_insights_cli_context_read(self):
         insights_cli_context_read()
 

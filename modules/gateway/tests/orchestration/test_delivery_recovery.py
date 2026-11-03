@@ -133,6 +133,33 @@ async def test_owner_resumes_engine_delivery_preserving_original_receipts_and_fe
     assert len(ctx.dispatches) == 1
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    [("operation_key", "unrecognized-effect"), ("status", "unknown"), ("receipt_ref", "provider-effect/1")],
+)
+async def test_recovery_only_exempts_the_completed_display_observation(deployment, field, value):
+    from src.orchestration.story_acceptance import KEY
+
+    ctx = deployment
+    request, _ = await stranded(ctx)
+    async with ctx.factory() as db:
+        row = await db.scalar(
+            select(OrchestrationAction).where(
+                OrchestrationAction.execution_id == ctx.execution.id,
+                OrchestrationAction.operation_key == KEY,
+            )
+        )
+        assert row is not None
+        setattr(row, field, value)
+        await db.commit()
+    before = await state(ctx)
+    with pytest.raises(CycleBlockedError, match="delivery_effect_requires_reconciliation"):
+        await call(ctx, request)
+    after = await state(ctx)
+    assert after[0].revision == before[0].revision and after[1].generation == before[1].generation
+    assert not ctx.dispatches
+
+
 async def test_controller_releases_its_recovered_claim_at_terminal_settlement(deployment):
     ctx = deployment
     request, _ = await stranded(ctx)

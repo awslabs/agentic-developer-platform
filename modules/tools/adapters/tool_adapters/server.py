@@ -9,7 +9,9 @@ import os
 import re
 
 from adp_tools.adapter_contracts import ObserveRequest, PolicyObserveRequest, contract_metadata
+from adp_tools.jira_system_contract import JiraSystemRequest
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from starlette.responses import JSONResponse
 
 from tool_adapters.atlassian_route import ReadbackRequest, atlassian_mcp, reconcile_readback
@@ -21,6 +23,13 @@ from tool_adapters.policy_observation import observe_policy
 
 def create_app(configuration: AdapterConfiguration | None = None, *, source_revision: str | None = None) -> FastAPI:
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, error):
+        # Validation responses must never echo assertions or Forge token headers
+        # forwarded inside the private signed request.
+        return JSONResponse({"error": "invalid_adapter_request"}, status_code=422)
+
     metadata = {"service": "adp-tool-adapters", **contract_metadata()}
     valid_source = isinstance(source_revision, str) and re.fullmatch(r"[0-9a-f]{40}", source_revision) is not None
     ready = configuration is not None and valid_source and configuration.release.source_revision == source_revision
@@ -51,7 +60,15 @@ def create_app(configuration: AdapterConfiguration | None = None, *, source_revi
     if ready and configuration.mode == "observation":
 
         @app.post("/internal/v1/tool-adapters/observe")
-        async def observe_route(body: ObserveRequest | PolicyObserveRequest, request: Request):
+        async def observe_route(body: ObserveRequest | PolicyObserveRequest | JiraSystemRequest, request: Request):
+            if isinstance(body, JiraSystemRequest):
+                from tool_adapters.jira_system import system_read
+
+                if not configuration.observation.system_context_enabled:
+                    return JSONResponse({"error": "jira_context_unavailable"}, status_code=503)
+                return JSONResponse(
+                    await system_read(body, request, configuration), headers={"Cache-Control": "no-store"}
+                )
             if isinstance(body, PolicyObserveRequest):
                 result = await observe_policy(body, request, configuration)
                 return JSONResponse(result, headers={"Cache-Control": "no-store"})

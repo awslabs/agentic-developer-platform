@@ -332,6 +332,56 @@ async def test_failed_apply_retries_without_claiming_runtime_acceptance(session,
     assert len(recovery.FAILURE_KIND) <= OrchestrationDecision.__table__.c.kind.type.length
 
 
+@pytest.mark.parametrize("block", [None, "no_resume", "active_job", "active_build", "pending_publication", "revoked_member"])
+async def test_resumed_failure_uses_terminal_reconciliation_without_changing_attempt(session, cancelled, monkeypatch, block):  # noqa: F811
+    from src.orchestration.controls import ResumeRequest, resume_node
+
+    failed_apply(cancelled)
+    if block == "no_resume":
+        cancelled.work.node.state = "ready"
+    else:
+        resumed = await resume_node(
+            cancelled.work.node.id,
+            ResumeRequest(reason="Retry the observed terminal deployment failure."),
+            SimpleNamespace(org_id=cancelled.work.node.org_id, user_id="human"),
+            SimpleNamespace(check_permission=AsyncMock(), get_user_role=AsyncMock(return_value=[SimpleNamespace(value="org_admin")])),
+            session,
+            None,
+        )
+        assert resumed.state == "ready"
+    if block == "active_job":
+        cancelled.jobs[1]["status"] = "in_progress"
+    elif block == "active_build":
+        cancelled.builds.rows = [build(start=cancelled.started + timedelta(seconds=10), status="IN_PROGRESS")]
+    elif block == "pending_publication":
+        cancelled.lease.publication_pending_digest = "sha256:" + "d" * 64
+    elif block == "revoked_member":
+        monkeypatch.setattr(recovery, "is_workflow_member", AsyncMock(return_value=False))
+    await session.commit()
+    original, terminal = deepcopy(cancelled.action.detail), deepcopy(cancelled.report.terminal_receipt)
+    outcome = await recovery.reconcile_cancelled_release(
+        session,
+        node=cancelled.work.node,
+        flow=cancelled.work.flow,
+        execution=cancelled.execution,
+        report=cancelled.report,
+        contract=cancelled.work.contract,
+        policy=cancelled.work.policy,
+    )
+    assert cancelled.work.node.state == "ready" and cancelled.work.node.attempts == 1
+    assert cancelled.execution.status == "concluded" and cancelled.claim.state == "released"
+    assert cancelled.report.terminal_receipt == terminal
+    if block is None:
+        assert outcome == "reconciled"
+        assert cancelled.action.status == "failed" and cancelled.lease.state == "free"
+        assert {key: cancelled.action.detail[key] for key in original} == original
+        assert cancelled.action.detail["failure_recovery"]["runtime_acceptance"] is False
+    else:
+        assert outcome != "reconciled"
+        assert cancelled.action.status == "prepared" and cancelled.lease.state == "held"
+        assert cancelled.action.detail == original and cancelled.action.receipt_ref is None
+
+
 @pytest.mark.parametrize("authority", ["human_gate", "not_granted"])
 async def test_terminal_failure_settles_before_repair_approval_without_retrying(session, cancelled, authority):  # noqa: F811
     from src.orchestration.shared_amendment import history, quiescence_failures

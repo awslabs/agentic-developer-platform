@@ -1,5 +1,6 @@
 """Attest a native operations deployment job against its durable group owner."""
 
+import asyncio
 import re
 from copy import deepcopy
 from dataclasses import replace
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
 from src.knowledge.github_app_service import _mint_app_jwt, resolve_tenant_app_credentials
 from src.shared.database import get_session_factory
@@ -89,6 +91,18 @@ class NativeReleaseJob:
         self.targets = targets or DeploymentTargetResolver()
 
     async def snapshot(self, body, claims, *, action_id=None, started_at=None, publication_digest=None):
+        for attempt in range(2):
+            try:
+                return await self._snapshot(body, claims, action_id=action_id, started_at=started_at, publication_digest=publication_digest)
+            except DBAPIError as error:
+                # PostgreSQL guarantees that a deadlock victim's transaction was
+                # aborted. Reopen it once and recheck all current authority; an
+                # unknown connection/commit outcome must never be replayed here.
+                if attempt or getattr(error.orig, "sqlstate", None) != "40P01":
+                    raise
+                await asyncio.sleep(0.1)
+
+    async def _snapshot(self, body, claims, *, action_id=None, started_at=None, publication_digest=None):
         require(claims.get("event_name") == "workflow_dispatch" and claims.get("run_attempt") == "1")
         async with self.factory() as session:
             query = (
@@ -670,6 +684,12 @@ class NativeReleaseJob:
             return
         await self._authorized_action(body, claims)
 
+    async def target_identity(self, body, claims):
+        require(body.contract_digest is not None)
+        from .generic_delivery_job import authorize_job
+
+        return await authorize_job(self, body, claims, include_target=True)
+
     async def _publication(self, body, claims, *, settled):
         if body.contract_digest is not None:
             from .generic_delivery_job import authorize_job
@@ -739,6 +759,23 @@ async def check_native_job(body: NativeJobRequest, request: Request, response: R
     claims = await github_claims(token, audience=AUDIENCE)
     await guard.authorize(body, claims)
     return {"authorized": True}
+
+
+@router.post("/target")
+async def read_native_target(body: NativeJobRequest, request: Request, response: Response, guard=Depends(service)):
+    response.headers["Cache-Control"] = "no-store"
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    require(scheme.lower() == "bearer" and 0 < len(token) <= 8192 and not any(character.isspace() for character in token))
+    claims = await github_claims(token, audience=AUDIENCE)
+    target = await guard.target_identity(body, claims)
+    return {
+        "authorized": True,
+        "target": target,
+        "source_revision": body.source_revision,
+        "contract_digest": body.contract_digest,
+        "run_id": claims["run_id"],
+        "run_attempt": claims["run_attempt"],
+    }
 
 
 @router.post("/publication-intent")

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from l5_services.finops_reconciliation import normalize_cost_result
+from l5_services.finops_reconciliation import normalize_cost_result, unavailable_native_cost
 from test_fo04 import cost_case
 
 
@@ -79,3 +79,18 @@ def test_credit_survives_recovery_without_rounding_or_answer_replacement():
     replaced_answer["answer_artifact"]["version"] = "2"
     with pytest.raises(ValueError, match="original answer"):
         normalize_cost_result(run, replaced_answer, billing)
+
+
+def test_prose_answer_keeps_independent_ce_without_claiming_native_cost():
+    run, _, billing = cost_case("zero")
+    native = unavailable_native_cost(run, billing["query_hash"])
+    result = normalize_cost_result(run, native, billing)
+    assert result["native"]["answer_artifact"] == run.provider_readback_ref["answer_artifact"]
+    assert result["native"]["measure"]["coverage"] == "unavailable"
+    assert result["native"]["measure"]["amount"] is None
+    assert result["oracle"]["measure"]["amount"] == "0.000"
+    assert result["oracle"]["pages"] == billing["pages"]
+    assert result["comparison"]["state"] == "unavailable"
+    run.provider_readback_ref = None
+    with pytest.raises(ValueError, match="original native answer"):
+        unavailable_native_cost(run, billing["query_hash"])

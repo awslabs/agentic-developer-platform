@@ -46,7 +46,7 @@ resource "aws_iam_role_policy" "service" {
       },
       {
         Effect    = "Allow"
-        Action    = each.key == "emitter" ? ["kms:GenerateDataKey"] : ["kms:Decrypt", "kms:GenerateDataKey"]
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
         Resource  = aws_kms_key.evidence.arn
         Condition = { StringEquals = { "kms:ViaService" = "s3.${var.aws_region}.amazonaws.com" } }
       }
@@ -54,6 +54,10 @@ resource "aws_iam_role_policy" "service" {
         Effect   = "Allow"
         Action   = ["s3:GetObject"]
         Resource = "${aws_s3_bucket.evidence.arn}/assurance/v1/*"
-    }] : [])
+        }] : [{
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = "${aws_s3_bucket.evidence.arn}/assurance/v1/l5/insights/contributions/*"
+    }])
   })
 }

@@ -1,15 +1,17 @@
 # ruff: noqa: F811 -- imported pytest fixtures are injected by name.
 """Fresh review, native closure, acquisition proof and dispatch agree end to end."""
 
+import copy
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tests.internal.test_domain_bootstrap_retry import acquisition_row, registrar_row
+from src.internal.domain_bootstrap_recovery import read_evidence as protected_read
 from tests.internal.test_domain_bootstrap_retry import bootstrap_interrupted as bootstrap_interrupted
 from tests.internal.test_domain_bootstrap_retry import denied_bootstrap as denied_bootstrap
 from tests.internal.test_domain_bootstrap_retry import unstarted_bootstrap as unstarted_bootstrap
+from tests.internal.test_domain_bootstrap_retry_registrar import acquisition_row, registrar_row
 from tests.internal.test_domain_bootstrap_runtime import amendment, review
 from tests.internal.test_domain_dispatch_reauthorization import recovery as recovery
 from tests.internal.test_paid_domain_operation_postgres import kubernetes as kubernetes
@@ -326,9 +328,15 @@ async def test_retained_management_components_resume_only_from_the_same_settled_
 async def test_same_cap_requires_exact_fresh_settled_review(settled_bootstrap, fault):
     paid, body, _ = settled_bootstrap
     async with paid.connect() as connection:
-        before = {table: dict(await connection.fetchrow("SELECT * FROM " + table)) for table in (
-            "harness_operations", "harness_operation_leases", "harness_approval_consumption", "operation_approvals",
-        )}
+        before = {
+            table: dict(await connection.fetchrow("SELECT * FROM " + table))
+            for table in (
+                "harness_operations",
+                "harness_operation_leases",
+                "harness_approval_consumption",
+                "operation_approvals",
+            )
+        }
         terms = json.loads(await connection.fetchval("SELECT amendment_json FROM operation_reauthorizations"))
         if fault == "unwrapped":
             terms = terms["runtime_amendment"]
@@ -383,3 +391,69 @@ async def test_settled_boundary_is_approved_and_dispatched_for_three_hours(settl
         assert proof["settled_bootstrap"] == evidence["settled_bootstrap"]
         assert proof["runtime_amendment"] == amendment()
         assert dict(await connection.fetchrow("SELECT * FROM harness_approval_consumption")) == original
+
+
+@pytest.mark.parametrize("race", [None, "changed-child", "appended-child"])
+async def test_settled_recovery_consumes_successor_once_and_rereads_full_chain(settled_bootstrap, monkeypatch, race):
+    from src.internal import domain_bootstrap_recovery as bootstrap
+    from src.shared import domain_bootstrap_evidence as contract
+
+    paid, body, fresh = settled_bootstrap
+    fresh["source_audit"]["log_group"] = "original-logs"
+    base = copy.deepcopy(fresh)
+    now = datetime.now(UTC)
+    base.update(checked_at=(now - timedelta(hours=2)).isoformat(), expires_at=(now - timedelta(hours=1)).isoformat())
+    successor = contract.renew(fresh, base)
+
+    def item(value):
+        return {"record_id": {"S": value["record_id"]}, "document": {"S": contract.canonical(value)}, "revision": {"S": contract.digest(value)}}
+
+    originals = [item(base), item(successor)]
+    items = {value["record_id"]["S"]: copy.deepcopy(value) for value in originals}
+    roots = 0
+
+    class Client:
+        def get_item(self, **kwargs):
+            nonlocal roots
+            assert kwargs["ConsistentRead"] is True
+            key = kwargs["Key"]["record_id"]["S"]
+            if key == base["record_id"]:
+                roots += 1
+                if roots == 2 and race == "changed-child":
+                    changed = copy.deepcopy(successor)
+                    changed["source_audit"]["historical_environment"] = {"changed": True}
+                    items[successor["record_id"]] = item(changed)
+                elif roots == 2 and race == "appended-child":
+                    items[contract.successor(successor)[0]] = {}
+            value = items.get(key)
+            return {} if value is None else {"Item": copy.deepcopy(value)}
+
+    monkeypatch.setattr(bootstrap, "read_evidence", protected_read)
+    monkeypatch.setattr(bootstrap, "aws_client", lambda _: Client())
+    monkeypatch.setattr(bootstrap, "tables", lambda: ("authority", "unused"))
+    async with paid.connect() as connection:
+        original_approval = dict(await connection.fetchrow("SELECT * FROM harness_approval_consumption"))
+        original_lease = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+    result = await paid.post("/recover-settled-bootstrap", body, role="producer")
+    assert roots == 2
+    if race:
+        assert result.status_code in {403, 409}, result.text
+        async with paid.connect() as connection:
+            assert not await connection.fetchval("SELECT count(*) FROM harness_provider_retries")
+            assert dict(await connection.fetchrow("SELECT * FROM harness_operation_leases")) == original_lease
+        return
+    assert result.status_code == 200, result.text
+    async with paid.connect() as connection:
+        proof = json.loads(await connection.fetchval("SELECT proof FROM harness_provider_retries"))
+        assert proof["owner_evidence_id"] == successor["record_id"]
+        assert proof["owner_evidence"]["renewal"]["generation"] == 1
+        assert dict(await connection.fetchrow("SELECT * FROM harness_approval_consumption")) == original_approval
+        resumed_lease = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+    replay = await paid.post("/recover-settled-bootstrap", body, role="producer")
+    assert replay.status_code == 200 and replay.json() == result.json(), replay.text
+    async with paid.connect() as connection:
+        assert await connection.fetchval("SELECT count(*) FROM harness_provider_retries") == 1
+        assert dict(await connection.fetchrow("SELECT * FROM harness_operation_leases")) == resumed_lease
+    dispatched = await paid.post("/dispatch", paid.body, role="producer")
+    assert dispatched.status_code == 200, dispatched.text
+    assert list(items.values()) == originals

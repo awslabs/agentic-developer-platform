@@ -40,6 +40,8 @@ SECTIONS = {
 RECORD_FIELDS = (
     "requirement_revision",
     "source_revision",
+    "definition_revision",
+    "workflow_path",
     "runtime_revision",
     "run_id",
     "run_attempt",
@@ -48,6 +50,13 @@ RECORD_FIELDS = (
     "observed_at",
 )
 TARGET_FIELDS = ("connection_id", "resource_kind", "resource_id")
+
+
+def proposal_revision(proposal_path=PROPOSAL):
+    revision = json.loads(Path(proposal_path).read_text()).get("spec_revision")
+    if not isinstance(revision, str) or not SHA.fullmatch(revision):
+        raise ValueError("the accepted Security proposal has no pinned revision")
+    return revision
 
 
 def expected_records(proposal_path=PROPOSAL):
@@ -94,14 +103,30 @@ def check_record(record, identifier, section, context, now, max_age_seconds):
         value = record.get(field)
         if not isinstance(value, str) or not value:
             reasons.append("missing:%s" % field)
+    if record.get("requirement_revision") != context["requirement_revision"]:
+        reasons.append("wrong-requirement")
     if record.get("source_revision") != context["source_revision"]:
         reasons.append("wrong-source")
+    if record.get("definition_revision") != context["definition_revision"]:
+        reasons.append("wrong-definition")
+    if record.get("workflow_path") != WORKFLOW_PATH:
+        reasons.append("wrong-workflow")
+    if record.get("runtime_revision") != context["source_revision"]:
+        reasons.append("wrong-runtime")
+    live_required = section == "live_checks" or identifier.startswith(("SA15/", "SA16/"))
+    allowed_layers = {"independent-live"} if live_required else {"independent-live", "independent-ci"}
+    if record.get("verification_layer") not in allowed_layers:
+        reasons.append("unverified-layer")
     if record.get("run_id") != context["run_id"] or record.get("run_attempt") != context["run_attempt"]:
         reasons.append("wrong-run")
     if not fresh(record.get("observed_at"), now, max_age_seconds):
         reasons.append("stale")
     if section == "live_checks" and record.get("observation") != "independent-live":
         reasons.append("observation:%s" % record.get("observation"))
+    reference = record.get("evidence_ref")
+    if (live_required and (not isinstance(reference, str)
+            or not re.fullmatch(r"private://[^/#\s]+/[^#\s]+#sha256:[0-9a-f]{64}", reference))):
+        reasons.append("unbound-evidence")
     if record.get("id") != identifier:
         reasons.append("identity")
     return reasons
@@ -119,12 +144,13 @@ def emit_record(record, identifier, section, reasons):
         if section == "live_checks":
             published["observation"] = record.get("observation")
     if reasons:
-        published["outcome"] = published.get("outcome") or "incomplete"
+        if published.get("outcome") == "passed" or not published.get("outcome"):
+            published["outcome"] = "incomplete"
         published["unresolved_reasons"] = reasons
     return published
 
 
-def roll_up(bundle, context, expected, now, max_age_seconds):
+def roll_up(bundle, context, expected, now, max_age_seconds, *, component=COMPONENT):
     unresolved = []
     report = {
         "schema_version": 1,
@@ -137,7 +163,7 @@ def roll_up(bundle, context, expected, now, max_age_seconds):
         "contract_digest": context["contract_digest"],
         "workflow_path": WORKFLOW_PATH,
         "job": REQUIRED_JOB,
-        "component": COMPONENT,
+        "component": component,
     }
     if not isinstance(bundle, dict):
         unresolved.append("observations:unreadable")
@@ -148,6 +174,10 @@ def roll_up(bundle, context, expected, now, max_age_seconds):
         unresolved.append("observations:wrong-run")
     if bundle.get("source_revision") != context["source_revision"]:
         unresolved.append("observations:wrong-source")
+    if bundle.get("definition_revision") != context["definition_revision"]:
+        unresolved.append("observations:wrong-definition")
+    if bundle.get("workflow_path") != WORKFLOW_PATH:
+        unresolved.append("observations:wrong-workflow")
     gateway = bundle.get("gateway_revision")
     if not isinstance(gateway, str) or not SHA.match(gateway or ""):
         unresolved.append("gateway_revision:missing")
@@ -166,9 +196,18 @@ def roll_up(bundle, context, expected, now, max_age_seconds):
 
     for section, identifiers in expected.items():
         observed = {}
-        for record in bundle.get(section) or []:
-            if isinstance(record, dict) and isinstance(record.get("id"), str):
-                observed.setdefault(record["id"], record)
+        duplicates = set()
+        records = bundle.get(section)
+        if records is not None and not isinstance(records, list):
+            unresolved.append(f"{section}:malformed-observations")
+            records = []
+        for record in records or []:
+            if not isinstance(record, dict) or not isinstance(record.get("id"), str):
+                unresolved.append(f"{section}:malformed-observations")
+            elif record["id"] in observed:
+                duplicates.add(record["id"])
+            else:
+                observed[record["id"]] = record
         published = []
         for identifier in identifiers:
             record = observed.get(identifier)
@@ -178,12 +217,16 @@ def roll_up(bundle, context, expected, now, max_age_seconds):
                 unresolved.append("%s/%s:not-observed" % (section, identifier))
                 continue
             reasons = check_record(record, identifier, section, context, now, max_age_seconds)
+            if identifier in duplicates:
+                reasons.append("duplicate")
             published.append(emit_record(record, identifier, section, reasons))
             for reason in reasons:
                 unresolved.append("%s/%s:%s" % (section, identifier, reason))
         extra = sorted(set(observed) - set(identifiers))
         for identifier in extra:
             unresolved.append("%s/%s:not-required" % (section, identifier))
+        for identifier in duplicates - set(identifiers):
+            unresolved.append(f"{section}/{identifier}:duplicate")
         report[section] = published
 
     cleanup = bundle.get("cleanup")
@@ -198,18 +241,22 @@ def roll_up(bundle, context, expected, now, max_age_seconds):
             unresolved.append("cleanup:outcome:%s" % cleanup.get("outcome"))
         if not isinstance(readback, list) or not readback or any(not item for item in readback):
             unresolved.append("cleanup:readback:missing")
+            if published["outcome"] == "passed":
+                published["outcome"] = "incomplete"
         if not fresh(cleanup.get("observed_at"), now, max_age_seconds):
             unresolved.append("cleanup:stale")
+            if published["outcome"] == "passed":
+                published["outcome"] = "incomplete"
         report["cleanup"] = published
 
     report["unresolved"] = sorted(set(unresolved))
     return report
 
 
-def delivery_evidence(report):
+def delivery_evidence(report, *, qualification_artifact="l5-security-qualification/qualification.json"):
     evidence = {
         "schema_version": 2,
-        "component": COMPONENT,
+        "component": report["component"],
         "workflow_path": WORKFLOW_PATH,
         "job": REQUIRED_JOB,
         "run_id": report["run_id"],
@@ -219,7 +266,7 @@ def delivery_evidence(report):
         "source_revision": report["source_revision"],
         "definition_revision": report["definition_revision"],
         "gateway_revision": report["gateway_revision"],
-        "qualification_artifact": "l5-security-qualification/qualification.json",
+        "qualification_artifact": qualification_artifact,
         "required_checks": [
             {"name": record["id"], "outcome": record["outcome"],
              "observation": record.get("observation"),
@@ -292,6 +339,7 @@ def security_main(argv=None):
     if not arguments.observations:
         raise SystemExit("the independent observation bundle must be supplied from private storage")
     context = {
+        "requirement_revision": proposal_revision(arguments.proposal),
         "source_revision": arguments.source_revision,
         "definition_revision": arguments.definition_revision or arguments.source_revision,
         "contract_digest": arguments.contract_digest,
@@ -326,9 +374,9 @@ def main(argv=None):
     """Select a service without changing either service's evidence contract."""
     arguments = list(sys.argv[1:] if argv is None else argv)
     selector = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    selector.add_argument("--service", choices=("security", "devops"))
+    selector.add_argument("--service", choices=("security", "devops", "well_architected"))
     selection, remaining = selector.parse_known_args(arguments)
-    service = selection.service or os.environ.get("L5_SERVICE")
+    service = selection.service or os.environ.get("L5_SERVICE", "").replace("-", "_")
     if not service:
         # DevOps callers already require --release; Security has no such flag.
         service = "devops" if any(arg == "--release" or arg.startswith("--release=")
@@ -341,7 +389,13 @@ def main(argv=None):
         module = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(module)
         return module.main(remaining)
-    selector.error("L5_SERVICE must be security or devops")
+    if service == "well_architected":
+        specification = importlib.util.spec_from_file_location(
+            "l5_wa_qualification", Path(__file__).with_name("qualification_well_architected.py"))
+        module = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(module)
+        return module.main(remaining)
+    selector.error("L5_SERVICE must be security, devops or well_architected")
 
 
 if __name__ == "__main__":

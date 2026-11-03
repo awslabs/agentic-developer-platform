@@ -178,6 +178,7 @@ async def recorded_operations_release(session, *, node, execution, contract, met
         or detail.get("repository") != release.repository
         or detail.get("target") != release.target
         or detail.get("component") != release.component
+        or detail.get("maintenance_adoption_id") != release.maintenance_adoption_id
         or detail.get("workflow") not in {f".github/workflows/{name}" for name in release.workflows}
         or pins["default_branch"] != release.default_branch
         or not isinstance(receipts, list)
@@ -200,6 +201,23 @@ async def recorded_operations_release(session, *, node, execution, contract, met
         addresses.add(address)
     if addresses != {predecessor.address for predecessor in release.predecessors}:
         return None
+    if release.maintenance_adoption_id is not None:
+        from .continuation import digest
+        from .maintenance_adoption_resolution import verified_adoption
+
+        try:
+            adoption = await verified_adoption(session, node, contract)
+        except CycleBlockedError:
+            return None
+        if (
+            adoption is None
+            or execution.cycle <= adoption["checkpoint_cycle"]
+            or detail.get("maintenance_adoption_id") != release.maintenance_adoption_id
+            or detail.get("maintenance_adoption_digest") != digest(adoption)
+            or pins != adoption["pins"]
+            or receipts != adoption["receipts"]
+        ):
+            return None
     return pins
 
 
@@ -233,6 +251,10 @@ async def _retry_release(session, node, contract, plan, *, installation_id, repo
         raise CycleBlockedError("operations_release_retry_not_settled")
     previous_plan = await ancestor_plan(session, plan, execution.accepted_plan_version, node_id=node.id)
     previous_contract = settled_retry_contract(contract, previous_plan) if previous_plan is not None else None
+    if previous_contract is None and contract.node.operational_release_binding.maintenance_adoption_id is not None:
+        from .maintenance_adoption_resolution import prior_contract_for_adoption
+
+        previous_contract = await prior_contract_for_adoption(session, node, contract, previous_plan)
     unresolved = await session.scalar(
         select(OrchestrationAction.id)
         .where(
@@ -246,7 +268,6 @@ async def _retry_release(session, node, contract, plan, *, installation_id, repo
     if (
         previous_plan is None
         or previous_contract is None
-        or unresolved is not None
         or report is None
         or report.persona != contract.node.executor.persona
         or report.installation_id != installation_id
@@ -258,6 +279,28 @@ async def _retry_release(session, node, contract, plan, *, installation_id, repo
     recorded = report.dispatch_metadata["orchestration"]["release_binding"]
     if recorded.get("accepted_plan_hash") != previous_plan.plan_hash:
         raise CycleBlockedError("operations_release_retry_plan_changed")
+    if unresolved is not None:
+        # Resume and automatic recovery must settle the same terminal external
+        # effect. A human failed->ready edge is not evidence that its workflow
+        # stopped; use the existing provider/lease reconciliation before admission.
+        from .operations_cancelled_release import reconcile_cancelled_release
+        from .policy_admission import load_in_force_policy
+
+        admission = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
+        if (
+            recovery.get("resume_decision_id") is None
+            or recovery["reason"] != "operations_runtime_unverified"
+            or admission.refusal is not None
+            or admission.policy is None
+            or admission.plan_version != contract.plan_version
+        ):
+            raise CycleBlockedError("operations_release_retry_evidence_unverified")
+        flow = await session.get(OrchestrationFlow, node.flow_id)
+        result = await reconcile_cancelled_release(
+            session, node=node, flow=flow, execution=execution, report=report, contract=previous_contract, policy=admission.policy
+        )
+        if result != "reconciled":
+            raise CycleBlockedError(result)
     return recorded, previous_contract
 
 
@@ -291,6 +334,18 @@ async def resolve_operations_release(session, node, *, installation_id, reposito
     )
     if plan is None or flow is None or flow.org_id != node.org_id:
         raise CycleBlockedError("operations_release_plan_missing")
+    if release.maintenance_adoption_id is not None:
+        from .maintenance_adoption_resolution import resolve_adopted_release
+
+        return await resolve_adopted_release(
+            session,
+            node,
+            contract,
+            plan,
+            installation_id=installation_id,
+            repository_id=repository_id,
+            provider=provider or ReleaseProvider(),
+        )
     previous = (
         await _retry_release(session, node, contract, plan, installation_id=installation_id, repository_id=repository_id) if node.attempts else None
     )

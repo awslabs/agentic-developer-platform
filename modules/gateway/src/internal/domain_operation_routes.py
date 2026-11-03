@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Literal
 
 import httpx
@@ -303,26 +304,36 @@ async def verify_run(body: VerifyRunRequest, request: Request):
 
 @router.post("/task/acquire")
 async def acquire_task(body: Empty, request: Request):
+    import json
+
+    from src.internal.domain_provider_recovery import recovered_delivery
+
     binding = worker_binding(request)
     runtime = runtime_for(binding)
     token = request.headers.get(WORKLOAD_HEADER, "")
     pod = await run_in_threadpool(runtime.workloads.verify, token)
-    envelope = await run_in_threadpool(tasks(runtime, binding).acquire, pod.uid)
-    if await run_in_threadpool(runtime.workloads.verify, token) != pod:
-        raise HTTPException(403, "domain workload changed")
-    if envelope is not None:
-        import json
-
-        from src.internal.domain_provider_recovery import recovered_delivery
-
-        if await recovered_delivery(binding, json.loads(envelope), runtime.store):
-            # Use the existing conditional assignment/acknowledgement journal.
-            # The same pod cannot acquire another task after this tombstone.
+    delivery = tasks(runtime, binding)
+    deadline = monotonic() + 8
+    for index in range(10):
+        envelope = await run_in_threadpool(delivery.acquire, pod.uid, wait_seconds=10 if index == 0 else 0)
+        if await run_in_threadpool(runtime.workloads.verify, token) != pod:
+            raise HTTPException(403, "domain workload changed")
+        if envelope is not None:
+            if not await recovered_delivery(binding, json.loads(envelope), runtime.store):
+                return {"body": envelope}
             if await run_in_threadpool(runtime.workloads.verify, token) != pod:
                 raise HTTPException(403, "domain workload changed")
-            await run_in_threadpool(tasks(runtime, binding).maintain, pod.uid, acknowledge=True)
+            await run_in_threadpool(delivery.maintain, pod.uid, acknowledge=True)
+        acknowledgement = await run_in_threadpool(delivery.read, pod.uid)
+        if acknowledgement["state"] != "acknowledged" or monotonic() >= deadline:
             return {"body": None}
-    return {"body": envelope}
+        # Retain every discard before receiving again. The transaction excludes
+        # any pod execution binding; the first live delivery stays permanent.
+        if await run_in_threadpool(runtime.workloads.verify, token) != pod:
+            raise HTTPException(403, "domain workload changed")
+        if not await run_in_threadpool(delivery.resume_after_obsolete, pod.uid, acknowledgement):
+            return {"body": None}
+    return {"body": None}
 
 
 @router.post("/bootstrap")
@@ -594,6 +605,19 @@ async def recover_unstarted_planning(body: DispatchRecoveryRequest, request: Req
     return result
 
 
+@router.post("/recover-interrupted-planning")
+async def recover_interrupted_planning(body: DispatchRecoveryRequest, request: Request, db=Depends(get_db)):
+    from src.internal.domain_provider_recovery import recover
+
+    binding = producer(request, body)
+    try:
+        result = await recover(binding, body, bootstrap_store(), db, authorize_producer=lambda: producer(request, body), interrupted=True)
+    except (harness("identity").OperationRefused, ValueError, KeyError, TypeError):
+        raise HTTPException(409, "qualified interrupted planning evidence unavailable") from None
+    producer(request, body)
+    return result
+
+
 @router.post("/recover-unstarted-bootstrap")
 async def recover_unstarted_bootstrap(body: DispatchRecoveryRequest, request: Request, db=Depends(get_db)):
     from src.internal.domain_provider_recovery import recover
@@ -662,9 +686,14 @@ async def repair_partial_apply(body: DispatchRecoveryRequest, request: Request, 
 @router.post("/provider-preflight")
 async def provider_preflight_route(body: ProviderSessionRequest, request: Request, db=Depends(get_db), sm=Depends(get_secrets_manager)):
     from src.auth.vault_delivery import DeliveryRefusedError
+    from src.internal.domain_failure_diagnostics import record
     from src.internal.domain_provider_session import provider_session
 
     try:
         return await provider_session(request, body, db, sm, preflight_only=True)
-    except (DeliveryRefusedError, ValueError, KeyError, TypeError):
+    except (DeliveryRefusedError, ValueError, KeyError, TypeError) as error:
+        record(error)
         raise HTTPException(403, "paid provider preflight refused") from None
+    except Exception as error:
+        record(error)
+        raise

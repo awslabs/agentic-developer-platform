@@ -403,11 +403,15 @@ class CredentialWorkspaceDelegation(Base, TenantMixin):
 
 class CredentialServiceDelegation(Base):
     __tablename__ = "credential_service_delegations"
-    __table_args__ = (Index("ix_service_delegations_principal", "service_id", "tenant_id", "product_id", "project_id"),)
+    __table_args__ = (
+        Index("ix_service_delegations_principal", "service_id", "tenant_id", "product_id", "project_id"),
+        CheckConstraint("(credential_id IS NOT NULL) != (installation_id IS NOT NULL)", name="ck_service_delegation_source"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    credential_id: Mapped[str] = mapped_column(String(36), ForeignKey("user_credentials.id", ondelete="CASCADE"), nullable=False)
+    credential_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_credentials.id", ondelete="CASCADE"))
+    installation_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("channel_tenant_map.id", ondelete="CASCADE"))
     service_id: Mapped[str] = mapped_column(String(255), nullable=False)
     product_id: Mapped[str] = mapped_column(String(36), nullable=False)
     project_id: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -421,6 +425,9 @@ class CredentialServiceDelegation(Base):
     attempt_id: Mapped[str | None] = mapped_column(String(255))
     lease_fence: Mapped[int | None] = mapped_column(Integer)
     binding_generation: Mapped[int | None] = mapped_column(Integer)
+    parent_delegation_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("credential_service_delegations.id"))
+    # Retained consent is authorization data, not an optional audit receipt.
+    execution_scope: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

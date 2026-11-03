@@ -50,9 +50,27 @@ async def test_gateway_release_uses_project_repository_and_explicit_authority(mo
         "telemetry_refs": [],
     }
     version = SimpleNamespace(
-        revision=1, state="ready", gaps=[], settings={"enabled": True, "devops": {"trigger_policies": [trigger, investigation]}}
+        revision=1,
+        state="ready",
+        gaps=[],
+        hash="configuration-one",
+        inherited_fields=[],
+        settings={
+            "enabled": True,
+            "visibility": "only_me",
+            "capabilities": ["release_readiness"],
+            "devops": {"trigger_policies": [trigger, investigation]},
+        },
     )
-    config = SimpleNamespace(owner_id="owner-one", handoff_state="linked")
+    config = SimpleNamespace(
+        owner_id="owner-one",
+        handoff_state="linked",
+        configuration_id="configuration-one",
+        tenant_id="tenant-one",
+        product_id="product-one",
+        project_id="project-one",
+        relationship_revision="1",
+    )
     options = {"kind": "release_readiness", "repository_ref": reference, "base_revision": "base-123", "head_revision": "head-123"}
     request = {
         "service_id": "devops",
@@ -139,6 +157,8 @@ async def test_gateway_release_uses_project_repository_and_explicit_authority(mo
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             checked = await client.post(url.removesuffix("/runs") + "/configuration/check")
             assert checked.status_code == 200 and checked.json()["provider_contacted"] is False
+            assert checked.json()["ready"] is True and checked.json()["gaps"] == []
+            assert "capability" not in checked.json()
             for name, update in (
                 ("permission", {"task_permission": "denied"}),
                 ("unindexed", {"source_indexed": False}),

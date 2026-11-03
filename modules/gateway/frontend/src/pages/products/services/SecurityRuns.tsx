@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getSecurityRun, listSecurityBindings, listSecurityRuns, mutateSecurityRun, submitSecurityRun, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration, type SecurityRun, type SecurityRunInput, type Versioned } from '@/services/l5Services';
+import { getSecurityRun, listSecurityBindings, listSecurityRuns, mutateSecurityRun, matchesSecurityScope, type SecurityBinding, type SecurityConfiguration, type SecurityRun, type SecurityRunInput, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
+import { isSecurityCapability, securityCapabilityReady } from '@/services/securityCapabilityReadiness';
+import { checkSecurityReadiness, securityReadinessAction, type SecurityCheck } from '@/services/securityReadiness';
+import { useSecurityAdmission } from './useSecurityAdmission';
 
 interface Props { productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void }
 type Capability = SecurityRunInput['capability'];
@@ -10,9 +13,20 @@ const activeStates = new Set(['admitted', 'materializing', 'queued', 'submitting
 const sourceType = (capability: Capability | '') => capability === 'threat_model' ? 'document' : 'repository_commit';
 const referenceKey = (reference: RecordReference) => JSON.stringify([reference.tenant_id, reference.project_id, reference.source_connection_id, reference.record_type, reference.record_id, reference.record_revision]);
 
-export default function SecurityRuns({ productId, projectId, configuration, onAccessDenied }: Props) {
+export default function SecurityRuns(props: Props) {
+  const config = props.configuration?.value;
+  return <SecurityAssessments {...props} key={JSON.stringify([config?.scope.tenant_id, props.productId, props.projectId, config?.configuration_id, config?.scope.owner_id])} />;
+}
+
+function SecurityAssessments({ productId, projectId, configuration, onAccessDenied }: Props) {
   const [runs, setRuns] = useState<SecurityRun[]>([]);
   const [bindings, setBindings] = useState<SecurityBinding[]>([]);
+  const [bindingsReadAt, setBindingsReadAt] = useState<Versioned<SecurityConfiguration> | null>(null);
+  const [check, setCheck] = useState<{ result: SecurityCheck; configuration: Versioned<SecurityConfiguration>; binding: SecurityBinding; capability: Capability; expiresAt: number } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const checkGeneration = useRef(0);
+  const loadGeneration = useRef(0);
+  const invalidateCheck = useCallback(() => { checkGeneration.current += 1; setCheck(null); setChecking(false); }, []);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState('');
   const [detail, setDetail] = useState<Versioned<SecurityRun> | null>(null);
@@ -22,39 +36,63 @@ export default function SecurityRuns({ productId, projectId, configuration, onAc
   const [prBase, setPrBase] = useState('');
   const [prHead, setPrHead] = useState('');
   const [reason, setReason] = useState('');
-  const [pending, setPending] = useState<{ input: SecurityRunInput; receipt: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [actionBusy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const revoked = useRef(false);
+  const admission = useSecurityAdmission({ productId, projectId, configuration,
+    selection: JSON.stringify([capability, bindingId, sourceKeys, prBase, prHead]),
+    onAccepted: accepted => {
+      if (revoked.current) return;
+      setSelectedRunId(accepted.value.run_id); setDetail(accepted); setReason('');
+      setRuns(current => [accepted.value, ...current.filter(run => run.run_id !== accepted.value.run_id)]);
+    },
+    onDenied: () => { revoked.current = true; setRuns([]); setBindings([]); setDetail(null); setError('Assessment access is unavailable. Refresh the workspace and review current owner consent.'); onAccessDenied?.(); },
+  });
+  const { pending } = admission;
+  const busy = actionBusy || admission.busy;
 
   const inScope = (scope: SecurityRun['scope']) => matchesSecurityScope(scope, configuration?.value.scope, productId, projectId);
   const refresh = useCallback(async () => {
+    const request = ++loadGeneration.current;
+    invalidateCheck(); setBindingsReadAt(null);
     if (revoked.current) return;
-    if (!configuration) { setRuns([]); setBindings([]); setDetail(null); setPending(null); return; }
+    if (!configuration) { setRuns([]); setBindings([]); setDetail(null); admission.clear(); return; }
     try {
       const [page, choices] = await Promise.all([listSecurityRuns(productId, projectId), listSecurityBindings(productId, projectId)]);
-      if (revoked.current) return;
+      if (revoked.current || request !== loadGeneration.current) return;
       if (page.items.some(run => !matchesSecurityScope(run.scope, configuration.value.scope, productId, projectId))) throw { status: 403 };
       if (choices.items.some(binding => !matchesSecurityScope(binding.scope, configuration.value.scope, productId, projectId))) throw { status: 403 };
+      let selected: SecurityRun | null = null;
       if (selectedRunId) {
         const current = await getSecurityRun(productId, projectId, selectedRunId);
-        if (revoked.current) return;
+        if (revoked.current || request !== loadGeneration.current) return;
         if (!matchesSecurityScope(current.value.scope, configuration.value.scope, productId, projectId)) throw { status: 403 };
+        selected = current.value;
         setDetail(current);
       }
-      setRuns(page.items);
+      // Direct readback can precede the list index after admission. Keep its
+      // verified run visible and active while the history list catches up.
+      setRuns(selected ? [selected, ...page.items.filter(run => run.run_id !== selected!.run_id)] : page.items);
       setNextCursor(page.next_cursor ?? null);
       setBindings(choices.items);
+      setBindingsReadAt(configuration);
       setError('');
     } catch (readError) {
-      if (revoked.current) return;
+      if (revoked.current || request !== loadGeneration.current) return;
       setRuns([]); setBindings([]); setDetail(null); setNextCursor(null); setSelectedRunId('');
-      if (typeof readError === 'object' && readError !== null && 'status' in readError && (readError.status === 403 || readError.status === 404)) { revoked.current = true; setPending(null); onAccessDenied?.(); }
+      if (typeof readError === 'object' && readError !== null && 'status' in readError && (readError.status === 403 || readError.status === 404)) { revoked.current = true; admission.clear(); onAccessDenied?.(); }
       setError('Assessment details are unavailable for this workspace.');
     }
-  }, [productId, projectId, configuration, selectedRunId, onAccessDenied]);
+  }, [productId, projectId, configuration, selectedRunId, onAccessDenied, invalidateCheck]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { void refresh(); return () => { loadGeneration.current += 1; checkGeneration.current += 1; }; }, [refresh]);
+  useEffect(() => { invalidateCheck(); }, [configuration, bindingId, capability, invalidateCheck]);
+  useEffect(() => {
+    if (!check?.result.ready) return;
+    const timer = window.setTimeout(() => setCheck(current => current === check
+      ? { ...current, result: { ...current.result, ready: false, gaps: ['readiness_expired'] } } : current), Math.max(0, check.expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [check]);
 
   async function inspect(runId: string) {
     setSelectedRunId(runId);
@@ -66,9 +104,10 @@ export default function SecurityRuns({ productId, projectId, configuration, onAc
       if (!inScope(current.value.scope)) throw { status: 403 };
       setDetail(current); setError('');
     } catch (readError) {
+      invalidateCheck();
       if (revoked.current) return;
       setRuns([]); setDetail(null); setNextCursor(null); setSelectedRunId('');
-      if (typeof readError === 'object' && readError !== null && 'status' in readError && (readError.status === 403 || readError.status === 404)) { revoked.current = true; setPending(null); onAccessDenied?.(); }
+      if (typeof readError === 'object' && readError !== null && 'status' in readError && (readError.status === 403 || readError.status === 404)) { revoked.current = true; admission.clear(); onAccessDenied?.(); }
       setError('This assessment is unavailable. Refresh to check its current scope.');
     }
   }
@@ -79,37 +118,48 @@ export default function SecurityRuns({ productId, projectId, configuration, onAc
   const trigger = settings?.triggers.find(item => item.kind === 'manual' && item.enabled && item.capability === capability && item.binding_id === bindingId
     && item.source_refs.length === selectedSources.length
     && item.source_refs.every(source => selectedSources.some(selected => referenceKey(source) === referenceKey(selected))));
-  const binding = bindings.find(item => item.binding_id === bindingId && item.state === 'ready' && item.configuration_id === configuration?.value.configuration_id
-    && item.readiness.some(status => status.capability === capability && status.state === 'ready'));
+  const binding = bindingsReadAt === configuration && bindings.find(item => item.binding_id === bindingId && item.state === 'ready' && item.configuration_id === configuration?.value.configuration_id
+    && securityCapabilityReady(item, capability));
+  const currentCheck = check?.configuration === configuration && check.binding === binding && check.capability === capability ? check : null;
+  const ready = Boolean(currentCheck?.result.ready && !currentCheck.result.gaps.length && currentCheck.expiresAt > Date.now() && !checking);
   const canSubmit = Boolean(configuration && settings?.enabled && capability && binding && selectedSources.length && trigger
     && (capability !== 'code_review' || (!prBase && !prHead || Boolean(prBase && prHead)))
-    && !pending && !busy && !runs.some(run => activeStates.has(run.state)));
+    && ready && !pending && !busy && !admission.blocked && !revoked.current && !runs.some(run => activeStates.has(run.state)));
+
+  async function checkReadiness() {
+    if (!configuration || !binding || !capability || busy || checking || pending || revoked.current) return;
+    invalidateCheck(); const request = checkGeneration.current;
+    const expiresAt = Date.now() + 60_000;
+    setChecking(true); setError('');
+    try {
+      const result = await checkSecurityReadiness(productId, projectId, configuration, binding, capability);
+      if (request !== checkGeneration.current || revoked.current) return;
+      setCheck({ result: result.ready && expiresAt <= Date.now() ? { ...result, ready: false, gaps: ['readiness_expired'] } : result,
+        configuration, binding, capability, expiresAt });
+    } catch (failure) {
+      if (request !== checkGeneration.current || revoked.current) return;
+      const response = (failure && typeof failure === 'object' ? failure : {}) as { status?: number; detail?: { code?: unknown } };
+      if (response.status === 403 || response.status === 404) {
+        revoked.current = true; setBindings([]); setRuns([]); setDetail(null); admission.clear(); onAccessDenied?.();
+      }
+      setError(typeof response.detail?.code === 'string' ? securityReadinessAction(response.detail.code)
+        : 'Security readiness could not be confirmed for this configuration and binding. Refresh assessment status and review owner consent in Setup, then check again.');
+    } finally { if (request === checkGeneration.current) setChecking(false); }
+  }
 
   async function submit(input: SecurityRunInput, receipt = productReceipt()) {
-    if (busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      const accepted = await submitSecurityRun(productId, projectId, input, receipt);
-      if (revoked.current) return;
-      if (!inScope(accepted.value.scope)) throw { status: 403 };
-      setPending(null);
-      setSelectedRunId(accepted.value.run_id);
-      setDetail(accepted);
-      setRuns(current => [accepted.value, ...current.filter(run => run.run_id !== accepted.value.run_id)]);
-    } catch (requestError) {
-      if (revoked.current) return;
-      if (typeof requestError === 'object' && requestError !== null && 'status' in requestError && (requestError.status === 403 || requestError.status === 404)) {
-        revoked.current = true; setRuns([]); setBindings([]); setDetail(null); setPending(null); onAccessDenied?.();
-      } else setPending({ input, receipt });
-      setError(typeof requestError === 'object' && requestError !== null && 'status' in requestError && requestError.status === 503
-        ? 'Security run admission is unavailable in this environment. No assessment completion is confirmed; keep the original receipt for a later retry.'
-        : 'Admission was not confirmed. Do not submit another assessment; retry the original receipt or refresh the run list.');
-    } finally { setBusy(false); }
+    if (busy || revoked.current) return;
+    invalidateCheck(); setError('');
+    await admission.submit({ kind: 'submit', input, receipt });
   }
 
   async function changeRun(action: 'cancel' | 'reconcile' | 'retry') {
-    if (!detail || !reason.trim() || busy) return;
+    if (!detail || !reason.trim() || busy || pending) return;
+    if (action === 'retry') {
+      invalidateCheck(); setError('');
+      await admission.submit({ kind: 'retry', runId: detail.value.run_id, reason: reason.trim(), capability: detail.value.input?.capability, receipt: productReceipt() });
+      return;
+    }
     setBusy(true);
     try {
       const updated = await mutateSecurityRun(productId, projectId, detail.value.run_id, action, reason.trim());
@@ -119,6 +169,7 @@ export default function SecurityRuns({ productId, projectId, configuration, onAc
       setReason('');
       setError('');
     } catch (actionError) {
+      invalidateCheck();
       if (revoked.current) return;
       if (typeof actionError === 'object' && actionError !== null && 'status' in actionError && (actionError.status === 403 || actionError.status === 404)) { revoked.current = true; setRuns([]); setDetail(null); onAccessDenied?.(); }
       setError('The action was not confirmed. Refresh this run before requesting another action.');
@@ -131,19 +182,30 @@ export default function SecurityRuns({ productId, projectId, configuration, onAc
   return <section aria-label="Security assessments" className="blueprint-card product-card space-y-4">
     <h3 className="flex items-center gap-2"><ProviderIcon provider="aws" />Security assessments</h3>
     <p>Choose an enabled manual trigger, its binding, capability and pinned sources before starting a new assessment. The server checks scope and readiness again.</p>
-    {error && <p role="alert">{error}</p>}
+    {(error || admission.error) && <p role="alert">{error || admission.error}</p>}
     {!configuration && <p>Save a Security configuration before assessing sources.</p>}
-    {pending && <button type="button" disabled={busy} onClick={() => void submit(pending.input, pending.receipt)}>Retry original assessment receipt</button>}
+    {admission.preparation && <div role="status">
+      <p>Preparing the full repository snapshot…</p>
+      {admission.preparation.stage && <p>{admission.preparation.stage}</p>}
+      <p>{admission.preparation.paused ? admission.preparation.explanation : 'Checking automatically with the original request. Server preparation continues if you leave this page.'}</p>
+    </div>}
+    {pending && <div>
+      <p>The original {pending.kind === 'retry' ? 'assessment retry' : pending.input.capability.replace(/_/g, ' ')} request is retained. Continuing uses its original choices and receipt.</p>
+      {!admission.durable && <p>This configuration has no verified owner identity, so its receipt is retained only while this page stays open. Refresh assessment status before starting another assessment after leaving.</p>}
+      <button type="button" disabled={busy || !configuration} onClick={() => { invalidateCheck(); setError(''); void admission.submit(pending); }}>Retry original assessment receipt</button>
+    </div>}
     <button type="button" disabled={busy || !configuration} onClick={() => void refresh()}>Refresh assessment status</button>
     {configuration && <>
       <label className="block">Assessment capability <select value={capability} onChange={event => { setCapability(event.target.value as Capability); setSourceKeys([]); setBindingId(''); }}>
-        <option value="">Select capability</option>{settings?.capabilities.map(item => <option key={item} value={item}>{item.replace(/_/g, ' ')}</option>)}
+        <option value="">Select capability</option>{settings?.capabilities.filter(isSecurityCapability).map(item => <option key={item} value={item}>{item.replace(/_/g, ' ')}</option>)}
       </select></label>
       <label className="block">Assessment binding <select value={bindingId} onChange={event => { setBindingId(event.target.value); setSourceKeys([]); }}>
         <option value="">Select a ready binding</option>{bindings.filter(item => item.state === 'ready' && item.configuration_id === configuration.value.configuration_id
-          && item.readiness.some(status => status.capability === capability && status.state === 'ready')).map(item =>
+          && securityCapabilityReady(item, capability)).map(item =>
           <option key={item.binding_id} value={item.binding_id}>{item.binding_id} — {item.state}</option>)}
       </select></label>
+      {capability && !bindings.some(item => item.configuration_id === configuration.value.configuration_id && securityCapabilityReady(item, capability))
+        && <p>No binding has current verified observations for this capability. In setup, inspect source registration and the selected threat model, then run check on the existing binding. Observations expire after 15 minutes; the server checks consent and scope again before admission.</p>}
       <fieldset><legend>Pinned assessment sources</legend>{sources.map(item => <label className="block" key={referenceKey(item)}>
         <input type="checkbox" checked={sourceKeys.includes(referenceKey(item))} onChange={event => setSourceKeys(current => event.target.checked ? [...current, referenceKey(item)] : current.filter(key => key !== referenceKey(item)))} /> {item.record_id} (revision {item.record_revision})
       </label>)}{!sources.length && <p>No pinned sources match this capability.</p>}</fieldset>
@@ -153,8 +215,14 @@ export default function SecurityRuns({ productId, projectId, configuration, onAc
       </div>}
       {!trigger && <p>No enabled manual trigger matches these explicit choices. Configure a ready binding, capability and matching sources first.</p>}
       {runs.some(run => activeStates.has(run.state)) && <p>An assessment is still active or its outcome is unknown. Inspect it before starting another paid assessment.</p>}
+      <button type="button" disabled={busy || checking || Boolean(pending) || !settings?.enabled || !binding || !capability} onClick={() => void checkReadiness()}>Check Security readiness</button>
+      {currentCheck && <div role="status"><p>Security: {ready ? 'ready to request admission' : 'not ready'}. Submission still rechecks current consent, source access and limits.</p>
+        {currentCheck.result.gaps.map(code => <p key={code}>{securityReadinessAction(code)} <small>({code})</small></p>)}
+      </div>}
       <button type="button" className="product-primary" disabled={!canSubmit} onClick={() => {
-        if (!configuration || !capability || !binding || !trigger) return;
+        if (!canSubmit || !configuration || !capability || !binding || !trigger) return;
+        if (!securityCapabilityReady(binding, capability)) { invalidateCheck(); setError('Binding observations expired. Check the existing binding and refresh assessment status before starting.'); return; }
+        if (!currentCheck || currentCheck.expiresAt <= Date.now()) { invalidateCheck(); setError(securityReadinessAction('readiness_expired')); return; }
         void submit({ configuration_revision: configuration.value.revision, binding_id: binding.binding_id, capability, sources: trigger.source_refs,
           ...(capability === 'code_review' && prBase && prHead ? { pr_base: prBase, pr_head: prHead } : {}) });
       }}>Start Security assessment</button>
@@ -169,13 +237,14 @@ export default function SecurityRuns({ productId, projectId, configuration, onAc
           if (revoked.current) return;
           setRuns(current => [...current, ...page.items]); setNextCursor(page.next_cursor ?? null);
         } catch (readError) {
+          invalidateCheck();
           if (typeof readError === 'object' && readError !== null && 'status' in readError && (readError.status === 403 || readError.status === 404)) { revoked.current = true; setRuns([]); setDetail(null); onAccessDenied?.(); }
           setError('More assessments are unavailable.');
         }
       }}>Load more assessments</button>}
       {detail && <div aria-label="Assessment detail" className="space-y-2">
         <p>Assessment {detail.value.run_id}, revision {detail.value.revision}</p>
-        <a href="#security-results">Inspect visible results for this assessment</a>
+        <a href="#l5-security-results">Inspect visible results for this assessment</a>
         <p>Local run state: {detail.value.state}</p>
         <p>Provider state: {detail.value.provider_state}</p>
         <p>Deadline: {detail.value.deadline_at}</p>
@@ -189,9 +258,9 @@ export default function SecurityRuns({ productId, projectId, configuration, onAc
         <p>Monitoring policy: poll every {detail.value.admission?.monitoring_policy.poll_interval_seconds ?? 'unavailable'} seconds, grace {detail.value.admission?.monitoring_policy.poll_grace_seconds ?? 'unavailable'} seconds; stall advisory after {detail.value.admission?.monitoring_policy.stall_after_seconds ?? 'disabled'} seconds.</p>
         <label className="block">Reason for run action <input value={reason} onChange={event => setReason(event.target.value)} /></label>
         <div className="flex flex-wrap gap-2">
-          {activeStates.has(detail.value.state) && <button type="button" disabled={busy || !reason.trim()} onClick={() => void changeRun('cancel')}>Request cancellation</button>}
-          {['outcome_unknown', 'expired', 'blocked'].includes(detail.value.state) && <button type="button" disabled={busy || !reason.trim()} onClick={() => void changeRun('reconcile')}>Reconcile existing assessment</button>}
-          {['failed', 'blocked', 'expired'].includes(detail.value.state) && <button type="button" disabled={busy || !reason.trim()} onClick={() => void changeRun('retry')}>Request a checked retry</button>}
+          {activeStates.has(detail.value.state) && <button type="button" disabled={busy || Boolean(pending) || !reason.trim()} onClick={() => void changeRun('cancel')}>Request cancellation</button>}
+          {['outcome_unknown', 'expired', 'blocked'].includes(detail.value.state) && <button type="button" disabled={busy || Boolean(pending) || !reason.trim()} onClick={() => void changeRun('reconcile')}>Reconcile existing assessment</button>}
+          {['failed', 'blocked', 'expired'].includes(detail.value.state) && <button type="button" disabled={busy || Boolean(pending) || !reason.trim()} onClick={() => void changeRun('retry')}>Request a checked retry</button>}
         </div>
       </div>}
     </>}

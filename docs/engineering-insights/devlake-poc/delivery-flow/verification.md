@@ -71,6 +71,12 @@ limits) and a short final qualification job. Fresh job credentials and a >=56-ho
 workflow/engine window are required. This reserves runner capacity/cost; it avoids depending on an interactive agent or inventing an
 unimplemented scheduler adapter. S07 writes durable checkpoints, supports
 reattachment/retry and qualifies worker/workflow loss. Final readback requires
+the original private batch files: resume rechecks their digests and the
+checkpoint's aggregated evidence before continuing or qualifying. If a worker
+stops after saving a checkpoint but before saving its report, an exact replay
+restores the report without replacing the sample. A new batch presented after
+the approved 20-minute grace cannot be backfilled as an on-time observation.
+Final readback also requires
 fresh authority and coherent artifacts. The [unattended contract](unattended-execution.md)
 specifies the actual launch limits; incompatible releases cannot manufacture a pass.
 
@@ -108,3 +114,63 @@ success node. Retention/removal choices and delegated recommendation review are 
 at launch. Completion needs no new keep/delete or business-adoption decision;
 code merges alone never grant deletion authority. Cleanup verification
 and reviewed decisions are evidence, not additional application deployments.
+
+## Executable pilot handoff (code contract, not live acceptance)
+
+The pilot command now rejects missing/malformed input and derives its 41 required
+non-S08 AC/SCN rows from `acceptance-mapping.json`. A protected dispatch accepts
+`phase=pilot` and `launch_manifest` (an absolute 0600 file under the approved
+campaign root, named `<campaign-id>/manifest.json`). The file must identify the
+admitted campaign, selected source/workflow revision, exact Actions run/attempt,
+component digests, and a `criteria` map keyed by the 41 original AC IDs. Each
+criterion points to an independently produced GitHub Actions observation artifact
+ID (`ref`) and the SHA-256 of its `observation.json` bytes. A separate
+`native_receipt` has the same `ref`/`sha256` shape and supplies the independent
+scope, authority, unattended recovery and live Profile readback results.
+
+The protected `adp-devlake-campaign` environment must provide the existing
+private campaign root and a separately approved
+`ADP_DEVLAKE_SOURCE_BINDINGS` JSON secret. This is a map for every required AC
+plus `native`; each entry names a reviewed, distinct live-probe workflow
+(`workflow`), its successful job (`job`) and an artifact-name template ending
+in `-{run_id}-{run_attempt}` (`artifact`). The qualifier uses its job-scoped
+GitHub token with read-only Actions permission to retrieve each source run,
+job, archive and observation, check the selected source revision and immutable
+component/run pins, and reject missing or mismatched material. The source
+workflows must actually check provider, IAM, DB, Profile API, fault and cleanup
+behavior; an offline fixture workflow or a hand-written pass flag is **not**
+a valid binding. The required producer workflows and their private approvals
+have not been verified or supplied here. Without the complete approved binding,
+the qualification job fails before uploading `summary.json`.
+
+The separate native readback job measures the selected Actions run/attempt and
+its twelve successful window jobs, an accepted gateway plan and decision, a
+bounded execution page, a node recovery snapshot and the private campaign
+checkpoint. Its protected 0600 JSON config must supply the selected source and
+definition revisions and a `gateway` object with an HTTPS origin, bearer
+authorization, `allowed_hosts`, `flow_id`, `node_id`, `node_cycle`,
+`node_attempts`, `plan_version`, `plan_hash` and `decision_id`. The gateway plan
+read requires its existing plan-approval permission; private access and consent
+must be arranged by the operator, not inferred here. This job publishes only
+digests and counts. The execution read intentionally withholds the full
+authority binding and the checkpoint is only an offline consistency check, so
+this artifact does **not** attest `authority_snapshot_valid` or unattended
+recovery. It cannot satisfy the native pilot receipt until separately approved,
+independent authority and recovery attestation is provided; do not fill those
+predicates from the measurement or label an offline fixture live.
+
+On a complete source readback, the `qualify` job uploads only a sanitized
+`summary.json` under `devlake-pilot-{run_id}-{run_attempt}`. Its payload contains
+outcomes and exact workflow/component pins, not private observation references;
+the native evaluator separately downloads the artifact and checks the bound
+job, source/definition revisions, run/attempt and accepted predicates. The
+module's direct fixture evaluator is explicitly `offline-only` and cannot
+write an accepted pilot artifact without the protected GitHub readback. Code
+merge and fixture tests do not establish live consent, source availability,
+protected runner access, native receipt acceptance or pilot success.
+
+To reproduce the fail-closed input behavior without live access, run the pilot
+command from the Wave 2 evaluation issue with a missing manifest path: it exits
+nonzero with a missing-manifest diagnostic and emits no passing summary. The
+protected operator must provide private launch and source bindings before any
+live dispatch; do not provision test infrastructure merely to make this pass.

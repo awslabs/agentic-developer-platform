@@ -134,6 +134,11 @@ async def test_verified_release_releases_lease_and_advances_only_to_evaluation(r
         final = next(a.detail["deployment_receipt"] for a in receipts if a.detail["deployment_receipt"]["delivery_complete"])
         assert final["source_revision"] == final["actual_revision"] == SOURCE
         assert final["components"][0]["tick_digest"] == DIGEST
+        from src.orchestration.story_acceptance import current_story_acceptance
+
+        records = await current_story_acceptance(db, org_id=node.org_id, executions={node.id: execution})
+        assert records[execution.id].deployment_verified_at is not None
+        assert records[execution.id].completed_at is None
     assert ctx.dispatches == []
 
 

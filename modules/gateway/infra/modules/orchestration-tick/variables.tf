@@ -310,6 +310,12 @@ variable "agent_authority_enabled" {
   default     = false
 }
 
+variable "product_story_dispatch_enabled" {
+  description = "Explicit Product-bound story rollout setting, shared with gateway readiness. Does not resume paused flows."
+  type        = bool
+  default     = false
+}
+
 variable "agent_authority_prepared" {
   description = "Provision the tick authority policy before enabling dispatch."
   type        = bool

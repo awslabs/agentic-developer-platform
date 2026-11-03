@@ -12,6 +12,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import Connections from '@/pages/settings/Connections';
 import { ToastProvider } from '@/contexts/ToastContext';
+import { rememberProductConnection } from '@/services/productConnectionSetup';
 
 vi.mock('@/hooks/useFeatures', () => ({ useRevalidatingFeaturesQuery: () => ({ data: { assistant_ui: false } }) }));
 
@@ -77,6 +78,11 @@ function LocationProbe() {
   return <output data-testid="current-path">{pathname}</output>;
 }
 
+function ProductReturnProbe() {
+  const location = useLocation();
+  return <output data-testid="product-return">{location.pathname}{location.search}</output>;
+}
+
 describe('Connections Page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -100,6 +106,32 @@ describe('Connections Page', () => {
       app_id: '123',
       owner_type: 'Organization',
       created_at: '2026-06-01T00:00:00Z',
+    });
+  });
+
+  describe('Product setup callback return', () => {
+    const actor = { id: 'user-test', orgId: 'org-test' };
+    function renderReturn(query: string) {
+      return render(<MemoryRouter initialEntries={[`/settings/connections?${query}`]}><ToastProvider><Connections /><ProductReturnProbe /></ToastProvider></MemoryRouter>);
+    }
+    it.each(['success=1', 'github_app=registered', 'error=installation_cancelled'])('returns GitHub setup to its Product after %s', async query => {
+      mockUseAuth.mockReturnValue({ user: actor, hasRole: () => false });
+      rememberProductConnection({ productId: 'product', projectId: 'project' }, 'github', actor);
+      renderReturn(query);
+      await waitFor(() => expect(screen.getByTestId('product-return')).toHaveTextContent('/products/product/projects/project?connection_setup=github'));
+      expect(startGitHubInstall).not.toHaveBeenCalled();
+      expect(startGitHubAppRegistration).not.toHaveBeenCalled();
+    });
+    it.each([true, false])('returns Slack setup to its Product after consent completion (success: %s)', async success => {
+      mockUseAuth.mockReturnValue({ user: actor, hasRole: () => false });
+      rememberProductConnection({ productId: 'product', projectId: 'project' }, 'slack', actor);
+      sessionStorage.setItem('oauth_connection_pending', JSON.stringify({ state: 'state', session_uri: 'session', service: 'slack' }));
+      if (success) vi.mocked(listCredentials).mockResolvedValue([{ id: 'slack', service: 'slack', provider: 'agentcore-identity', credential_type: 'oauth_token', scope: 'user', label: 'Slack', scopes: null, expires_at: null, last_used_at: null, strict: false, agent_consent: true, created_at: '2026-01-01T00:00:00Z', updated_at: null }]);
+      else vi.mocked(completeOAuthConnection).mockRejectedValue(new Error('Consent denied'));
+      renderReturn('oauth_consent=returned');
+      await waitFor(() => expect(screen.getByTestId('product-return')).toHaveTextContent('/products/product/projects/project?connection_setup=slack'));
+      expect(completeOAuthConnection).toHaveBeenCalledOnce();
+      expect(startOAuthConnection).not.toHaveBeenCalled();
     });
   });
 
@@ -595,6 +627,9 @@ describe('Connections Page', () => {
     });
 
     it('returns completed Dev Box consent to the box', async () => {
+      const actor = { id: 'user-test', orgId: 'org-test' };
+      mockUseAuth.mockReturnValue({ user: actor, hasRole: () => false });
+      rememberProductConnection({ productId: 'product', projectId: 'project' }, 'github', actor);
       window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
         state: 'nonce', session_uri: 'opaque', service: 'github', return_to: '/settings/dev-box',
       }));

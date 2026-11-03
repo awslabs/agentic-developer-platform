@@ -26,6 +26,29 @@ from tests.orchestration.test_repository_evaluation import repository_evaluation
 from tests.orchestration.test_shared_cycle import cycle, pg_server, pg_url, shared, store  # noqa: F401
 
 
+@pytest.mark.parametrize("repair_scope", ["paths", "repository"])
+def test_evaluation_policy_narrows_operations_repair_authority(repair_scope):
+    from src.orchestration.evaluation_acceptance import evaluation_policy
+    from src.orchestration.execution_policy import stamp_policy
+    from tests.orchestration.test_policy_admission import _policy
+
+    scope = {"repair_paths": ["modules/example.py"]} if repair_scope == "paths" else {"repair_scope": "repository"}
+    base = stamp_policy(
+        _policy(schema_version=3, allowed_actions=["operate", "repair", "evaluate"], repair_required_checks=["unit tests"], **scope),
+        principal_id="human",
+        org_id="org-alpha",
+    )
+    before = base.model_dump(mode="json")
+
+    policy = evaluation_policy(base, actor_id="human", address="flow/epic/wave/evidence")
+
+    assert [action.value for action in policy.allowed_actions] == ["evaluate"]
+    assert policy.repair_paths == [] and policy.repair_scope is None and policy.repair_required_checks == []
+    assert policy.limits == base.limits and policy.expires_at == base.expires_at
+    assert policy.org_id == base.org_id and policy.repository_ids == base.repository_ids
+    assert base.model_dump(mode="json") == before
+
+
 @pytest.fixture
 async def contract_request(repository_evaluation):  # noqa: F811
     ctx = repository_evaluation

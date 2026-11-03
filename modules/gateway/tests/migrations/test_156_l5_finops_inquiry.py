@@ -9,11 +9,12 @@ from sqlalchemy import MetaData, Table, create_engine, inspect, select, text, up
 
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def test_finops_inquiry_bridge_extends_publication_retry_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["166_l5_wa_generation"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("157_merge_transform_inquiry").down_revision == ("156_merge_transform_retry", "156_l5_finops_inquiry")
     assert scripts.get_revision("156_l5_finops_inquiry").down_revision == "155_l5_publication_retry"
     assert scripts.get_revision("155_l5_publication_retry").down_revision == "154_l5_finops_ownership"
@@ -122,9 +123,9 @@ def test_gateway_upgrade_preserves_attempt_and_question_digest(pg_url, initial_r
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "155_l5_publication_retry")
         assert refused.returncode != 0
-        assert "retains work history" in refused.stderr
+        assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert dict(connection.execute(select(WorkerAttempt)).mappings().one()) == {**saved_attempt, "prepared_request": None}
             assert dict(connection.execute(select(Run)).mappings().one()) == run_before
     finally:

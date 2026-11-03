@@ -87,6 +87,12 @@
       "sts get-caller-identity"
     ]
   },
+  "gitlab-runners-reconcile.yml/orphan-cleanup": {
+    "authority": "existing-oidc",
+    "operations": [
+      "sts get-caller-identity"
+    ]
+  },
   "malware-analysis-agent.yml/analyze": {
     "authority": "runtime",
     "operations": [

@@ -8,11 +8,12 @@ from sqlalchemy.exc import IntegrityError
 
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, run_alembic, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
 
 
 def test_publication_retry_bridge_extends_finops_history():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    assert scripts.get_heads() == ["166_l5_wa_generation"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("155_l5_publication_retry").down_revision == "154_l5_finops_ownership"
 
 
@@ -56,9 +57,9 @@ def test_gateway_upgrade_preserves_scoped_retry_receipts(pg_url):
         upgrade(pg_url)
         refused = run_alembic(pg_url, "downgrade", "154_l5_finops_ownership")
         assert refused.returncode != 0
-        assert "retains work history" in refused.stderr
+        assert HEAD_DOWNGRADE_REFUSAL in refused.stderr
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             assert connection.execute(select(PublicationRetryReceipt).order_by(PublicationRetryReceipt.actor_id)).mappings().all() == before
     finally:
         engine.dispose()

@@ -27,7 +27,7 @@ class CollectionProvider:
                        "profile_arn": PROFILE["record_id"], "generation_id": "original-generation",
                        "name": "adp-wa-example"}
         self.items = [{"profileArn": PROFILE["record_id"], "generationId": "original-generation",
-                       "recommendationArn": f"arn:aws:wellarchitected:us-east-1:000000000000:recommendation/{index}",
+                       "recommendationArn": f"arn:aws:wellarchitected:us-east-1:000000000000:agent-recommendation/00000000-0000-0000-0000-{index:012d}",
                        "title": None, "description": None, "pillar": None} for index in range(count)]
         self.starts, self.details, self.lists = [], [], []
         self.fail_read = False

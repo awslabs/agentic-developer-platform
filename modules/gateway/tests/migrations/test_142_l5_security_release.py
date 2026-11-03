@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, inspect
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT
+from tests.migrations.head_contract import GATEWAY_HEAD
 from tests.migrations.l5_schema import upgrade_l5_gateway_schema
 
 
@@ -15,7 +16,8 @@ def test_l5_bridge_installs_module_schema_without_split_gateway_heads():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["166_l5_wa_generation"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
+    assert scripts.get_revision("164_l5_work_delegation_parent").down_revision == "163_merge_connector_cost"
     migration = scripts.get_revision("142_l5_security_release")
     assert migration.down_revision == "141_normalize_environments"
     engine = create_engine("sqlite:///:memory:")

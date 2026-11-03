@@ -6,10 +6,12 @@ import inspect
 import json
 import time
 from pathlib import Path
+from threading import Event
 
 import httpx
 import pytest
 import uvicorn
+from starlette.websockets import WebSocketDisconnect
 
 from src.crew import dashboard as dashboard_module
 from src.crew import keepalive
@@ -242,6 +244,13 @@ def test_websocket_pod_hop_ping_interval_follows_the_keepalive_setting(dashboard
     from fastapi.testclient import TestClient
 
     app, host_app, _, _ = dashboard
+    websocket_finished = Event()
+
+    async def tracked_app(scope, receive, send):
+        await app(scope, receive, send)
+        if scope["type"] == "websocket":
+            websocket_finished.set()
+
     host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
     if raw is None:
         monkeypatch.delenv(keepalive.KEEPALIVE_ENV, raising=False)
@@ -259,11 +268,15 @@ def test_websocket_pod_hop_ping_interval_follows_the_keepalive_setting(dashboard
 
     monkeypatch.setattr(websocket_module, "crew_connection_registry", Registry)
     monkeypatch.setattr(websocket_module, "crew_websocket_connect", fake_connect)
-    with TestClient(app, base_url="https://crew.example.test") as client:
+    with TestClient(tracked_app, base_url="https://crew.example.test") as client:
         with client.websocket_connect("ws://crew.example.test/api/live", headers={"Cookie": signed_cookie()}) as browser:
             browser.send_text("hello")
             assert browser.receive_text() == "hello"
             browser.send_text("close")
+            with pytest.raises(WebSocketDisconnect) as ended:
+                browser.receive_text()
+            assert ended.value.code == 1000
+            assert websocket_finished.wait(timeout=5), "WebSocket application did not finish before client teardown"
     assert len(connections) == 1 and connections[0]["ping_interval"] == expected
     assert inspect.signature(uvicorn.Config.__init__).parameters["ws_ping_interval"].default is not None
 

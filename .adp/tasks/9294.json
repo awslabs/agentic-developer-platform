@@ -1,0 +1,1183 @@
+{
+  "version": 2,
+  "issue": 9294,
+  "updated_at": "2026-10-29T14:29:02.669Z",
+  "node_address": "l5-well-architected-9078/epic-9078/w03-release-qualification/well-architected-working-integration",
+  "flow_id": "b5ebabe6-5ffc-449c-9d06-229b459d2c29",
+  "plan": [
+    {
+      "id": "assembly",
+      "title": "Run authorized Well-Architected work through an installed worker",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t2",
+        "AC-01-t3",
+        "WA-options-c1",
+        "WA-options-t1",
+        "BASE-c1",
+        "BASE-t1",
+        "PEERS-c1",
+        "PEERS-t1",
+        "PEER-TRANSPORT-c1",
+        "PEER-TRANSPORT-t1"
+      ],
+      "completed": 14,
+      "total": 14
+    },
+    {
+      "id": "safety",
+      "title": "Prevent unauthorized or repeated provider effects",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "F7-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "evidence",
+      "title": "Qualify recommendations against independent native evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "F9-c1",
+        "F9-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the end-to-end service contract before review",
+      "status": "in_progress",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required Gateway checks without changing behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-format-c1",
+        "CI-shared-fixtures-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "shared-integration",
+      "title": "Run Well-Architected on the final shared runtime",
+      "status": "done",
+      "taskIds": [
+        "F8-c1",
+        "F8-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "base-repair",
+      "title": "Preserve service and shared behavior across the prepared merge",
+      "status": "done",
+      "taskIds": [
+        "BASE-9b0f7-c1",
+        "BASE-9b0f7-t1",
+        "BASE-e4c503-c1",
+        "BASE-e4c503-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "product-observations",
+      "title": "Qualify selected native work through normal Product authentication",
+      "status": "done",
+      "taskIds": [
+        "ACTIONS-AUTH-c1",
+        "ACTIONS-AUTH-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "bootstrap",
+      "title": "Make first-install qualification executable without bypassing provider prerequisites",
+      "status": "done",
+      "taskIds": [
+        "BOOTSTRAP-c1",
+        "BOOTSTRAP-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "retained-inputs",
+      "title": "Verify native recommendations against the complete original captured inputs",
+      "status": "done",
+      "taskIds": [
+        "RETAINED-SOURCE-c1",
+        "RETAINED-SOURCE-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect existing Well-Architected adapters to durable execution",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; existing runtime behavior passed the broader Well-Architected suite.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "commits": [
+        "5ff7116"
+      ],
+      "started_at": "2026-10-29T08:56:35.950Z",
+      "finished_at": "2026-10-29T09:04:05.475Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; existing runtime behavior passed the broader Well-Architected suite."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mocked-boundary unit and integration tests for durable execution",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Runtime tests passed within the broader 399-test run.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T09:04:05.475Z",
+      "finished_at": "2026-10-29T09:04:05.475Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Runtime tests passed within the broader 399-test run."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Assemble the factory with mounted runtime dependencies and callbacks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; factory/export behavior was preserved.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T11:45:58.624Z",
+      "finished_at": "2026-10-29T11:45:58.624Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained; factory/export behavior was preserved."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire the real factory into the worker package and service installation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. No installation or archive rebuild was performed in this batch.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T11:45:58.624Z",
+      "finished_at": "2026-10-29T11:45:58.624Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. No installation or archive rebuild was performed in this batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run archive-load and mounted-dependency integration tests with mocked AWS",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior archive-load completion retained; archive loading was not rerun. Factory and mounted Gateway checks passed.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T11:45:58.624Z",
+      "finished_at": "2026-10-29T11:45:58.624Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Prior archive-load completion retained; archive loading was not rerun. Factory and mounted Gateway checks passed."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject unavailable callbacks and allow-override attempts in integration tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior completion retained; affected factory and Gateway checks passed.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T11:45:58.624Z",
+      "finished_at": "2026-10-29T11:45:58.624Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; affected factory and Gateway checks passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce selected Product scope and generation eligibility before effects",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing admission authority retained. New bootstrap and observation paths reuse scoped Product authority without overrides.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized or repeated provider effects"
+      },
+      "commits": [
+        "eec441c"
+      ],
+      "started_at": "2026-10-29T09:06:38.572Z",
+      "finished_at": "2026-10-29T09:23:32.988Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Existing admission authority retained. New bootstrap and observation paths reuse scoped Product authority without overrides."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve durable attempt and uncertain-effect recovery on duplicate delivery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing worker recovery retained; the release driver uses stable Product idempotency keys and never automatically resubmits uncertain work.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized or repeated provider effects"
+      },
+      "commits": [
+        "8d7ffda"
+      ],
+      "started_at": "2026-10-29T09:23:32.988Z",
+      "finished_at": "2026-10-29T09:30:12.470Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Existing worker recovery retained; the release driver uses stable Product idempotency keys and never automatically resubmits uncertain work."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run mocked-boundary scope and recovery integration tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Affected Well-Architected and Gateway tests passed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized or repeated provider effects"
+      },
+      "started_at": "2026-10-29T09:30:12.470Z",
+      "finished_at": "2026-10-29T09:30:12.470Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Affected Well-Architected and Gateway tests passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Deny foreign, revoked, stale, and expired requests without provider effects",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_wa_backend_authority.py"
+      ],
+      "note": "Mounted native-read tests deny invalid scope before provider reads and withhold observations when authority changes during readback.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized or repeated provider effects"
+      },
+      "started_at": "2026-10-29T09:23:32.988Z",
+      "finished_at": "2026-10-29T09:23:32.988Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Mounted native-read tests deny invalid scope before provider reads and withhold observations when authority changes during readback."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Redeliver and recover uncertain attempts without duplicate paid effects",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Existing recovery tests passed; new bootstrap regressions cover lost responses and uncertain work without replacement submission.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized or repeated provider effects"
+      },
+      "started_at": "2026-10-29T09:30:12.470Z",
+      "finished_at": "2026-10-29T09:30:12.470Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Existing recovery tests passed; new bootstrap regressions cover lost responses and uncertain work without replacement submission."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Build a selected-service qualification driver using Product and native reads",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/scripts/qualification_well_architected.py",
+        "modules/gateway/src/l5_wa_observations.py"
+      ],
+      "note": "The driver now obtains independent native observations through normal Product authentication rather than the hosted-worker credential CLI.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Qualify recommendations against independent native evidence"
+      },
+      "commits": [
+        "541532b",
+        "0ddeabf"
+      ],
+      "started_at": "2026-10-29T09:30:12.470Z",
+      "finished_at": "2026-10-29T09:38:09.822Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "The driver now obtains independent native observations through normal Product authentication rather than the hosted-worker credential CLI."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Emit source-bound observations consumable by the native evaluator",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing evaluator retained; original captured source verification is added without claiming per-file provider ingestion.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Qualify recommendations against independent native evidence"
+      },
+      "commits": [
+        "551e877"
+      ],
+      "started_at": "2026-10-29T09:38:09.822Z",
+      "finished_at": "2026-10-29T09:44:56.267Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Existing evaluator retained; original captured source verification is added without claiming per-file provider ingestion."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Export qualification through the shared service release convention",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/scripts/qualification_well_architected_release.py"
+      ],
+      "note": "Executable wrappers now support both completed-review readback and explicit first-install bootstrap.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Qualify recommendations against independent native evidence"
+      },
+      "commits": [
+        "3ae174e"
+      ],
+      "started_at": "2026-10-29T09:44:56.267Z",
+      "finished_at": "2026-10-29T09:55:52.110Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Executable wrappers now support both completed-review readback and explicit first-install bootstrap."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run mocked external-boundary driver and native-evaluator integration tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_qualification_well_architected.py"
+      ],
+      "note": "Release-wrapper, bootstrap, native-evaluator and retained-source regressions passed with external boundaries mocked.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Qualify recommendations against independent native evidence"
+      },
+      "started_at": "2026-10-29T09:55:52.110Z",
+      "finished_at": "2026-10-29T09:55:52.110Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Release-wrapper, bootstrap, native-evaluator and retained-source regressions passed with external boundaries mocked."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject missing, fabricated, and wrong-revision observations in integration tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2"
+      ],
+      "files": [],
+      "note": "Existing negative cases and new changed, expired, revoked and unpinned original-source cases passed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Qualify recommendations against independent native evidence"
+      },
+      "started_at": "2026-10-29T09:44:56.267Z",
+      "finished_at": "2026-10-29T09:44:56.267Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Existing negative cases and new changed, expired, revoked and unpinned original-source cases passed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Exercise valid durable scope through the installed assembly",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged. The complete installed-journey gap remains open; component tests do not establish that journey.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end service contract before review"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged. The complete installed-journey gap remains open; component tests do not establish that journey."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run valid-scope installed-assembly integration scenario",
+      "status": "open",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged. Installed-journey verification remains open; no additional defect is inferred from this evidence gap.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end service contract before review"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged. Installed-journey verification remains open; no additional defect is inferred from this evidence gap."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Exercise rejected and duplicate work through the service boundary",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior scenarios retained and affected behavior revalidated.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end service contract before review"
+      },
+      "commits": [
+        "01f4821"
+      ],
+      "started_at": "2026-10-29T09:55:52.110Z",
+      "finished_at": "2026-10-29T09:58:58.842Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Prior scenarios retained and affected behavior revalidated."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run foreign, revoked, stale, and duplicate boundary integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Affected runtime and Gateway boundary tests passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end service contract before review"
+      },
+      "started_at": "2026-10-29T09:58:58.842Z",
+      "finished_at": "2026-10-29T09:58:58.842Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Affected runtime and Gateway boundary tests passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Exercise valid and falsified source-bound qualification through the emitter",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Scenarios now include shared retained-input responses and first-install resolution to completed work.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end service contract before review"
+      },
+      "commits": [
+        "a623b0a"
+      ],
+      "started_at": "2026-10-29T09:58:58.842Z",
+      "finished_at": "2026-10-29T10:01:45.231Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Scenarios now include shared retained-input responses and first-install resolution to completed work."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run valid and falsified qualification and evaluator integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Valid and falsified readback, emitter and retained-source scenarios passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the end-to-end service contract before review"
+      },
+      "started_at": "2026-10-29T10:01:45.231Z",
+      "finished_at": "2026-10-29T10:01:45.231Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Valid and falsified readback, emitter and retained-source scenarios passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run mocked Product HTTP and independent native-read driver tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed, including real entry-point subprocesses using mocked HTTPS Product responses with an empty executable PATH.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Qualify recommendations against independent native evidence"
+      },
+      "started_at": "2026-10-29T09:38:09.822Z",
+      "finished_at": "2026-10-29T09:38:09.822Z",
+      "run_id": "orch:f795249a-7993-5768-b5a7-760e2ef2993a",
+      "attempt": 1,
+      "checkpoint_note": "Passed, including real entry-point subprocesses using mocked HTTPS Product responses with an empty executable PATH."
+    },
+    {
+      "id": "WA-options-c1",
+      "kind": "code",
+      "criterion": "Coordinator capability-options correction",
+      "title": "Expose architecture review for explicitly selected Well-Architected Products",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; selection behavior was preserved during conflict resolution.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T10:46:58.938Z",
+      "finished_at": "2026-10-29T10:46:58.938Z",
+      "run_id": "2a93f381-785c-5afa-8722-0d8119e16ae0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; selection behavior was preserved during conflict resolution."
+    },
+    {
+      "id": "WA-options-t1",
+      "kind": "test",
+      "criterion": "Coordinator capability-options correction",
+      "title": "Verify capability selection without bypassing eligibility or source visibility",
+      "status": "done",
+      "covers": [
+        "WA-options-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; affected readiness and authorization checks passed.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T10:46:58.938Z",
+      "finished_at": "2026-10-29T10:46:58.938Z",
+      "run_id": "2a93f381-785c-5afa-8722-0d8119e16ae0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; affected readiness and authorization checks passed."
+    },
+    {
+      "id": "BASE-c1",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Preserve source-capture behavior while resolving the prepared merge",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; generic source-capture code was not changed.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T12:01:46.536Z",
+      "finished_at": "2026-10-29T12:01:46.536Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; generic source-capture code was not changed."
+    },
+    {
+      "id": "BASE-t1",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify merged captures remain consumable by workers",
+      "status": "done",
+      "covers": [
+        "BASE-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; affected admission-capture checks passed without claiming a new installed journey.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T12:01:46.536Z",
+      "finished_at": "2026-10-29T12:01:46.536Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; affected admission-capture checks passed without claiming a new installed journey."
+    },
+    {
+      "id": "PEERS-c1",
+      "kind": "code",
+      "criterion": "Coordinator mounted-runtime correction",
+      "title": "Keep native execution available when publication peers are absent",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior optional-peer implementation retained.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T12:01:46.536Z",
+      "finished_at": "2026-10-29T12:01:46.536Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Prior optional-peer implementation retained."
+    },
+    {
+      "id": "PEERS-t1",
+      "kind": "test",
+      "criterion": "Coordinator mounted-runtime correction",
+      "title": "Verify native results and blocked publication without fabricated peers",
+      "status": "done",
+      "covers": [
+        "PEERS-c1"
+      ],
+      "files": [],
+      "note": "Factory and Gateway tests passed; prior archive evidence was not rerun.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T12:01:46.536Z",
+      "finished_at": "2026-10-29T12:01:46.536Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Factory and Gateway tests passed; prior archive evidence was not rerun."
+    },
+    {
+      "id": "PEER-TRANSPORT-c1",
+      "kind": "code",
+      "criterion": "Coordinator mounted-runtime correction",
+      "title": "Use IAM-authenticated Gateway peer transport outside Lambda",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing signed peer transport retained.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T12:01:46.536Z",
+      "finished_at": "2026-10-29T12:01:46.536Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Existing signed peer transport retained."
+    },
+    {
+      "id": "PEER-TRANSPORT-t1",
+      "kind": "test",
+      "criterion": "Coordinator mounted-runtime correction",
+      "title": "Verify signed peer requests without Lambda environment variables",
+      "status": "done",
+      "covers": [
+        "PEER-TRANSPORT-c1"
+      ],
+      "files": [],
+      "note": "Passed within the 139-test Gateway run.",
+      "planStep": {
+        "id": "assembly",
+        "title": "Run authorized Well-Architected work through an installed worker"
+      },
+      "started_at": "2026-10-29T12:01:46.536Z",
+      "finished_at": "2026-10-29T12:01:46.536Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the 139-test Gateway run."
+    },
+    {
+      "id": "F7-t1",
+      "kind": "test",
+      "criterion": "F7 / current-PR authorization compatibility",
+      "title": "Migrate authorization fixtures and verify the affected integration suite",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; no additional fixture migration was claimed.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent unauthorized or repeated provider effects"
+      },
+      "started_at": "2026-10-29T12:17:28.399Z",
+      "finished_at": "2026-10-29T12:17:28.399Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no additional fixture migration was claimed."
+    },
+    {
+      "id": "CI-format-c1",
+      "kind": "code",
+      "criterion": "Required Gateway Ruff checks",
+      "title": "Restore pinned Gateway formatting without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Pinned Ruff lint and format checks passed for the four Gateway files changed by this implementation.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required Gateway checks without changing behavior"
+      },
+      "started_at": "2026-10-29T12:17:28.399Z",
+      "finished_at": "2026-10-29T12:17:28.399Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Pinned Ruff lint and format checks passed for the four Gateway files changed by this implementation."
+    },
+    {
+      "id": "CI-shared-fixtures-t1",
+      "kind": "test",
+      "criterion": "Required Gateway test shards",
+      "title": "Migrate shared-service Gateway fixtures and verify client boundaries",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior fixture corrections retained; no claim that controller-owned final-head CI has completed.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required Gateway checks without changing behavior"
+      },
+      "started_at": "2026-10-29T12:39:25.894Z",
+      "finished_at": "2026-10-29T12:39:25.894Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture corrections retained; no claim that controller-owned final-head CI has completed."
+    },
+    {
+      "id": "F8-c1",
+      "kind": "code",
+      "criterion": "F8 / shared-runtime integration",
+      "title": "Reconcile the final shared runtime with Well-Architected-specific behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prepared shared-base conflicts were resolved while preserving service-specific authority. No Git commit or merge was performed.",
+      "planStep": {
+        "id": "shared-integration",
+        "title": "Run Well-Architected on the final shared runtime"
+      },
+      "started_at": "2026-10-29T13:20:23.222Z",
+      "finished_at": "2026-10-29T13:20:23.222Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Prepared shared-base conflicts were resolved while preserving service-specific authority. No Git commit or merge was performed."
+    },
+    {
+      "id": "F8-t1",
+      "kind": "test",
+      "criterion": "F8 / shared-runtime integration",
+      "title": "Verify combined request binding, capture, scoped authorization, and worker packaging",
+      "status": "done",
+      "covers": [
+        "F8-c1"
+      ],
+      "files": [],
+      "note": "Affected Gateway integration tests passed. Prior worker-package evidence is retained; packaging was not rerun.",
+      "planStep": {
+        "id": "shared-integration",
+        "title": "Run Well-Architected on the final shared runtime"
+      },
+      "started_at": "2026-10-29T13:20:23.222Z",
+      "finished_at": "2026-10-29T13:20:23.222Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Affected Gateway integration tests passed. Prior worker-package evidence is retained; packaging was not rerun."
+    },
+    {
+      "id": "F9-c1",
+      "kind": "code",
+      "criterion": "F9 / AC-03 / SCN-03",
+      "title": "Connect the shared release workflow to verified Well-Architected readbacks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Required entry points are preserved and extended; no shared workflow mutation or live workflow execution was performed.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Qualify recommendations against independent native evidence"
+      },
+      "started_at": "2026-10-29T13:31:38.774Z",
+      "finished_at": "2026-10-29T13:31:38.774Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Required entry points are preserved and extended; no shared workflow mutation or live workflow execution was performed."
+    },
+    {
+      "id": "F9-t1",
+      "kind": "test",
+      "criterion": "F9 / AC-03 / SCN-03",
+      "title": "Verify the actual release guard, driver and emitter with mocked external boundaries",
+      "status": "done",
+      "covers": [
+        "F9-c1"
+      ],
+      "files": [],
+      "note": "Release guard and entry-point tests passed in the final focused checks.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Qualify recommendations against independent native evidence"
+      },
+      "started_at": "2026-10-29T13:31:38.774Z",
+      "finished_at": "2026-10-29T13:31:38.774Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Release guard and entry-point tests passed in the final focused checks."
+    },
+    {
+      "id": "BASE-9b0f7-c1",
+      "kind": "code",
+      "criterion": "Assigned merge-controller finding",
+      "title": "Resolve the prepared shared-base conflicts without dropping service behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "All eight conflicted working-tree files are resolved. The incoming shared task record matches exactly; index resolution remains controller-owned.",
+      "planStep": {
+        "id": "base-repair",
+        "title": "Preserve service and shared behavior across the prepared merge"
+      },
+      "started_at": "2026-10-29T14:21:38.916Z",
+      "finished_at": "2026-10-29T14:21:38.916Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "All eight conflicted working-tree files are resolved. The incoming shared task record matches exactly; index resolution remains controller-owned."
+    },
+    {
+      "id": "BASE-9b0f7-t1",
+      "kind": "test",
+      "criterion": "Assigned merge-controller finding",
+      "title": "Verify the resolved shared-base integration",
+      "status": "done",
+      "covers": [
+        "BASE-9b0f7-c1"
+      ],
+      "files": [],
+      "note": "Affected Gateway tests, conflict-marker checks and git diff checks passed.",
+      "planStep": {
+        "id": "base-repair",
+        "title": "Preserve service and shared behavior across the prepared merge"
+      },
+      "started_at": "2026-10-29T14:21:38.916Z",
+      "finished_at": "2026-10-29T14:21:38.916Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Affected Gateway tests, conflict-marker checks and git diff checks passed."
+    },
+    {
+      "id": "ACTIONS-AUTH-c1",
+      "kind": "code",
+      "criterion": "Operator-authorized Product-native observation contract",
+      "title": "Read native observations through current Product authority without worker credentials",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/l5_wa_observations.py",
+        "modules/gateway/src/l5_backend_well_architected.py",
+        "modules/gateway/src/l5_integration.py",
+        "modules/L5-services/src/l5_services/api/runs.py",
+        "modules/L5-services/scripts/qualification_well_architected.py"
+      ],
+      "note": "Replaces the prior blocked worker-CLI path with scoped Product-native observations, exact read policies and authority rechecks.",
+      "planStep": {
+        "id": "product-observations",
+        "title": "Qualify selected native work through normal Product authentication"
+      },
+      "started_at": "2026-10-29T14:21:38.916Z",
+      "finished_at": "2026-10-29T14:21:38.916Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Replaces the prior blocked worker-CLI path with scoped Product-native observations, exact read policies and authority rechecks."
+    },
+    {
+      "id": "ACTIONS-AUTH-t1",
+      "kind": "test",
+      "criterion": "Operator-authorized Product-native observation contract",
+      "title": "Verify mounted observation authority and release execution without the worker CLI",
+      "status": "done",
+      "covers": [
+        "ACTIONS-AUTH-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_wa_backend_authority.py",
+        "modules/L5-services/tests/deployment/test_qualification_well_architected.py"
+      ],
+      "note": "Positive HTTPS subprocess tests and mounted negative-authority tests passed, including revocation during broker exchange/readback and 25-recommendation policy batching.",
+      "planStep": {
+        "id": "product-observations",
+        "title": "Qualify selected native work through normal Product authentication"
+      },
+      "started_at": "2026-10-29T14:21:38.916Z",
+      "finished_at": "2026-10-29T14:21:38.916Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Positive HTTPS subprocess tests and mounted negative-authority tests passed, including revocation during broker exchange/readback and 25-recommendation policy batching."
+    },
+    {
+      "id": "BOOTSTRAP-c1",
+      "kind": "code",
+      "criterion": "Coordinator first-install sequencing correction",
+      "title": "Set up selected profiles and submit initial Product reviews after consumers resume",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/scripts/qualification_well_architected_bootstrap.py",
+        "modules/L5-services/scripts/qualification_well_architected_release.py",
+        "modules/gateway/src/l5_wa_observations.py",
+        "docs/l5-services/well-architected/qualification.md"
+      ],
+      "note": "Prerequisite-only preflight precedes idempotent setup and run submission. Bounded polling preserves uncertain work and waits for the latest comparison result.",
+      "planStep": {
+        "id": "bootstrap",
+        "title": "Make first-install qualification executable without bypassing provider prerequisites"
+      },
+      "started_at": "2026-10-29T14:21:38.916Z",
+      "finished_at": "2026-10-29T14:21:38.916Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Prerequisite-only preflight precedes idempotent setup and run submission. Bounded polling preserves uncertain work and waits for the latest comparison result."
+    },
+    {
+      "id": "BOOTSTRAP-t1",
+      "kind": "test",
+      "criterion": "Coordinator first-install sequencing correction",
+      "title": "Verify bootstrap ordering and failure recovery without duplicate submissions",
+      "status": "done",
+      "covers": [
+        "BOOTSTRAP-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_qualification_well_architected.py",
+        "modules/gateway/tests/products/test_wa_backend_authority.py"
+      ],
+      "note": "Prerequisite, setup-failure, run-failure, unknown-outcome, lost-response and missing-comparison cases passed. Preflight and emitter do not submit work.",
+      "planStep": {
+        "id": "bootstrap",
+        "title": "Make first-install qualification executable without bypassing provider prerequisites"
+      },
+      "started_at": "2026-10-29T14:21:38.916Z",
+      "finished_at": "2026-10-29T14:21:38.916Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Prerequisite, setup-failure, run-failure, unknown-outcome, lost-response and missing-comparison cases passed. Preflight and emitter do not submit work."
+    },
+    {
+      "id": "RETAINED-SOURCE-c1",
+      "kind": "code",
+      "criterion": "Published shared retained-input contract",
+      "title": "Compare original Product snapshots with the native source archive",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/scripts/qualification_well_architected.py",
+        "docs/l5-services/well-architected/qualification.md"
+      ],
+      "note": "Consumes the exact routes and response contract published at 2afe1b8. Generic retained-source routes and worker work-grant APIs were not modified.",
+      "planStep": {
+        "id": "retained-inputs",
+        "title": "Verify native recommendations against the complete original captured inputs"
+      },
+      "started_at": "2026-10-29T14:21:38.916Z",
+      "finished_at": "2026-10-29T14:21:38.916Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Consumes the exact routes and response contract published at 2afe1b8. Generic retained-source routes and worker work-grant APIs were not modified."
+    },
+    {
+      "id": "RETAINED-SOURCE-t1",
+      "kind": "test",
+      "criterion": "Published shared retained-input contract",
+      "title": "Reject changed, incomplete, expired or revoked original source evidence",
+      "status": "done",
+      "covers": [
+        "RETAINED-SOURCE-c1"
+      ],
+      "files": [
+        "modules/L5-services/tests/deployment/test_qualification_well_architected.py",
+        "modules/gateway/tests/products/test_l5_retained_sources.py"
+      ],
+      "note": "Revalidated the driver and newly combined mounted retained-source routes. External boundaries were mocked; live installation is not claimed.",
+      "planStep": {
+        "id": "retained-inputs",
+        "title": "Verify native recommendations against the complete original captured inputs"
+      },
+      "started_at": "2026-10-29T14:21:38.916Z",
+      "finished_at": "2026-10-29T14:21:38.916Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated the driver and newly combined mounted retained-source routes. External boundaries were mocked; live installation is not claimed."
+    },
+    {
+      "id": "BASE-e4c503-c1",
+      "kind": "code",
+      "criterion": "Assigned merge-controller finding",
+      "title": "Preserve native and retained-source APIs across the current-base merge",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/L5-services/src/l5_services/api/runs.py",
+        "modules/gateway/src/l5_integration.py"
+      ],
+      "note": "Combined both additive route and backend blocks. Existing behavior is unchanged; working-tree conflict markers are removed. Index resolution remains controller-owned.",
+      "planStep": {
+        "id": "base-repair",
+        "title": "Preserve service and shared behavior across the prepared merge"
+      },
+      "started_at": "2026-10-29T14:29:02.669Z",
+      "finished_at": "2026-10-29T14:29:02.669Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "Combined both additive route and backend blocks. Existing behavior is unchanged; working-tree conflict markers are removed. Index resolution remains controller-owned."
+    },
+    {
+      "id": "BASE-e4c503-t1",
+      "kind": "test",
+      "criterion": "Assigned merge-controller finding",
+      "title": "Verify the combined native and retained-source integration",
+      "status": "done",
+      "covers": [
+        "BASE-e4c503-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_l5_retained_sources.py",
+        "modules/gateway/tests/products/test_wa_backend_authority.py",
+        "modules/gateway/tests/products/test_l5_capture_worker_contract.py",
+        "modules/gateway/tests/l5/test_l5_backend_registry.py",
+        "modules/L5-services/tests/deployment/test_qualification_well_architected.py",
+        "modules/L5-services/tests/deployment/test_qualification_dispatch.py"
+      ],
+      "note": "91 Gateway tests and 69 release/dispatcher tests passed. Ruff, conflict-marker, diff and public-documentation checks passed.",
+      "planStep": {
+        "id": "base-repair",
+        "title": "Preserve service and shared behavior across the prepared merge"
+      },
+      "started_at": "2026-10-29T14:29:02.669Z",
+      "finished_at": "2026-10-29T14:29:02.669Z",
+      "run_id": "77610e3c-d8cc-504f-b9cd-49e3ae796f2a",
+      "attempt": 1,
+      "checkpoint_note": "91 Gateway tests and 69 release/dispatcher tests passed. Ruff, conflict-marker, diff and public-documentation checks passed."
+    }
+  ]
+}

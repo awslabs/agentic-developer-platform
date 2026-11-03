@@ -12,13 +12,14 @@ from alembic.script import ScriptDirectory
 from src.products.models import ConnectorModuleAdmission
 from src.shared.models.organization import Organization
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
+from tests.migrations.head_contract import GATEWAY_HEAD
 
 
 def test_finops_and_transform_histories_join_without_rewriting_parents():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["166_l5_wa_generation"]
+    assert scripts.get_heads() == [GATEWAY_HEAD]
     assert scripts.get_revision("164_merge_wa_connector").down_revision == ("159_merge_wa_cost", "163_merge_connector_cost")
     assert scripts.get_revision("159_merge_wa_cost").down_revision == ("158_merge_wa_transform", "158_l5_cost_collections")
     assert scripts.get_revision("158_l5_cost_collections").down_revision == "157_merge_transform_inquiry"
@@ -186,7 +187,7 @@ def test_upgrade_from_either_history_preserves_operations(pg_url, initial_revisi
                 admissions_before = connection.execute(select(ConnectorModuleAdmission)).mappings().all()
         upgrade(pg_url)
         with engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "166_l5_wa_generation"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == GATEWAY_HEAD
             operations = Table("l5_service_binding_operations", MetaData(), autoload_with=connection)
             after = dict(connection.execute(select(operations)).mappings().one())
             assert {key: after[key] for key in before} == before

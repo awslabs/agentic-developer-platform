@@ -57,6 +57,18 @@ def read_artifacts(wheel, archive, context, environment, *, read=aws):
             required |= {"l5_services/adapters/finops/billing.py",
                          "l5_services/finops_reconciliation.py",
                          "l5_services/publication/contributions.py"}
+        if context["service"] == "well_architected":
+            required |= {
+                "l5_services/adapters/well_architected/binding.py",
+                "l5_services/adapters/well_architected/generation.py",
+                "l5_services/adapters/well_architected/results.py",
+                "l5_services/migrations/versions/l5_wa_usage.py",
+                "l5_services/migrations/versions/l5_wa_reuse_authorization.py",
+                "l5_services/models/wa_reuse_authorization.py",
+                "l5_services/migrations/retained_downgrade.py",
+                "l5_services/workers/relay.py",
+                "l5_services/run_input.py",
+            }
         if not required <= set(packaged.namelist()):
             raise ValueError("Release wheel lacks selected service entry points")
         runtime_modules = {name: packaged.read(name) for name in required}
@@ -65,11 +77,11 @@ def read_artifacts(wheel, archive, context, environment, *, read=aws):
                 or json.loads(workers.read("release/wheel.json")) != {
                     "wheel_filename": wheel.name, "wheel_sha256": hashes["wheel"]}):
             raise ValueError("Workers do not contain the selected shared wheel")
-        if context["service"] == "finops" and not required <= set(workers.namelist()):
-            raise ValueError("Release archive lacks FinOps worker modules")
-        if context["service"] == "finops" and any(
-                workers.read(name) != content for name, content in runtime_modules.items()):
-            raise ValueError("FinOps worker modules differ from the selected shared wheel")
+        if context["service"] in {"finops", "well_architected"}:
+            if not required <= set(workers.namelist()):
+                raise ValueError("Release archive lacks selected worker modules")
+            if any(workers.read(name) != content for name, content in runtime_modules.items()):
+                raise ValueError("Release worker modules differ from the selected shared wheel")
     manifest_key = f"{prefix}/manifest.json"
     manifest_version = version(read("s3api", "head-object", "--bucket", bucket,
                                  "--key", manifest_key).get("VersionId"))

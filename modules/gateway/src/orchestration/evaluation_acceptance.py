@@ -65,7 +65,14 @@ def evaluation_policy(base, *, actor_id, address, acceptance_mode="machine"):
     """
     raw = base.model_dump(mode="json", exclude=_STAMPED_FIELDS)
     raw.update(
-        allowed_actions=["evaluate"], human_gates=[], evaluation_acceptance={address: acceptance_mode}, user_credentials=None, coordination=None
+        allowed_actions=["evaluate"],
+        human_gates=[],
+        evaluation_acceptance={address: acceptance_mode},
+        user_credentials=None,
+        coordination=None,
+        repair_scope=None,
+        repair_paths=[],
+        repair_required_checks=[],
     )
     return stamp_policy(ExecutionPolicy.model_validate(raw), principal_id=actor_id, org_id=base.org_id)
 

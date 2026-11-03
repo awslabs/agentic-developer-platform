@@ -146,7 +146,11 @@ async def list_credentials(
     if not conditions:
         return []
 
-    stmt = select(UserCredential).where(or_(*conditions), ~func.lower(UserCredential.id).like("spda1:%"))
+    # Shared Jira is managed in Connections and selected through Product scope;
+    # its Identity references are not materializable generic vault credentials.
+    stmt = select(UserCredential).where(
+        or_(*conditions), ~func.lower(UserCredential.id).like("spda1:%"), UserCredential.service != "atlassian-mcp-system"
+    )
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
