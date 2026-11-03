@@ -108,3 +108,84 @@ def verify(receipt, env, account, checkout):
     if len(set(refs.values())) != len(refs):
         raise ValueError("distinct live evidence references required")
     return refs
+
+
+def check_reviewed_instance_plan(plan, targets, instance_id, *, instance_gate=False):
+    """Refuse replayed creates, IAM changes and ungated stateful instance updates.
+
+    The digest is over the canonical terraform-show JSON (not a plan generated
+    after dispatch). It must be compared before any terraform apply. The gate
+    argument must come from a verified deployment gate, never a workflow input.
+    """
+    if (not isinstance(plan, dict) or not re.fullmatch(r"i-[0-9a-f]{8,17}", instance_id)
+            or not isinstance(targets, dict)):
+        raise ValueError("reviewed instance plan required")
+    digest = hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if digest != targets.get("reviewed_plan_sha256"):
+        raise ValueError("instance plan differs from reviewed plan")
+    changes = plan.get("resource_changes")
+    if not isinstance(changes, list):
+        raise ValueError("saved plan resource changes required")
+    for row in changes:
+        if not isinstance(row, dict) or not isinstance(row.get("change"), dict):
+            raise ValueError("invalid saved plan change")
+        change = row["change"]
+        if change.get("actions") == ["no-op"]:
+            continue
+        if (change.get("actions") != ["update"] or row.get("type") != "aws_instance"
+                or not instance_gate or not isinstance(change.get("before"), dict)
+                or not isinstance(change.get("after"), dict)
+                or change["before"].get("id") != instance_id or change["after"].get("id") != instance_id):
+            raise ValueError("unreviewed or ungated instance/prerequisite change")
+        before, after = change["before"], change["after"]
+        if (set(before) != set(after) or before.get("user_data") == after.get("user_data")
+                or any(before[key] != after[key] for key in before if key != "user_data")):
+            raise ValueError("instance change exceeds reviewed user_data update")
+    return True
+
+
+async def observe_registration_groups(admin, config, targets):
+    """Read live admin API for both owned groups; no fixture-derived verdicts.
+
+    The registrar handles reconciliation/creation separately. This readback
+    refuses wrong runner IDs, cross-parent assignment and shared project runners.
+    """
+    import importlib.util
+    from importlib.machinery import SourceFileLoader
+
+    source = Path(__file__).with_name("register-runner.py")
+    spec = importlib.util.spec_from_loader("registration_live_registrar", SourceFileLoader("registration_live_registrar", str(source)))
+    registrar = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(registrar)
+    product, qualification = config["product"], config["qualification"]
+    if (product["tenant_id"] == qualification["tenant_id"]
+            or product["group_id"] != targets["tenant_parent"]
+            or product["product_group_id"] != targets["product_subgroup"]
+            or product["project_id"] != targets["project"]
+            or qualification["group_id"] != targets["qualification_parent"]):
+        raise ValueError("reviewed registration targets mismatch")
+    project = await registrar.verify_product_scope(admin, product["tenant_id"], targets["tenant_parent"],
+                                                   product["product_id"], targets["product_subgroup"], targets["project"])
+    await registrar.verify_tenant_group(admin, qualification["tenant_id"], targets["qualification_parent"])
+    if project.get("shared_runners_enabled") is not False:
+        raise ValueError("shared project runners enabled")
+    for name, group_id, other_id in (("product", targets["tenant_parent"], targets["qualification_parent"]),
+                                     ("qualification", targets["qualification_parent"], targets["tenant_parent"])):
+        item = config[name]
+        runner_id = item["runner_id"]
+        if type(runner_id) is not int or runner_id <= 0 or not re.fullmatch(
+                r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", item["operation_id"]):
+            raise ValueError("owned runner operation required")
+        detail = await admin.request("GET", f"runners/{runner_id}", missing=True)
+        owned = await admin.pages(f"groups/{group_id}/runners")
+        foreign = await admin.pages(f"groups/{other_id}/runners")
+        if (not isinstance(detail, dict) or detail.get("id") != runner_id
+                or detail.get("runner_type") != "group_type" or detail.get("paused") is not True
+                or detail.get("locked") is not True or detail.get("run_untagged") is not False
+                or detail.get("description") != f"ADP runner {item['operation_id']}"
+                or f"adp-group-{group_id}" not in detail.get("tag_list", [])
+                or not isinstance(owned, list) or not any(isinstance(row, dict) and row.get("id") == runner_id for row in owned)
+                or not isinstance(foreign, list) or any(isinstance(row, dict) and row.get("id") == runner_id for row in foreign)):
+            raise ValueError("runner parent isolation not verified")
+    expected = expected_observations(targets)
+    return {name: expected[name] for name in ("registration-product-group", "registration-qualification-groups")}

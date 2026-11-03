@@ -9,7 +9,96 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("gitlab_delivery", ROOT / "delivery_evidence.py")
 delivery = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(delivery)
-from registration_delivery import target_binding
+from registration_delivery import target_binding, check_reviewed_instance_plan, observe_registration_groups
+
+
+def test_saved_instance_plan_refuses_unapproved_mutations_and_missing_gate():
+    import hashlib
+    plan = {"resource_changes": [{"type": "aws_instance", "change": {
+        "actions": ["update"], "before": {"id": "i-1234567890abcdef0", "user_data": "old"},
+        "after": {"id": "i-1234567890abcdef0", "user_data": "new"}}}]}
+    digest = hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    targets = {"reviewed_plan_sha256": digest}
+    with pytest.raises(ValueError, match="ungated"):
+        check_reviewed_instance_plan(plan, targets, "i-1234567890abcdef0")
+    assert check_reviewed_instance_plan(plan, targets, "i-1234567890abcdef0", instance_gate=True)
+    for actions, kind in ((["create"], "aws_instance"), (["update"], "aws_iam_role"),
+                          (["delete", "create"], "aws_instance")):
+        changed = json.loads(json.dumps(plan))
+        changed["resource_changes"][0]["change"]["actions"] = actions
+        changed["resource_changes"][0]["type"] = kind
+        targets["reviewed_plan_sha256"] = hashlib.sha256(json.dumps(changed, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        with pytest.raises(ValueError):
+            check_reviewed_instance_plan(changed, targets, "i-1234567890abcdef0", instance_gate=True)
+    with pytest.raises(ValueError, match="reviewed plan"):
+        check_reviewed_instance_plan(plan, targets, "i-1234567890abcdef0", instance_gate=True)
+
+
+@pytest.mark.asyncio
+async def test_group_readbacks_fail_closed_before_claiming_isolation():
+    class Admin:
+        owner_id = 4
+        async def request(self, method, endpoint, **kwargs):
+            if endpoint == "groups/12":
+                import hashlib
+                key = hashlib.sha256(b"tenant-a").hexdigest()[:24]
+                return {"id": 12, "path": f"tenant-{key}", "full_path": f"tenant-{key}",
+                        "description": f"ADP tenant {key}", "parent_id": None}
+            if endpoint == "groups/60":
+                import hashlib
+                key = hashlib.sha256(b"tenant-b").hexdigest()[:24]
+                return {"id": 60, "path": f"tenant-{key}", "full_path": f"tenant-{key}",
+                        "description": f"ADP tenant {key}", "parent_id": None}
+            if endpoint == "groups/24":
+                import hashlib
+                key = hashlib.sha256(b"tenant-a").hexdigest()[:24]
+                return {"id": 24, "parent_id": 12, "path": "product-product-a",
+                        "full_path": f"tenant-{key}/product-product-a", "description": "ADP product product-a"}
+            if endpoint == "projects/7":
+                import hashlib
+                key = hashlib.sha256(b"tenant-a").hexdigest()[:24]
+                return {"id": 7, "namespace": {"id": 24, "kind": "group"}, "path": "demo",
+                        "path_with_namespace": f"tenant-{key}/product-product-a/demo",
+                        "visibility": "private", "shared_runners_enabled": False}
+            if endpoint.startswith("runners/"):
+                runner_id = int(endpoint.split("/")[1]); group = 12 if runner_id == 101 else 60
+                return {"id": runner_id, "runner_type": "group_type", "paused": True,
+                        "locked": True, "run_untagged": False, "description": f"ADP runner op-{group}",
+                        "tag_list": [f"adp-group-{group}"]}
+            raise AssertionError(endpoint)
+        async def pages(self, endpoint, **kwargs):
+            if endpoint.endswith("/members") or endpoint.endswith("/members/all"):
+                return [{"id": 4, "access_level": 50}]
+            return {"groups/12/runners": [{"id": 101}], "groups/60/runners": [{"id": 202}]}[endpoint]
+    targets = {"tenant_parent": 12, "product_subgroup": 24, "project": 7,
+               "qualification_parent": 60, "approved_root_sha256": "d" * 64, "reviewed_plan_sha256": "e" * 64}
+    config = {"product": {"tenant_id": "tenant-a", "group_id": 12, "product_id": "product-a",
+                          "product_group_id": 24, "project_id": 7, "runner_id": 101, "operation_id": "op-12"},
+              "qualification": {"tenant_id": "tenant-b", "group_id": 60, "runner_id": 202,
+                                "operation_id": "op-60"}}
+    # Invalid operation IDs cannot be laundered into live runner readbacks.
+    with pytest.raises(ValueError, match="owned runner operation"):
+        await observe_registration_groups(Admin(), config, targets)
+    for group, runner_id, operation in (("product", 101, "00000000-0000-4000-8000-000000000101"),
+                                        ("qualification", 202, "00000000-0000-4000-8000-000000000202")):
+        config[group]["operation_id"] = operation
+    class BoundAdmin(Admin):
+        async def request(self, method, endpoint, **kwargs):
+            if endpoint.startswith("runners/"):
+                runner_id = int(endpoint.split("/")[1]); group = 12 if runner_id == 101 else 60
+                return {"id": runner_id, "runner_type": "group_type", "paused": True,
+                        "locked": True, "run_untagged": False, "description": f"ADP runner {config['product' if group == 12 else 'qualification']['operation_id']}",
+                        "tag_list": [f"adp-group-{group}"]}
+            return await super().request(method, endpoint, **kwargs)
+    observed = await observe_registration_groups(BoundAdmin(), config, targets)
+    assert set(observed) == {"registration-product-group", "registration-qualification-groups"}
+    class LeakingAdmin(BoundAdmin):
+        async def pages(self, endpoint, **kwargs):
+            if endpoint == "groups/60/runners":
+                return [{"id": 101}, {"id": 202}]
+            return await super().pages(endpoint, **kwargs)
+    with pytest.raises(ValueError, match="isolation"):
+        await observe_registration_groups(LeakingAdmin(), config, targets)
 
 # Copied unchanged from the accepted delivery contract, independent of the module.
 ACCEPTED_CHECKS = [
