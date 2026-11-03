@@ -170,10 +170,8 @@ export function Navigation() {
     navItems.push({ to: '/my-conversations', label: 'My conversations', icon: '💬' });
   }
 
-  // Setup page for all authenticated users
-  // Label is "CLI Setup", not "Claude Code Setup": the page covers Codex too
-  // (Issue #4159). Route is unchanged.
-  navItems.push({ to: '/setup', label: 'CLI Setup', icon: '⚙️' });
+  // Desktop apps and CLI tools share the existing route for all authenticated users.
+  navItems.push({ to: '/setup', label: 'Apps & CLI Setup', icon: '⚙️' });
 
   // Dev Box — the owner's EC2 Crew box (Issue #8094). Same flag as the route's FeatureGate;
   // the page itself shows the policy-denied state when the tenant has no Dev Box policy.

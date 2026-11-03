@@ -142,6 +142,14 @@ service so bare `codex` can work; `adp daemon uninstall` removes that service.
 The daemon commands are not supported on Linux. `adp serve` runs the proxy in
 the foreground and stops with Ctrl-C.
 
+### macOS apps
+
+The dashboard's **Apps & CLI Setup → macOS apps** section covers Claude App and
+compatible Codex-based ChatGPT App builds. They can reuse your existing ADP
+login, but desktop configuration depends on the installed app's capabilities.
+See [macOS app setup](macos-apps.md) for connection steps, current support limits
+and troubleshooting. Automatic ChatGPT desktop setup is not yet available.
+
 ### Claude Desktop
 
 After signing in, install a credential helper tied to the selected ADP deployment:

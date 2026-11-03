@@ -266,7 +266,7 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
     {
       id: 'cli-setup',
       to: '/setup',
-      label: 'CLI setup',
+      label: 'Apps & CLI setup',
       description: 'Set up Codex or Claude Code against ADP.',
       currentUi: true,
     },
