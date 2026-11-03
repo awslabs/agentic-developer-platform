@@ -1306,6 +1306,12 @@ async def _continuation_clock(session, candidate, *, now=None):
         )
         if dispatch is None or continuation_run_id(dispatch.operation_key) != claim.active_run_id:
             return False, None
+        if now is not None and await _protected_review_finished(claim, candidate, dispatch):
+            # As with SQL terminal receipts below, the runner owns this handoff.
+            # The action may have waited hours for budget before the worker
+            # started. Falling back to that clock after its exit fails the outer
+            # node before the runner can apply the existing bounded review retry.
+            return True, None
         since = dispatch.created_at
         return await _assigned_worker_clock(claim, candidate, since, now=now)
     if (row.org_id, row.flow_id, row.node_id, row.attempt) != (candidate.org_id, candidate.flow_id, candidate.node_id, candidate.attempts):
@@ -1327,6 +1333,46 @@ async def _continuation_clock(session, candidate, *, now=None):
     if since.tzinfo is None:
         since = since.replace(tzinfo=UTC)
     return await _assigned_worker_clock(claim, candidate, since, now=now, report=row)
+
+
+async def _protected_review_finished(claim, candidate, dispatch):
+    """Recognize only the terminal reviewer bound to this committed continuation.
+
+    This proves an exit, not success or retry admission. The runner still checks
+    review evidence, authority, cancellation, attempts and budget before acting.
+    An exited worker need not keep renewing a lease to reach that runner.
+    """
+    if (
+        os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() != "true"
+        or not claim.active_run_id
+        or claim.claim_event_id != claim.active_run_id
+        or dispatch.detail.get("action") not in {"review", "repair"}
+    ):
+        return False
+    from src.agentauth.engine import get_engine_authority_writer
+
+    from .review_cycle_dispatch import receipt_id
+
+    store = get_engine_authority_writer().store
+    raw = await asyncio.to_thread(store._read, f"TENANT#{candidate.org_id}", f"EXEC#{claim.active_run_id}")
+    expected = {
+        "tenant_id": {"S": candidate.org_id},
+        "invocation_id": {"S": claim.active_run_id},
+        "flow_id": {"S": candidate.flow_id},
+        "orchestration_node_id": {"S": candidate.node_id},
+        "orchestration_node_attempt": {"N": str(candidate.attempts)},
+        "persona": {"S": "agent-codex-reviewer"},
+        "orchestration_continuation_action": {"S": dispatch.detail["action"]},
+        "orchestration_continuation_receipt": {"S": receipt_id(dispatch.operation_key)},
+        "status": {"S": "completed"},
+    }
+    return bool(
+        raw
+        and all(raw.get(key) == value for key, value in expected.items())
+        and raw.get("workload_binding", {}).get("S")
+        and raw.get("terminal_outcome", {}).get("S") in {"complete", "failed", "budget_stopped"}
+        and not any(key in raw for key in ("work_claim_cancellation", "bootstrap_failure_reason"))
+    )
 
 
 async def detect_stalls(
