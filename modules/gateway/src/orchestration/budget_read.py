@@ -1,8 +1,10 @@
 """Read-only flow and run balances; missing counters never imply fresh credit."""
 
+import json
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -18,7 +20,7 @@ from .cost import escape_like
 from .dispatch import graph_address
 from .flow_budget import get_flow_reservations
 from .flow_meter import meter_target
-from .models import OrchestrationAcceptedPlan
+from .models import OrchestrationAcceptedPlan, OrchestrationDecision
 from .plan_lineage import PolicyDisplayLineage
 from .policy_admission import load_in_force_policy
 
@@ -28,6 +30,10 @@ class BudgetBalance(BaseModel):
     spent_usd: Decimal | None = None
     reserved_usd: Decimal | None = None
     remaining_usd: Decimal | None = None
+    # Components of reserved_usd, never additional charges. Unknown on old/run
+    # projections; neither component may be used to relax admission.
+    request_reserved_usd: Decimal | None = None
+    recovery_hold_usd: Decimal | None = None
 
 
 class ProposedBudget(BaseModel):
@@ -93,7 +99,7 @@ async def context(db, flow):
     return policy, posture, run_limit
 
 
-async def balance(db, *, org_id, limit, spent, target, store, incomplete=False):
+async def balance(db, *, org_id, limit, spent, target, store, incomplete=False, recovery_hold_ids=None):
     result = BudgetBalance(limit_usd=limit, spent_usd=spent)
     if target is None or not store.enabled or incomplete:
         return result
@@ -114,7 +120,11 @@ async def balance(db, *, org_id, limit, spent, target, store, incomplete=False):
             .group_by(UsageLog.request_id)
         )
         recorded.update(rows.all())
-    result.reserved_usd = sum((max(Decimal(0), amounts[key] - recorded.get(key, Decimal(0))) for key in requests), Decimal(0))
+    held = {key: max(Decimal(0), amounts[key] - recorded.get(key, Decimal(0))) for key in requests}
+    result.reserved_usd = sum(held.values(), Decimal(0))
+    if recovery_hold_ids is not None:
+        result.recovery_hold_usd = sum((held[key] for key in held if key in recovery_hold_ids), Decimal(0))
+        result.request_reserved_usd = result.reserved_usd - result.recovery_hold_usd
     if spent is None and snapshot.total_usd == 0:
         result.spent_usd = Decimal(0)  # Verified empty initialized meter, not absent usage.
     if result.spent_usd is not None and limit is not None:
@@ -122,6 +132,30 @@ async def balance(db, *, org_id, limit, spent, target, store, incomplete=False):
         # This is a display balance, never an admission decision.
         exposure = max(snapshot.total_usd, result.spent_usd + result.reserved_usd)
         result.remaining_usd = max(Decimal(0), limit - exposure)
+    return result
+
+
+async def recovery_hold_ids(db, flow):
+    """Only a tenant/flow-bound restoration decision identifies a recovery hold.
+
+    A request with a recovery-looking name alone is not sufficient provenance.
+    Keep unknown entries in the request reservation total instead of hiding them.
+    """
+    reasons = await db.scalars(
+        select(OrchestrationDecision.reason).where(
+            OrchestrationDecision.org_id == flow.org_id,
+            OrchestrationDecision.flow_id == flow.id,
+            OrchestrationDecision.kind == "meter_ceiling_restored",
+        )
+    )
+    result = set()
+    for reason in reasons:
+        try:
+            recovery_id = json.loads(reason)["recovery_id"]
+            if str(UUID(recovery_id)) == recovery_id:
+                result.add(f"recovery-{recovery_id}")
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
     return result
 
 
@@ -191,6 +225,7 @@ async def read_flow_budget(db, flow):
             target=meter_target(org_id=flow.org_id, flow_id=flow.id, policy=policy) if policy else None,
             store=get_flow_reservations(),
             incomplete=posture.accounting_incomplete,
+            recovery_hold_ids=await recovery_hold_ids(db, flow),
         ),
         run_limit_usd=run_limit,
         concurrency=policy.limits.max_concurrent_actions if policy else None,

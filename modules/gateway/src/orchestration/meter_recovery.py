@@ -67,3 +67,49 @@ async def restore_exhausted_flow_meter(store, target, *, receipts: dict[str, Dec
     if not await (await store._get_client()).eval(script, 1, target.key(), ttl, *pairs):
         raise ValueError("Meter exists or changed; no recovery applied")
     return report
+
+
+async def release_recovery_hold(store, target, *, recovery_id: str, expected_usd: Decimal, decision_id: str) -> bool:
+    """Apply an already-audited owner's release of unverified historical exposure.
+
+    This is an administrative adjustment, not evidence of zero historic usage.
+    The operator must verify the original recovery and persist the owner's
+    acknowledgement first. The separate proof makes a post-write crash replayable;
+    this function cannot release ordinary requests or change recorded spend.
+    """
+    UUID(recovery_id)
+    UUID(decision_id)
+    if not store._is_flow_meter(target) or not expected_usd.is_finite() or expected_usd <= 0:
+        raise ValueError("A positive, reviewed recovery hold is required")
+    key = target.key()
+    proof = key + ":recovery-resolution:" + recovery_id
+    script = """
+    local prior = redis.call('GET', KEYS[2])
+    local anchor = redis.call('HGET', KEYS[1], '__initialized__')
+    local value = redis.call('HGET', KEYS[1], ARGV[1])
+    if prior then
+        local prior_amount = value and string.match(value, '^([^:]+):')
+        return prior == ARGV[3] and anchor and tonumber(prior_amount) == 0 and 1 or 0
+    end
+    local marker = redis.call('HGET', KEYS[1], 'bounded:' .. ARGV[1])
+    if not anchor or not value or not marker then return 0 end
+    local anchor_amount = string.match(anchor, '^([^:]+):')
+    local amount, deadline = string.match(value, '^([^:]+):([^:]+)$')
+    local marker_amount, marker_deadline = string.match(marker, '^([^:]+):([^:]+)$')
+    if tonumber(anchor_amount) ~= 0 or tonumber(amount) ~= tonumber(ARGV[2])
+        or not tonumber(deadline) or tonumber(deadline) <= tonumber(ARGV[4])
+        or tonumber(marker_amount) ~= 0 or not tonumber(marker_deadline)
+        or tonumber(marker_deadline) <= tonumber(ARGV[4]) then return 0 end
+    for _, prefix in ipairs({'pending:', 'unbounded:', 'retained:'}) do
+        if redis.call('HEXISTS', KEYS[1], prefix .. ARGV[1]) == 1 then return 0 end
+    end
+    redis.call('HSET', KEYS[1], ARGV[1], '0:' .. deadline)
+    redis.call('HDEL', KEYS[1], 'bounded:' .. ARGV[1])
+    redis.call('SET', KEYS[2], ARGV[3], 'EX', math.max(tonumber(ARGV[5]), redis.call('TTL', KEYS[1])))
+    return 1
+    """
+    return bool(
+        await (await store._get_client()).eval(
+            script, 2, key, proof, f"recovery-{recovery_id}", str(expected_usd), decision_id, store._clock(), store._ttl_for(target)
+        )
+    )

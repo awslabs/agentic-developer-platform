@@ -5,6 +5,9 @@ export interface BudgetBalance {
   spent_usd: string | null;
   reserved_usd: string | null;
   remaining_usd: string | null;
+  /** Parts of reserved_usd; absent when an older server cannot classify holds. */
+  request_reserved_usd?: string | null;
+  recovery_hold_usd?: string | null;
 }
 
 export interface ProposedBudget {

@@ -30,6 +30,26 @@ it('shows the effective flow and per-run limits beside spend and reservations', 
   expect(within(panel).getByText('Enforcement on')).toBeVisible();
 });
 
+it('separates recovery uncertainty from model requests without adding the hold twice', async () => {
+  vi.mocked(getFlowBudget).mockResolvedValue({ ...budget, balance: {
+    ...budget.balance, reserved_usd: '530.25', request_reserved_usd: '30.25', recovery_hold_usd: '500', remaining_usd: '1019.50',
+  } });
+  mount(<FlowBudgetSummary flowId="flow-a" active />);
+  expect(await screen.findByText('$530.25')).toBeVisible();
+  const breakdown = screen.getByLabelText('Reservation breakdown');
+  expect(within(breakdown).getByText('$30.25')).toBeVisible();
+  expect(within(breakdown).getByText('$500.00')).toBeVisible();
+  expect(screen.getByText('$1019.50')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('not recorded spend or active work');
+});
+
+it('does not invent a zero historical hold when an older server cannot classify it', async () => {
+  mount(<FlowBudgetSummary flowId="flow-a" active />);
+  expect(await screen.findByText('$30.25')).toBeVisible();
+  expect(screen.queryByLabelText('Reservation breakdown')).not.toBeInTheDocument();
+  expect(screen.queryByText(/Historical usage could not/)).not.toBeInTheDocument();
+});
+
 it('shows an unaccepted plan’s proposed limits as proposed, never as an in-force balance', async () => {
   vi.mocked(getFlowBudget).mockResolvedValue({ ...budget, run_limit_usd: null, concurrency: null, policy_status: 'proposed',
     balance: { limit_usd: null, spent_usd: '0', reserved_usd: null, remaining_usd: null },
