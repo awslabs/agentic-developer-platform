@@ -8,8 +8,10 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "gateway"))
 from src.orchestration.delivery_contract import DeliveryContract, WorkflowDeliveryEvidence
+from registration_delivery import LIVE_CHECKS, private_receipt, verify as verify_registration
 
 REQUIRED_STEPS = {
     "gitlab-infra-apply.yml": frozenset({"source", "identity", "config", "tools", "plan", "safety", "apply"}),
@@ -54,13 +56,20 @@ def produce(env, identity, checkout):
     ):
         raise ValueError("delivery resource differs from the operational release")
     workflow = env["ADP_DELIVERY_WORKFLOW"]
-    if set(contract.required_checks) != REQUIRED_STEPS.get(workflow):
+    steps = REQUIRED_STEPS.get(workflow)
+    required = set(contract.required_checks)
+    if steps is None or required not in (steps, LIVE_CHECKS):
         raise ValueError("operational contract omits required protected workflow checks")
+    if LIVE_CHECKS & required and workflow != "gitlab-infra-apply.yml":
+        raise ValueError("registration checks require the reviewed GitLab infrastructure workflow")
     results = json.loads(env["ADP_DELIVERY_STEP_OUTCOMES"])
-    if not isinstance(results, dict) or set(results) != set(contract.required_checks):
+    if not isinstance(results, dict) or set(results) != steps:
         raise ValueError("required operational checks do not match workflow steps")
     if any(outcome != "success" for outcome in results.values()):
         raise ValueError("required operational check did not succeed")
+    live_refs = {}
+    if LIVE_CHECKS & required:
+        live_refs = verify_registration(private_receipt(env["ADP_REGISTRATION_RECEIPT"]), env, account, checkout)
     run_url = f"https://github.com/{env['GITHUB_REPOSITORY']}/actions/runs/{int(env['GITHUB_RUN_ID'])}/attempts/{int(env['GITHUB_RUN_ATTEMPT'])}"
     payload = {
         "schema_version": 2,
@@ -78,7 +87,8 @@ def produce(env, identity, checkout):
         "resource_kind": contract.resource_kind,
         "resource_id": contract.resource_id,
         "component": env["ADP_DELIVERY_COMPONENT"],
-        "checks": [{"id": check, "outcome": "passed", "evidence_ref": f"{run_url}#{check}"} for check in contract.required_checks],
+        "checks": [{"id": check, "outcome": "passed", "evidence_ref": live_refs.get(check, f"{run_url}#{check}")}
+                   for check in contract.required_checks],
         "cleanup": "not_required",
         "produced_at": datetime.now(UTC).isoformat(),
     }

@@ -227,3 +227,13 @@ def test_qualification_rejects_missing_or_unbound_final_receipt(tmp_path, change
         receipt.write_text(json.dumps(value))
     with pytest.raises((ValueError, FileNotFoundError)):
         delivery.produce(env, identity, checkout)
+
+
+# The protected runner check explicitly selects this test file. Import the new
+# registration cases until its workflow test inventory includes their own file.
+from test_registration_delivery import (  # noqa: E402,F401
+    test_semantic_checks_use_private_versioned_refs_not_action_step_success,
+    test_refuses_missing_stale_or_nonsemantic_live_evidence,
+    test_refuses_successful_setup_relabelled_as_six_live_checks,
+    test_live_checks_must_be_complete_in_contract,
+)
