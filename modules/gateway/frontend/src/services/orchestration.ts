@@ -242,6 +242,7 @@ export async function listFlows(params: FlowListParams = {}, signal?: AbortSigna
   // (`status=` is not a member of the enum).
   const query = buildQueryString({
     product_id: params.product_id,
+    project_id: params.project_id,
     limit: params.limit,
     offset: params.offset,
     q: params.q,
@@ -255,7 +256,7 @@ export async function listFlows(params: FlowListParams = {}, signal?: AbortSigna
   const result = await apiClient.get<FlowList>(`/orchestration/flows${query}`, signal);
   // UI and API releases roll out independently. Older servers ignore unknown
   // query parameters; never display their tenant-wide list inside a Product.
-  if (params.product_id && result.product_id !== params.product_id) {
+  if ((params.product_id && result.product_id !== params.product_id) || (params.project_id && result.project_id !== params.project_id)) {
     throw new Error('The server could not confirm this product’s delivery flows. Please retry shortly.');
   }
   return result;

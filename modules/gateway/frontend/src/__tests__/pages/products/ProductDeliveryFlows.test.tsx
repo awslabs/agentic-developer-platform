@@ -65,7 +65,7 @@ beforeEach(() => {
 });
 
 describe('Product Delivery flows tab', () => {
-  it('loads the existing list on demand across every Project, retaining Product scope when switching Projects', async () => {
+  it('loads the existing list for the selected Project and changes scope when switching Projects', async () => {
     renderProduct();
     const user = userEvent.setup();
     const tab = await screen.findByRole('button', { name: 'Build' });
@@ -79,7 +79,8 @@ describe('Product Delivery flows tab', () => {
     await waitFor(() => expect(getProduct).toHaveBeenCalledWith('product-a', 'project-b'));
     expect(await screen.findByText('Release checkout')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Build' })).toHaveAttribute('aria-current', 'page');
-    expect(vi.mocked(listFlows).mock.calls.every(([params]) => params?.product_id === 'product-a' && !('project_id' in params))).toBe(true);
+    expect(listFlows).toHaveBeenLastCalledWith(expect.objectContaining({ project_id: 'project-b' }), expect.any(AbortSignal));
+    expect(vi.mocked(listFlows).mock.calls.every(([params]) => params?.product_id === 'product-a' && !!params.project_id)).toBe(true);
   });
 
   it('deep links, filters and returns from details within the Product list', async () => {
@@ -88,7 +89,7 @@ describe('Product Delivery flows tab', () => {
     const card = await screen.findByTestId('flow-card-flow-a');
     expect(screen.getByRole('button', { name: 'Build' })).toHaveAttribute('aria-current', 'page');
     expect(listFlows).toHaveBeenCalledWith(expect.objectContaining({ product_id: 'product-a', status: 'running', include_archived: true }), expect.any(AbortSignal));
-    expect(screen.getByRole('link', { name: 'New flow' })).toHaveAttribute('href', '/flows/new?product=product-a');
+    expect(screen.getByRole('link', { name: 'New flow' })).toHaveAttribute('href', '/flows/new?product=product-a&project=project-a');
     expect(screen.getByRole('link', { name: 'Attention view' })).toHaveAttribute('href', `${base}/flows?needs_me=true&sort=stalled`);
     await user.click(card);
     await user.click(await screen.findByRole('link', { name: 'Back to product flows' }));

@@ -147,16 +147,17 @@ export function toFlowListParams(filters: FlowFilters): FlowListParams {
   };
 }
 
-export function useFlows(filters: FlowFilters, productId?: string) {
-  const params = { ...toFlowListParams(filters), ...(productId ? { product_id: productId } : {}) };
+export function useFlows(filters: FlowFilters, productId?: string, projectId?: string, readerKey?: string) {
+  const params = { ...toFlowListParams(filters), ...(productId ? { product_id: productId } : {}), ...(projectId ? { project_id: projectId } : {}) };
   const interval = useFlowPollInterval(FLOWS_REFETCH_INTERVAL_MS);
 
   return useQuery<FlowList>({
     // Every filter is in the key: two different filter sets are two different
     // results, and sharing a key would serve one operator's search to the next.
-    queryKey: ['orchestration', 'flows', params],
+    queryKey: ['orchestration', 'flows', params, readerKey],
     queryFn: ({ signal }) => listFlows(params, signal),
     refetchInterval: interval,
+    ...(projectId ? { staleTime: 0, gcTime: 0 } : {}),
     refetchIntervalInBackground: false,
     // An operator who tabs away to GitHub and back expects current state on
     // arrival, not on the next tick. `'always'` refetches even while fresh —
@@ -165,6 +166,6 @@ export function useFlows(filters: FlowFilters, productId?: string) {
     // Keep pagination/filter changes smooth, but never show another Product's
     // previous page while the new Product's request is pending or denied.
     placeholderData: (previous, query) =>
-      (query?.queryKey[2] as FlowListParams | undefined)?.product_id === productId ? previous : undefined,
+      (query?.queryKey[2] as FlowListParams | undefined)?.product_id === productId && (query?.queryKey[2] as FlowListParams | undefined)?.project_id === projectId && query?.queryKey[3] === readerKey ? previous : undefined,
   });
 }

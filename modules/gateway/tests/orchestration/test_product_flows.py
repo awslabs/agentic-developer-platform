@@ -135,3 +135,42 @@ async def test_platform_admin_can_read_product_without_team_membership_but_not_a
     own = client.get(fixtures.ROUTE, params={"product_id": "product-a"})
     assert own.status_code == 200 and own.json()["flows"] == []
     assert client.get(fixtures.ROUTE, params={"product_id": "foreign"}).status_code == 404
+
+
+async def test_project_filter_scopes_rows_counts_create_context_and_current_binding(session, app_with_router):
+    from src.products.models import ProductProjectBinding, Project
+
+    await seed_product(session)
+    await seed_product(session, "product-b")
+    actor = await seed_member(session)
+    for name in ("base-project", "release-project"):
+        session.add(Project(id=name, tenant_id=actor.org_id, name=name, owner_user_id=actor.user_id))
+        await session.flush()
+        session.add(
+            ProductProjectBinding(tenant_id=actor.org_id, project_id=name, product_id="product-a", is_base=name == "base-project", provenance={})
+        )
+    expected = set()
+    for index in range(8):
+        flow = await fixtures.seed_flow(session, slug=f"project-{index}", created_offset=index)
+        flow.product_id = "product-a"
+        flow.project_id = "base-project" if index % 2 else "release-project"
+        await fixtures.seed_node(session, flow, node_ref="work", state="passed" if index % 2 else "running")
+        if not index % 2:
+            expected.add(flow.id)
+    await session.commit()
+    client = fixtures.client_for(app_with_router)
+    params = {"product_id": "product-a", "project_id": "release-project", "limit": 2}
+    pages = [client.get(fixtures.ROUTE, params={**params, "offset": offset}) for offset in (0, 2)]
+    assert all(page.status_code == 200 for page in pages), [page.text for page in pages]
+    assert {row["id"] for page in pages for row in page.json()["flows"]} == expected
+    for page in pages:
+        assert page.json()["total"] == 4
+        assert page.json()["project_id"] == "release-project"
+        assert page.json()["status_counts"]["complete"] == 0
+        assert page.json()["status_counts"]["running"] == 4
+    assert client.get(fixtures.ROUTE, params={**params, "product_id": "product-b"}).status_code == 404
+    assert client.get(fixtures.ROUTE, params={"project_id": "release-project"}).json()["product_id"] == "product-a"
+    assert client.get(fixtures.ROUTE, params={"project_id": "missing"}).status_code == 404
+    await session.execute(delete(TeamMembership).where(TeamMembership.user_id == actor.user_id))
+    await session.commit()
+    assert client.get(fixtures.ROUTE, params=params).status_code == 404

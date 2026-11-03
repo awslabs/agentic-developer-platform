@@ -469,6 +469,7 @@ export default function ProductOverview() {
             {candidateCursor && <button type="button" className="underline" onClick={() => void loadCandidates(candidateCursor)}>Load more Projects</button>}
 
         </details>}
+        {tab === 'projects' && productId && projectId && <ProductBudget key={key} productId={productId} projectId={projectId} />}
         <details className="blueprint-card product-card"><summary>Current project settings</summary>
       {server.project && projectLoadedKey.current === projectKey && <section aria-label="Project configuration" className="mt-4 space-y-4">
         <form className="space-y-3" onSubmit={(event) => {

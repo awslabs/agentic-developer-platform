@@ -8,6 +8,7 @@
  * Shows root human indicator and whether the chain is human-rooted.
  */
 
+import { useActivityScope } from '@/contexts/ActivityScopeContext';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button } from '@/components/ui';
 import { TableSkeleton } from '@/components/LoadingScreen';
@@ -169,18 +170,20 @@ export default function InvocationChain({
   onNodeClick,
   includeNonTriggering = false,
 }: InvocationChainProps) {
+  const activityScope = useActivityScope();
   const {
     data,
     isLoading,
     error,
     refetch,
   } = useQuery<InvocationChainResponse>({
-    queryKey: ['invocation-chain', correlationId, isAdmin, tenantId, includeNonTriggering],
+    queryKey: ['invocation-chain', activityScope, correlationId, isAdmin, tenantId, includeNonTriggering],
     queryFn: () =>
       isAdmin
         ? getAdminInvocationChain(correlationId, tenantId, includeNonTriggering)
-        : getMyInvocationChain(correlationId, includeNonTriggering),
+        : getMyInvocationChain(correlationId, includeNonTriggering, activityScope),
     enabled: !!correlationId,
+    ...(activityScope ? { staleTime: 0, gcTime: 0, refetchInterval: 30_000 } : {}),
   });
 
   if (isLoading) {
