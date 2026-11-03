@@ -312,3 +312,21 @@ async def test_draft_registration_rejects_revoked_owner_and_foreign_tenant(clien
     response = await client.post("/crew/orchestration/flows/drafts", json=proposal, headers=headers)
     assert response.status_code == 403, response.text
     assert (await db_session.execute(select(OrchestrationDecision))).all() == []
+
+
+async def test_host_run_reads_owner_product_profile_and_project_budget(client, active):  # noqa: F811
+    """#9522: the adp-flow preflight on a Dev Box needs the profile (delivery home) and the Project budget."""
+    headers = {"X-Agent-RunId": active.run_id}
+    profile = await client.get("/crew/orchestration/products/tenant-a-product/projects/tenant-a-project", headers=headers)
+    assert profile.status_code == 200, profile.text
+    body = profile.json()
+    assert body["product_id"] == "tenant-a-product" and "delivery_home_implied" in body
+    budget = await client.get("/crew/orchestration/projects/tenant-a-project/budget", headers=headers)
+    assert budget.status_code in (200, 503), budget.text  # 503 only when the reservation store is absent in this harness
+    if budget.status_code == 200:
+        assert budget.json()["project_id"] == "tenant-a-project"
+    for route in ("/crew/orchestration/products/tenant-b-product/projects/tenant-b-project", "/crew/orchestration/projects/tenant-b-project/budget"):
+        denied = await client.get(route, headers=headers)
+        assert denied.status_code in (403, 404), (route, denied.text)
+    forged = await client.get("/crew/orchestration/products/tenant-a-product/projects/tenant-a-project", headers={"X-Agent-RunId": str(uuid4())})
+    assert forged.status_code == 403

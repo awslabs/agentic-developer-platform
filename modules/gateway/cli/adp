@@ -2372,7 +2372,7 @@ main() {
             return 2
         fi
         case "${command}:${1:-}" in
-            status:*|product:list|product:sources|flow:list|flow:show|flow:plans|flow:watch|flow:create|github:status|help:*|--help:*|version:*) ;;
+            status:*|product:list|product:show|product:sources|product:budget|flow:list|flow:show|flow:plans|flow:watch|flow:create|github:status|help:*|--help:*|version:*) ;;
             mcp:) ;;
             flow:gate)
                 print_error "A Dev Box cannot approve or reject a flow gate. Use the laptop adp CLI or the ADP dashboard."

@@ -1,4 +1,4 @@
-import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, TOOLS_TOKEN_REFRESH_MARGIN_SECONDS, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostResponses, invokeCrewHostTools, invokeCrewHostOrchestration, parseServerSentEvents, hostCallClient, clientUserAgentHeader } from './crew-host-model-route';
+import { CrewHostModelRouteError, TOOLS_REQUEST_MAX_BYTES, TOOLS_TOKEN_REFRESH_MARGIN_SECONDS, invokeCrewHostModel, invokeCrewHostModelStream, invokeCrewHostResponses, invokeCrewHostTools, invokeCrewHostOrchestration, parseServerSentEvents, hostCallClient, clientUserAgentHeader, allowedCrewOrchestrationPath } from './crew-host-model-route';
 
 const runId = '11111111-2222-3333-4444-555555555555';
 const gatewayUrl = 'https://exampleapi.execute-api.us-east-1.amazonaws.com/dev';
@@ -504,5 +504,17 @@ describe('signed Crew host draft registration', () => {
     }
     expect(send.mock.calls[0][1]?.body).toBeUndefined();
     expect(send.mock.calls[1][1]?.body).toBe(JSON.stringify({ flow_slug: 'draft' }));
+  });
+});
+
+describe('host-run orchestration read allowlist (#9522)', () => {
+  it('admits the Product profile and Project budget reads the adp-flow preflight needs, GET only', () => {
+    expect(allowedCrewOrchestrationPath('GET', '/orchestration/products/p-1/projects/j-1')).toBe(true);
+    expect(allowedCrewOrchestrationPath('GET', '/orchestration/projects/j-1/budget')).toBe(true);
+    expect(allowedCrewOrchestrationPath('POST', '/orchestration/products/p-1/projects/j-1')).toBe(false);
+    expect(allowedCrewOrchestrationPath('PUT', '/orchestration/projects/j-1/budget')).toBe(false);
+    expect(allowedCrewOrchestrationPath('GET', '/orchestration/projects/j-1/budget?period=total')).toBe(false);
+    expect(allowedCrewOrchestrationPath('GET', '/orchestration/products/p-1/projects/j-1/sources')).toBe(true);
+    expect(allowedCrewOrchestrationPath('GET', '/orchestration/projects/j-1')).toBe(false);
   });
 });

@@ -15,8 +15,8 @@ from src.crew.model_token import verify_model_token
 from src.orchestration import controls as flow_controls
 from src.orchestration import draft_routes
 from src.orchestration import routes as flow_routes
+from src.products import budget_routes, source_routes
 from src.products import routes as product_routes
-from src.products import source_routes
 from src.proxy.routes import get_token_context, set_agent_run_id_from_header
 from src.shared.database import get_db
 from src.shared.identity.workflow_access import is_workflow_member
@@ -98,6 +98,31 @@ async def sources(
         db=db,
         actor=actor,
     )
+
+
+@router.get(read_route("/products/{product_id}/projects/{project_id}"))
+async def profile(
+    product_id: str,
+    project_id: str,
+    response: Response,
+    actor: Annotated[TokenContext, Depends(owner_context)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """The Product profile (delivery home, revision) the adp-flow preflight reads on a Dev Box (#9522)."""
+    return await product_routes.get_profile(
+        product_id=product_id, project_id=project_id, response=response, db=db, actor=actor, x_l5_delegation_id=None
+    )
+
+
+@router.get(read_route("/projects/{project_id}/budget"))
+async def project_budget(
+    project_id: str,
+    response: Response,
+    actor: Annotated[TokenContext, Depends(owner_context)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Read-only Project budget for the adp-flow preflight on a Dev Box (#9522); writes stay laptop-only."""
+    return await budget_routes.get_project_budget(project_id=project_id, response=response, db=db, actor=actor, run_id=None)
 
 
 @router.get(read_route("/github/status"))

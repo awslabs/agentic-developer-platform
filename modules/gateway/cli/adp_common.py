@@ -236,7 +236,8 @@ class Api:
         if self.binding:
             route = path.split("?", 1)[0]
             permitted = (method == "GET" and (route in {"/v1/products", "/github/status", "/orchestration/flows"}
-                          or re.fullmatch(r"/v1/products/[^/]+/projects/[^/]+/sources", route)
+                          or re.fullmatch(r"/v1/products/[^/]+/projects/[^/]+(?:/sources)?", route)
+                          or re.fullmatch(r"/v1/projects/[^/]+/budget", route)
                           or re.fullmatch(r"/orchestration/flows/[^/]+(?:/plans|/decisions)?", route))) or (
                 method == "POST" and route in {"/orchestration/flows/drafts", "/orchestration/flows/drafts/preview"})
             if not permitted:
@@ -245,6 +246,9 @@ class Api:
                 raise CliError("Crew requests cannot override their run identity.", "usage_error", 2)
             if path.startswith("/v1/products"):
                 path = "/products" + path[len("/v1/products"):]
+            elif path.startswith("/v1/projects/"):
+                # Project budget read (#9522): the adapter relays /agent/orchestration/* verbatim.
+                path = "/agent/orchestration/projects/" + path[len("/v1/projects/"):]
             elif path.startswith("/orchestration/"):
                 path = "/agent" + path
         headers = {"Content-Type": "application/json"}

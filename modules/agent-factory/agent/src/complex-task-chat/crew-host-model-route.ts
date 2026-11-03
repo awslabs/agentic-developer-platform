@@ -72,13 +72,16 @@ export function allowedCrewOrchestrationPath(method: string, path: string): bool
   if (rest.length || route.includes('%') || path.includes('#') || path.includes('\\') || path.length > 2048 ||
       (query !== undefined && (!/^[A-Za-z0-9_.~+%=&-]*$/.test(query) || /%(?![A-Fa-f0-9]{2})/.test(query)))) return false;
   const source = /^\/orchestration\/products\/[A-Za-z0-9_-]+\/projects\/[A-Za-z0-9_-]+\/sources$/.test(route);
+  // #9522: the adp-flow preflight reads the Product profile (delivery home) and the Project budget.
+  const profile = /^\/orchestration\/products\/[A-Za-z0-9_-]+\/projects\/[A-Za-z0-9_-]+$/.test(route);
+  const budget = /^\/orchestration\/projects\/[A-Za-z0-9_-]+\/budget$/.test(route);
   const flow = /^\/orchestration\/flows\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/(?:plans|decisions))?$/.test(route);
   const parameters = method === 'POST' && route === '/orchestration/flows/drafts' ? ['reason'] :
     method === 'POST' && route === '/orchestration/flows/drafts/preview' ? [] :
     method === 'GET' && route === '/orchestration/products' ? ['limit', 'cursor'] :
     method === 'GET' && source ? ['limit', 'cursor', 'connection_id', 'connection_kind', 'resource_cursor'] :
     method === 'GET' && route === '/orchestration/flows' ? ['limit', 'offset', 'status', 'include_archived', 'needs_me'] :
-    method === 'GET' && (route === '/orchestration/github/status' || flow) ? [] : null;
+    method === 'GET' && (route === '/orchestration/github/status' || flow || profile || budget) ? [] : null;
   if (parameters === null) return false;
   if (query !== undefined) {
     const keys = [...new URLSearchParams(query).keys()];

@@ -168,6 +168,9 @@ class TestHostRunRouteAllowlist:
         "/crew/aws-credentials",
         "/crew/orchestration/products",
         "/crew/orchestration/products/{product_id}/projects/{project_id}/sources",
+        # #9522: adp-flow preflight reads on a Dev Box (owner-scoped, GET only, no writes).
+        "/crew/orchestration/products/{product_id}/projects/{project_id}",
+        "/crew/orchestration/projects/{project_id}/budget",
         "/crew/orchestration/github/status",
         "/crew/orchestration/flows",
         "/crew/orchestration/flows/{flow_id}",
