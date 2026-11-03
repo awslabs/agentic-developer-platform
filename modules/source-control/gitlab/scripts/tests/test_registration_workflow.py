@@ -103,6 +103,22 @@ def test_versioned_input_readback_refuses_substitution(mismatch):
     with pytest.raises(ValueError): workflow.download(SimpleNamespace(get_object=lambda **kwargs: response), artifact, config["account_id"])
 
 
+@pytest.mark.parametrize("bad", [None, "missing", "oversize", "different_existing", "link"])
+def test_provider_lock_comes_from_reviewed_plan_not_latest_provider_selection(tmp_path, bad):
+    import zipfile
+    with zipfile.ZipFile(tmp_path / "tfplan", "w") as archive:
+        archive.writestr("different" if bad == "missing" else ".terraform.lock.hcl", b"x" * 65537 if bad == "oversize" else b"reviewed-lock")
+    infra = tmp_path / "infra"; infra.mkdir()
+    if bad == "different_existing": (infra / ".terraform.lock.hcl").write_bytes(b"other-lock")
+    if bad == "link": (infra / ".terraform.lock.hcl").symlink_to(tmp_path / "absent")
+    if bad:
+        with pytest.raises(ValueError): workflow.restore_plan_lock(tmp_path, infra)
+    else:
+        workflow.restore_plan_lock(tmp_path, infra)
+        assert (infra / ".terraform.lock.hcl").read_bytes() == b"reviewed-lock"
+        workflow.restore_plan_lock(tmp_path, infra)
+
+
 def test_apply_rechecks_exact_plan_and_refuses_drift_without_receipt(tmp_path, monkeypatch):
     config, _ = sample()
     calls = []

@@ -13,6 +13,7 @@ import re
 import ssl
 import subprocess
 import sys
+import zipfile
 from urllib.parse import quote
 
 from registration_delivery import (
@@ -168,6 +169,19 @@ def terraform(directory, *args, allowed=(0,)):
     return result
 
 
+def restore_plan_lock(directory, infra=INFRA):
+    """Use the provider selections embedded in the approved binary plan."""
+    with zipfile.ZipFile(directory / "tfplan") as archive:
+        entries = [entry for entry in archive.infolist() if entry.filename == ".terraform.lock.hcl"]
+        require(len(entries) == 1 and 0 < entries[0].file_size <= 65536, "reviewed_provider_lock_required")
+        data = archive.read(entries[0])
+    target = infra / ".terraform.lock.hcl"
+    if target.exists() or target.is_symlink():
+        require(not target.is_symlink() and target.read_bytes() == data, "reviewed_provider_lock_mismatch")
+    else:
+        write_private(target, data)
+
+
 def prepare(config, directory, session):
     require(json.loads(terraform(directory, "version", "-json").stdout)["terraform_version"] == "1.14.6",
             "reviewed_terraform_version_required")
@@ -178,7 +192,8 @@ def prepare(config, directory, session):
     require(variables.get("environment") == config["environment"] and variables.get("aws_region") == config["region"],
             "registration_variables_target_mismatch")
     write_private(directory / "backend.json", canonical(config["backend"]))
-    terraform(directory, "init", f"-backend-config={directory / 'backend.json'}", "-input=false", "-reconfigure")
+    restore_plan_lock(directory)
+    terraform(directory, "init", f"-backend-config={directory / 'backend.json'}", "-input=false", "-reconfigure", "-lockfile=readonly")
     plan = json.loads(terraform(directory, "show", "-json", str(directory / "tfplan")).stdout)
     require(plan.get("terraform_version") == "1.14.6", "reviewed_plan_version_mismatch")
     require(all(plan.get("variables", {}).get(key) == {"value": value} for key, value in variables.items()),

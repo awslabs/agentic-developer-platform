@@ -26,6 +26,9 @@ PEM as separate immutable versions in the existing private deployment evidence
 bucket under `gitlab-registration/inputs/`. Review their SHA-256 digests and
 versions. The plan also needs the SHA-256 of its `terraform show -json` document,
 canonicalized using sorted keys and compact JSON separators.
+The workflow restores the provider lock embedded in that reviewed binary and
+initializes with `-lockfile=readonly`, so later provider releases cannot silently
+change the selected dependencies.
 
 Set `GITLAB_REGISTRATION_CONFIG_JSON` in the protected environment. Its schema is
 validated before provider mutations:
