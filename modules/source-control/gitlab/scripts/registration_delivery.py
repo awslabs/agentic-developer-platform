@@ -173,8 +173,9 @@ async def observe_registration_groups(admin, config, targets):
                                      ("qualification", targets["qualification_parent"], targets["tenant_parent"])):
         item = config[name]
         runner_id = item["runner_id"]
-        if type(runner_id) is not int or runner_id <= 0 or not re.fullmatch(
-                r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", item["operation_id"]):
+        operation_id = item.get("operation_id")
+        if (type(runner_id) is not int or runner_id <= 0 or not isinstance(operation_id, str)
+                or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", operation_id)):
             raise ValueError("owned runner operation required")
         detail = await admin.request("GET", f"runners/{runner_id}", missing=True)
         owned = await admin.pages(f"groups/{group_id}/runners")
@@ -189,3 +190,39 @@ async def observe_registration_groups(admin, config, targets):
             raise ValueError("runner parent isolation not verified")
     expected = expected_observations(targets)
     return {name: expected[name] for name in ("registration-product-group", "registration-qualification-groups")}
+
+
+def observe_ca_root(acm, secrets, targets, *, certificate_arn, runner_url, root_file, ca_secret_arn, ca_version):
+    """Recheck independent root, TLS liveness and the stored bundle without writing a secret.
+
+    Call with the separately verified CA-exporter identity, not the registrar.
+    No PEM, API body or private token is included in the returned observation.
+    """
+    import importlib.util
+    import ssl
+    from importlib.machinery import SourceFileLoader
+    from urllib.parse import urlsplit
+
+    import httpx
+
+    source = Path(__file__).with_name("export-runner-ca.py")
+    spec = importlib.util.spec_from_loader("registration_live_ca", SourceFileLoader("registration_live_ca", str(source)))
+    exporter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(exporter)
+    parsed = urlsplit(runner_url)
+    if (parsed.scheme != "https" or not parsed.hostname or not re.fullmatch(r"[a-zA-Z0-9.-]+", parsed.hostname)
+            or not isinstance(ca_version, str) or not ca_version
+            or not isinstance(ca_secret_arn, str) or not ca_secret_arn.startswith("arn:aws:secretsmanager:")):
+        raise ValueError("private CA target required")
+    document = acm.get_certificate(CertificateArn=certificate_arn)
+    bundle = exporter.validate_chain(document["Certificate"], document.get("CertificateChain"),
+                                     root_file, targets["approved_root_sha256"], parsed.hostname)
+    saved = secrets.get_secret_value(SecretId=ca_secret_arn, VersionId=ca_version)
+    if saved.get("VersionId") != ca_version or saved.get("SecretString") != bundle:
+        raise ValueError("stored CA bundle differs from approved chain")
+    context = ssl.create_default_context(cadata=bundle)
+    with httpx.Client(verify=context, follow_redirects=False, trust_env=False, timeout=5) as client:
+        response = client.get(runner_url.rstrip("/") + "/-/liveness")
+    if response.status_code != 200 or response.json() != {"status": "ok"}:
+        raise ValueError("private HTTPS liveness not verified")
+    return expected_observations(targets)["ca-root-verified"]

@@ -9,7 +9,18 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("gitlab_delivery", ROOT / "delivery_evidence.py")
 delivery = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(delivery)
-from registration_delivery import target_binding, check_reviewed_instance_plan, observe_registration_groups
+from registration_delivery import target_binding, check_reviewed_instance_plan, observe_registration_groups, observe_ca_root
+
+
+def test_ca_probe_refuses_non_private_target_before_any_provider_call():
+    class Forbidden:
+        def __getattr__(self, name):
+            raise AssertionError(f"provider called: {name}")
+    with pytest.raises(ValueError, match="private CA target"):
+        observe_ca_root(Forbidden(), Forbidden(), {"approved_root_sha256": "a" * 64},
+                        certificate_arn="unused", runner_url="http://example.invalid/gitlab",
+                        root_file="unused", ca_secret_arn="unused", ca_version="")
+
 
 
 def test_saved_instance_plan_refuses_unapproved_mutations_and_missing_gate():
