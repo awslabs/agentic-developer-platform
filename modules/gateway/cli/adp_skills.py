@@ -15,10 +15,24 @@ from pathlib import Path
 SOURCE = "adp-cli"
 
 
+# Byproducts a client creates by merely running the skill (Python bytecode caches
+# from scripts/plan_writer.py and scripts/publish.py). They are not user edits, so
+# they must neither change the fingerprint nor be copied into a client directory;
+# otherwise one run of the skill would block every later update as "modified".
+BYPRODUCT_DIRS = ("__pycache__",)
+BYPRODUCT_SUFFIXES = (".pyc", ".pyo")
+IGNORE_BYPRODUCTS = shutil.ignore_patterns(*BYPRODUCT_DIRS, *("*" + suffix for suffix in BYPRODUCT_SUFFIXES))
+
+
+def byproduct(path, root):
+    relative = path.relative_to(root)
+    return any(part in BYPRODUCT_DIRS for part in relative.parts) or path.suffix in BYPRODUCT_SUFFIXES
+
+
 def fingerprint(directory):
     digest = hashlib.sha256()
     for path in sorted(directory.rglob("*")):
-        if path.is_file() and path.name != ".adp-provenance.json":
+        if path.is_file() and path.name != ".adp-provenance.json" and not byproduct(path, directory):
             digest.update(path.relative_to(directory).as_posix().encode() + b"\0")
             digest.update(path.read_bytes())
     return digest.hexdigest()
@@ -63,7 +77,7 @@ def sync(client, source, home):
         staging = Path(tempfile.mkdtemp(prefix=f".adp-{name}-", dir=destination))
         backup = None
         try:
-            shutil.copytree(skill, staging, dirs_exist_ok=True)
+            shutil.copytree(skill, staging, dirs_exist_ok=True, ignore=IGNORE_BYPRODUCTS)
             (staging / ".adp-provenance.json").write_text(json.dumps({
                 "source": SOURCE, "version": manifest["version"], "sha256": fingerprint(staging)
             }) + "\n")
