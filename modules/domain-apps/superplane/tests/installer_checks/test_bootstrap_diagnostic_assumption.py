@@ -395,6 +395,62 @@ def test_context_cannot_expand_another_source_or_skip_approval(source):
 
 
 @pytest.mark.parametrize(
+    "fault", [None, "short-retention", "recreated", "too-old", "changed-event"]
+)
+def test_approved_old_source_requires_retained_complete_protected_history(
+    source, fault
+):
+    from datetime import timedelta
+
+    source.kwargs["now"] = source.kwargs["acquired_at"] + timedelta(days=2)
+    groups = [
+        {
+            "logGroupName": "/aws/eks/fixture/cluster",
+            "creationTime": 0,
+            "retentionInDays": 7,
+        }
+    ]
+    if fault == "short-retention":
+        groups[0]["retentionInDays"] = 1
+    elif fault == "recreated":
+        groups[0]["creationTime"] = int(source.kwargs["now"].timestamp() * 1000)
+    elif fault == "too-old":
+        source.kwargs["now"] = source.kwargs["acquired_at"] + timedelta(days=30)
+    elif fault == "changed-event":
+        source.events[-1]["message"] += " "
+
+    original = source.session.client
+
+    def client(*args, **kwargs):
+        delegate = original(*args, **kwargs)
+        return SimpleNamespace(
+            get_paginator=lambda operation: SimpleNamespace(
+                paginate=lambda **_: [{"logGroups": groups}]
+            )
+            if operation == "describe_log_groups"
+            else delegate.get_paginator(operation)
+        )
+
+    source.session.client = client
+    with pytest.raises(ValueError):
+        planning_recovery.source_pod(source.session, **source.kwargs)
+    if fault:
+        with pytest.raises(ValueError):
+            planning_recovery.source_pod(
+                source.session, **source.kwargs, provenance_assumption=source.context()
+            )
+        assert source.environment_calls == []
+    else:
+        _, audit = planning_recovery.source_pod(
+            source.session, **source.kwargs, provenance_assumption=source.context()
+        )
+        assert audit[contract.FIELD]["executed_stdin_verified"] is False
+        assert source.queries[-1]["endTime"] == int(
+            source.kwargs["now"].timestamp() * 1000
+        )
+
+
+@pytest.mark.parametrize(
     "fault", [None, "regress", "component", "namespace", "plan", "claim"]
 )
 def test_only_native_revocation_progress_can_advance(source, fault):

@@ -70,8 +70,8 @@ def source_pod(
     provenance_assumption=None,
 ):
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,252}", name))
-    # Only bootstrap's separately authenticated archived-history context selects
-    # this fixed window. Ordinary planning/full-original collection retains 24h.
+    # Authenticated archived history or the exact approved diagnostic manifest
+    # can identify an older bootstrap. Ordinary collection retains its 24h bound.
     require(type(historical_bootstrap) is bool and type(bootstrap_diagnostics) is bool)
     require(environment_history is None or bootstrap_diagnostics)
     if provenance_assumption is not None:
@@ -85,7 +85,12 @@ def source_pod(
             and planning_diagnostics is None
         )
         provenance_assumption.select(cluster, namespace, name, uid)
-    maximum_age = timedelta(days=30 if historical_bootstrap else 1)
+    archived_assumption = (
+        provenance_assumption is not None and acquired_at <= now - timedelta(days=1)
+    )
+    maximum_age = timedelta(
+        days=30 if historical_bootstrap or archived_assumption else 1
+    )
     require(now - maximum_age < acquired_at < now - timedelta(minutes=15))
     client = (
         session.client("logs", region_name=management_region)
@@ -94,7 +99,7 @@ def source_pod(
     )
     group = f"/aws/eks/{cluster}/cluster"
     start = acquired_at - timedelta(minutes=5)
-    if historical_bootstrap:
+    if historical_bootstrap or archived_assumption:
         groups = [
             item
             for page in client.get_paginator("describe_log_groups").paginate(
