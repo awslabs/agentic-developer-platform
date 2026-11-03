@@ -37,12 +37,14 @@ from tests.test_lifecycle_api_postgres import pytestmark  # noqa: F401
 
 
 @pytest.mark.parametrize(
-    "fault", [None, "changed-closure", "changed-budget", "rejected"]
+    "fault",
+    [None, "changed-closure", "changed-budget", "changed-assumption", "rejected"],
 )
 @pytest.mark.parametrize("legacy_terms", [False, True])
 @pytest.mark.parametrize("same_cap", [False, True])
+@pytest.mark.parametrize("assumption", [False, True])
 async def test_distinct_approver_restores_only_reviewed_budget(
-    recovery, fault, legacy_terms, same_cap
+    recovery, fault, legacy_terms, same_cap, assumption, monkeypatch
 ):
     context, _, workspace_id, initial, _ = recovery
     source = _record(initial)
@@ -150,6 +152,21 @@ async def test_distinct_approver_restores_only_reviewed_budget(
         original = dict(await db.fetchrow("SELECT * FROM operation_approvals"))
         operation = dict(await db.fetchrow("SELECT * FROM harness_operations"))
         budget = dict(await db.fetchrow("SELECT * FROM operation_budget_reservations"))
+        if assumption:
+            from harness_jobs import bootstrap_provenance_assumption
+            from harness_jobs import settled_bootstrap
+
+            closure = await settled_bootstrap.read(
+                db,
+                operation,
+                dict(await db.fetchrow("SELECT * FROM harness_operation_leases")),
+                dict(await db.fetchrow("SELECT * FROM harness_provider_call_intent")),
+            )
+            monkeypatch.setattr(
+                bootstrap_provenance_assumption,
+                "CLOSURE_SHA256",
+                settled_bootstrap.digest(closure),
+            )
     service = SettledBootstrapRecoveryService(context.sessions, context.composition)
     key = str(uuid.uuid4())
     if legacy_terms:
@@ -184,6 +201,12 @@ async def test_distinct_approver_restores_only_reviewed_budget(
         )
         assert ticket["recovery_boundary"] == "settled-bootstrap-v1"
         assert ticket["effective_max_runtime_seconds"] == 10800
+        assert ("provenance_assumption" in ticket) is assumption
+        if assumption:
+            assert ticket["provenance_assumption"]["executed_stdin_verified"] is False
+            assert (
+                "not captured in protected audit evidence" in ticket["recovery_scope"]
+            )
         assert ticket["runtime_amendment"]["kind"] == (
             "bootstrap-runtime-reauthorization-v1"
             if same_cap
@@ -201,6 +224,28 @@ async def test_distinct_approver_restores_only_reviewed_budget(
             await db.execute(
                 "UPDATE operation_budget_reservations SET max_cost_micros=max_cost_micros+1"
             )
+        elif fault == "changed-assumption":
+            from asyncpg import RaiseError
+            from harness_jobs.settled_bootstrap import review_runtime
+
+            terms = json.loads(
+                await db.fetchval(
+                    "SELECT amendment_json FROM operation_reauthorizations"
+                )
+            )
+            if assumption:
+                terms.pop("provenance_assumption")
+            else:
+                terms["provenance_assumption"] = {"executed_stdin_verified": True}
+            with pytest.raises(OperationRefused):
+                review_runtime(terms)
+            with pytest.raises(
+                RaiseError, match="reauthorization history is immutable"
+            ):
+                await db.execute(
+                    "UPDATE operation_reauthorizations SET amendment_json=$1",
+                    json.dumps(terms),
+                )
     with context.actor("approver", workspace_id):
         if fault in {"changed-closure", "changed-budget"}:
             with pytest.raises((ApprovalDenied, OperationRefused)):
@@ -218,8 +263,10 @@ async def test_distinct_approver_restores_only_reviewed_budget(
         assert dict(await db.fetchrow("SELECT * FROM operation_approvals")) == original
         assert dict(await db.fetchrow("SELECT * FROM harness_operations")) == operation
         after = dict(await db.fetchrow("SELECT * FROM operation_budget_reservations"))
-        assert after["state"] == ("confirmed" if fault is None else "retained")
-        if fault is None:
+        assert after["state"] == (
+            "confirmed" if fault in {None, "changed-assumption"} else "retained"
+        )
+        if fault in {None, "changed-assumption"}:
             for key in (
                 "max_resource_units",
                 "max_runtime_seconds",

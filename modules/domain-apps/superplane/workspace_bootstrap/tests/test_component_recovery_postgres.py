@@ -1,0 +1,285 @@
+"""Multi-delete revocation uses native SQL locks and preserves component objects."""
+
+import copy
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from harness_jobs import settled_bootstrap_repeat
+from superplane_bootstrap.component_journal import (
+    ANNOTATION,
+    component_identity,
+    component_key,
+)
+from superplane_bootstrap.component_recovery import KIND, recover_components
+from superplane_bootstrap.denied_grant import digest
+from superplane_bootstrap.errors import BootstrapRefused
+
+from installation.bootstrap_components_repeat import cleanup_revalidator
+
+from .test_acquisition_recovery_postgres import acquisition  # noqa: F401
+from .test_authority_journal_postgres import authority  # noqa: F401
+from .test_registry_postgres import database, loop, schema_ddl, server  # noqa: F401
+
+
+@pytest.fixture
+def component_source(acquisition, monkeypatch):  # noqa: F811 -- Imported PostgreSQL fixture.
+    journal, registry, backend, resources, _, _ = acquisition
+    plan, progress = journal.read()
+    progress["phase"] = "revoking"
+    # Mirror a native cleanup interrupted midway: some grants are already gone.
+    for grant in plan["grants"][-14:]:
+        progress[grant["key"]]["phase"] = "revoked"
+        resources.pop(grant["key"], None)
+    ns = plan["grants"][2]["body"]["metadata"]["name"]
+    objects, components = {}, {}
+    for kind, namespace, name in (
+        ("ServiceAccount", ns, "superplane-controller"),
+        ("Role", ns, "superplane-controller-workspace"),
+        ("RoleBinding", ns, "superplane-controller-workspace"),
+        ("ClusterRole", "", "superplane-controller-" + ns + "-cluster"),
+        ("ClusterRoleBinding", "", "superplane-controller-" + ns + "-cluster"),
+    ):
+        desired = {
+            "kind": kind,
+            "apiVersion": "v1"
+            if kind == "ServiceAccount"
+            else "rbac.authorization.k8s.io/v1",
+            "metadata": {
+                "name": name,
+                **({"namespace": namespace} if namespace else {}),
+            },
+        }
+        body = copy.deepcopy(desired)
+        body["metadata"].update(uid=kind + "-uid", annotations={ANNOTATION: "a" * 32})
+        key = component_key(body)
+        objects[key] = body
+        components[key] = {
+            "desired": desired,
+            "phase": "owned",
+            "creation": "a" * 32,
+            "identity": component_identity(body),
+        }
+    progress.update(
+        components=components,
+        component_inventory_complete=True,
+        component_inventory_mode="management",
+        management_observation={},
+        prerequisite_inventory={},
+        system_workload_baseline={},
+    )
+    with journal.fenced(recovery=True):
+        journal.write_locked(progress)
+    prior = {
+        "retained_progress": {
+            "components": copy.deepcopy(components),
+            "workspace-namespace": copy.deepcopy(progress["workspace-namespace"]),
+        }
+    }
+    # The companion Harness suite validates two real immutable closure chains.
+    # This suite isolates native SQL-fenced cleanup and its maintained revalidator.
+    closure = {"kind": "tested-by-harness-companion"}
+    monkeypatch.setattr(settled_bootstrap_repeat, "validate", lambda value: value)
+    monkeypatch.setattr(
+        settled_bootstrap_repeat, "retained_journals", lambda value: [prior]
+    )
+    monkeypatch.setattr(
+        settled_bootstrap_repeat, "journals_bound", lambda value, rows: rows[0]
+    )
+    qualification = {
+        "evidence_kind": KIND,
+        "original_authority_expired": True,
+        "issued_sessions_expired": True,
+        "operation_id": journal.binding.operation_id,
+        "org_id": journal.target.org_id,
+        "workspace_id": journal.target.workspace_id,
+        "cluster_arn": journal.target.cluster_arn,
+        "generation": journal.generation,
+        "claim": journal.claim,
+        "plan_sha256": digest(plan),
+        "revoking_progress_sha256": digest(progress),
+        "retained_plan": plan,
+        "retained_progress": progress,
+        "settled_bootstrap": closure,
+    }
+    descriptor = {
+        "operation_id": journal.binding.operation_id,
+        "source_principal": "source#1",
+        "source_key": "source-key",
+        "source_fence": 6,
+        "settled_bootstrap": closure,
+    }
+    expiry = {
+        **descriptor,
+        "original_authority_expired": True,
+        "issued_sessions_expired": True,
+        "earliest_owner_evidence_at": (
+            datetime.now(UTC) - timedelta(seconds=1)
+        ).isoformat(),
+    }
+
+    def read_snapshot():
+        return {
+            "journals": [
+                dict(
+                    journal.store.execute(
+                        "SELECT * FROM workspace_bootstrap_authority WHERE workspace_id=:workspace_id AND generation=:generation",
+                        journal.key,
+                    )[0]
+                )
+            ]
+        }
+
+    return (
+        journal,
+        registry,
+        backend,
+        resources,
+        objects,
+        qualification,
+        descriptor,
+        expiry,
+        read_snapshot,
+    )
+
+
+@pytest.mark.parametrize("acquisition", [(29, "revoke_intent", True)], indirect=True)
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "lost-delete-ack",
+        "completed-before-release",
+        "component-uid",
+        "namespace-uid",
+        "live-session",
+        "live-grant",
+        "wrong-generation",
+        "retain-marker",
+        "extra-component",
+        "revoked-regression",
+        "changed-progress-identity",
+        "residual",
+    ],
+)
+def test_partial_component_cleanup_retains_native_claim_on_any_uncertainty(
+    component_source, fault
+):
+    (
+        journal,
+        registry,
+        backend,
+        resources,
+        objects,
+        qualification,
+        descriptor,
+        expiry,
+        read_snapshot,
+    ) = component_source
+    before_objects = copy.deepcopy(objects)
+    original_namespace = copy.deepcopy(resources["workspace-namespace"])
+    before_plan, before_progress = journal.read()
+    if fault == "component-uid":
+        next(iter(objects.values()))["metadata"]["uid"] = "foreign"
+    elif fault == "namespace-uid":
+        resources["workspace-namespace"]["uid"] = "foreign"
+    elif fault == "live-session":
+        expiry["issued_sessions_expired"] = False
+    elif fault == "live-grant":
+        expiry["original_authority_expired"] = False
+    elif fault == "completed-before-release":
+        with journal.fenced(recovery=True):
+            _, progress = journal.read_locked()
+            for grant in before_plan["grants"]:
+                if grant["key"] != "workspace-namespace":
+                    progress[grant["key"]]["phase"] = "revoked"
+                    resources.pop(grant["key"], None)
+            progress.update(phase="revoked", complete=True)
+            journal.write_locked(progress)
+        qualification.pop("revoking_progress_sha256")
+        qualification.update(
+            retained_progress=progress, revoked_progress_sha256=digest(progress)
+        )
+    elif fault == "wrong-generation":
+        qualification["generation"] = "foreign"
+    elif fault in {
+        "retain-marker",
+        "extra-component",
+        "revoked-regression",
+        "changed-progress-identity",
+    }:
+        with journal.fenced(recovery=True):
+            _, progress = journal.read_locked()
+            if fault == "retain-marker":
+                progress["retain_workspace"] = False
+            elif fault == "extra-component":
+                progress["components"]["foreign"] = {}
+            elif fault == "revoked-regression":
+                progress[before_plan["grants"][-1]["key"]]["phase"] = "revoke_intent"
+            else:
+                progress[before_plan["grants"][-1]["key"]]["identity"]["uid"] = (
+                    "foreign"
+                )
+            journal.write_locked(progress)
+    elif fault == "residual":
+        backend.residual = True
+    elif fault == "lost-delete-ack":
+        # The recorded revoke intent outlived the provider's successful delete.
+        key = before_plan["grants"][4]["key"]
+        resources.pop(key)
+
+    def run():
+        revalidate = cleanup_revalidator(
+            qualification,
+            descriptor,
+            read_snapshot=read_snapshot,
+            read_expiry=lambda: copy.deepcopy(expiry),
+        )
+        return recover_components(
+            journal,
+            registry,
+            backend,
+            backend,
+            revalidate=revalidate,
+            verify_absence=lambda _: set(resources) == {"workspace-namespace"},
+            read_component=lambda desired: copy.deepcopy(
+                objects.get(component_key(desired))
+            ),
+        )
+
+    if fault not in {None, "lost-delete-ack", "completed-before-release"}:
+        with pytest.raises((BootstrapRefused, ValueError)):
+            run()
+        assert journal.store.execute(
+            "SELECT * FROM workspace_bootstrap_reservations WHERE workspace_id=:workspace_id",
+            journal.key,
+        )
+        return
+    result = run()
+    assert (
+        result["components_retained"]
+        and result["namespace_retained"]
+        and result["claim_released"]
+    )
+    assert (
+        not backend.deleted
+        if fault == "completed-before-release"
+        else len(backend.deleted) >= 12
+    )
+    assert objects == before_objects
+    assert resources == {"workspace-namespace": original_namespace}
+    stored = read_snapshot()["journals"][0]
+    plan, progress = (
+        json.loads(stored["plan_json"]),
+        json.loads(stored["progress_json"]),
+    )
+    assert (
+        plan == before_plan and progress["components"] == before_progress["components"]
+    )
+    assert progress["phase"] == "revoked" and progress["complete"] is True
+    assert "retain_workspace" not in progress
+    deleted = backend.deleted[:]
+    # Replaying a consumed cleanup cannot reacquire its released reservation.
+    with pytest.raises((BootstrapRefused, ValueError)):
+        run()
+    assert backend.deleted == deleted

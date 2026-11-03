@@ -127,3 +127,4 @@ echo "Staged ${staged} contract file(s) into ${TARGET}"
 # Exact stopped bootstrap qualification remains owned by the Superplane app.
 cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-worker-61fcfc.json" "${TARGET}/superplane-bootstrap-qualification.json"
 cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-management-worker-0025522e.json" "${TARGET}/superplane-bootstrap-management-qualification.json"
+cp -f "${REPO_ROOT}/modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-1eb49977.json" "${TARGET}/superplane-bootstrap-reader-qualification.json"

@@ -53,25 +53,37 @@ def validate_source(source):
 
 def journal_identity(row, *, grant_identity=None):
     """Validate one original 25-grant journal without altering any stored byte."""
+    return _journal_identity(row, grant_identity=grant_identity, reader=False, complete=True)
+
+
+def reader_journal_identity(row, *, complete, grant_identity=None):
+    """Distinct reader successor shape; callers also bind its prior ownership."""
+    return _journal_identity(row, grant_identity=grant_identity, reader=True, complete=complete)
+
+
+def _journal_identity(row, *, grant_identity, reader, complete):
     if grant_identity is None:
         from src.shared.domain_bootstrap_acquisition import journal_identity as grant_identity
 
     plan, progress = json.loads(row["plan_json"]), json.loads(row["progress_json"])
     grants = plan.get("grants", [])
-    require(isinstance(grants, list) and len(grants) == 25)
-    require(set(progress) == {g["key"] for g in grants} | MARKERS | {"phase", "complete"})
-    require(row["revoked"] is True and progress["phase"] == "revoked" and progress["complete"] is True)
+    require(isinstance(grants, list) and len(grants) == (29 if reader else 25))
+    require(set(progress) == {g["key"] for g in grants} | MARKERS | {"phase"} | ({"complete"} if complete else set()))
+    require(row["revoked"] is complete and progress["phase"] == ("revoked" if complete else "revoking"))
+    require(not complete or progress["complete"] is True)
     require(progress["component_inventory_complete"] is True and progress["component_inventory_mode"] == "management")
     # Validate the unchanged historical grant syntax with the existing strict
     # reader. This local projection is never persisted or emitted as acquisition
     # evidence; the identity below binds the entire component-bearing journal.
     grant_progress = {k: v for k, v in progress.items() if k not in MARKERS}
-    grant_identity({**row, "progress_json": json.dumps(grant_progress)}, complete=True)
+    grant_identity({**row, "progress_json": json.dumps(grant_progress)}, complete=complete)
     namespace = progress["workspace-namespace"]
-    require(namespace["phase"] == "granted" and namespace["identity"]["generation"] == row["generation"])
+    require(namespace["phase"] == ("adopted" if reader else "granted"))
+    require(reader or namespace["identity"]["generation"] == row["generation"])
     require(
         all(
-            progress[g["key"]].get("phase") == "revoked" and isinstance(progress[g["key"]].get("identity"), dict)
+            progress[g["key"]].get("phase") in ({"revoked"} if complete else {"granted", "revoke_intent", "revoked"})
+            and isinstance(progress[g["key"]].get("identity"), dict)
             for g in grants
             if g["key"] != "workspace-namespace"
         )
@@ -134,7 +146,7 @@ def journal_identity(row, *, grant_identity=None):
         isinstance(baseline, dict) and set(baseline) == {"version", "cluster_arn", "operation_id", "original_allocation_id", "generation", "objects"}
     )
     require(baseline["version"] == 1 and all(baseline[k] == row[k] for k in ("cluster_arn", "operation_id", "generation")))
-    require(baseline["original_allocation_id"] == grants[17]["original_allocation_id"])
+    require(baseline["original_allocation_id"] == grants[21 if reader else 17]["original_allocation_id"])
     objects = baseline["objects"]
     require(isinstance(objects, list) and 1 <= len(objects) <= 10000)
     require(
@@ -154,7 +166,7 @@ def journal_identity(row, *, grant_identity=None):
     return {
         **{k: row[k] for k in ("operation_id", "org_id", "workspace_id", "cluster_arn", "generation", "claim")},
         "plan_sha256": digest(plan),
-        "revoked_progress_sha256": digest(progress),
+        ("revoked_progress_sha256" if complete else "revoking_progress_sha256"): digest(progress),
         "retained_plan": plan,
         "retained_progress": progress,
     }
