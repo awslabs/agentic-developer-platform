@@ -188,6 +188,12 @@ def test_status_product_and_flow_use_host_run_without_laptop_session(adapter):
 
     assert status.returncode == 0, status.stderr
     assert RUN_ID in status.stdout and "Host run" in status.stdout
+    # The box has no deployment registry; host run must not print the laptop
+    # "No ADP deployment is configured" diagnostic ahead of its answer.
+    assert "No ADP deployment" not in status.stderr, status.stderr
+    status_json = command(env, "status", "--json")
+    assert status_json.returncode == 0 and json.loads(status_json.stdout) == {"mode": "host-run", "run_id": RUN_ID}
+    assert "No ADP deployment" not in status_json.stderr, status_json.stderr
     assert products.returncode == 0, products.stderr
     assert flows.returncode == 0, flows.stderr
     assert json.loads(products.stdout)["status"] == "ok"
