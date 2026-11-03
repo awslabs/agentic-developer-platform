@@ -42,6 +42,24 @@ for skill in manifest["skills"]:
 shared = source / "_shared"
 if shared.is_dir():
     shutil.copytree(shared, target / "_shared", symlinks=True)
+# The skills tell the agent to read the canonical issue-authoring guide and
+# templates from _shared/authoring/; pack them from the rules tree beside skills.
+AUTHORING = (
+    "agents/issue-authoring.md",
+    "templates/epic-issue.md",
+    "templates/developer-issue.md",
+    "templates/delivery-loop/evaluation-template.md",
+    "templates/delivery-loop/defect-template.md",
+)
+rules = source.parent / "rules"
+if rules.is_dir():
+    for relative in AUTHORING:
+        path = rules / relative
+        if not path.is_file():
+            raise SystemExit(f"missing authoring resource: {relative}")
+        target_file = target / "_shared" / "authoring" / pathlib.Path(relative).name
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target_file)
 PY
   exit 0
 fi
@@ -97,6 +115,23 @@ if shared.is_dir():
             raise SystemExit("symlinks cannot be packaged as skills")
         if path.is_file():
             files.append((path.relative_to(source).as_posix(), path.read_bytes()))
+# Canonical issue-authoring guide and templates, read by the skills from
+# _shared/authoring/ (see SKILL.md "Backlog draft"). Packed from the rules tree
+# beside the skills so the installed bundle is complete without a checkout.
+AUTHORING = (
+    "agents/issue-authoring.md",
+    "templates/epic-issue.md",
+    "templates/developer-issue.md",
+    "templates/delivery-loop/evaluation-template.md",
+    "templates/delivery-loop/defect-template.md",
+)
+rules = source.parent / "rules"
+if rules.is_dir():
+    for relative in AUTHORING:
+        path = rules / relative
+        if not path.is_file():
+            raise SystemExit(f"missing authoring resource: {relative}")
+        files.append(("_shared/authoring/" + pathlib.Path(relative).name, path.read_bytes()))
 if sum(len(body) for _, body in files) > 4 * 1024 * 1024:
     raise SystemExit("skills archive exceeds unpacked limit")
 output.mkdir(parents=True, exist_ok=True)

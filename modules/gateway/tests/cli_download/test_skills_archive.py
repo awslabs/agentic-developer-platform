@@ -179,3 +179,43 @@ def test_shipped_skills_archive_includes_scripts_templates_and_license(tmp_path)
             "skills/adp-grilling/NOTICE",
         } <= names
         assert not any("/tests/" in name or "__pycache__" in name for name in names)
+
+
+def test_archive_packs_authoring_guide_and_templates_beside_shared(tmp_path):
+    """An installed client must find the issue-authoring guide and templates in _shared/authoring/.
+
+    Found live on 2026-11-03: the first adp-flow run reported "shared bundle is
+    incomplete" because only policy.default.json and check_proposal.py were packed.
+    """
+    source = tmp_path / "skills"
+    (source / "adp-flow").mkdir(parents=True)
+    manifest = {"schema_version": 1, "skills": [{"name": "adp-flow", "clients": ["claude-code"], "invocation": "adp flow"}]}
+    (source / "MANIFEST.json").write_text(json.dumps(manifest))
+    (source / "adp-flow/SKILL.md").write_text("# Example\n")
+    (source / "_shared").mkdir()
+    (source / "_shared/policy.default.json").write_text("{}\n")
+    rules = tmp_path / "rules"
+    for relative, body in {
+        "agents/issue-authoring.md": "# guide\n",
+        "templates/epic-issue.md": "# epic\n",
+        "templates/developer-issue.md": "# story\n",
+        "templates/delivery-loop/evaluation-template.md": "# eval\n",
+        "templates/delivery-loop/defect-template.md": "# defect\n",
+    }.items():
+        (rules / relative).parent.mkdir(parents=True, exist_ok=True)
+        (rules / relative).write_text(body)
+    adp = tmp_path / "adp"
+    adp.write_text('readonly ADP_VERSION="1.0.0"\n')
+    script = Path(__file__).resolve().parents[2] / "scripts/build-skills-archive.sh"
+    result = subprocess.run(["bash", str(script), "--build", str(source), str(tmp_path / "output"), str(adp)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(tmp_path / "output/adp-skills.tar.gz") as archive:
+        names = archive.getnames()
+    for expected in (
+        "_shared/authoring/issue-authoring.md",
+        "_shared/authoring/epic-issue.md",
+        "_shared/authoring/developer-issue.md",
+        "_shared/authoring/evaluation-template.md",
+        "_shared/authoring/defect-template.md",
+    ):
+        assert expected in names, names

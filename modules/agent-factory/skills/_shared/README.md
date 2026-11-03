@@ -15,3 +15,16 @@ missing binding before registering the authored draft.
 This file is a starting bound, not authority to accept a plan. Only the engine's
 human acceptance gate can grant the proposed actions. Existing committed
 proposals remain unchanged.
+
+## Authoring guide and templates
+
+The CLI skills archive packs the canonical issue-authoring guide and templates
+into `_shared/authoring/` beside this file, so an installed client needs no
+aws-e/adp checkout:
+
+- `issue-authoring.md` (from `rules/agents/issue-authoring.md`)
+- `epic-issue.md`, `developer-issue.md` (from `rules/templates/`)
+- `evaluation-template.md`, `defect-template.md` (from `rules/templates/delivery-loop/`)
+
+In a repository checkout, read the `rules/` sources directly; they are the
+authority and these copies follow them release by release.
