@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GATEWAY_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+if [[ "${1:-}" == "--stage" ]]; then
+  SOURCE="${GATEWAY_DIR}/../agent-factory/skills"
+  TARGET="${GATEWAY_DIR}/skills-source"
+  python3 - "$SOURCE" "$TARGET" <<'PY'
+import json
+import pathlib
+import re
+import shutil
+import sys
+
+source, target = map(pathlib.Path, sys.argv[1:])
+manifest = json.loads((source / "MANIFEST.json").read_text())
+if manifest.get("schema_version") != 1 or not isinstance(manifest.get("skills"), list):
+    raise SystemExit("invalid skills manifest")
+shutil.rmtree(target, ignore_errors=True)
+target.mkdir()
+shutil.copyfile(source / "MANIFEST.json", target / "MANIFEST.json")
+for skill in manifest["skills"]:
+    name = skill.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", name):
+        raise SystemExit("invalid skill name")
+    destination = target / name
+    destination.mkdir()
+    if (source / name / "SKILL.md").is_symlink():
+        raise SystemExit("symlinks cannot be packaged as skills")
+    shutil.copyfile(source / name / "SKILL.md", destination / "SKILL.md")
+    agent = source / name / "agents/openai.yaml"
+    if agent.is_file():
+        if agent.is_symlink():
+            raise SystemExit("symlinks cannot be packaged as skills")
+        (destination / "agents").mkdir()
+        shutil.copyfile(agent, destination / "agents/openai.yaml")
+shared = source / "_shared"
+if shared.is_dir():
+    shutil.copytree(shared, target / "_shared", symlinks=True)
+PY
+  exit 0
+fi
+
+if [[ "${1:-}" != "--build" || "$#" != 4 ]]; then
+  echo "Usage: build-skills-archive.sh --stage | --build SOURCE OUTPUT ADP_SCRIPT" >&2
+  exit 1
+fi
+python3 - "$2" "$3" "$4" <<'PY'
+import hashlib
+import io
+import json
+import pathlib
+import re
+import sys
+import tarfile
+
+source, output, adp = map(pathlib.Path, sys.argv[1:])
+manifest = json.loads((source / "MANIFEST.json").read_text())
+if manifest.get("schema_version") != 1 or not isinstance(manifest.get("skills"), list):
+    raise SystemExit("invalid skills manifest")
+version = re.search(r'^readonly ADP_VERSION="([^"]+)"', adp.read_text(), re.MULTILINE)
+if not version:
+    raise SystemExit("CLI version missing")
+manifest["version"] = version.group(1)
+files = [("MANIFEST.json", (json.dumps(manifest, sort_keys=True) + "\n").encode())]
+names = set()
+for skill in manifest["skills"]:
+    if not isinstance(skill, dict):
+        raise SystemExit("invalid skills manifest entry")
+    name, clients, invocation = (skill.get(key) for key in ("name", "clients", "invocation"))
+    if (not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", name)
+            or name in names or not isinstance(clients, list) or not clients
+            or any(client not in ("codex", "claude-code") for client in clients)
+            or not isinstance(invocation, str) or not invocation.strip()):
+        raise SystemExit("invalid skills manifest entry")
+    names.add(name)
+    for path in ((source / name / "SKILL.md"), (source / name / "agents/openai.yaml")):
+        if path.is_file():
+            if path.is_symlink():
+                raise SystemExit("symlinks cannot be packaged as skills")
+            files.append(("skills/" + path.relative_to(source).as_posix(), path.read_bytes()))
+    if not (source / name / "SKILL.md").is_file():
+        raise SystemExit(f"missing skill: {name}")
+shared = source / "_shared"
+if shared.is_dir():
+    for path in sorted(shared.rglob("*")):
+        if path.is_symlink():
+            raise SystemExit("symlinks cannot be packaged as skills")
+        if path.is_file():
+            files.append((path.relative_to(source).as_posix(), path.read_bytes()))
+if sum(len(body) for _, body in files) > 4 * 1024 * 1024:
+    raise SystemExit("skills archive exceeds unpacked limit")
+output.mkdir(parents=True, exist_ok=True)
+archive_path = output / "adp-skills.tar.gz"
+with tarfile.open(archive_path, "w:gz") as archive:
+    for name, body in files:
+        entry = tarfile.TarInfo(name)
+        entry.size = len(body)
+        entry.mode = 0o644
+        archive.addfile(entry, io.BytesIO(body))
+if archive_path.stat().st_size > 1024 * 1024:
+    archive_path.unlink()
+    raise SystemExit("skills archive exceeds 1 MiB")
+digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+(output / "adp-skills.tar.gz.sha256").write_text(f"{digest}  adp-skills.tar.gz\n")
+PY

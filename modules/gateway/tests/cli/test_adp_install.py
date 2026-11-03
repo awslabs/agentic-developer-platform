@@ -544,7 +544,9 @@ class _CliDownloadHandler(BaseHTTPRequestHandler):
             else:
                 self._send(403, b"Forbidden\n")
         else:
-            if name == "command-manifest.json":
+            if name in ("adp-skills.tar.gz", "adp-skills.tar.gz.sha256"):
+                self._send(404, b"Not found\n")
+            elif name == "command-manifest.json":
                 self._send(200, b'{"schema_version":"test","commands":[{"command":"adp version"}]}\n')
             elif name == "native-host-requirements.txt":
                 self._send(200, (Path(__file__).parents[2] / "cli" / name).read_bytes())
@@ -623,6 +625,9 @@ class TestDownloadPathIsAllOrNothing:
         # A bare gateway URL was normalized to hit /api/cli/... (not /cli/...).
         assert "/api/cli/adp" in _CliDownloadHandler.seen_paths
         assert "/cli/adp" not in _CliDownloadHandler.seen_paths
+        assert "/api/cli/adp-skills.tar.gz.sha256" in _CliDownloadHandler.seen_paths
+        assert "Skills archive not served by this deployment" in result.stderr
+        assert not (prefix.parent / "skills").exists()
 
     def test_installs_manifest_as_data_not_an_executable(self, run_download_install, prefix: Path) -> None:
         with _cli_download_server("scripts") as url:

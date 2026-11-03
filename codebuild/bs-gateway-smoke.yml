@@ -22,6 +22,7 @@ phases:
       - python3 -m pip install uv==0.13.5
       - modules/gateway/scripts/stage-contracts.sh
       - bash modules/L5-services/scripts/stage-gateway.sh
+      - bash modules/gateway/scripts/build-skills-archive.sh --stage
       - cd modules/gateway
       - docker build --pull -t adp-gateway:pr-smoke .
   post_build:

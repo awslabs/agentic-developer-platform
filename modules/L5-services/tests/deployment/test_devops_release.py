@@ -240,11 +240,13 @@ def test_gateway_wheel_stage(tmp_path):
 def gateway_source_archive(tmp_path):
     source = tmp_path / "source"
     for relative in ("modules/L5-services/src", "modules/L5-services/scripts",
+                     "modules/agent-factory/skills",
                      "libs/python/adp-common",
                      "docs/l5-services/contracts/v1"):
         shutil.copytree(ROOT / relative, source / relative)
     for relative in ("modules/L5-services/pyproject.toml", "modules/gateway/Dockerfile",
                      "codebuild/bs-gateway-smoke.yml",
+                     "modules/gateway/scripts/build-skills-archive.sh",
                      "modules/gateway/scripts/stage-common-wheel.sh"):
         target = source / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -296,6 +298,9 @@ def test_gateway_smoke_stages_wheel_from_source_archive(gateway_source_archive, 
     result = run_gateway_smoke_build(gateway_source_archive, tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
     assert (tmp_path / "docker-called").is_file()
+    skills_manifest = Path("modules/agent-factory/skills/MANIFEST.json")
+    staged_manifest = gateway_source_archive / "modules/gateway/skills-source/MANIFEST.json"
+    assert staged_manifest.read_bytes() == (gateway_source_archive / skills_manifest).read_bytes()
     wheel, = (gateway_source_archive / "modules/gateway/l5-wheel").glob("*.whl")
     with zipfile.ZipFile(wheel) as archive:
         for schema in (ROOT / "docs/l5-services/contracts/v1").glob("*.json"):

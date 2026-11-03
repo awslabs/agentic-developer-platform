@@ -52,7 +52,7 @@ TOKEN_FILE="${CONFIG_DIR}/tokens.json"
 CORE_SCRIPT_NAME="bg-cognito-auth.sh"
 PROXY_SCRIPT_NAME="bg-gateway-proxy.py"
 DEPLOYMENTS_SCRIPT_NAME="adp_deployments.py"
-CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp-product.py adp-onboard.py adp-insights.py adp-service.py adp-gitlab.py adp_gitlab_auth.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py adp-mcp.py adp_mcp_config.py adp_native_test.py adp-devbox.py adp-native-credentials.py adp_private_credentials.py native-host-requirements.txt adp-native-credential-host.py adp_native_credential_handoff.py"
+CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp-product.py adp-onboard.py adp-insights.py adp-service.py adp-gitlab.py adp_gitlab_auth.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py adp-mcp.py adp_mcp_config.py adp_skills.py adp_native_test.py adp-devbox.py adp-native-credentials.py adp_private_credentials.py native-host-requirements.txt adp-native-credential-host.py adp_native_credential_handoff.py"
 
 CODEX_CONFIG_FILE="${HOME}/.codex/config.toml"
 CLAUDE_SETTINGS_FILE="${HOME}/.claude/settings.json"
@@ -1167,6 +1167,7 @@ cmd_tools_logout() {
         core logout
     fi
     cmd_mcp_unregister
+    python3 "$(adp_dir)/adp_skills.py" --remove --home "${HOME}"
     print_success "Removed adp-tools and logged out."
 }
 
@@ -1217,6 +1218,26 @@ cmd_mcp_configure() {
     print_success "Registered adp-tools for $2."
 }
 
+cmd_skills_sync() {
+    if [ "$#" -ne 2 ] || [ "$1" != "--client" ]; then
+        print_error "Usage: cmd_skills_sync --client claude-code|codex"
+        return 1
+    fi
+    local source="${ADP_HOME:-${HOME}/.adp}/skills"
+    local directory
+    directory="$(adp_dir)"
+    if [ -f "${directory}/skills/MANIFEST.json" ]; then
+        source="${directory}/skills"
+    elif [ -f "${directory%/bin}/skills/MANIFEST.json" ]; then
+        source="${directory%/bin}/skills"
+    fi
+    if [ ! -f "${source}/MANIFEST.json" ]; then
+        print_warning "Skills archive not served by this deployment; setup continues without bundled skills."
+        return 0
+    fi
+    python3 "${directory}/adp_skills.py" --client "$2" --source "${source}" --home "${HOME}"
+}
+
 cmd_codex_setup() {
     require_session
 
@@ -1235,6 +1256,7 @@ cmd_codex_setup() {
     fi
     cmd_mcp_configure --client codex --provider-port "${setup_proxy_port}"
     print_success "Wired Codex to the ADP gateway (${CODEX_CONFIG_FILE})."
+    cmd_skills_sync --client codex
     echo ""
     echo "Run it — one command, one terminal:"
     echo ""
@@ -1490,6 +1512,7 @@ cmd_claude_setup() {
     chmod 600 "${tmp}"
     mv -f "${tmp}" "${CLAUDE_SETTINGS_FILE}"
     print_success "Wired Claude Code to the ADP gateway (${CLAUDE_SETTINGS_FILE})."
+    cmd_skills_sync --client claude-code
     echo ""
     echo "Run it:"
     echo ""
@@ -1862,6 +1885,18 @@ cmd_update() {
             exit 1
         fi
         chmod +x "${dir}/adp" "${dir}/${CORE_SCRIPT_NAME}" 2>/dev/null || true
+        local skills_root
+        if [ "${dir##*/}" = "bin" ]; then skills_root="${dir%/bin}/skills"; else skills_root="${dir}/skills"; fi
+        if [ -d "${skills_root}.prev" ]; then
+            rm -rf "${skills_root}"
+            mv -f "${skills_root}.prev" "${skills_root}"
+        elif [ -f "${skills_root}.prev.absent" ]; then
+            rm -rf "${skills_root}"
+            rm -f "${skills_root}.prev.absent"
+        fi
+        if [ -f "${dir}/.adp-manifest.json.prev" ]; then
+            mv -f "${dir}/.adp-manifest.json.prev" "${dir}/.adp-manifest.json"
+        fi
         print_success "Rolled back to CLI version $(declared_version "${dir}/adp")."
         return 0
     fi

@@ -1,0 +1,155 @@
+import hashlib
+import importlib.util
+import io
+import json
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+
+import yaml
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from src.cli_download.routes import ALLOWED_SCRIPTS, router
+
+GATEWAY = Path(__file__).resolve().parents[2]
+BUILDER = GATEWAY / "scripts/build-skills-archive.sh"
+ADP = GATEWAY / "cli/adp"
+
+
+def test_smoke_build_stages_skills_from_clean_checkout(tmp_path):
+    buildspec = yaml.safe_load((GATEWAY.parents[1] / "codebuild/bs-gateway-smoke.yml").read_text())
+    commands = buildspec["phases"]["build"]["commands"]
+    stage = "bash modules/gateway/scripts/build-skills-archive.sh --stage"
+    assert stage in commands
+    assert commands.index(stage) < commands.index("cd modules/gateway")
+    assert commands.index("cd modules/gateway") < commands.index("docker build --pull -t adp-gateway:pr-smoke .")
+
+    gateway = tmp_path / "modules/gateway"
+    (gateway / "scripts").mkdir(parents=True)
+    shutil.copyfile(BUILDER, gateway / "scripts/build-skills-archive.sh")
+    source = tmp_path / "modules/agent-factory/skills"
+    (source / "adp-flow").mkdir(parents=True)
+    manifest = {"schema_version": 1, "skills": [{"name": "adp-flow", "clients": ["codex"], "invocation": "adp flow"}]}
+    (source / "MANIFEST.json").write_text(json.dumps(manifest))
+    (source / "adp-flow/SKILL.md").write_text("# Example flow\n")
+    staged = gateway / "skills-source"
+    assert not staged.exists()
+    result = subprocess.run(stage.split(), cwd=tmp_path, capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert json.loads((staged / "MANIFEST.json").read_text()) == manifest
+    assert (staged / "adp-flow/SKILL.md").read_text() == "# Example flow\n"
+    result = build(staged, tmp_path / "output")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "output/adp-skills.tar.gz").is_file()
+
+
+def build(source, destination):
+    return subprocess.run(["bash", str(BUILDER), "--build", str(source), str(destination), str(ADP)], capture_output=True, text=True, timeout=20)
+
+
+def test_archive_build_and_gateway_routes(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    manifest = {"schema_version": 1, "skills": [{"name": "adp-flow", "clients": ["claude-code", "codex"], "invocation": "adp flow"}]}
+    (source / "MANIFEST.json").write_text(json.dumps(manifest))
+    skill = source / "adp-flow"
+    (skill / "agents").mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# Example flow\n")
+    (skill / "agents/openai.yaml").write_text("interface: {}\n")
+    (source / "_shared").mkdir()
+    (source / "_shared/reference.md").write_text("# Shared\n")
+    output = tmp_path / "output"
+    result = build(source, output)
+    assert result.returncode == 0, result.stderr
+
+    archive_file = output / "adp-skills.tar.gz"
+    archive_bytes = archive_file.read_bytes()
+    checksum_bytes = (output / "adp-skills.tar.gz.sha256").read_bytes()
+    expected = hashlib.sha256(archive_bytes).hexdigest()
+    assert checksum_bytes == f"{expected}  adp-skills.tar.gz\n".encode()
+    assert len(archive_bytes) <= 1024 * 1024
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
+        names = archive.getnames()
+        assert names == ["MANIFEST.json", "skills/adp-flow/SKILL.md", "skills/adp-flow/agents/openai.yaml", "_shared/reference.md"]
+        packed = json.load(archive.extractfile("MANIFEST.json"))
+        assert packed["version"] == "1.0.0"
+        assert packed["skills"] == manifest["skills"]
+
+    monkeypatch.setitem(ALLOWED_SCRIPTS, "adp-skills.tar.gz", archive_file)
+    monkeypatch.setitem(ALLOWED_SCRIPTS, "adp-skills.tar.gz.sha256", output / "adp-skills.tar.gz.sha256")
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    client = TestClient(app)
+    for name, body, media in (
+        ("adp-skills.tar.gz", archive_bytes, "application/gzip"),
+        ("adp-skills.tar.gz.sha256", checksum_bytes, "text/plain"),
+    ):
+        response = client.get("/api/cli/" + name)
+        assert response.status_code == 200
+        assert response.content == body
+        assert response.headers["content-type"].startswith(media)
+    assert client.get("/api/cli/adp-skills-nope.tar.gz").status_code == 404
+
+
+def test_builder_rejects_invalid_skill_source(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "MANIFEST.json").write_text(
+        json.dumps({"schema_version": 1, "skills": [{"name": "../escape", "clients": ["codex"], "invocation": "adp flow"}]})
+    )
+    result = build(source, tmp_path / "output")
+    assert result.returncode != 0
+    assert "invalid skills manifest entry" in result.stderr
+    assert not (tmp_path / "output/adp-skills.tar.gz").exists()
+
+
+def test_packaged_archive_served_from_image_layout(tmp_path):
+    source = tmp_path / "skills-source"
+    source.mkdir()
+    (source / "MANIFEST.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "skills": [{"name": "adp-flow", "clients": ["codex"], "invocation": "adp flow"}],
+            }
+        )
+    )
+    (source / "adp-flow").mkdir()
+    (source / "adp-flow/SKILL.md").write_text("# ADP flow\n")
+    output = tmp_path / "generated-skills"
+    result = build(source, output)
+    assert result.returncode == 0, result.stderr
+
+    gateway = tmp_path / "gateway"
+    cli = gateway / "cli"
+    cli.mkdir(parents=True)
+    for name in ("adp-skills.tar.gz", "adp-skills.tar.gz.sha256"):
+        shutil.copyfile(output / name, cli / name)
+    route_file = gateway / "src/cli_download/routes.py"
+    route_file.parent.mkdir(parents=True)
+    shutil.copyfile(GATEWAY / "src/cli_download/routes.py", route_file)
+    spec = importlib.util.spec_from_file_location("packaged_cli_routes", route_file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.ALLOWED_SCRIPTS["adp-skills.tar.gz"] == cli / "adp-skills.tar.gz"
+    assert module.ALLOWED_SCRIPTS["adp-skills.tar.gz.sha256"] == cli / "adp-skills.tar.gz.sha256"
+    assert ("COPY --from=builder /app/generated-skills/adp-skills.tar.gz /app/generated-skills/adp-skills.tar.gz.sha256 cli/") in (
+        GATEWAY / "Dockerfile"
+    ).read_text()
+
+    app = FastAPI()
+    app.include_router(module.router, prefix="/api")
+    with TestClient(app) as client:
+        archive = client.get("/api/cli/adp-skills.tar.gz")
+        checksum = client.get("/api/cli/adp-skills.tar.gz.sha256")
+        assert archive.status_code == checksum.status_code == 200
+        digest = hashlib.sha256(archive.content).hexdigest()
+        assert checksum.text == f"{digest}  adp-skills.tar.gz\n"
+        with tarfile.open(fileobj=io.BytesIO(archive.content), mode="r:gz") as package:
+            assert json.load(package.extractfile("MANIFEST.json"))["version"] == "1.0.0"
+            assert package.extractfile("skills/adp-flow/SKILL.md").read() == b"# ADP flow\n"
+
+        (cli / "adp-skills.tar.gz.sha256").unlink()
+        assert client.get("/api/cli/adp-skills.tar.gz.sha256").status_code == 404

@@ -35,6 +35,7 @@ screen, including rendering "unknown" as unknown rather than as a failure.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -103,7 +104,7 @@ SUBCODE_MESSAGES = {
 
 # The bounded default check set. Each is a READ of configuration or own-scope
 # state. `models` and `agents` resolve readiness, never invoke anything.
-ALL_CHECKS = ("auth", "api", "budget", "models", "agents")
+ALL_CHECKS = ("auth", "api", "budget", "models", "agents", "skills")
 
 # Anything matching these is never printed, in any mode, at any verbosity. The
 # doctor's output is pasted into tickets and chat by people trying to get help,
@@ -433,12 +434,35 @@ def _document_or_empty(client):
         return {}, "unavailable"
 
 
+def check_skills(client):
+    directory = Path(__file__).resolve().parent
+    candidates = [directory / "skills/MANIFEST.json"]
+    if directory.name == "bin":
+        candidates.append(directory.parent / "skills/MANIFEST.json")
+    candidates.append(Path(os.environ.get("ADP_HOME", str(Path.home() / ".adp"))) / "skills/MANIFEST.json")
+    manifest_path = next((path for path in candidates if path.is_file()), None)
+    if manifest_path is None:
+        return {"state": UNKNOWN, "finding": "Skills archive not installed.", "next": "adp update"}
+    try:
+        skills_version = json.loads(manifest_path.read_text())["version"]
+        declared = re.search(r'^readonly ADP_VERSION="([^"]+)"', (directory / "adp").read_text(), re.MULTILINE)
+        if not isinstance(skills_version, str) or not declared:
+            raise ValueError("invalid version metadata")
+    except (OSError, ValueError, KeyError):
+        return {"state": UNKNOWN, "finding": "Skills version unreadable.", "next": "adp update"}
+    cli_version = declared.group(1)
+    if skills_version != cli_version:
+        return {"state": "failed", "finding": f"{skills_version} (drift from CLI {cli_version})", "next": "adp update"}
+    return {"state": "ok", "finding": f"{skills_version} (matches CLI)"}
+
+
 CHECKS = {
     "auth": check_auth,
     "api": check_api,
     "budget": check_budget,
     "models": check_models,
     "agents": check_agents,
+    "skills": check_skills,
 }
 
 

@@ -41,6 +41,11 @@ COPY security/stdlib /tmp/gateway-stdlib-security/
 RUN python /tmp/gateway-stdlib-security/apply.py --verify-only --manifest-file manifest-3.13.16.json \
     && python /tmp/gateway-stdlib-security/check.py
 
+COPY skills-source/ /app/skills-source/
+COPY scripts/build-skills-archive.sh /app/build-skills-archive.sh
+COPY cli/adp /app/skills-cli-version
+RUN bash /app/build-skills-archive.sh --build /app/skills-source /app/generated-skills /app/skills-cli-version
+
 # Runtime stage
 FROM public.ecr.aws/docker/library/python:3.13.16-slim@sha256:bb2988715db2cf7ace7b53f38f3cffbef7c7046a656bee66245eb0ed386e2e81
 
@@ -122,6 +127,7 @@ COPY .l5-release/ l5-release/
 # (src/cli_download/routes.py), which reads bg-cognito-auth.sh off disk. Without this
 # the route 404s in the image while working fine locally.
 COPY cli/ cli/
+COPY --from=builder /app/generated-skills/adp-skills.tar.gz /app/generated-skills/adp-skills.tar.gz.sha256 cli/
 
 # Everything above needed privilege (apt-get, the RDS bundle fetch, the contract
 # self-check). Everything the container actually RUNS is below this line, so the

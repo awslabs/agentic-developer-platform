@@ -113,6 +113,15 @@ Setup merges ADP settings into `~/.codex/config.toml` or
 `~/.claude/settings.json`, preserving unrelated settings. It uses your existing
 ADP session. Setting up a second tool does not require another login.
 
+The installer also downloads and verifies the skills archive into
+`~/.adp/skills/`. Each setup command copies skills intended for that client into
+`~/.codex/skills/` or `~/.claude/skills/` and marks each ADP-owned directory.
+Re-running setup refreshes unchanged ADP skills, but leaves directories without
+an ADP marker or with local changes untouched and prints their paths. If an
+older deployment does not serve a skills archive, setup notes this and
+continues without installing skills. The CLI may include no skills until a
+deployment publishes them.
+
 Arguments after a launcher go to that tool:
 
 ```bash
@@ -240,9 +249,17 @@ because the refresh session expired, run `adp login` again.
 
 `adp update` downloads from the configured gateway. `adp update --to 1.0.0`
 requires that exact version to be served; it is not a historical release
-catalog. `adp update --rollback` restores the previous local executable copies,
-leaving session data in place. `--rollback --to VERSION` checks that the locally
-saved previous version matches.
+catalog. The update also refreshes the verified skills archive; re-run
+`adp codex setup` or `adp claude setup` to copy updated skills into either
+client. `adp doctor --checks skills` compares the archive version with the CLI
+version and reports drift. `adp update --rollback` restores the previous local
+executables and skills archive, leaving session data in place. The option
+`--rollback --to VERSION` checks that the locally saved previous version matches.
+
+`adp tools logout` removes only unchanged skills marked as ADP-owned from both
+clients, preserving unmarked or locally modified skill directories. It also
+unregisters ADP tool configuration and revokes an active session; use
+`adp logout` instead to clear local session data without removing client skills.
 
 To uninstall, use the downloaded installer and the same prefix used to install:
 

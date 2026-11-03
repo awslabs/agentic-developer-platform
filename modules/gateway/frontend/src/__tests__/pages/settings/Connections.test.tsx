@@ -323,13 +323,20 @@ describe('Connections Page', () => {
     });
 
     it('distinguishes a connected pointer with agent access disabled', async () => {
-      vi.mocked(listCredentials).mockResolvedValue([{
-        id: 'pointer', scope: 'user', service: 'slack', credential_type: 'oauth_token',
-        provider: 'agentcore-identity', agent_consent: false, scopes: { oauth_scopes: ['users:read'] },
-      }] as never);
+      let finishLoading!: () => void;
+      const loading = new Promise<void>((resolve) => { finishLoading = resolve; });
+      vi.mocked(listCredentials).mockImplementation(async () => {
+        await loading;
+        return [{
+          id: 'pointer', scope: 'user', service: 'slack', credential_type: 'oauth_token',
+          provider: 'agentcore-identity', agent_consent: false, scopes: { oauth_scopes: ['users:read'] },
+        }] as never;
+      });
       renderConnections();
       const accounts = await screen.findByRole('region', { name: 'Service connections' });
-      expect(accounts).toHaveTextContent('SlackConnected');
+      expect(accounts).toHaveTextContent('Loading third-party connections…');
+      finishLoading();
+      await waitFor(() => expect(accounts).toHaveTextContent('SlackConnected'));
       expect(screen.getByRole('checkbox', { name: 'Allow agents to use Slack' })).not.toBeChecked();
       expect(screen.queryByRole('button', { name: 'Re-consent Slack test-channel posting' })).not.toBeInTheDocument();
     });
