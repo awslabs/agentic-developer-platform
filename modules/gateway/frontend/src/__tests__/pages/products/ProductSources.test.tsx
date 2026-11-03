@@ -38,6 +38,22 @@ beforeEach(() => {
 const renderPicker = () => render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} /></MemoryRouter>);
 
 describe('Product sources', () => {
+  it('shows one delivery home row and the planning caveat for two bound GitHub repositories', async () => {
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [
+      { id: 'binding-one', project_id: 'project-1', status: 'healthy', selection: { kind: 'repository', provider: 'github', namespace: 'github', native_id: '101' } },
+      { id: 'binding-two', project_id: 'project-1', status: 'healthy', selection: { kind: 'repository', provider: 'github', namespace: 'github', native_id: '102' } },
+    ] });
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} profile={{
+      delivery_home_repository: { provider: 'github', repository: 'example/planning', repository_id: 101 },
+      delivery_home_implied: false,
+    }} /></MemoryRouter>);
+    await screen.findByText('repository: 102 · healthy');
+    const home = screen.getByLabelText('Delivery home');
+    expect(within(home).getByText('Delivery home repository:').parentElement).toHaveTextContent('Delivery home repository: example/planning');
+    expect(within(home).getByText('Changing the home moves future epics, not existing ones.')).toBeInTheDocument();
+    expect(screen.getAllByLabelText('Delivery home')).toHaveLength(1);
+  });
+
   it.each(['connected', 'empty', 'unavailable'])('offers Add connection when existing connections are %s', async (state) => {
     if (state === 'empty') vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     if (state === 'unavailable') vi.mocked(listProductSources).mockRejectedValue(new Error('Unavailable'));

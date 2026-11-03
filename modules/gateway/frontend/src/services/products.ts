@@ -66,6 +66,8 @@ export interface ProductProfile {
   product_id: string;
   project_id: string;
   revision: number;
+  delivery_home_repository?: { provider: 'github'; repository: string; repository_id: number } | null;
+  delivery_home_implied?: boolean;
   progress?: { completed: number; applicable: number; percentage: number; maturity: string };
   peer_availability?: Record<'context' | 'l5', { status: 'unavailable'; reason: 'integration_deferred'; message: string }>;
   project?: { id: string; name: string; owner_user_id: string };

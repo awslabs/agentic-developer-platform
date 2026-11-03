@@ -1,5 +1,6 @@
 """Minimal Product create and scoped profile reads."""
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -9,10 +10,12 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
+import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from jwt.exceptions import PyJWTError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import and_, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -121,6 +124,13 @@ class LifecycleRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=10000)
 
 
+class DeliveryHomeRepository(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: Literal["github"]
+    repository: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", max_length=250)
+    repository_id: int = Field(gt=0)
+
+
 class ProductPatch(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(default=None, min_length=1, max_length=200)
@@ -132,6 +142,7 @@ class ProductPatch(BaseModel):
     team_id: str | None = Field(default=None, min_length=1, max_length=255)
     domain: str | None = Field(default=None, min_length=1, max_length=200)
     goals: list[str] | None = Field(default=None, max_length=100)
+    delivery_home_repository: DeliveryHomeRepository | None = None
 
     @field_validator("intended_users")
     @classmethod
@@ -167,6 +178,9 @@ def profile(product: Product, project: Project) -> dict:
         "product_id": product.id,
         "project_id": project.id,
         "revision": product.revision,
+        "delivery_home_repository": product.delivery_home_repository,
+        "delivery_home_implied": False,
+        "product_provenance": product.provenance,
         "product": {
             "name": product.name,
             "purpose": product.purpose,
@@ -194,6 +208,88 @@ def profile(product: Product, project: Project) -> dict:
     }
 
 
+async def implied_delivery_home(db: AsyncSession, actor: TokenContext, product: Product, service_grant=None) -> dict | None:
+    bindings = await product_github_bindings(db, product)
+    if any(not binding.native_id.isascii() or not binding.native_id.isdecimal() for binding in bindings):
+        return None
+    repositories = {int(binding.native_id): binding for binding in bindings}
+    if len(repositories) != 1:
+        return None
+    for binding in bindings:
+        home = await verified_delivery_home(db, actor, binding, service_grant)
+        if home is not None:
+            return home
+    return None
+
+
+async def delivery_home_connection(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, service_grant=None):
+    from src.products.source_routes import connection_access, service_visible_bindings
+    from src.shared.models.vault import ChannelTenantMap
+
+    if actor.account_type == "service":
+        if service_grant is None or binding.id not in {item.id for item in await service_visible_bindings(db, service_grant)}:
+            return None
+        return await db.get(ChannelTenantMap, binding.installation_id)
+    return await connection_access(db, actor, binding)
+
+
+async def verified_delivery_home(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, service_grant=None) -> dict | None:
+    from src.admin.connections.github_client import GitHubAppClient
+    from src.admin.connections.service import _get_github_app_credentials
+
+    if not binding.installation_id or not binding.native_id.isascii() or not binding.native_id.isdecimal():
+        return None
+    connection = await delivery_home_connection(db, actor, binding, service_grant)
+    if connection is None or not binding.installation_id or not str(connection.installation_id).isdecimal():
+        return None
+    app_id, private_key = await asyncio.to_thread(_get_github_app_credentials)
+    if not app_id or not private_key:
+        return None
+    client = GitHubAppClient(app_id, private_key)
+    try:
+        async with asyncio.timeout(10):
+            repository = await client.get_installation_repository(int(connection.installation_id), int(binding.native_id))
+        owner = repository.get("owner") or {}
+        name = repository.get("full_name")
+        if (
+            str(repository.get("id")) != str(int(binding.native_id))
+            or str(owner.get("id")) != binding.namespace
+            or connection.provider_scope_id not in (binding.namespace, owner.get("login"))
+            or not isinstance(name, str)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", name)
+            or name != f"{owner.get('login')}/{repository.get('name')}"
+        ):
+            return None
+        return {"provider": "github", "repository": name, "repository_id": int(binding.native_id)}
+    except (TimeoutError, httpx.HTTPError, PyJWTError, ValueError, TypeError):
+        return None
+    finally:
+        await client.aclose()
+
+
+async def product_github_bindings(db: AsyncSession, product: Product, exclude_project_id: str | None = None) -> list[ProductSourceBinding]:
+    query = (
+        select(ProductSourceBinding)
+        .join(
+            ProductProjectBinding,
+            (ProductProjectBinding.tenant_id == ProductSourceBinding.tenant_id)
+            & (ProductProjectBinding.project_id == ProductSourceBinding.project_id),
+        )
+        .where(
+            ProductProjectBinding.tenant_id == product.tenant_id,
+            ProductProjectBinding.product_id == product.id,
+            ProductProjectBinding.valid_to.is_(None),
+            ProductSourceBinding.kind == "repository",
+            ProductSourceBinding.provider == "github",
+            ProductSourceBinding.unlinked_at.is_(None),
+            ProductSourceBinding.status != "revoked",
+        )
+    )
+    if exclude_project_id is not None:
+        query = query.where(ProductProjectBinding.project_id != exclude_project_id)
+    return (await db.scalars(query)).all()
+
+
 async def projected_profile(
     db: AsyncSession,
     actor: TokenContext,
@@ -214,6 +310,24 @@ async def projected_profile(
     result["configuration"] = projected.configuration
     result["provenance"] = projected.provenance
     result["progress"] = profile_progress(product, projected, now=observed_now, source_evidence=evidence)
+    if result.get("delivery_home_repository") is not None:
+        home_id = result["delivery_home_repository"]["repository_id"]
+        for binding in await product_github_bindings(db, product):
+            if (
+                binding.native_id.isascii()
+                and binding.native_id.isdecimal()
+                and int(binding.native_id) == home_id
+                and await delivery_home_connection(db, actor, binding, service_grant) is not None
+            ):
+                break
+        else:
+            result["delivery_home_repository"] = None
+            result["delivery_home_implied"] = False
+    elif result["revision"] == product.revision and product.delivery_home_repository is None:
+        home = await implied_delivery_home(db, actor, product, service_grant)
+        if home is not None:
+            result["delivery_home_repository"] = home
+            result["delivery_home_implied"] = True
     return result
 
 
@@ -403,7 +517,7 @@ async def update_product(
     if not KEY_PATTERN.fullmatch(idempotency_key) or not 1 <= expected_revision <= 9007199254740991:
         raise HTTPException(422, detail={"code": "validation_error"})
     fields = patch.model_dump(exclude_unset=True)
-    if not fields or any(value is None for field, value in fields.items() if field not in {"domain", "team_id"}):
+    if not fields or any(value is None for field, value in fields.items() if field not in {"domain", "team_id", "delivery_home_repository"}):
         raise HTTPException(422, detail={"code": "validation_error"})
     body = {"product_id": product_id, "project_id": project_id, "expected_revision": expected_revision, "patch": fields}
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -444,6 +558,15 @@ async def update_product(
 
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision", "conflict_paths": await conflict_paths()})
+    home = fields.get("delivery_home_repository")
+    if home is not None:
+        bindings = await product_github_bindings(db, product)
+        binding = next(
+            (item for item in bindings if item.native_id.isascii() and item.native_id.isdecimal() and int(item.native_id) == home["repository_id"]),
+            None,
+        )
+        if binding is None or await verified_delivery_home(db, actor, binding) != home:
+            raise HTTPException(422, detail={"code": "delivery_home_not_bound"})
     changed = {field: value for field, value in fields.items() if getattr(product, field) != value}
     if "owner_user_id" in changed or "team_id" in changed:
         access = AccessControl(db)
@@ -489,6 +612,16 @@ async def update_product(
         response.headers["Cache-Control"] = "no-store"
         return await projected_profile(db, actor, product, project, result)
     now = utcnow()
+    if "delivery_home_repository" in changed:
+        changed["provenance"] = [
+            *(product.provenance or []),
+            {
+                "path": "/product/delivery_home_repository",
+                "actor_id": member.id,
+                "recorded_at": now.isoformat().replace("+00:00", "Z"),
+                "revision": expected_revision + 1,
+            },
+        ]
     applied = await db.execute(
         update(Product)
         .where(Product.tenant_id == actor.org_id, Product.id == product_id, Product.revision == expected_revision, Product.archived_at.is_(None))
@@ -522,7 +655,7 @@ async def update_product(
         revision=product.revision,
         actor_id=member.id,
         operation_id=operation.id,
-        changed_paths=[f"/product/{field}" for field in changed],
+        changed_paths=[f"/product/{field}" for field in changed if field != "provenance"],
         snapshot={**result, **await scoped_snapshots(db, product)},
     )
     db.add(operation)
@@ -1408,6 +1541,24 @@ async def binding_mutation(
         if applied.rowcount != 1:
             raise HTTPException(412, detail={"code": "stale_revision"})
         await db.refresh(product)
+    clear_home = False
+    if operation_name == "unbindProject" and product.delivery_home_repository is not None:
+        remaining_sources = await product_github_bindings(db, product, exclude_project_id=project_id)
+        home_id = product.delivery_home_repository["repository_id"]
+        clear_home = not any(
+            source.native_id.isascii() and source.native_id.isdecimal() and int(source.native_id) == home_id for source in remaining_sources
+        )
+        if clear_home:
+            product.delivery_home_repository = None
+            product.provenance = [
+                *(product.provenance or []),
+                {
+                    "path": "/product/delivery_home_repository",
+                    "actor_id": member.id,
+                    "recorded_at": now.isoformat().replace("+00:00", "Z"),
+                    "revision": product.revision,
+                },
+            ]
     if new_project_name is not None:
         db.add(project)
         await db.flush()
@@ -1457,7 +1608,7 @@ async def binding_mutation(
                 revision=product.revision,
                 actor_id=member.id,
                 operation_id=operation.id,
-                changed_paths=["/project/binding"],
+                changed_paths=["/project/binding", "/product/delivery_home_repository"] if clear_home else ["/project/binding"],
                 snapshot=profile(product, project) if operation_name == "unbindProject" else result,
                 relationship_versions=[],
                 recorded_at=now,

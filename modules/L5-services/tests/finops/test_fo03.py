@@ -175,9 +175,8 @@ async def test_terminal_recovery(tmp_path, monkeypatch, terminal_state, native_a
                     org_id=scope["tenant_id"], user_id="owner-example", account_type="human"),
                     publish=publish)
 
-                async def profile(product_id, project_id):
+                async def authorize_product_scope(product_id, project_id):
                     assert (product_id, project_id) == (scope["product_id"], scope["project_id"])
-                    return {}
 
                 async def relationship(product_id, project_id):
                     assert (product_id, project_id) == (scope["product_id"], scope["project_id"])
@@ -188,7 +187,7 @@ async def test_terminal_recovery(tmp_path, monkeypatch, terminal_state, native_a
                     assert all(run.tenant_id == scope["tenant_id"] for run in runs)
                     return runs
 
-                backend.profile = profile
+                backend._authorize_product_scope = authorize_product_scope
                 backend.relationship = relationship
                 backend.run_source_rights = source_rights
                 app = FastAPI()
@@ -695,9 +694,8 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
                             org_id=scope["tenant_id"], user_id="owner-example", account_type="human"),
                             publish=publish, finops_authority=authority)
 
-                        async def profile(product_id, project_id):
+                        async def authorize_product_scope(product_id, project_id):
                             assert (product_id, project_id) == (scope["product_id"], scope["project_id"])
-                            return {}
 
                         async def relationship(product_id, project_id):
                             assert (product_id, project_id) == (scope["product_id"], scope["project_id"])
@@ -708,7 +706,7 @@ async def _submit_recovery_scenario(tmp_path, monkeypatch, caplog, lose_turn_id,
                             assert all(run.tenant_id == scope["tenant_id"] for run in runs)
                             return runs
 
-                        backend.profile = profile
+                        backend._authorize_product_scope = authorize_product_scope
                         backend.relationship = relationship
                         backend.run_source_rights = source_rights
                         app = FastAPI()

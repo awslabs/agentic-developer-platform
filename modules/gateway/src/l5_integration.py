@@ -2011,7 +2011,7 @@ class GatewayConfigurationBackend:
         if service_id == "transform":
             await self.current(product_id, project_id, service_id)
         else:
-            await self.profile(product_id, project_id)
+            await self._authorize_product_scope(product_id, project_id)
         relationship = await self.relationship(product_id, project_id)
         if relationship is None:
             raise HTTPException(404, detail={"code": "not_found"})
@@ -2358,19 +2358,23 @@ class GatewayConfigurationBackend:
             verification_reader=self.admission_reader(verified, original.input),
         )
 
-    async def profile(self, product_id: str, project_id: str) -> dict:
-        if self.actor.account_type == "service":
-            grant, _, _ = await _product_call(
-                product_routes.scoped_product(
-                    self.db,
-                    self.actor,
-                    product_id,
-                    project_id,
-                    self.delegation_id,
-                )
+    async def _authorize_product_scope(self, product_id: str, project_id: str) -> None:
+        grant, _, _ = await _product_call(
+            product_routes.scoped_product(
+                self.db,
+                self.actor,
+                product_id,
+                project_id,
+                self.delegation_id,
             )
+        )
+        if self.actor.account_type == "service":
             self.grant = grant
             self.store = ConfigurationStore(self.db, grant.tenant_id, grant.created_by)
+
+    async def profile(self, product_id: str, project_id: str) -> dict:
+        if self.actor.account_type == "service":
+            await self._authorize_product_scope(product_id, project_id)
         return await _product_call(
             product_routes.get_profile(
                 product_id,

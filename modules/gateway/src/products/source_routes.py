@@ -19,7 +19,7 @@ from src.product_onboarding.routes import fingerprint, headers, preconditions
 from src.product_onboarding.source_discovery import connection_actor
 from src.products.configuration import normalize_environments
 from src.products.models import Product, ProductChange, ProductOperation, ProductSourceBinding, Project
-from src.products.routes import profile, require_profile_admission, scoped_product, scoped_snapshots
+from src.products.routes import product_github_bindings, profile, require_profile_admission, scoped_product, scoped_snapshots
 from src.products.verification import observe_binding
 from src.products.verification_operations import _aware, operation_view, tombstone_binding
 from src.shared.database import get_db
@@ -951,6 +951,35 @@ async def unlink_binding(
     if product.revision != expected_revision:
         raise HTTPException(412, detail={"code": "stale_revision"})
     now = utcnow()
+    home = product.delivery_home_repository
+    clear_home = (
+        home is not None
+        and binding.kind == "repository"
+        and binding.provider == "github"
+        and binding.native_id.isascii()
+        and binding.native_id.isdecimal()
+        and int(binding.native_id) == home.get("repository_id")
+    )
+    if clear_home:
+        remaining_sources = await product_github_bindings(db, product)
+        clear_home = not any(
+            source.id != binding.id and source.native_id.isascii() and source.native_id.isdecimal() and int(source.native_id) == home["repository_id"]
+            for source in remaining_sources
+        )
+    values = {"revision": expected_revision + 1, "updated_at": now}
+    if clear_home:
+        values["delivery_home_repository"] = None
+        values["provenance"] = [
+            *(product.provenance or []),
+            {
+                "path": "/product/delivery_home_repository",
+                "actor_id": member.id,
+                "recorded_at": now.isoformat().replace("+00:00", "Z"),
+                "revision": expected_revision + 1,
+                "reason": "source_unbound",
+                "binding_id": binding.id,
+            },
+        ]
     applied = await db.execute(
         update(Product)
         .where(
@@ -959,7 +988,7 @@ async def unlink_binding(
             Product.revision == expected_revision,
             Product.archived_at.is_(None),
         )
-        .values(revision=expected_revision + 1, updated_at=now)
+        .values(**values)
     )
     if applied.rowcount != 1:
         await db.rollback()
@@ -1003,7 +1032,7 @@ async def unlink_binding(
             revision=product.revision,
             actor_id=member.id,
             operation_id=operation.id,
-            changed_paths=["/bindings"],
+            changed_paths=["/bindings", "/product/delivery_home_repository"] if clear_home else ["/bindings"],
             snapshot={**profile(product, project), **await scoped_snapshots(db, product)},
         )
     )

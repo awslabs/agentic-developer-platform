@@ -3,6 +3,8 @@
 import pytest
 from sqlalchemy import create_engine, inspect, text
 
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, upgrade
 from tests.migrations.head_contract import GATEWAY_HEAD, HEAD_DOWNGRADE_REFUSAL
@@ -21,8 +23,10 @@ def test_collection_and_service_parents_are_preserved():
 
 def test_current_head_preserves_existing_downgrade_refusal():
     scripts = ScriptDirectory(str(GATEWAY_ROOT / "alembic"))
-    with pytest.raises(RuntimeError, match=f"^{HEAD_DOWNGRADE_REFUSAL}$"):
-        scripts.get_revision("head").module.downgrade()
+    context = MigrationContext.configure(dialect_name="postgresql", opts={"as_sql": True})
+    with Operations.context(context), pytest.raises(RuntimeError, match=f"^{HEAD_DOWNGRADE_REFUSAL}$"):
+        for revision in scripts.iterate_revisions("head", "169_atlassian_system"):
+            revision.module.downgrade()
 
 
 @pytest.mark.parametrize("parent", ["167_connector_installation", "168_merge_security_wa"])

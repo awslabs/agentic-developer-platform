@@ -7,9 +7,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { LineIcon } from '@/components/ui/LineIcon';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
-import { bindProductSource, confirmRepository, getProduct, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
+import { bindProductSource, confirmRepository, getProduct, inspectProductSource, listProductSources, listSourceBindings, previewRepository, productReceipt, repositoryOptions, startOnboarding, type ProductProfile, type ProductSource, type RepositoryPlan, type SourceBinding, type SourceResource } from '@/services/products';
 
-type Props = { productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced' };
+type Props = { productId: string; projectId: string; onSaved: () => void; section?: 'basic' | 'advanced'; profile?: Pick<ProductProfile, 'delivery_home_repository' | 'delivery_home_implied'> };
 
 const connectionKey = (source: ProductSource) => `connection:${source.connection_ref.kind}:${source.connection_ref.id}`;
 const resourceKey = (resource: SourceResource) => `resource:${resource.kind}:${resource.namespace}:${resource.native_id}`;
@@ -39,7 +39,7 @@ function providerLabel(provider: string) {
 
 const sourceLabel = (source: ProductSource) => /^\d+$/.test(source.label) ? `${providerLabel(source.provider)} connection` : source.label;
 
-export default function ProductSources({ productId, projectId, onSaved, section }: Props) {
+export default function ProductSources({ productId, projectId, onSaved, section, profile }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedService = searchParams.get('connection_setup');
   const scope = `${productId}:${projectId}`;
@@ -431,6 +431,11 @@ export default function ProductSources({ productId, projectId, onSaved, section 
       <button type="button" disabled={busy} onClick={() => void createRepository()}>Confirm and create this repository</button>
     </div>}
     {bindings.length > 0 && <details><summary>Linked source details</summary>{bindings.map((binding) => <p key={binding.id}>{binding.selection ? `${binding.selection.kind}: ${binding.selection.native_id}` : 'Restricted source'} · {binding.status}</p>)}</details>}
+
+    {profile && <div aria-label="Delivery home">
+      <p><strong>Delivery home repository:</strong> {profile.delivery_home_repository?.repository ?? 'Not set'}{profile.delivery_home_implied && ' (implied)'}</p>
+      <p>Changing the home moves future epics, not existing ones.</p>
+    </div>}
 
     <button type="button" onClick={() => void load()}>Refresh sources</button>
     {section !== 'advanced' && !addingConnection && <JiraContextSources key={`${scope}:${jiraRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} />}
