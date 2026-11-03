@@ -1731,6 +1731,27 @@ def test_an_unreachable_dry_run_prevents_registration_and_approval(server, tmp_p
     assert all(path.endswith("/preview") for method, path, _ in server.received if method == "POST")
 
 
+def test_a_refused_dry_run_names_the_field_instead_of_blaming_the_gateway(server, tmp_path):
+    """HTTP 422 is an answer about the document. Reporting it as "upgrade the
+    gateway" (2026-11-03: an integer `spec_revision`) hid the one fact the author
+    needed; nothing is registered either way."""
+    engine_on(server)
+    route(
+        server,
+        "POST",
+        "/api/orchestration/flows/drafts/preview",
+        {"detail": [{"type": "string_type", "loc": ["body", "spec_revision"], "msg": "Input should be a valid string", "input": 5}]},
+        status=422,
+    )
+    _draft_flow(server)
+    code, result = run_cli(["create", "--file", str(_plan_file(tmp_path)), "--yes", "--expect-plan-hash", CURRENT_HASH])
+    assert code == 4
+    assert result["error"]["code"] == "preview_refused"
+    assert "spec_revision: Input should be a valid string" in result["error"]["message"]
+    assert "Upgrade the gateway" not in result["error"]["message"]
+    assert all(path.endswith("/preview") for method, path, _ in server.received if method == "POST")
+
+
 def test_the_preview_says_which_waves_run_at_the_same_time(server, tmp_path):
     """Concurrency is the fact a node list cannot express, and it drives blast radius.
 

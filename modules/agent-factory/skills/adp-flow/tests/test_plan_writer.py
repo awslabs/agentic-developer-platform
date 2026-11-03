@@ -53,6 +53,19 @@ def test_missing_story_binding_fails_without_writes(published_plan, field):
     assert not (directory / "README.md").exists()
 
 
+@pytest.mark.parametrize("revision", [5, "", None, "has space"])
+def test_spec_revision_must_be_a_string_and_is_refused_without_writes(published_plan, revision):
+    """The gateway's proposal schema takes a non-empty string; a Dev Box run that
+    copied the Product's integer revision was refused with HTTP 422 (2026-11-03)."""
+    directory, facts_path, facts = published_plan
+    facts["spec_revision"] = revision
+    facts_path.write_text(json.dumps(facts))
+    with pytest.raises(ValueError, match="spec_revision must be a non-empty string"):
+        WRITER.write_plan(directory, facts_path)
+    assert not (directory / "proposal.authored.json").exists()
+    assert not (directory / "policy-intent.json").exists()
+
+
 def test_story_repositories_follow_ledger_and_include_home(published_plan):
     directory, facts_path, facts = published_plan
     intent = WRITER.load_intent(directory / "intent.md")

@@ -126,6 +126,11 @@ def build_plan(intent: dict, ledger: dict, facts: dict) -> tuple[dict, dict, str
     edges.extend({"from_address": addresses[source], "to_address": addresses[target]} for source, target in intent.get("edges", []))
     if not facts.get("product_id"):
         raise ValueError("product_id is required")
+    spec_revision = facts.get("spec_revision")
+    if not isinstance(spec_revision, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", spec_revision):
+        # The gateway's proposal schema takes a non-empty string here; the Product's
+        # integer revision is not it (a Dev Box run sent `5` and was refused).
+        raise ValueError("spec_revision must be a non-empty string naming the specification revision (for example the delivery home commit SHA), not a number")
     try:
         available = facts["project_budget"]["available_usd"]
         limit = Decimal(str(policy["limits"]["max_spend_usd"]))
