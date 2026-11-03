@@ -1,8 +1,10 @@
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
+import time
 from unittest.mock import patch
 
 import pytest
@@ -56,6 +58,80 @@ def test_scoped_saved_plan_accepts_approved_runner_resources(plan):
     check(plan)
     plan["resource_changes"][0]["change"]["actions"] = ["delete"]
     check(plan, "destroy")
+
+
+@pytest.mark.parametrize("change", [None, "path", "digest", "missing"])
+def test_saved_plan_release_lock_is_portable_and_matches_protected_input(plan, change):
+    lock_digest = "e" * 64
+    plan["variables"].update(release_lock_file={"value": ".terraform/runners-release-lock.json"},
+                             release_lock_sha256={"value": lock_digest})
+    if change == "path":
+        plan["variables"]["release_lock_file"]["value"] = "/tmp/previous-run/release-lock.json"
+    elif change == "digest":
+        plan["variables"]["release_lock_sha256"]["value"] = "f" * 64
+    elif change == "missing":
+        del plan["variables"]["release_lock_file"]
+    approved = hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if change:
+        with pytest.raises(ValueError, match="reviewed release lock"):
+            plan_guard.check_saved_plan(plan, "apply", "123456789012", "us-east-1", "private-bucket", approved, lock_digest)
+    else:
+        plan_guard.check_saved_plan(plan, "apply", "123456789012", "us-east-1", "private-bucket", approved, lock_digest)
+
+
+def test_apply_requires_exact_reviewed_saved_plan_digest(plan):
+    digest = hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    plan_guard.check_saved_plan(plan, "apply", "123456789012", "us-east-1", "private-bucket", digest)
+    plan["resource_changes"][0]["change"]["actions"] = ["delete"]
+    with pytest.raises(ValueError, match="differs from the reviewed plan"):
+        plan_guard.check_saved_plan(plan, "apply", "123456789012", "us-east-1", "private-bucket", digest)
+    result = subprocess.run(["python3", str(SCRIPT / "runner-stack-plan-guard.py"), "apply",
+                             "--account", "123456789012", "--region", "us-east-1", "--bucket", "private-bucket"],
+                            input=json.dumps(plan), capture_output=True, text=True)
+    assert result.returncode != 0 and "approved saved plan digest required" in result.stderr
+
+
+def test_approved_plan_survives_later_apply_with_restored_portable_lock(plan, tmp_path):
+    reviewed = tmp_path / "reviewed"
+    later = tmp_path / "later"
+    lock = '{"synthetic":"reviewed-release"}'
+    configuration = '''
+variable "release_lock_file" { type = string }
+output "lock" { value = jsondecode(file(var.release_lock_file)) }
+'''
+    for directory in (reviewed, later):
+        directory.mkdir()
+        (directory / ".terraform").mkdir()
+        (directory / "main.tf").write_text(configuration)
+        (directory / ".terraform/runners-release-lock.json").write_text(lock)
+        subprocess.run(["terraform", "init", "-backend=false", "-input=false"], cwd=directory,
+                       check=True, capture_output=True, timeout=30)
+    subprocess.run(["terraform", "plan", "-input=false", "-out=reviewed.tfplan",
+                    "-var=release_lock_file=.terraform/runners-release-lock.json"], cwd=reviewed,
+                   check=True, capture_output=True, timeout=30)
+    original = subprocess.check_output(["terraform", "show", "-json", "reviewed.tfplan"], cwd=reviewed, timeout=30)
+    approved_plan = json.loads(original)
+    approved = hashlib.sha256(json.dumps(approved_plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    (later / "downloaded.tfplan").write_bytes((reviewed / "reviewed.tfplan").read_bytes())
+    time.sleep(1.1)
+    subprocess.run(["terraform", "plan", "-input=false", "-out=regenerated.tfplan",
+                    "-var=release_lock_file=.terraform/runners-release-lock.json"], cwd=later,
+                   check=True, capture_output=True, timeout=30)
+    regenerated = json.loads(subprocess.check_output(["terraform", "show", "-json", "regenerated.tfplan"], cwd=later, timeout=30))
+    assert regenerated["timestamp"] != approved_plan["timestamp"]
+    assert hashlib.sha256(json.dumps(regenerated, sort_keys=True, separators=(",", ":")).encode()).hexdigest() != approved
+    restored = json.loads(subprocess.check_output(["terraform", "show", "-json", "downloaded.tfplan"], cwd=later, timeout=30))
+    assert hashlib.sha256(json.dumps(restored, sort_keys=True, separators=(",", ":")).encode()).hexdigest() == approved
+    plan["timestamp"] = approved_plan["timestamp"]
+    runner_digest = hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    plan_guard.check_saved_plan(plan, "apply", "123456789012", "us-east-1", "private-bucket", runner_digest)
+    plan["timestamp"] = regenerated["timestamp"]
+    with pytest.raises(ValueError, match="differs from the reviewed plan"):
+        plan_guard.check_saved_plan(plan, "apply", "123456789012", "us-east-1", "private-bucket", runner_digest)
+    subprocess.run(["terraform", "apply", "-input=false", "downloaded.tfplan"], cwd=later,
+                   check=True, capture_output=True, timeout=30)
+    outputs = json.loads(subprocess.check_output(["terraform", "output", "-json"], cwd=later, timeout=30))
+    assert outputs["lock"]["value"] == json.loads(lock)
 
 
 def test_saved_plan_accepts_real_rendered_resource_inventory(plan, tmp_path):
@@ -228,6 +304,79 @@ def test_preflight_accepts_only_verified_local_inputs(tmp_path):
     (tmp_path / "versions.lock.json").write_text(json.dumps(lock))
     with patch.object(preflight, "bootstrap_base", return_value="python:3.12.8-slim@sha256:" + "c" * 64):
         preflight.check(tmp_path, "us-east-1", "private-bucket")
+
+
+def test_private_release_lock_requires_matching_digest_and_private_file(tmp_path):
+    (tmp_path / "templates").mkdir()
+    (tmp_path / "templates/job-user-data.sh.tftpl").write_bytes(b"host")
+    lock = {"host_ami": {"us-east-1": {"image_id": "ami-12345678", "owner_id": "123456789012",
+            "architecture": "x86_64", "bootstrap_sha256": hashlib.sha256(b"host").hexdigest()}},
+            "fleeting_plugin": {"s3_key": "gitlab-runners/upstream/pinned-plugin", "sha256": "b" * 64}}
+    path = tmp_path / "private-lock.json"
+    path.write_text(json.dumps(lock))
+    path.chmod(0o600)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    with patch.object(preflight, "bootstrap_base", return_value="python:3.12.8-slim@sha256:" + "c" * 64):
+        preflight.check(tmp_path, "us-east-1", "private-bucket", str(path), digest)
+        with pytest.raises(preflight.BuildError, match="invalid"):
+            preflight.check(tmp_path, "us-east-1", "private-bucket", str(path), "a" * 64)
+        path.chmod(0o644)
+        with pytest.raises(preflight.BuildError, match="invalid"):
+            preflight.check(tmp_path, "us-east-1", "private-bucket", str(path), digest)
+
+
+@pytest.mark.parametrize("case", ["portable", "absolute", "bundled", "wrong_digest", "public_file", "symlink"])
+def test_terraform_release_query_reaches_real_private_lock_reader(tmp_path, monkeypatch, capsys, case):
+    runner = ROOT / "runners"
+    source = (runner / "versions.tf").read_text()
+    query_expression = source.split("  query = ", 1)[1].split("\n  }\n", 1)[0] + "\n}"
+    lock_path = tmp_path / ".terraform/runners-release-lock.json"
+    lock_path.parent.mkdir()
+    lock = {"synthetic": "reviewed private release"}
+    lock_path.write_text(json.dumps(lock))
+    lock_path.chmod(0o600)
+    digest = hashlib.sha256(lock_path.read_bytes()).hexdigest()
+    variables = {"aws_region": "us-east-1", "host_ami_id": "ami-00000000000000000",
+                 "job_image_digest": "example.invalid/job:v1@sha256:" + "d" * 64,
+                 "release_lock_file": ".terraform/runners-release-lock.json", "release_lock_sha256": digest}
+    if case == "absolute":
+        variables["release_lock_file"] = str(lock_path)
+    elif case == "bundled":
+        variables.update(release_lock_file="", release_lock_sha256="")
+        lock = json.loads((runner / "versions.lock.json").read_text())
+    elif case == "wrong_digest":
+        variables["release_lock_sha256"] = "0" * 64
+    elif case == "public_file":
+        lock_path.chmod(0o644)
+    elif case == "symlink":
+        target = lock_path.with_name("original.json")
+        lock_path.rename(target)
+        lock_path.symlink_to(target)
+    (tmp_path / "main.tf").write_text("\n".join(f'variable "{name}" {{ type = string }}' for name in variables)
+                                      + f"\nlocals {{\n release_query = {query_expression}\n}}\n")
+    (tmp_path / "terraform.tfvars.json").write_text(json.dumps(variables))
+    result = subprocess.run(["terraform", "console"], cwd=tmp_path,
+                            input="jsonencode(local.release_query)\n", capture_output=True, text=True,
+                            check=True, timeout=30)
+    query = json.loads(json.loads(result.stdout))
+    spec = importlib.util.spec_from_file_location("runner_release_reader", runner / "scripts/release_lock.py")
+    release = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(release)
+    monkeypatch.chdir(tmp_path)
+    with patch.object(release.sys, "stdin", io.StringIO(json.dumps(query))), \
+            patch.object(release, "check", return_value={}) as check_artifacts, \
+            patch.object(release, "verify_ami") as verify_provider:
+        release.main()
+    accepted = case in {"portable", "absolute", "bundled"}
+    assert json.loads(capsys.readouterr().out) == {"ready": "true" if accepted else "false"}
+    assert query["lock_path"] == ("" if case == "bundled" else str(lock_path))
+    assert query["lock_sha256"] == variables["release_lock_sha256"]
+    if accepted:
+        check_artifacts.assert_called_once_with(lock, variables["aws_region"], variables["host_ami_id"], variables["job_image_digest"])
+        verify_provider.assert_called_once_with({}, variables["aws_region"])
+    else:
+        check_artifacts.assert_not_called()
+        verify_provider.assert_not_called()
 
 
 def test_workflows_wire_private_preflight_and_same_saved_plan():

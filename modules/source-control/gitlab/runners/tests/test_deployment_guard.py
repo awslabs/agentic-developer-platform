@@ -73,10 +73,16 @@ class WorkflowSafetyTests(unittest.TestCase):
                 source = (workflows / f"gitlab-runners-{name}.yml").read_text()
                 for required in ("refs/heads/main", "adp-deploy-dev", "trusted-deployment",
                                  "EXPECTED_BUCKET", "backend --expected-bucket", "deployment_guard.py identity",
-                                 "-out=\"$RUNNER_TEMP/runners.tfplan\"", "runner-stack-plan-guard.py " + name,
+                                 "runner-stack-plan-guard.py " + name,
                                  "terraform apply -input=false -no-color -auto-approve \"$RUNNER_TEMP/runners.tfplan\"",
                                  "cancel-in-progress: false", "::add-mask::"):
                     self.assertIn(required, source)
+                if name == "apply":
+                    self.assertIn('aws s3api get-object', source)
+                    self.assertIn('dev/gitlab-runners/plans/$APPROVED_PLAN_SHA256/tfplan', source)
+                    self.assertNotIn('terraform plan ', source)
+                else:
+                    self.assertIn('-out="$RUNNER_TEMP/runners.tfplan"', source)
                 for forbidden in ("tee ", "upload-artifact", "set -x", "terraform destroy -auto-approve"):
                     self.assertNotIn(forbidden, source)
 

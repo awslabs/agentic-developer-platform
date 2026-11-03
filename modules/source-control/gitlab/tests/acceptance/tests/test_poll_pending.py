@@ -14,7 +14,8 @@ spec.loader.exec_module(collector)
 
 
 def poll(*, change=None):
-    fixtures = {"project_b": 202, "group_a": 10, "group_b": 20, "source_revision": "a" * 40, "run_id": "synthetic-run"}
+    fixtures = {"project_b": 202, "group_a": 10, "group_b": 20, "project_namespace_b": 21,
+                "source_revision": "a" * 40, "run_id": "synthetic-run"}
     elapsed = [0]
     attempts = []
     job = {"id": 314, "status": "pending", "runner": None, "commit": {"id": fixtures["source_revision"]},
@@ -22,7 +23,9 @@ def poll(*, change=None):
 
     def gitlab(path):
         if path == "projects/202":
-            return {"namespace": {"id": 20, "kind": "group"}}
+            return {"id": 202, "namespace": {"id": 21, "kind": "group"}}
+        if path == "groups/21":
+            return {"id": 21, "parent_id": 20}
         if path == "projects/202/pipelines/350/variables":
             return [{"key": "ADP_QUALIFICATION_RUN_ID", "value": fixtures["run_id"]}]
         assert path == "projects/202/jobs/314"
@@ -69,11 +72,12 @@ def test_unsafe_or_reassigned_job_is_retained_and_refused(change, reason):
 
 
 def test_readback_gaps_cannot_establish_five_minutes():
-    fixtures = {"project_b": 202, "group_a": 10, "group_b": 20, "source_revision": "a" * 40, "run_id": "synthetic-run"}
+    fixtures = {"project_b": 202, "group_a": 10, "group_b": 20, "project_namespace_b": 20,
+                "source_revision": "a" * 40, "run_id": "synthetic-run"}
     ticks = [0]
     def gitlab(path):
         if path == "projects/202":
-            return {"namespace": {"id": 20, "kind": "group"}}
+            return {"id": 202, "namespace": {"id": 20, "kind": "group"}}
         if path.endswith("/variables"):
             return [{"key": "ADP_QUALIFICATION_RUN_ID", "value": fixtures["run_id"]}]
         return {"id": 314, "status": "pending", "runner": None, "commit": {"id": "a" * 40},

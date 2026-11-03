@@ -1011,3 +1011,188 @@ def test_cli_revocation_still_rejects_invalid_expired_record(tmp_path, capsys, c
     )
     assert ssm.value == "{}" and not admin.calls and not secrets.deleted
     assert list(admin.runners) == [5]
+
+
+def product_scope_rows():
+    parent = {"id": GROUP_ID, "path": f"tenant-{KEY}", "full_path": f"tenant-{KEY}",
+              "description": f"ADP tenant {KEY}", "parent_id": None, "shared_with_groups": []}
+    subgroup = {"id": 43, "path": "product-synthetic-product", "parent_id": GROUP_ID,
+                "full_path": f"tenant-{KEY}/product-synthetic-product",
+                "description": "ADP product synthetic-product", "shared_with_groups": []}
+    project = {"id": 5, "path": "example", "namespace": {"id": 43, "kind": "group"},
+               "path_with_namespace": f"{subgroup['full_path']}/example",
+               "visibility": "private", "shared_with_groups": []}
+    return parent, subgroup, project
+
+
+def test_product_scope_uses_tenant_parent_and_separate_product_project_readback():
+    parent, subgroup, project = product_scope_rows()
+    admin = admin_fixture()
+    admin.request.side_effect = [parent, subgroup, project]
+    admin.pages.side_effect = [[{"id": 7, "access_level": 50}]] * 2
+    assert asyncio.run(register_runner.verify_product_scope(
+        admin, TENANT, GROUP_ID, "synthetic-product", 43, 5)) == project
+    assert [call.args for call in admin.request.call_args_list] == [
+        ("GET", "groups/42"), ("GET", "groups/43"), ("GET", "projects/5")]
+
+
+@pytest.mark.parametrize("wrong", [
+    ("parent", {"parent_id": 7}),
+    ("parent", {"path": "product-synthetic-product", "full_path": "product-synthetic-product"}),
+    ("subgroup", {"parent_id": 7}),
+    ("subgroup", {"full_path": "tenant-other/product-synthetic-product"}),
+    ("subgroup", {"shared_with_groups": [{"group_id": 99}]}),
+    ("project", {"namespace": {"id": GROUP_ID, "kind": "group"}}),
+    ("project", {"path_with_namespace": "tenant-other/example"}),
+    ("project", {"shared_with_groups": [{"group_id": 99}]}),
+])
+def test_product_root_or_cross_product_project_refused(wrong):
+    parent, subgroup, project = product_scope_rows()
+    rows = {"parent": parent, "subgroup": subgroup, "project": project}
+    rows[wrong[0]].update(wrong[1])
+    admin = admin_fixture()
+    admin.request.side_effect = [parent, subgroup, project]
+    admin.pages.side_effect = [[{"id": 7, "access_level": 50}]] * 2
+    with pytest.raises(register_runner.RegistrationError):
+        asyncio.run(register_runner.verify_product_scope(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5))
+    assert all(call.args[0] == "GET" for call in admin.request.call_args_list)
+
+
+def test_qualification_tenant_root_stays_independent_of_product_scope():
+    other_tenant = "synthetic-qualification-tenant"
+    other_key = hashlib.sha256(other_tenant.encode()).hexdigest()[:24]
+    admin = admin_fixture()
+    admin.request.side_effect = [{"id": 106, "path": f"tenant-{other_key}", "full_path": f"tenant-{other_key}",
+                                  "description": f"ADP tenant {other_key}", "parent_id": None, "shared_with_groups": []}]
+    admin.pages.side_effect = [[{"id": 7, "access_level": 50}]] * 2
+    assert asyncio.run(register_runner.verify_tenant_group(admin, other_tenant, 106)) == "adp-group-106"
+    admin.request.assert_awaited_once_with("GET", "groups/106", missing=True)
+
+
+def test_operator_config_with_product_scope_checks_before_mutation(tmp_path, capsys):
+    import json
+
+    args, sdk, factory, _, _, admin = cli_fixture(tmp_path)
+    config_path = Path(args[args.index("--config") + 1])
+    config = json.loads(config_path.read_text())
+    config.update(product_id="synthetic-product", product_group_id=43, project_id=5)
+    config_path.write_text(json.dumps(config))
+    parent, subgroup, project = product_scope_rows()
+    admin.request.side_effect = [parent, subgroup, {**project, "namespace": {"id": 99, "kind": "group"}}]
+    assert register_runner.main(args, sdk=sdk, admin_factory=factory) == 2
+    assert capsys.readouterr().err.strip() == "project_scope_not_verified"
+    assert all(call.args[0] == "GET" for call in admin.request.call_args_list)
+
+
+def test_operator_product_scope_proceeds_only_with_parent_group(tmp_path, capsys):
+    import json
+
+    args, sdk, factory, _, _, admin = cli_fixture(tmp_path)
+    config_path = Path(args[args.index("--config") + 1])
+    config = json.loads(config_path.read_text())
+    config.update(product_id="synthetic-product", product_group_id=43, project_id=5)
+    config_path.write_text(json.dumps(config))
+    parent, subgroup, project = product_scope_rows()
+    admin.request.side_effect = [parent, subgroup, project, *admin.request.side_effect]
+    admin.pages.side_effect = [[{"id": 7, "access_level": 50}]] * 2 + list(admin.pages.side_effect)
+    assert register_runner.main(args, sdk=sdk, admin_factory=factory) == 0
+    assert capsys.readouterr().err == ""
+    assert next(call.kwargs["json"] for call in admin.request.call_args_list if call.args[0] == "POST")["group_id"] == GROUP_ID
+
+
+def test_partial_product_scope_config_rejected_before_gitlab_call(tmp_path, capsys):
+    import json
+
+    args, sdk, factory, _, _, admin = cli_fixture(tmp_path)
+    config_path = Path(args[args.index("--config") + 1])
+    config = json.loads(config_path.read_text())
+    config.update(product_group_id=43)
+    config_path.write_text(json.dumps(config))
+    assert register_runner.main(args, sdk=sdk, admin_factory=factory) == 2
+    assert capsys.readouterr().err.strip() == "invalid_operator_config"
+    admin.request.assert_not_awaited()
+
+
+def ci_admin(*, builds="disabled", project_changes=None, developer_access=30, readback=True):
+    parent, subgroup, project = product_scope_rows()
+    project.update({"builds_access_level": builds, "shared_runners_enabled": False, "group_runners_enabled": True})
+    project.update(project_changes or {})
+    admin = AsyncMock()
+    admin.owner_id = 7
+    members = [{"id": 7, "access_level": 50}, {"id": 8, "access_level": developer_access}]
+
+    async def request(method, path, **kwargs):
+        if (method, path) == ("GET", "groups/42"):
+            return parent
+        if (method, path) == ("GET", "groups/43"):
+            return subgroup
+        if (method, path) == ("GET", "projects/5"):
+            return project
+        if (method, path) == ("PUT", "projects/5"):
+            assert kwargs["json"] == {"builds_access_level": "enabled", "group_runners_enabled": True}
+            if readback:
+                project["builds_access_level"] = "enabled"
+                project["group_runners_enabled"] = True
+            return project
+        raise AssertionError((method, path))
+
+    admin.request.side_effect = request
+    admin.pages.side_effect = lambda path: members if path == "projects/5/members/all" else (
+        [{"id": 7, "access_level": 50}] if path in ("groups/42/members", "groups/42/members/all") else None)
+    return admin
+
+
+@pytest.mark.parametrize("already_enabled", [False, True])
+def test_operator_enables_project_ci_without_changing_developer_or_runner_access(already_enabled):
+    admin = ci_admin(builds="enabled" if already_enabled else "disabled")
+    result = asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
+    assert result["builds_access_level"] == "enabled"
+    writes = [call for call in admin.request.call_args_list if call.args[0] == "PUT"]
+    assert len(writes) == (0 if already_enabled else 1)
+    assert all(call.args[1] == "projects/5" for call in writes)
+    assert admin.pages.call_args_list[-1].args == ("projects/5/members/all",)
+
+
+@pytest.mark.parametrize("project_changes,developer_id,developer_access", [
+    ({"namespace": {"id": 99, "kind": "group"}}, 8, 30),
+    ({"shared_runners_enabled": True}, 8, 30),
+    ({"builds_access_level": "private"}, 8, 30),
+    ({}, 8, 40),
+    ({}, 7, 30),
+    ({}, 999, 30),
+])
+def test_operator_refuses_wrong_project_or_developer_before_ci_mutation(project_changes, developer_id, developer_access):
+    admin = ci_admin(project_changes=project_changes, developer_access=developer_access)
+    with pytest.raises(register_runner.RegistrationError):
+        asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, developer_id))
+    assert all(call.args[0] == "GET" for call in admin.request.call_args_list)
+
+
+def test_ci_enablement_refuses_missing_post_write_readback():
+    admin = ci_admin(readback=False)
+    with pytest.raises(register_runner.RegistrationError, match="project_ci_enablement_not_verified"):
+        asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
+    assert len([call for call in admin.request.call_args_list if call.args[0] == "PUT"]) == 1
+
+
+def test_operator_cli_enables_ci_using_owned_product_binding(tmp_path, capsys):
+    import json
+
+    args, sdk, _, _, _, _ = cli_fixture(tmp_path)
+    config_path = Path(args[args.index("--config") + 1])
+    config = json.loads(config_path.read_text())
+    config.update(product_id="synthetic-product", product_group_id=43, project_id=5, developer_user_id=8)
+    config_path.write_text(json.dumps(config))
+    admin = ci_admin()
+    admin.__aenter__.return_value = admin
+    args[-1] = "--enable-ci"
+    assert register_runner.main(args, sdk=sdk, admin_factory=lambda *_args, **_kwargs: admin) == 0
+    assert json.loads(capsys.readouterr().out) == {"phase": "ci_enabled", "project_id": 5}
+    assert all(call.args[1] != "user/runners" for call in admin.request.call_args_list)
+
+
+def test_operator_enables_only_verified_project_group_runners():
+    admin = ci_admin(project_changes={"group_runners_enabled": False})
+    project = asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
+    assert project["group_runners_enabled"] is True
+    assert [call.args[:2] for call in admin.request.call_args_list if call.args[0] == "PUT"] == [("PUT", "projects/5")]

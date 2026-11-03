@@ -8,12 +8,17 @@ on:
       - 'modules/source-control/gitlab/scripts/runner-stack-*.py'
       - 'modules/source-control/gitlab/scripts/register-runner.py'
       - 'modules/source-control/gitlab/scripts/manager_integration.py'
+      - 'modules/source-control/gitlab/scripts/delivery_evidence.py'
+      - 'modules/source-control/gitlab/scripts/qualification_bundle.py'
+      - 'modules/source-control/gitlab/scripts/tests/test_delivery_evidence.py'
+      - 'modules/source-control/gitlab/scripts/tests/test_qualification_bundle.py'
       - 'modules/source-control/gitlab/scripts/tests/test_manager_integration.py'
       - 'modules/source-control/gitlab/scripts/tests/test_register_runner.py'
       - 'modules/source-control/gitlab/scripts/tests/test_runner_stack_guards.py'
       - '.github/scripts/tests/test_gitlab_runners_workflows.py'
       - 'codebuild/bs-gitlab-runner-bootstrap.yml'
       - '.github/workflows/gitlab-runners-*.yml'
+      - '.github/workflows/gitlab-infra-apply.yml'
   workflow_dispatch:
 
 permissions:
@@ -47,7 +52,7 @@ jobs:
           terraform -chdir=modules/source-control/gitlab/runners/builder/infra init -backend=false -input=false
           terraform -chdir=modules/source-control/gitlab/runners/builder/infra validate
           terraform -chdir=modules/source-control/gitlab/runners/builder/infra test
-          python3 -m pip install --quiet pytest boto3 cryptography PyYAML jsonschema
+          python3 -m pip install --quiet pytest boto3 cryptography PyYAML jsonschema pydantic==2.12.5
           python3 -m pytest modules/source-control/gitlab/runners/builder/infra/tests/test_check_plan.py -q
           task_runner_tools=$(mktemp -d)
           trap 'rm -rf "$task_runner_tools"' EXIT
@@ -60,4 +65,5 @@ jobs:
           python3 -m pytest modules/source-control/gitlab/runners/tests/test_job_ami_build.py -q
           python3 -m pytest modules/source-control/gitlab/runners/tests/test_activate_manager.py modules/source-control/gitlab/scripts/tests/test_manager_integration.py modules/source-control/gitlab/scripts/tests/test_register_runner.py -q
           python3 -m pytest modules/source-control/gitlab/tests/acceptance/tests/test_executor_probe.py modules/source-control/gitlab/tests/acceptance/tests/test_dispatch.py modules/source-control/gitlab/tests/acceptance/tests/test_host_observation.py modules/source-control/gitlab/tests/acceptance/tests/test_host_journal.py -q
-          python3 -m pytest .github/scripts/tests/test_gitlab_runners_workflows.py modules/source-control/gitlab/scripts/tests/test_runner_stack_guards.py modules/source-control/gitlab/tests/acceptance/tests/test_verify.py modules/source-control/gitlab/tests/acceptance/tests/test_probe.py modules/source-control/gitlab/tests/acceptance/tests/test_poll_pending.py modules/source-control/gitlab/runners/tests/test_build_artifacts.py modules/source-control/gitlab/runners/tests/test_reconcile_scope.py -q
+          python3 -m pytest .github/scripts/tests/test_gitlab_runners_workflows.py modules/source-control/gitlab/scripts/tests/test_runner_stack_guards.py modules/source-control/gitlab/tests/acceptance/tests/test_verify.py modules/source-control/gitlab/tests/acceptance/tests/test_probe.py modules/source-control/gitlab/tests/acceptance/tests/test_poll_pending.py modules/source-control/gitlab/tests/acceptance/tests/test_poll_cleanup.py modules/source-control/gitlab/tests/acceptance/tests/test_runbook.py modules/source-control/gitlab/runners/tests/test_build_artifacts.py modules/source-control/gitlab/runners/tests/test_reconcile_scope.py -q
+          python3 -m pytest modules/source-control/gitlab/scripts/tests/test_delivery_evidence.py modules/source-control/gitlab/scripts/tests/test_qualification_bundle.py modules/source-control/gitlab/tests/acceptance/tests/test_ec04.py -q

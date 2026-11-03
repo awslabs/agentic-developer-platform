@@ -3,7 +3,7 @@
   "title": "Private run-owned GitLab runner qualification scope",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "run_owned", "run_id", "source_revision", "account_id", "group_a", "group_b", "project_a", "project_b", "runner_a", "vpc_id", "private_subnet_ids", "job_security_group_ids", "ami_id", "asg_names", "identity_role_arns", "network_targets"],
+  "required": ["schema_version", "run_owned", "run_id", "source_revision", "account_id", "group_a", "group_b", "project_namespace_a", "project_namespace_b", "project_a", "project_b", "runner_a", "vpc_id", "private_subnet_ids", "job_security_group_ids", "ami_id", "asg_names", "identity_role_arns", "network_targets"],
   "properties": {
     "schema_version": {"const": 1},
     "run_owned": {"const": true},
@@ -12,6 +12,8 @@
     "account_id": {"type": "string", "pattern": "^[0-9]{12}$"},
     "group_a": {"type": "integer", "minimum": 1},
     "group_b": {"type": "integer", "minimum": 1},
+    "project_namespace_a": {"type": "integer", "minimum": 1},
+    "project_namespace_b": {"type": "integer", "minimum": 1},
     "project_a": {"type": "integer", "minimum": 1},
     "project_b": {"type": "integer", "minimum": 1},
     "runner_a": {"type": "integer", "minimum": 1},

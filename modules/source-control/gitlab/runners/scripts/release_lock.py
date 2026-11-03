@@ -26,6 +26,21 @@ def require(condition):
         raise ReleaseError("reviewed_release_incomplete")
 
 
+def load_lock(path, sha256):
+    if path:
+        target = Path(path)
+        metadata = target.lstat()
+        require(target.is_absolute() and target.is_file() and not target.is_symlink()
+                and metadata.st_mode & 0o077 == 0 and metadata.st_size <= 65536
+                and re.fullmatch(SHA256, sha256 or "") is not None)
+        payload = target.read_bytes()
+        require(hashlib.sha256(payload).hexdigest() == sha256)
+    else:
+        require(not sha256)
+        payload = (ROOT / "versions.lock.json").read_bytes()
+    return json.loads(payload)
+
+
 def check_executor_policy(root):
     config = tomllib.loads((root / "templates" / "runner.toml.tftpl").read_text())
     require(set(config) == {"runners"} and len(config["runners"]) == 1)
@@ -137,7 +152,7 @@ def verify_ami(host, region, run=subprocess.run):
 def main():
     try:
         query = json.load(sys.stdin)
-        lock = json.loads((ROOT / "versions.lock.json").read_text())
+        lock = load_lock(query.get("lock_path"), query.get("lock_sha256"))
         host = check(lock, query["region"], query["host_ami_id"], query["job_image"])
         verify_ami(host, query["region"])
         print(json.dumps({"ready": "true"}))

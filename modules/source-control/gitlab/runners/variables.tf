@@ -119,3 +119,15 @@ variable "job_endpoints" {
     error_message = "Only a qualified private GitLab ALB interface may be provided."
   }
 }
+
+variable "release_lock_file" {
+  description = "Private reviewed release-lock JSON, retained only for this apply. Empty uses the bundled source lock."
+  type        = string
+  default     = ""
+}
+
+variable "release_lock_sha256" {
+  description = "Reviewed SHA-256 of the private release lock. Required when release_lock_file is set."
+  type        = string
+  default     = ""
+}

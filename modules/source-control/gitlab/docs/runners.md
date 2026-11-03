@@ -310,16 +310,64 @@ An operator compatibility review is a prerequisite, not live job evidence.
 ## Apply and activate
 
 The apply workflow validates selected identity, discovers read-only platform
-references, verifies the separate runner state key, creates a saved plan and
-checks its entire resource/configuration graph. Incomplete, errored,
+references, verifies the separate runner state key, retrieves the already
+reviewed private saved plan and checks its entire resource/configuration graph.
+Incomplete, errored,
 non-executable or deferred plans fail. It applies only that saved plan, under
 the account/environment lock shared with destroy.
+
+Before preparing the plan, the authorized deployment owner must verify the
+selected account and exact role, private backend/variables, reviewed source,
+qualified artifacts and release-lock digest using the operator procedure above.
+Use Terraform **1.14.6**, the checked-in provider lock, and the runner module as
+the working directory. The release lock must use the portable relative path
+`.terraform/runners-release-lock.json`, not an earlier runner's temporary path.
+The private file variables below name operator-owned absolute paths; they are
+not repository files or live target defaults.
+
+```bash
+cd modules/source-control/gitlab/runners
+umask 077
+terraform init -input=false -backend-config="$PRIVATE_BACKEND_FILE" -reconfigure
+install -m 0600 "$PRIVATE_RELEASE_LOCK_FILE" .terraform/runners-release-lock.json
+terraform plan -input=false -lock-timeout=5m \
+  -var-file="$PRIVATE_RUNNER_VARIABLES" \
+  -var='release_lock_file=.terraform/runners-release-lock.json' \
+  -var="release_lock_sha256=$APPROVED_LOCK_SHA256" -out="$PRIVATE_PLAN_FILE"
+terraform show -json "$PRIVATE_PLAN_FILE" > "$PRIVATE_PLAN_JSON"
+python3 -c 'import hashlib,json,sys; print(hashlib.sha256(json.dumps(json.load(open(sys.argv[1])), sort_keys=True, separators=(",", ":")).encode()).hexdigest())' "$PRIVATE_PLAN_JSON"
+```
+
+Review that exact plan JSON and retain its full canonical digest as
+`APPROVED_PLAN_SHA256`; timestamps and paths remain part of the approval.
+Through the authorized private artifact path, store the **same binary plan**
+in `GITLAB_RUNNERS_STATE_BUCKET` at
+`dev/gitlab-runners/plans/<approved_plan_sha256>/tfplan`. The deployment role
+needs read access to that object in the verified account. Do not upload the
+plan or its JSON as public Actions artifacts: both can contain secrets.
+The workflow downloads that binary, verifies its canonical digest and existing
+scope guards, restores the checksum-bound lock from the protected secret at
+the exact portable path, and applies the downloaded plan without regenerating
+it. A stale state requires a newly reviewed plan; it is not silently replanned.
+Runner variable values come from that saved plan; apply does not reload a
+separate variables file. Keep the private backend consistent with the plan.
 
 ```bash
 gh workflow run gitlab-runners-apply.yml --ref main \
   -f source_revision="$SOURCE_REVISION" \
-  -f account_id="$ACCOUNT_ID" -f region="$REGION" -f environment=dev
+  -f account_id="$ACCOUNT_ID" -f region="$REGION" -f environment=dev \
+  -f approved_plan_sha256="$APPROVED_PLAN_SHA256" \
+  -f adp_correlation="$ADP_CORRELATION" \
+  -f adp_source_revision="$SOURCE_REVISION" \
+  -f adp_definition_revision="$ADP_DEFINITION_REVISION" \
+  -f adp_contract_digest="$ADP_CONTRACT_DIGEST"
 ```
+
+The protected infrastructure environment must also supply
+`GITLAB_INFRA_DELIVERY_CONTRACT_DIGEST`, matching its accepted contract input.
+Source, workflow revision and contract digest mismatches fail before deployment
+authentication. Both runner workflows export the validated environment for the
+shared signed publisher; selecting a GitHub environment alone is not sufficient.
 
 For initial activation, this dispatch belongs **inside** the lifecycle's
 manager switch after credential promotion. `RunnerLifecycle.qualify` promotes
@@ -646,6 +694,27 @@ PYTHON
    Kubernetes Deployment readback. Persistent ownership tags must find
    detached instances as well as ASG members; reconcile without terminating
    anything outside the owned account, VPC and groups.
+
+   Run the read-only cleanup poller for each `legal`, `failed`, `cancelled`
+   and `manager_loss` job immediately after its actual GitLab finish. It
+   retains every AWS/Kubernetes snapshot in a new mode-0600 file inside the
+   private mode-0700 directory; include only the final complete row for each
+   case in `cleanup`. Keep interim rows as private failure evidence. The
+   poller never terminates instances or changes capacity.
+   For manager loss, start polling while its Deployment is observably unready
+   after the job ends; recovery without an independently observed unready
+   resource version cannot establish the manager-loss case.
+
+   ```bash
+   python3 modules/source-control/gitlab/tests/acceptance/poll_cleanup.py \
+     --fixtures "$FIXTURES" --scenario "$CLEANUP_SCENARIO" \
+     --job-id "$CLEANUP_JOB_ID" --instance-id "$OWNED_INSTANCE_ID" \
+     --aws-profile "$OPERATOR_PROFILE" --region "$REGION" \
+     --expected-role "$OPERATOR_ROLE_ARN" --gitlab-url "$PRIVATE_RUNNER_URL" \
+     --admin-secret-arn "$ADMIN_SECRET_ARN" --ca-file "$ROOT_FILE" \
+     --cluster "$CLUSTER" --kubeconfig "$KUBECONFIG_FILE" \
+     --manager-deployment gitlab-runner --output "$PRIVATE_CLEANUP_JOURNAL"
+   ```
 6. Through the real selected identities, verify manager CA/own-token access
    and denial to unrelated gateway, agent, other-group and exporter identities.
    Require provider AccessDenied, not a network or credential-expiry error.
@@ -672,9 +741,22 @@ python3 modules/source-control/gitlab/tests/acceptance/verify.py \
   --aws-profile "$OPERATOR_PROFILE" --region "$REGION" \
   --expected-role "$OPERATOR_ROLE_ARN" --gitlab-url "$PRIVATE_RUNNER_URL" \
   --admin-secret-arn "$ADMIN_SECRET_ARN" --ca-file "$ROOT_FILE" \
+  --release-lock-file "$PRIVATE_RELEASE_LOCK_FILE" \
+  --release-lock-sha256 "$APPROVED_RELEASE_LOCK_SHA256" \
   --cluster "$CLUSTER" --kubeconfig "$KUBECONFIG_FILE" \
   --manager-deployment gitlab-runner --stage pre-teardown
 ```
+
+The private release lock must be the same reviewed, checksum-bound file used
+by the protected runner apply; the bundled incomplete lock cannot qualify a
+deployment. Before teardown, record the registered runner IDs, their one
+group each and exact token secret names in `ec01.registrations`; retain the
+instance-runner IDs from the full paginated admin API in
+`ec01.instance_runner_ids`. The verifier compares these receipts with fresh
+GitLab and Secrets Manager inventories. For manager, gateway and agent CA
+checks, record the selected caller role, `GetSecretValue` target, exit code,
+AWS request ID and denial code, without retaining the secret value. A failed
+probe, absent provider response or skipped identity is not a passing receipt.
 
 The historical evidence must come from trusted collection. Never populate it
 from the verifier's synthetic passing test fixture. Assemble the private
@@ -761,3 +843,55 @@ require exit 0, just as before and during runner deployment. Run the acceptance
 verifier again with `--stage final` and the retained token-revocation and
 teardown evidence. Close qualification only when every required check passes
 at the deployed source revision; retain the private audit evidence afterward.
+### Protected final delivery receipt
+
+`gitlab-runners-qualify.yml` is a **post-teardown, protected, manual** gate,
+not a shortcut for the live procedure above. The deployment owner first runs
+the product and separate-group control pipelines, all executor and network
+probes, three fresh starts and a restart, lifecycle cleanup including manager
+loss, and the independent fixture-stack teardown. Collect the EC-04 zero-drift
+plans and complete provider job logs with `tests/acceptance/ec04.py`; retain
+the raw records privately. Do not dispatch this gate until the final evidence,
+run-owned resources and token revocation are available for fresh readback.
+
+The owner places a reviewed, SHA-256-pinned `bundle.tar.gz` under the private
+state bucket key `dev/gitlab-runners/qualification/<run UUID>/bundle.tar.gz`.
+It contains only mode-0600 regular files: `fixtures.json`, `evidence.json`,
+`release-lock.json`, `ca.pem`, `kubeconfig`, `settings.json`, and one or more
+`host-history/<name>.json`. The fixtures and host histories are the private
+operator-collected inputs to the existing final acceptance verifier; never use
+directory entries, links, absolute paths or a parent `./` prefix in the archive;
+list only the exact files when creating it. Do not use
+synthetic test fixtures as operational evidence. `settings.json` contains only
+`region`, `expected_role_arn`, `gitlab_url`, `admin_secret_arn`, `cluster`, and
+`manager_deployment` (not token contents). The bundle hash and release-lock
+hash must match independently reviewed values. Restrict S3 access to the
+run-owned key; do not store the bundle in Git or attach it to a workflow run.
+
+In `fixtures.json`, `group_a` and `group_b` identify runner-owning roots;
+`project_namespace_a` and `project_namespace_b` separately identify each
+project's immediate GitLab group namespace. Both namespace fields are required,
+even when a project belongs directly to its runner root. For product subgroups,
+collectors and final readback verify the parent chain through the GitLab API.
+An unrelated namespace, missing parent or cycle fails qualification. Runner
+registration, secrets, tags and infrastructure cleanup remain scoped to the
+runner root, not the product subgroup. These bindings do not grant ownership
+of the product project or broaden independent fixture-stack teardown.
+
+Dispatch on protected `main` with `source_revision` (exact reviewed main SHA),
+`account_id`, `region`, `environment=dev`, `qualification_run_id` (the bundle's
+run UUID), `bundle_sha256`, and the operational binding inputs
+`adp_correlation`, `adp_source_revision`, `adp_definition_revision`,
+`adp_contract_digest`. The last three bind the accepted source SHA, actual
+workflow definition SHA, and approved v2 contract digest. The protected
+`adp-deploy-dev` environment supplies `ADP_DEPLOY_ROLE_ARN`,
+`GITLAB_RUNNERS_STATE_BUCKET`, `GITLAB_RUNNERS_RELEASE_LOCK_SHA256`, and
+`GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_JSON`,
+`GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_DIGEST`,
+`GITLAB_RUNNERS_QUALIFICATION_DELIVERY_COMPONENT`,
+`GITLAB_RUNNERS_QUALIFICATION_DELIVERY_RESOURCE_KIND` and
+`GITLAB_RUNNERS_QUALIFICATION_DELIVERY_RESOURCE_ID`. The contract must bind
+the same resource and exact `source`, `inputs`, `identity`, `bundle`, `final`
+checks with `cleanup_required=true`. The OIDC deployment role needs narrowly
+scoped private bundle read, live provider and GitLab secret readback, and
+evidence-store publication permissions; the runner needs private GitLab/EKS

@@ -1,0 +1,605 @@
+{
+  "version": 2,
+  "issue": 9499,
+  "updated_at": "2026-11-03T00:52:36.363Z",
+  "node_address": "gitlab-runners-9283-r2/epic-9283/delivery-preparation/wire-delivery-evidence",
+  "flow_id": "8ca31f07-2f00-4d1d-b5fa-6f7bf78f020b",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make protected releases prove their origin and checks",
+      "status": "done",
+      "taskIds": [
+        "SRC01-c1",
+        "SRC01-c-wire",
+        "SRC01-t1",
+        "SRC02-c1",
+        "SRC02-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Target the right tenant and keep access separated",
+      "status": "done",
+      "taskIds": [
+        "SRC03-c1",
+        "SRC03-t1",
+        "SRC04-c1",
+        "SRC04-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Reuse reviewed runner infrastructure safely",
+      "status": "done",
+      "taskIds": [
+        "SRC05-c1",
+        "SRC05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Qualify runner isolation and lifecycle with real receipts",
+      "status": "done",
+      "taskIds": [
+        "EC-01-c1",
+        "EC-01-t1",
+        "EC-02-c1",
+        "EC-02-t1",
+        "EC-03-c1",
+        "EC-03-t1",
+        "EC-04-c1",
+        "EC-04-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P5",
+      "title": "Make handoff reproducible without claiming deployment",
+      "status": "done",
+      "taskIds": [
+        "SRC06-c1",
+        "SRC06-t1",
+        "SRC07-c1",
+        "SRC07-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "SRC01-c1",
+      "kind": "code",
+      "criterion": "SRC01",
+      "title": "Bind protected GitLab workflows to the existing evidence-v2 release contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gitlab-infra-apply.yml"
+      ],
+      "note": "Earlier R1 repair retained; unchanged in this follow-up.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make protected releases prove their origin and checks"
+      },
+      "commits": [
+        "46d62fc"
+      ],
+      "started_at": "2026-11-02T22:40:47.758Z",
+      "finished_at": "2026-11-02T22:44:34.064Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Earlier R1 repair retained; unchanged in this follow-up."
+    },
+    {
+      "id": "SRC01-c-wire",
+      "kind": "code",
+      "criterion": "SRC01",
+      "title": "Connect emitted evidence to operational release binding",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gitlab-runners-apply.yml",
+        ".github/workflows/gitlab-runners-qualify.yml"
+      ],
+      "note": "Earlier R3 repair retained; unchanged in this follow-up.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make protected releases prove their origin and checks"
+      },
+      "started_at": "2026-11-02T22:44:34.064Z",
+      "finished_at": "2026-11-02T22:44:34.064Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Earlier R3 repair retained; unchanged in this follow-up."
+    },
+    {
+      "id": "SRC01-t1",
+      "kind": "test",
+      "criterion": "SRC01",
+      "title": "Run workflow-contract unit tests with valid and missing provenance fixtures",
+      "status": "done",
+      "covers": [
+        "SRC01-c1",
+        "SRC01-c-wire"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/tests/test_delivery_evidence.py"
+      ],
+      "note": "Prior completed status retained; publisher integration tests were not rerun in this narrowly scoped follow-up.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make protected releases prove their origin and checks"
+      },
+      "started_at": "2026-11-02T22:44:34.064Z",
+      "finished_at": "2026-11-02T22:44:34.064Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; publisher integration tests were not rerun in this narrowly scoped follow-up."
+    },
+    {
+      "id": "SRC02-c1",
+      "kind": "code",
+      "criterion": "SRC02",
+      "title": "Fail closed on missing or failed infrastructure and runner checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gitlab-infra-apply.yml"
+      ],
+      "note": "Earlier fail-closed provenance repair retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make protected releases prove their origin and checks"
+      },
+      "commits": [
+        "0d17a04"
+      ],
+      "started_at": "2026-11-02T22:44:34.064Z",
+      "finished_at": "2026-11-02T22:47:26.402Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Earlier fail-closed provenance repair retained."
+    },
+    {
+      "id": "SRC02-t1",
+      "kind": "test",
+      "criterion": "SRC02",
+      "title": "Run workflow unit tests with failed and absent check fixtures",
+      "status": "done",
+      "covers": [
+        "SRC02-c1"
+      ],
+      "files": [
+        ".github/scripts/tests/test_gitlab_runners_workflows.py"
+      ],
+      "note": "Workflow contract tests passed in the current 157-test run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make protected releases prove their origin and checks"
+      },
+      "started_at": "2026-11-02T22:47:26.402Z",
+      "finished_at": "2026-11-02T22:47:26.402Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Workflow contract tests passed in the current 157-test run."
+    },
+    {
+      "id": "SRC03-c1",
+      "kind": "code",
+      "criterion": "SRC03",
+      "title": "Validate tenant-parent, product subgroup, project, and isolated fixture ownership",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status retained; registrar implementation is unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Target the right tenant and keep access separated"
+      },
+      "commits": [
+        "f31b54c"
+      ],
+      "started_at": "2026-11-02T22:47:26.402Z",
+      "finished_at": "2026-11-02T22:49:58.594Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; registrar implementation is unchanged."
+    },
+    {
+      "id": "SRC03-t1",
+      "kind": "test",
+      "criterion": "SRC03",
+      "title": "Run registrar unit tests for valid tenant roots and rejected product roots",
+      "status": "done",
+      "covers": [
+        "SRC03-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status retained; not rerun in this follow-up.",
+      "planStep": {
+        "id": "P2",
+        "title": "Target the right tenant and keep access separated"
+      },
+      "started_at": "2026-11-02T22:49:58.594Z",
+      "finished_at": "2026-11-02T22:49:58.594Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; not rerun in this follow-up."
+    },
+    {
+      "id": "SRC04-c1",
+      "kind": "code",
+      "criterion": "SRC04",
+      "title": "Enable project CI through validated operator-scoped project and group operations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status retained; CI-enablement operations and access grants are unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Target the right tenant and keep access separated"
+      },
+      "commits": [
+        "6897c50"
+      ],
+      "started_at": "2026-11-02T22:49:58.594Z",
+      "finished_at": "2026-11-02T22:51:40.342Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; CI-enablement operations and access grants are unchanged."
+    },
+    {
+      "id": "SRC04-t1",
+      "kind": "test",
+      "criterion": "SRC04",
+      "title": "Run operator-path unit tests for CI enablement and wrong-project rejection",
+      "status": "done",
+      "covers": [
+        "SRC04-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status retained; not rerun in this follow-up.",
+      "planStep": {
+        "id": "P2",
+        "title": "Target the right tenant and keep access separated"
+      },
+      "started_at": "2026-11-02T22:51:40.342Z",
+      "finished_at": "2026-11-02T22:51:40.342Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; not rerun in this follow-up."
+    },
+    {
+      "id": "SRC05-c1",
+      "kind": "code",
+      "criterion": "SRC05",
+      "title": "Preserve saved-plan, role, secret, and fixture-cleanup boundaries while reusing qualified artifacts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/gitlab-runners-apply.yml",
+        "modules/source-control/gitlab/scripts/runner-stack-plan-guard.py",
+        "modules/source-control/gitlab/runners/versions.tf"
+      ],
+      "note": "Remaining R2 defect repaired locally: resolve the portable lock path with abspath only at the external validator boundary. Preserve the empty bundled-lock case, approved saved-plan contract and private-file checks.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reuse reviewed runner infrastructure safely"
+      },
+      "commits": [
+        "93bf39b"
+      ],
+      "started_at": "2026-11-02T22:51:40.342Z",
+      "finished_at": "2026-11-02T22:57:46.686Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Remaining R2 defect repaired locally: resolve the portable lock path with abspath only at the external validator boundary. Preserve the empty bundled-lock case, approved saved-plan contract and private-file checks."
+    },
+    {
+      "id": "SRC05-t1",
+      "kind": "test",
+      "criterion": "SRC05",
+      "title": "Run deployment-guard unit tests for plan mismatch and unowned resources",
+      "status": "done",
+      "covers": [
+        "SRC05-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/scripts/tests/test_runner_stack_guards.py",
+        "modules/source-control/gitlab/runners/tests/test_deployment_guard.py"
+      ],
+      "note": "Added six actual-reader regressions covering portable, absolute and bundled paths plus checksum, permission and symlink rejection. The portable case failed before the fix and passes afterward. Current validation: 157 Python tests, 65 subtests and 41 runner Terraform tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Reuse reviewed runner infrastructure safely"
+      },
+      "started_at": "2026-11-02T22:57:46.686Z",
+      "finished_at": "2026-11-02T22:57:46.686Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Added six actual-reader regressions covering portable, absolute and bundled paths plus checksum, permission and symlink rejection. The portable case failed before the fix and passes afterward. Current validation: 157 Python tests, 65 subtests and 41 runner Terraform tests passed."
+    },
+    {
+      "id": "EC-01-c1",
+      "kind": "code",
+      "criterion": "EC-01",
+      "title": "Collect real registration, group isolation, and CA-access qualification receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior source-implementation status retained; no live qualification performed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify runner isolation and lifecycle with real receipts"
+      },
+      "commits": [
+        "9758eb3"
+      ],
+      "started_at": "2026-11-02T22:57:46.686Z",
+      "finished_at": "2026-11-02T23:02:39.076Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior source-implementation status retained; no live qualification performed."
+    },
+    {
+      "id": "EC-01-t1",
+      "kind": "test",
+      "criterion": "EC-01",
+      "title": "Run qualification unit tests for group and secret-access receipts",
+      "status": "done",
+      "covers": [
+        "EC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status retained; acceptance-verifier suite was not rerun in this follow-up.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify runner isolation and lifecycle with real receipts"
+      },
+      "started_at": "2026-11-02T23:02:39.076Z",
+      "finished_at": "2026-11-02T23:02:39.076Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; acceptance-verifier suite was not rerun in this follow-up."
+    },
+    {
+      "id": "EC-02-c1",
+      "kind": "code",
+      "criterion": "EC-02",
+      "title": "Qualify product pipeline, cross-group pending control, and job cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/fixtures.schema.json",
+        "modules/source-control/gitlab/tests/acceptance/verify.py",
+        "modules/source-control/gitlab/tests/acceptance/poll_cleanup.py",
+        "modules/source-control/gitlab/tests/acceptance/poll_pending.py"
+      ],
+      "note": "Earlier R4 namespace and ancestry repair retained; unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify runner isolation and lifecycle with real receipts"
+      },
+      "commits": [
+        "757d2f6"
+      ],
+      "started_at": "2026-11-02T23:02:39.076Z",
+      "finished_at": "2026-11-02T23:10:53.665Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Earlier R4 namespace and ancestry repair retained; unchanged."
+    },
+    {
+      "id": "EC-02-t1",
+      "kind": "test",
+      "criterion": "EC-02",
+      "title": "Run acceptance unit tests for successful, pending, and cleanup fixtures",
+      "status": "done",
+      "covers": [
+        "EC-02-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/tests/test_verify.py",
+        "modules/source-control/gitlab/tests/acceptance/tests/test_poll_cleanup.py",
+        "modules/source-control/gitlab/tests/acceptance/tests/test_poll_pending.py"
+      ],
+      "note": "Prior completed namespace and cleanup regression results retained; not rerun in this follow-up.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify runner isolation and lifecycle with real receipts"
+      },
+      "started_at": "2026-11-02T23:10:53.665Z",
+      "finished_at": "2026-11-02T23:10:53.665Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed namespace and cleanup regression results retained; not rerun in this follow-up."
+    },
+    {
+      "id": "EC-03-c1",
+      "kind": "code",
+      "criterion": "EC-03",
+      "title": "Qualify negative executor probes, cold starts, restart, and provider evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior source-implementation status retained; executor and host-probe implementation is unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify runner isolation and lifecycle with real receipts"
+      },
+      "commits": [
+        "59e6aa1"
+      ],
+      "started_at": "2026-11-02T23:10:53.665Z",
+      "finished_at": "2026-11-02T23:17:39.842Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior source-implementation status retained; executor and host-probe implementation is unchanged."
+    },
+    {
+      "id": "EC-03-t1",
+      "kind": "test",
+      "criterion": "EC-03",
+      "title": "Run acceptance unit tests for rejected overrides and each start/restart history",
+      "status": "done",
+      "covers": [
+        "EC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status retained; no live cold starts or acceptance-verifier rerun in this follow-up.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify runner isolation and lifecycle with real receipts"
+      },
+      "started_at": "2026-11-02T23:17:39.842Z",
+      "finished_at": "2026-11-02T23:17:39.842Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; no live cold starts or acceptance-verifier rerun in this follow-up."
+    },
+    {
+      "id": "EC-04-c1",
+      "kind": "code",
+      "criterion": "EC-04",
+      "title": "Require independent fixture teardown, zero-drift plans, and secret-free logs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/ec04.py"
+      ],
+      "note": "Earlier R5 GitHub response-parsing repair retained; unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify runner isolation and lifecycle with real receipts"
+      },
+      "commits": [
+        "663946d"
+      ],
+      "started_at": "2026-11-02T23:17:39.842Z",
+      "finished_at": "2026-11-02T23:23:53.518Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Earlier R5 GitHub response-parsing repair retained; unchanged."
+    },
+    {
+      "id": "EC-04-t1",
+      "kind": "test",
+      "criterion": "EC-04",
+      "title": "Run acceptance unit tests for teardown receipts, drift, and leaked material",
+      "status": "done",
+      "covers": [
+        "EC-04-c1"
+      ],
+      "files": [
+        "modules/source-control/gitlab/tests/acceptance/tests/test_ec04.py"
+      ],
+      "note": "Prior completed status retained; not rerun in this follow-up.",
+      "planStep": {
+        "id": "P4",
+        "title": "Qualify runner isolation and lifecycle with real receipts"
+      },
+      "started_at": "2026-11-02T23:23:53.518Z",
+      "finished_at": "2026-11-02T23:23:53.518Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; not rerun in this follow-up."
+    },
+    {
+      "id": "SRC06-c1",
+      "kind": "code",
+      "criterion": "SRC06",
+      "title": "Document protected inputs, deployment identities, artifacts, and downstream gates",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/source-control/gitlab/docs/runners.md"
+      ],
+      "note": "Existing portable-path instructions remain valid after the validator-boundary correction; documentation is unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make handoff reproducible without claiming deployment"
+      },
+      "commits": [
+        "0d62976"
+      ],
+      "started_at": "2026-11-02T23:23:53.518Z",
+      "finished_at": "2026-11-02T23:31:41.739Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Existing portable-path instructions remain valid after the validator-boundary correction; documentation is unchanged."
+    },
+    {
+      "id": "SRC06-t1",
+      "kind": "test",
+      "criterion": "SRC06",
+      "title": "Run public-docs checker and workflow-input contract tests",
+      "status": "done",
+      "covers": [
+        "SRC06-c1"
+      ],
+      "files": [],
+      "note": "Workflow contract tests and git diff --check passed. Prior public-docs result retained; no documentation changed in this follow-up.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make handoff reproducible without claiming deployment"
+      },
+      "started_at": "2026-11-02T23:31:41.739Z",
+      "finished_at": "2026-11-02T23:31:41.739Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Workflow contract tests and git diff --check passed. Prior public-docs result retained; no documentation changed in this follow-up."
+    },
+    {
+      "id": "SRC07-c1",
+      "kind": "code",
+      "criterion": "SRC07",
+      "title": "Publish one reviewed ready pull request with source and verification evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing PR-publication status retained. This two-file follow-up remains local and uncommitted; publication belongs to the controller.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make handoff reproducible without claiming deployment"
+      },
+      "commits": [
+        "6c9845d"
+      ],
+      "started_at": "2026-11-02T23:31:41.739Z",
+      "finished_at": "2026-11-03T00:19:38.392Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Existing PR-publication status retained. This two-file follow-up remains local and uncommitted; publication belongs to the controller."
+    },
+    {
+      "id": "SRC07-t1",
+      "kind": "test",
+      "criterion": "SRC07",
+      "title": "Run full relevant suites and verify gitlab-runners-check on the reviewed commit",
+      "status": "done",
+      "covers": [
+        "SRC07-c1"
+      ],
+      "files": [],
+      "note": "Prior published-revision task status retained. Relevant local validation passed for this follow-up; required current-head CI remains controller-owned and is not claimed passing.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make handoff reproducible without claiming deployment"
+      },
+      "started_at": "2026-11-03T00:19:38.392Z",
+      "finished_at": "2026-11-03T00:19:38.392Z",
+      "run_id": "orch:1f3064be-a141-50dc-b4e4-cd26842e578b",
+      "attempt": 1,
+      "checkpoint_note": "Prior published-revision task status retained. Relevant local validation passed for this follow-up; required current-head CI remains controller-owned and is not claimed passing."
+    }
+  ]
+}

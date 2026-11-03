@@ -47,11 +47,16 @@ class ManagerIntegration:
     def __init__(self, config, sdk, admin, *, group_id, operation_id, region,
                  runner_version, github=gh, clock=time.monotonic, pause=asyncio.sleep):
         require(set(config) == {"account_id", "expected_registrar_role_arn", "region", "source_revision",
-                                "group_id", "operation_id", "evidence_path"})
+                                "group_id", "operation_id", "evidence_path", "adp_correlation",
+                                "adp_definition_revision", "adp_contract_digest", "approved_plan_sha256"})
         require(config["group_id"] == group_id and type(group_id) is int and group_id > 0
                 and config["operation_id"] == operation_id and config["region"] == region
                 and re.fullmatch(r"[0-9a-f]{40}", config["source_revision"]) is not None
-                and re.fullmatch(r"[0-9]{12}", config["account_id"]) is not None)
+                and re.fullmatch(r"[0-9]{12}", config["account_id"]) is not None
+                and isinstance(config["adp_correlation"], str) and 0 < len(config["adp_correlation"]) <= 512
+                and re.fullmatch(r"[0-9a-f]{40}", config["adp_definition_revision"]) is not None
+                and re.fullmatch(r"[0-9a-f]{64}", config["adp_contract_digest"]) is not None
+                and re.fullmatch(r"[0-9a-f]{64}", config["approved_plan_sha256"]) is not None)
         check_identity(sdk.client("sts").get_caller_identity(), config["expected_registrar_role_arn"])
         require(config["expected_registrar_role_arn"].split(":")[4] == config["account_id"])
         self.config, self.admin, self.sdk = config, admin, sdk
@@ -148,7 +153,10 @@ class ManagerIntegration:
             self.github("POST", "repos/aws-e/adp/actions/workflows/gitlab-runners-apply.yml/dispatches", {
                 "ref": "main", "inputs": {"source_revision": config["source_revision"],
                     "account_id": config["account_id"], "environment": "dev", "region": config["region"],
-                    "activation_operation_id": config["operation_id"], "activation_group_id": str(config["group_id"])}})
+                    "activation_operation_id": config["operation_id"], "activation_group_id": str(config["group_id"]),
+                    "approved_plan_sha256": config["approved_plan_sha256"], "adp_correlation": config["adp_correlation"],
+                    "adp_source_revision": config["source_revision"], "adp_definition_revision": config["adp_definition_revision"],
+                    "adp_contract_digest": config["adp_contract_digest"]}})
         receipt = self.receipt(runner_id)
         deadline = self.clock() + 600
         while self.clock() < deadline:

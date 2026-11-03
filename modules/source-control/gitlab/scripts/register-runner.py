@@ -43,6 +43,63 @@ async def verify_tenant_group(admin, tenant_id, group_id):
     return tag
 
 
+async def verify_product_scope(admin, tenant_id, group_id, product_id, product_group_id, project_id):
+    await verify_tenant_group(admin, tenant_id, group_id)
+    if (not isinstance(product_id, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,128}", product_id)
+            or type(product_group_id) is not int or product_group_id <= 0 or product_group_id == group_id
+            or type(project_id) is not int or project_id <= 0):
+        raise RegistrationError("product_scope_not_verified")
+    tenant_key = hashlib.sha256(tenant_id.encode()).hexdigest()[:24]
+    parent_path = f"tenant-{tenant_key}"
+    product_path = f"product-{product_id}"
+    subgroup = await admin.request("GET", f"groups/{product_group_id}", missing=True)
+    if (not isinstance(subgroup, dict) or subgroup.get("id") != product_group_id
+            or subgroup.get("parent_id") != group_id or subgroup.get("path") != product_path
+            or subgroup.get("full_path") != f"{parent_path}/{product_path}"
+            or subgroup.get("description") != f"ADP product {product_id}"
+            or subgroup.get("shared_with_groups")):
+        raise RegistrationError("product_scope_not_verified")
+    project = await admin.request("GET", f"projects/{project_id}", missing=True)
+    if (not isinstance(project, dict) or project.get("id") != project_id
+            or not isinstance(project.get("namespace"), dict)
+            or project["namespace"].get("id") != product_group_id
+            or project["namespace"].get("kind") != "group"
+            or not isinstance(project.get("path"), str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,127}", project["path"])
+            or project.get("path_with_namespace") != f"{subgroup['full_path']}/{project['path']}"
+            or project.get("visibility") != "private" or project.get("shared_with_groups")):
+        raise RegistrationError("project_scope_not_verified")
+    return project
+
+
+async def enable_project_ci(admin, tenant_id, group_id, product_id, product_group_id, project_id, developer_user_id):
+    if type(developer_user_id) is not int or developer_user_id <= 0 or developer_user_id == admin.owner_id:
+        raise RegistrationError("developer_identity_not_verified")
+    before = await verify_product_scope(admin, tenant_id, group_id, product_id, product_group_id, project_id)
+    if (before.get("shared_runners_enabled") is not False
+            or before.get("group_runners_enabled") not in (True, False)
+            or before.get("builds_access_level") not in ("enabled", "disabled")):
+        raise RegistrationError("project_ci_scope_not_verified")
+    members = await admin.pages(f"projects/{project_id}/members/all")
+    if (not isinstance(members, list)
+            or sum(type(row.get("id")) is int and row["id"] == developer_user_id
+                   and row.get("access_level") == 30 for row in members if isinstance(row, dict)) != 1
+            or any(not isinstance(row, dict) or row.get("id") == developer_user_id and row.get("access_level") != 30
+                   for row in members)):
+        raise RegistrationError("developer_access_not_verified")
+    if before["builds_access_level"] != "enabled" or before["group_runners_enabled"] is not True:
+        await admin.request("PUT", f"projects/{project_id}", json={
+            "builds_access_level": "enabled", "group_runners_enabled": True,
+        })
+    after = await verify_product_scope(admin, tenant_id, group_id, product_id, product_group_id, project_id)
+    if (after.get("builds_access_level") != "enabled"
+            or after.get("shared_runners_enabled") is not False
+            or after.get("group_runners_enabled") is not True
+            or await admin.pages(f"projects/{project_id}/members/all") != members):
+        raise RegistrationError("project_ci_enablement_not_verified")
+    return after
+
+
 async def create_paused_runner(admin, tenant_id, group_id, tag_list, access_level, operation_id):
     tag = await verify_tenant_group(admin, tenant_id, group_id)
     if (
@@ -419,6 +476,7 @@ async def execute(argv=None, *, sdk=None, admin_factory=None, clock=None):
     actions.add_argument("--revoke", action="store_true")
     actions.add_argument("--reconcile", action="store_true")
     actions.add_argument("--qualify", action="store_true")
+    actions.add_argument("--enable-ci", action="store_true")
     arguments = parser.parse_args(argv)
     operation_id = arguments.operation_id or str(uuid.uuid4())
     if (arguments.reconcile or arguments.qualify) and not arguments.operation_id:
@@ -433,9 +491,12 @@ async def execute(argv=None, *, sdk=None, admin_factory=None, clock=None):
         if config_path.is_symlink() or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077 or metadata.st_size > 65536:
             raise RegistrationError("unsafe_operator_config")
         config = json.loads(config_path.read_text())
-        if not isinstance(config, dict) or set(config) != {
-            "tenant_id", "group_id", "tag_list", "access_level", "instance_url", "runner_url", "ca_file",
-        }:
+        required = {"tenant_id", "group_id", "tag_list", "access_level", "instance_url", "runner_url", "ca_file"}
+        product_scope = {"product_id", "product_group_id", "project_id"}
+        extra = set(config) - required if isinstance(config, dict) else set()
+        if (not isinstance(config, dict) or not required <= set(config)
+                or extra not in (set(), product_scope, product_scope | {"developer_user_id"})
+                or arguments.enable_ci != (extra == product_scope | {"developer_user_id"})):
             raise RegistrationError("invalid_operator_config")
         if not isinstance(config["ca_file"], str) or not config["ca_file"]:
             raise RegistrationError("invalid_operator_config")
@@ -468,8 +529,15 @@ async def execute(argv=None, *, sdk=None, admin_factory=None, clock=None):
     if not isinstance(admin_value, str) or not admin_value.startswith("glpat-"):
         raise RegistrationError("admin_credential_not_verified")
     async with admin_factory(config["instance_url"], admin_value, ca_file=config["ca_file"]) as admin:
+        if "product_group_id" in config:
+            await verify_product_scope(admin, config["tenant_id"], group_id, config["product_id"],
+                                       config["product_group_id"], config["project_id"])
         lifecycle = RunnerLifecycle(admin, store, config["tenant_id"], group_id,
                                     config["tag_list"], config["access_level"])
+        if arguments.enable_ci:
+            await enable_project_ci(admin, config["tenant_id"], group_id, config["product_id"],
+                                    config["product_group_id"], config["project_id"], config["developer_user_id"])
+            return {"phase": "ci_enabled", "project_id": config["project_id"]}
         if arguments.qualify:
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             from manager_integration import ManagerIntegration, private_json

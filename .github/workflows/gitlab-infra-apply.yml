@@ -26,6 +26,18 @@ on:
         description: 'Deployment environment.'
         required: false
         default: 'dev'
+      adp_correlation:
+        description: 'Accepted operational release correlation'
+        required: true
+      adp_source_revision:
+        description: 'Accepted immutable source revision'
+        required: true
+      adp_definition_revision:
+        description: 'Accepted workflow definition revision'
+        required: true
+      adp_contract_digest:
+        description: 'Accepted delivery contract digest'
+        required: true
 
 concurrency:
   group: tf-apply-gitlab-${{ inputs.customer_account_id || inputs.account_id || 'default' }}
@@ -56,19 +68,34 @@ jobs:
           fetch-depth: 0
 
       - name: Verify source belongs to reviewed main history
+        id: source
         shell: bash
+        env:
+          ACCEPTED_REVISION: ${{ inputs.adp_source_revision }}
+          ACCEPTED_DEFINITION: ${{ inputs.adp_definition_revision }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ACCEPTED_DIGEST: ${{ inputs.adp_contract_digest }}
+          PROTECTED_DIGEST: ${{ vars.GITLAB_INFRA_DELIVERY_CONTRACT_DIGEST }}
         run: |
           set -euo pipefail
+          [[ "$ACCEPTED_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_SHA" = "$ACCEPTED_REVISION"
+          [[ "$ACCEPTED_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
+          test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"
+          [[ "$ACCEPTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"
           git fetch --no-tags origin "$GITHUB_SHA"
           git merge-base --is-ancestor HEAD FETCH_HEAD
 
       - name: Establish trusted deployment identity
+        id: identity
         uses: ./.github/actions/trusted-deployment
         with:
           role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
 
       - name: Load deployment config
+        id: config
         uses: ./.github/actions/load-deploy-config
         with:
           account_id: ${{ inputs.account_id }}
@@ -78,6 +105,7 @@ jobs:
           customer_user_id: ${{ inputs.customer_user_id }}
 
       - name: Install required CLI tools
+        id: tools
         run: |
           set -euo pipefail
           for tool in aws terraform kubectl helm jq zip unzip curl git python3 node npm; do
@@ -95,23 +123,23 @@ jobs:
         id: plan
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
-          set -e
+          set -euo pipefail
           set -o pipefail
           EXIT_CODE=0
-          terraform plan -var-file="../../../../${{ env.VAR_FILE }}" -out=tfplan -detailed-exitcode -no-color 2>&1 | tee /tmp/plan-output.txt || EXIT_CODE=$?
+          terraform plan -var-file="../../../../${{ env.VAR_FILE }}" -out=tfplan -detailed-exitcode -no-color 2>&1 | tee "$RUNNER_TEMP/gitlab-plan-output.txt" || EXIT_CODE=$?
           echo "detailed_exitcode=$EXIT_CODE" >> "$GITHUB_OUTPUT"
-          if [ "$EXIT_CODE" -eq 1 ]; then
+          if [ "$EXIT_CODE" -ne 0 ] && [ "$EXIT_CODE" -ne 2 ]; then
             echo "::error::Terraform plan failed."
             exit 1
           fi
 
       - name: Destroy-safety label gate
-        if: steps.plan.outputs.detailed_exitcode == '2'
+        id: safety
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -e
-          DESTROYS=$(grep -c 'will be destroyed' /tmp/plan-output.txt || echo "0")
+          set -euo pipefail
+          DESTROYS=$(grep -c 'will be destroyed' "$RUNNER_TEMP/gitlab-plan-output.txt") || test "$?" -eq 1
           if [ "$DESTROYS" -gt 0 ]; then
             echo "Plan includes $DESTROYS resource(s) to destroy."
             COMMIT_SHA="${{ github.sha }}"
@@ -121,12 +149,12 @@ jobs:
               exit 1
             fi
             echo "Associated PR: #$PR_NUMBER"
-            HAS_LABEL=$(gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name' 2>/dev/null | grep -c 'destructive-apply-approved' || echo "0")
-            if [ "$HAS_LABEL" -eq 0 ]; then
+            LABELS=$(gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name') || { echo "::error::Cannot verify destructive-apply label"; exit 1; }
+            if ! grep -Fxq 'destructive-apply-approved' <<< "$LABELS"; then
               echo "::error::This apply would destroy $DESTROYS resource(s). The PR #$PR_NUMBER does NOT have the 'destructive-apply-approved' label. Add the label to PR #$PR_NUMBER and re-run this workflow."
               echo ""
               echo "Resources to be destroyed:"
-              grep 'will be destroyed' /tmp/plan-output.txt || true
+              grep 'will be destroyed' "$RUNNER_TEMP/gitlab-plan-output.txt" || true
               exit 1
             fi
             echo "PR #$PR_NUMBER has 'destructive-apply-approved' label. Proceeding."
@@ -146,3 +174,24 @@ jobs:
           echo "- **Module**: ${{ env.MODULE_NAME }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Status**: ${{ steps.apply.outcome == 'success' && 'applied' || 'failed' }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Working dir**: ${{ env.TF_WORKING_DIR }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish verified operational delivery
+        env:
+          ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
+          ADP_DELIVERY_CONTRACT_JSON: ${{ vars.GITLAB_INFRA_DELIVERY_CONTRACT_JSON }}
+          ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
+          ADP_CORRELATION: ${{ inputs.adp_correlation }}
+          ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+          ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          ADP_DELIVERY_WORKFLOW: gitlab-infra-apply.yml
+          ADP_DELIVERY_COMPONENT: ${{ vars.GITLAB_INFRA_DELIVERY_COMPONENT }}
+          ADP_DELIVERY_ACCOUNT_ID: ${{ steps.config.outputs.account_id }}
+          ADP_DELIVERY_RESOURCE_KIND: ${{ vars.GITLAB_INFRA_DELIVERY_RESOURCE_KIND }}
+          ADP_DELIVERY_RESOURCE_ID: ${{ vars.GITLAB_INFRA_DELIVERY_RESOURCE_ID }}
+          ADP_DELIVERY_STEP_OUTCOMES: '{"source":"${{ steps.source.outcome }}","identity":"${{ steps.identity.outcome }}","config":"${{ steps.config.outcome }}","tools":"${{ steps.tools.outcome }}","plan":"${{ steps.plan.outcome }}","safety":"${{ steps.safety.outcome }}","apply":"${{ steps.apply.outcome }}"}'
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet ./modules/gateway
+          python3 modules/source-control/gitlab/scripts/delivery_evidence.py
+          python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence "$RUNNER_TEMP/gitlab-delivery/delivery.json"

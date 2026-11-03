@@ -2,6 +2,7 @@
 """Restrict saved runner plans to the dedicated runner state and resources."""
 
 import argparse
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -28,10 +29,20 @@ OWNED_TYPES = {
 }
 
 
-def check_saved_plan(plan, operation, account, region, bucket):
+def check_saved_plan(plan, operation, account, region, bucket, approved_plan_sha256=None, release_lock_sha256=None):
+    if approved_plan_sha256 is not None:
+        digest = hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if not re.fullmatch(r"[0-9a-f]{64}", approved_plan_sha256) or digest != approved_plan_sha256:
+            raise ValueError("saved plan differs from the reviewed plan")
     if not re.fullmatch(r"[0-9]{12}", account) or not re.fullmatch(r"[a-z]{2}(-[a-z]+)+-[0-9]+", region) or not bucket:
         raise ValueError("protected target account, region and bucket are required")
     variables = plan["variables"]
+    if release_lock_sha256 is not None and (
+        not re.fullmatch(r"[0-9a-f]{64}", release_lock_sha256)
+        or variables.get("release_lock_sha256", {}).get("value") != release_lock_sha256
+        or variables.get("release_lock_file", {}).get("value") != ".terraform/runners-release-lock.json"
+    ):
+        raise ValueError("saved plan must bind the reviewed release lock at its portable path")
     if variables["environment"]["value"] != "dev" or variables["aws_region"]["value"] != region:
         raise ValueError("saved plan does not target the protected dev region")
     platform = variables["platform_state"]["value"]
@@ -81,9 +92,16 @@ def main():
     parser.add_argument("--account", required=True)
     parser.add_argument("--region", required=True)
     parser.add_argument("--bucket", required=True)
+    parser.add_argument("--approved-plan-sha256")
+    parser.add_argument("--release-lock-sha256")
     args = parser.parse_args()
     try:
-        check_saved_plan(json.load(sys.stdin), args.operation, args.account, args.region, args.bucket)
+        if args.operation == "apply" and not args.approved_plan_sha256:
+            raise ValueError("approved saved plan digest required for apply")
+        if args.operation == "apply" and not args.release_lock_sha256:
+            raise ValueError("reviewed release lock digest required for apply")
+        check_saved_plan(json.load(sys.stdin), args.operation, args.account, args.region, args.bucket,
+                         args.approved_plan_sha256, args.release_lock_sha256)
     except (KeyError, ValueError, TypeError, json.JSONDecodeError) as error:
         parser.exit(1, f"Runner saved-plan guard refused: {error}\n")
 
