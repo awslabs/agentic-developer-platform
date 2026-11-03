@@ -1135,6 +1135,23 @@ async def _dispatch_one_unclaimed(
         cognito_sub=cognito_sub,
     )
     envelope.update(launch_configuration)
+    if contract is not None and node.kind == NodeKind.STORY.value and config.persona not in OPERATIONS_PERSONAS:
+        # The issue can be an epic or shared by several delivery stages. Carry
+        # the accepted node rather than making the worker derive its scope from
+        # that wider issue. This is context, not additional execution authority.
+        envelope["orchestration"]["developer_node_context"] = {
+            "schema_version": 1,
+            "flow_id": genesis.flow_id,
+            "node_id": node.id,
+            "graph_address": run.graph_address,
+            "plan_version": contract.plan_version,
+            "repository": config.repo,
+            "issue_number": issue,
+            "title": contract.node.title,
+            "criteria": list(contract.node.criteria),
+            "evidence_expectations": list(contract.node.evidence_expectations),
+            "delivery_mode": contract.node.delivery_mode,
+        }
     if config.persona in OPERATIONS_PERSONAS:
         envelope["orchestration"]["executor_role"] = "operate"
         if contract is not None:

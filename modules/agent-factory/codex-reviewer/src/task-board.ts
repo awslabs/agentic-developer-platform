@@ -45,6 +45,7 @@ export interface BoardCheckpoint {
   attempt?: number;
   nodeAddress?: string;
   flowId?: string;
+  scopeHash?: string;
   previous?: Task[];
   summary?: string;
 }
@@ -406,6 +407,7 @@ export interface TaskBoardFile {
   version: 1 | 2; issue: number; updated_at: string; tasks: Task[];
   node_address?: string | null;
   flow_id?: string | null;
+  scope_hash?: string | null;
   /** Materialized parent view, regenerated from children at every checkpoint. */
   plan?: Array<PlanStep & { status: TaskStatus; taskIds: string[]; completed: number; total: number }>;
 }
@@ -432,9 +434,10 @@ export async function writeTaskBoardFile(workspace: string, issue: number, tasks
   await mkdir(join(workspace, ".adp", "tasks"), { recursive: true });
   const target = join(workspace, path);
   const persisted = await readTaskBoardFile(workspace, issue);
-  const previous = new Map((persisted.tasks ?? checkpoint.previous ?? []).map(task => [task.id, task]));
   let header: Partial<TaskBoardFile> = {};
   if (persisted.tasks) header = JSON.parse(await readFile(target, "utf8")) as Partial<TaskBoardFile>;
+  const sameScope = !checkpoint.scopeHash || header.scope_hash === checkpoint.scopeHash;
+  const previous = new Map(((sameScope ? persisted.tasks : null) ?? checkpoint.previous ?? []).map(task => [task.id, task]));
   const ordered = tasks.map(task => {
     const saved = previous.get(task.id);
     const lineage = saved ?? task;
@@ -454,8 +457,11 @@ export async function writeTaskBoardFile(workspace: string, issue: number, tasks
   });
   const plan = planSteps(tasks).map(step => ({ id: step.id, title: step.title, status: step.status,
     taskIds: step.tasks.map(task => task.id), completed: step.tasks.filter(task => task.status === "done").length, total: step.tasks.length }));
+  const scopeHash = checkpoint.scopeHash || (checkpoint.flowId === header.flow_id && checkpoint.nodeAddress === header.node_address
+    ? header.scope_hash : undefined);
   const file: TaskBoardFile = { version: 2, issue, updated_at: now.toISOString(),
     node_address: checkpoint.nodeAddress || header.node_address || null, flow_id: checkpoint.flowId || header.flow_id || null,
+    ...(scopeHash ? { scope_hash: scopeHash } : {}),
     ...(plan.length ? { plan } : {}), tasks: ordered };
   const temporary = `${target}.${randomUUID()}.tmp`;
   try {

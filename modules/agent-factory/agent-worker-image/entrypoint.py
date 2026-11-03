@@ -1652,8 +1652,10 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         raise
     tenant_id = envelope["tenant_id"]
     persona = envelope["persona"]
+    orchestration = envelope.get("orchestration")
+    orchestration = orchestration if isinstance(orchestration, dict) else {}
     operations_story = engine_operations_story(envelope)
-    if (envelope.get("orchestration") or {}).get("executor_role") == "operate" and not operations_story:
+    if orchestration.get("executor_role") == "operate" and not operations_story:
         raise RuntimeError("Operations executor is unavailable")
     if operations_story and not _protected_worker():
         raise RuntimeError("Operations story requires protected worker identity")
@@ -2385,7 +2387,7 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
 
     # Recovery is advisory context from the sealed launch envelope, not authority.
     # Clear inherited context for ordinary invocations in a reused worker.
-    recovery = (envelope.get("orchestration") or {}).get("developer_recovery")
+    recovery = orchestration.get("developer_recovery")
     env_vars["ADP_DEVELOPER_RECOVERY_CONTEXT"] = (
         json.dumps(recovery) if isinstance(recovery, dict) else ""
     )
@@ -2412,9 +2414,12 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
     if isinstance(orchestration, dict) and orchestration.get("node_id"):
         env_vars["ADP_BOARD_FLOW_ID"] = str(orchestration.get("flow_id") or "").strip()
         env_vars["ADP_BOARD_NODE_ADDRESS"] = str(orchestration.get("graph_address") or "").strip()
+        node_context = orchestration.get("developer_node_context")
+        env_vars["ADP_DEVELOPER_NODE_CONTEXT"] = json.dumps(node_context) if node_context is not None else ""
     else:
         env_vars["ADP_BOARD_FLOW_ID"] = ""
         env_vars["ADP_BOARD_NODE_ADDRESS"] = ""
+        env_vars["ADP_DEVELOPER_NODE_CONTEXT"] = ""
     os.environ.update(env_vars)
 
     bootstrap_log.step_success(4, "set_env")
