@@ -260,6 +260,30 @@ run "reject_unapproved_registrar" {
   expect_failures = [aws_iam_role_policy.runner_registrar[0]]
 }
 
+run "registrar_admin_access_does_not_grant_signing_key_access" {
+  command = plan
+  variables {
+    gateway_role_name                = "example-gateway"
+    portal_operator_role_arns        = ["arn:aws:iam::123456789012:role/example-operator"]
+    runner_registrar_admin_role_arns = ["arn:aws:iam::123456789012:role/example-registrar"]
+  }
+  assert {
+    condition = (
+      contains(jsondecode(aws_secretsmanager_secret_policy.reconciler_admin[0].policy).Statement[0].Condition.ArnNotEquals["aws:PrincipalArn"], "arn:aws:iam::123456789012:role/example-registrar") &&
+      !contains(jsondecode(aws_secretsmanager_secret_policy.gateway_signing_key[0].policy).Statement[0].Condition.ArnNotEquals["aws:PrincipalArn"], "arn:aws:iam::123456789012:role/example-registrar")
+    )
+    error_message = "Dedicated registrar must stay denied access to the portal signing key."
+  }
+}
+
+run "reject_unrelated_registrar_admin_role" {
+  command = plan
+  variables {
+    runner_registrar_admin_role_arns = ["arn:aws:iam::123456789012:role/unrelated"]
+  }
+  expect_failures = [aws_secretsmanager_secret_policy.reconciler_admin[0]]
+}
+
 run "reject_foreign_manager" {
   command = plan
   variables {
