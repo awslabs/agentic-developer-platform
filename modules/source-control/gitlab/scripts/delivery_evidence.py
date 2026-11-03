@@ -58,7 +58,7 @@ def produce(env, identity, checkout):
     workflow = env["ADP_DELIVERY_WORKFLOW"]
     steps = REQUIRED_STEPS.get(workflow)
     required = set(contract.required_checks)
-    if steps is None or required not in (steps, steps | LIVE_CHECKS):
+    if steps is None or required not in (steps, LIVE_CHECKS):
         raise ValueError("operational contract omits required protected workflow checks")
     if LIVE_CHECKS & required and workflow != "gitlab-infra-apply.yml":
         raise ValueError("registration checks require the reviewed GitLab infrastructure workflow")

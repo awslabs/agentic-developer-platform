@@ -1,4 +1,4 @@
-"""Synthetic receipt tests: never evidence of a real registration or CA probe."""
+"""Synthetic receipts test the contract adapter, never real registration readiness."""
 import importlib.util
 import json
 from pathlib import Path
@@ -9,28 +9,51 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("gitlab_delivery", ROOT / "delivery_evidence.py")
 delivery = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(delivery)
-from registration_delivery import EXPECTED, LIVE_CHECKS, verify
+from registration_delivery import target_binding
+
+# Copied unchanged from the accepted delivery contract, independent of the module.
+ACCEPTED_CHECKS = [
+    "registration-product-group", "registration-qualification-groups", "ca-root-verified",
+    "group-token-scope", "runner-revocation", "instance-no-unreviewed-change",
+]
 
 
 def sample(tmp_path):
     from test_delivery_evidence import inputs
     env, contract, identity, checkout = inputs()
-    checks = sorted(set(contract.required_checks) | LIVE_CHECKS)
-    contract = contract.model_copy(update={"required_checks": checks})
-    env["ADP_DELIVERY_CONTRACT_JSON"] = contract.model_dump_json()
-    env["ADP_CONTRACT_DIGEST"] = contract.digest
+    contract = contract.model_copy(update={"required_checks": ACCEPTED_CHECKS})
+    env.update(ADP_DELIVERY_CONTRACT_JSON=contract.model_dump_json(), ADP_CONTRACT_DIGEST=contract.digest,
+               ADP_REGISTRATION_TARGETS_JSON=json.dumps({"tenant_parent": 12, "product_subgroup": 24,
+                   "project": 7, "qualification_parent": 60, "approved_root_sha256": "d" * 64,
+                   "reviewed_plan_sha256": "e" * 64}))
+    observed = {
+        "registration-product-group": {"tenant_parent": 12, "product_subgroup": 24, "project": 7,
+            "tenant_members_verified": True, "product_namespace_verified": True,
+            "group_runner_type": "group_type", "runner_paused": True, "shared_runners": False},
+        "registration-qualification-groups": {"qualification_parent": 60, "tenant_members_verified": True,
+            "distinct_parent": True, "group_runner_type": "group_type", "runner_paused": True,
+            "cross_group_assignment": False},
+        "ca-root-verified": {"approved_root_sha256": "d" * 64, "https_liveness": 200,
+            "chain_verified": True, "stored_bundle_readback_verified": True},
+        "group-token-scope": {"group_bound_secrets_verified": True, "runner_group_assignment_verified": True,
+            "run_untagged": False, "locked": True, "admin_secret_policy_verified": True,
+            "token_secret_policies_verified": True},
+        "runner-revocation": {"owned_probe_runner": True, "token_before": "accepted",
+            "token_after": "rejected", "runner_absent": True},
+        "instance-no-unreviewed-change": {"reviewed_plan_sha256": "e" * 64,
+            "applied_plan_matches_review": True, "post_apply_zero_change_plan": True},
+    }
     receipt = {
         "schema_version": 1, "source_revision": checkout,
         "workflow_run_id": int(env["GITHUB_RUN_ID"]), "run_attempt": int(env["GITHUB_RUN_ATTEMPT"]),
         "account_id": identity["Account"], "region": env["AWS_REGION"],
-        "correlation": env["ADP_CORRELATION"],
-        "checks": {name: {"verdict": "pass", "observed": fields.copy(),
-                          "evidence_ref": f"s3://private-evidence/runs/{env['GITHUB_RUN_ID']}/{name}?versionId=synthetic-{name}"}
-                   for name, fields in EXPECTED.items()},
+        "correlation": env["ADP_CORRELATION"], "targets_sha256": target_binding(env)[1],
+        "checks": {name: {"verdict": "pass", "observed": fields,
+            "evidence_ref": f"s3://private-evidence/gitlab/runs/456/attempts/1/{name}.json?versionId=synthetic-{name}"}
+            for name, fields in observed.items()},
     }
     path = tmp_path / "receipt.json"
-    path.write_text(json.dumps(receipt))
-    path.chmod(0o600)
+    path.write_text(json.dumps(receipt)); path.chmod(0o600)
     env["ADP_REGISTRATION_RECEIPT"] = str(path)
     return env, contract, identity, checkout, receipt, path
 
@@ -38,57 +61,64 @@ def sample(tmp_path):
 def test_semantic_checks_use_private_versioned_refs_not_action_step_success(tmp_path):
     env, contract, identity, checkout, receipt, _ = sample(tmp_path)
     result = delivery.produce(env, identity, checkout)
-    assert {check.id for check in result.checks} == set(contract.required_checks)
-    assert {check.evidence_ref for check in result.checks if check.id in LIVE_CHECKS} == {
-        item["evidence_ref"] for item in receipt["checks"].values()}
+    assert [check.id for check in result.checks] == ACCEPTED_CHECKS
+    assert [check.evidence_ref for check in result.checks] == [receipt["checks"][name]["evidence_ref"] for name in ACCEPTED_CHECKS]
+    assert not set(json.loads(env["ADP_DELIVERY_STEP_OUTCOMES"])) & set(ACCEPTED_CHECKS)
 
 
-@pytest.mark.parametrize("change", ["missing", "unsafe", "different_run", "wrong_account", "missing_check",
-                                    "failed", "setup_only", "fake_url", "stale_rotation", "wrong_group",
-                                    "denial_not_observed", "duplicate_ref"])
+@pytest.mark.parametrize("change", ["missing", "unsafe", "different_run", "different_attempt", "wrong_account",
+    "missing_check", "failed", "setup_only", "fake_url", "stale_ref", "stale_attempt_ref", "wrong_group",
+    "unrevoked", "duplicate_ref", "changed_targets", "missing_targets", "wrong_plan", "instance_drift",
+    "failed_setup", "invented_contract", "setup_union_contract", "wrong_workflow", "boolean_id"])
 def test_refuses_missing_stale_or_nonsemantic_live_evidence(tmp_path, change):
     env, contract, identity, checkout, receipt, path = sample(tmp_path)
-    if change == "missing":
-        path.unlink()
-    elif change == "unsafe":
-        path.chmod(0o644)
-    elif change == "different_run":
-        receipt["workflow_run_id"] += 1
-    elif change == "wrong_account":
-        receipt["account_id"] = "999999999999"
-    elif change == "missing_check":
-        del receipt["checks"]["revocation"]
-    elif change == "failed":
-        receipt["checks"]["ca_trust"]["verdict"] = "failed"
-    elif change == "setup_only":
-        receipt["checks"]["ca_trust"]["observed"] = {"terraform_apply": "success"}
-    elif change == "fake_url":
-        receipt["checks"]["ca_trust"]["evidence_ref"] = "https://github.com/example/actions/runs/456#apply"
-    elif change == "stale_rotation":
-        receipt["checks"]["rotation"]["observed"]["old_token_after"] = "accepted"
-    elif change == "wrong_group":
-        receipt["checks"]["tenant_scope"]["observed"]["tenant_parent"] = 106
-    elif change == "denial_not_observed":
-        receipt["checks"]["token_scope"]["observed"]["manager_other_token_read"] = "not_checked"
-    else:
-        receipt["checks"]["rotation"]["evidence_ref"] = receipt["checks"]["revocation"]["evidence_ref"]
-    if path.exists():
-        path.write_text(json.dumps(receipt))
-    with pytest.raises((ValueError, FileNotFoundError)):
+    checks = receipt["checks"]
+    ca = checks["ca-root-verified"]
+    if change == "missing": path.unlink()
+    elif change == "unsafe": path.chmod(0o644)
+    elif change == "different_run": receipt["workflow_run_id"] += 1
+    elif change == "different_attempt": receipt["run_attempt"] += 1
+    elif change == "wrong_account": receipt["account_id"] = "999999999999"
+    elif change == "missing_check": del checks["runner-revocation"]
+    elif change == "failed": ca["verdict"] = "failed"
+    elif change == "setup_only": ca["observed"] = {"terraform_apply": "success"}
+    elif change == "fake_url": ca["evidence_ref"] = "https://github.com/example/actions/runs/456#apply"
+    elif change == "stale_ref": ca["evidence_ref"] = ca["evidence_ref"].replace('/runs/456/', '/runs/1456/')
+    elif change == "stale_attempt_ref": ca["evidence_ref"] = ca["evidence_ref"].replace('/attempts/1/', '/attempts/2/')
+    elif change == "wrong_group": checks["registration-product-group"]["observed"]["tenant_parent"] = 37
+    elif change == "unrevoked": checks["runner-revocation"]["observed"]["token_after"] = "accepted"
+    elif change == "duplicate_ref": ca["evidence_ref"] = checks["runner-revocation"]["evidence_ref"]
+    elif change in {"changed_targets", "boolean_id"}:
+        targets = json.loads(env["ADP_REGISTRATION_TARGETS_JSON"])
+        targets["tenant_parent"] = 37 if change == "changed_targets" else True
+        env["ADP_REGISTRATION_TARGETS_JSON"] = json.dumps(targets)
+    elif change == "missing_targets": del env["ADP_REGISTRATION_TARGETS_JSON"]
+    elif change == "wrong_plan": checks["instance-no-unreviewed-change"]["observed"]["reviewed_plan_sha256"] = "f" * 64
+    elif change == "instance_drift": checks["instance-no-unreviewed-change"]["observed"]["post_apply_zero_change_plan"] = False
+    elif change == "failed_setup":
+        steps = json.loads(env["ADP_DELIVERY_STEP_OUTCOMES"]); steps["apply"] = "failure"
+        env["ADP_DELIVERY_STEP_OUTCOMES"] = json.dumps(steps)
+    elif change in {"invented_contract", "setup_union_contract"}:
+        required = (["tenant_scope", "qualification_isolation", "ca_trust", "token_scope", "rotation", "revocation"]
+                    if change == "invented_contract" else ACCEPTED_CHECKS + list(json.loads(env["ADP_DELIVERY_STEP_OUTCOMES"])))
+        contract = contract.model_copy(update={"required_checks": required})
+        env.update(ADP_DELIVERY_CONTRACT_JSON=contract.model_dump_json(), ADP_CONTRACT_DIGEST=contract.digest)
+    elif change == "wrong_workflow": env["ADP_DELIVERY_WORKFLOW"] = "gitlab-runners-apply.yml"
+    if path.exists(): path.write_text(json.dumps(receipt))
+    with pytest.raises((ValueError, FileNotFoundError, KeyError)):
         delivery.produce(env, identity, checkout)
 
 
 def test_refuses_successful_setup_relabelled_as_six_live_checks(tmp_path):
     env, contract, identity, checkout, _, path = sample(tmp_path)
     path.unlink()
-    env["ADP_DELIVERY_STEP_OUTCOMES"] = json.dumps(dict.fromkeys(contract.required_checks, "success"))
-    with pytest.raises(ValueError):
-        delivery.produce(env, identity, checkout)
+    env["ADP_DELIVERY_STEP_OUTCOMES"] = json.dumps(dict.fromkeys(ACCEPTED_CHECKS, "success"))
+    with pytest.raises(ValueError): delivery.produce(env, identity, checkout)
 
 
-def test_live_checks_must_be_complete_in_contract(tmp_path):
+@pytest.mark.parametrize("missing", ACCEPTED_CHECKS)
+def test_live_checks_must_be_complete_in_contract(tmp_path, missing):
     env, contract, identity, checkout, _, _ = sample(tmp_path)
-    reduced = contract.model_copy(update={"required_checks": [key for key in contract.required_checks if key != "revocation"]})
+    reduced = contract.model_copy(update={"required_checks": [key for key in ACCEPTED_CHECKS if key != missing]})
     env.update(ADP_DELIVERY_CONTRACT_JSON=reduced.model_dump_json(), ADP_CONTRACT_DIGEST=reduced.digest)
-    with pytest.raises(ValueError):
-        delivery.produce(env, identity, checkout)
+    with pytest.raises(ValueError): delivery.produce(env, identity, checkout)
