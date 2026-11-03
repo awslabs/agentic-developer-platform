@@ -34,12 +34,17 @@ def test_smoke_build_stages_skills_from_clean_checkout(tmp_path):
     manifest = {"schema_version": 1, "skills": [{"name": "adp-flow", "clients": ["codex"], "invocation": "adp flow"}]}
     (source / "MANIFEST.json").write_text(json.dumps(manifest))
     (source / "adp-flow/SKILL.md").write_text("# Example flow\n")
+    (source / "adp-flow/scripts").mkdir()
+    (source / "adp-flow/scripts/plan_writer.py").write_text("print('example')\n")
+    (source / "adp-flow/LICENSE").write_text("Example licence\n")
     staged = gateway / "skills-source"
     assert not staged.exists()
     result = subprocess.run(stage.split(), cwd=tmp_path, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
     assert json.loads((staged / "MANIFEST.json").read_text()) == manifest
     assert (staged / "adp-flow/SKILL.md").read_text() == "# Example flow\n"
+    assert (staged / "adp-flow/scripts/plan_writer.py").read_text() == "print('example')\n"
+    assert (staged / "adp-flow/LICENSE").read_text() == "Example licence\n"
     result = build(staged, tmp_path / "output")
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "output/adp-skills.tar.gz").is_file()
@@ -153,3 +158,24 @@ def test_packaged_archive_served_from_image_layout(tmp_path):
 
         (cli / "adp-skills.tar.gz.sha256").unlink()
         assert client.get("/api/cli/adp-skills.tar.gz.sha256").status_code == 404
+
+
+def test_shipped_skills_archive_includes_scripts_templates_and_license(tmp_path):
+    source = GATEWAY.parents[0] / "agent-factory/skills"
+    result = build(source, tmp_path / "output")
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(tmp_path / "output/adp-skills.tar.gz") as archive:
+        names = set(archive.getnames())
+        assert {
+            "skills/adp-flow/SKILL.md",
+            "skills/adp-flow/agents/openai.yaml",
+            "skills/adp-flow/scripts/plan_writer.py",
+            "skills/adp-flow/scripts/publish.py",
+            "skills/adp-flow/checks.md",
+            "skills/adp-flow/intent.template.md",
+            "skills/adp-grilling/SKILL.md",
+            "skills/adp-grilling/agents/openai.yaml",
+            "skills/adp-grilling/LICENSE",
+            "skills/adp-grilling/NOTICE",
+        } <= names
+        assert not any("/tests/" in name or "__pycache__" in name for name in names)

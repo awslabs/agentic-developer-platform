@@ -27,15 +27,18 @@ for skill in manifest["skills"]:
         raise SystemExit("invalid skill name")
     destination = target / name
     destination.mkdir()
-    if (source / name / "SKILL.md").is_symlink():
-        raise SystemExit("symlinks cannot be packaged as skills")
-    shutil.copyfile(source / name / "SKILL.md", destination / "SKILL.md")
-    agent = source / name / "agents/openai.yaml"
-    if agent.is_file():
-        if agent.is_symlink():
+    if not (source / name / "SKILL.md").is_file():
+        raise SystemExit(f"missing skill: {name}")
+    for path in sorted((source / name).rglob("*")):
+        relative = path.relative_to(source / name)
+        if "tests" in relative.parts or "__pycache__" in relative.parts:
+            continue
+        if path.is_symlink():
             raise SystemExit("symlinks cannot be packaged as skills")
-        (destination / "agents").mkdir()
-        shutil.copyfile(agent, destination / "agents/openai.yaml")
+        if path.is_file():
+            target_file = destination / relative
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target_file)
 shared = source / "_shared"
 if shared.is_dir():
     shutil.copytree(shared, target / "_shared", symlinks=True)
@@ -76,13 +79,16 @@ for skill in manifest["skills"]:
             or not isinstance(invocation, str) or not invocation.strip()):
         raise SystemExit("invalid skills manifest entry")
     names.add(name)
-    for path in ((source / name / "SKILL.md"), (source / name / "agents/openai.yaml")):
-        if path.is_file():
-            if path.is_symlink():
-                raise SystemExit("symlinks cannot be packaged as skills")
-            files.append(("skills/" + path.relative_to(source).as_posix(), path.read_bytes()))
     if not (source / name / "SKILL.md").is_file():
         raise SystemExit(f"missing skill: {name}")
+    for path in sorted((source / name).rglob("*")):
+        relative = path.relative_to(source / name)
+        if "tests" in relative.parts or "__pycache__" in relative.parts:
+            continue
+        if path.is_symlink():
+            raise SystemExit("symlinks cannot be packaged as skills")
+        if path.is_file():
+            files.append(("skills/" + path.relative_to(source).as_posix(), path.read_bytes()))
 shared = source / "_shared"
 if shared.is_dir():
     for path in sorted(shared.rglob("*")):

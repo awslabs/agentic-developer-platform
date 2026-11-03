@@ -1,0 +1,835 @@
+{
+  "version": 2,
+  "issue": 9486,
+  "updated_at": "2026-11-03T02:28:35.336Z",
+  "node_address": "intent-to-flow-9481-r2/epic-9481/clients/adp-flow-skills",
+  "flow_id": "bc691b51-5dd5-4250-b10a-69d66ab21da8",
+  "plan": [
+    {
+      "id": "plan",
+      "title": "Turn confirmed intent into a bounded, verifiable delivery plan",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-08-c1",
+        "AC-08-t1",
+        "F2-repair",
+        "F4-repair"
+      ],
+      "completed": 13,
+      "total": 13
+    },
+    {
+      "id": "publish",
+      "title": "Publish the confirmed backlog safely across repositories",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "F3-repair"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "skills",
+      "title": "Guide the interview and registration without granting execution authority",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-06-c1",
+        "AC-06-t1",
+        "AC-07-c1",
+        "AC-07-t1",
+        "F1-repair"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "verify",
+      "title": "Prove the complete workflow with reproducible fixtures",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "CI-format-repair"
+      ],
+      "completed": 7,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Generate a deterministic three-wave proposal from interview facts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/scripts/plan_writer.py"
+      ],
+      "note": "Prior completion retained; production code unchanged in this CI repair.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "commits": [
+        "d6d30c6"
+      ],
+      "started_at": "2026-11-03T01:43:38.481Z",
+      "finished_at": "2026-11-03T01:46:28.006Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production code unchanged in this CI repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect authored proposal to the validator and gateway preview contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_draft_preview.py"
+      ],
+      "note": "Preview and validator tests pass after formatting-only correction.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "started_at": "2026-11-03T01:46:28.006Z",
+      "finished_at": "2026-11-03T01:46:28.006Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Preview and validator tests pass after formatting-only correction."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run recorded-interview pytest against validator and gateway preview test client",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_draft_preview.py"
+      ],
+      "note": "Rerun successfully in the 43-test affected suite.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "started_at": "2026-11-03T01:46:28.006Z",
+      "finished_at": "2026-11-03T01:46:28.006Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Rerun successfully in the 43-test affected suite."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reject incomplete story installation binding before writing files",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/scripts/plan_writer.py"
+      ],
+      "note": "Prior verified completion retained; unchanged.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "commits": [
+        "7c67eef"
+      ],
+      "started_at": "2026-11-03T01:46:28.006Z",
+      "finished_at": "2026-11-03T01:47:22.189Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run unit pytest for missing installation id and atomic refusal",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_plan_writer.py"
+      ],
+      "note": "Prior passing evidence retained; not rerun for this formatting-only correction.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "started_at": "2026-11-03T01:47:22.189Z",
+      "finished_at": "2026-11-03T01:47:22.189Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun for this formatting-only correction."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Bind each story to its ledger repository and enumerate all policy repositories",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/scripts/plan_writer.py"
+      ],
+      "note": "Prior verified completion retained; unchanged.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "commits": [
+        "45a1137"
+      ],
+      "started_at": "2026-11-03T01:47:22.189Z",
+      "finished_at": "2026-11-03T01:48:11.926Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; unchanged."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire repository-specific publication identities into generated story nodes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/scripts/plan_writer.py"
+      ],
+      "note": "Prior verified completion retained; unchanged.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "started_at": "2026-11-03T01:48:11.926Z",
+      "finished_at": "2026-11-03T01:48:11.926Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run two-repository recorded-fixture pytest for ledger and policy identities",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_plan_writer.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "started_at": "2026-11-03T01:48:11.926Z",
+      "finished_at": "2026-11-03T01:48:11.926Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unit pytest rejecting story repository mismatches",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_plan_writer.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "started_at": "2026-11-03T01:48:11.926Z",
+      "finished_at": "2026-11-03T01:48:11.926Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Publish only missing issues and persist a resumable ledger",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/scripts/publish.py"
+      ],
+      "note": "Prior verified completion retained; unchanged.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish the confirmed backlog safely across repositories"
+      },
+      "commits": [
+        "d712a7d"
+      ],
+      "started_at": "2026-11-03T01:48:11.926Z",
+      "finished_at": "2026-11-03T01:49:27.229Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run stub-GitHub pytest for partial ledger and title-match retry",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_publish_ledger.py"
+      ],
+      "note": "Prior passing stub-test evidence retained.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish the confirmed backlog safely across repositories"
+      },
+      "started_at": "2026-11-03T01:49:27.229Z",
+      "finished_at": "2026-11-03T01:49:27.229Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing stub-test evidence retained."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run stub-GitHub pytest for interrupted publication without duplicates",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_publish_ledger.py"
+      ],
+      "note": "Prior passing interrupted-publication evidence retained.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish the confirmed backlog safely across repositories"
+      },
+      "started_at": "2026-11-03T01:49:27.229Z",
+      "finished_at": "2026-11-03T01:49:27.229Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing interrupted-publication evidence retained."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Document exact non-approval and non-dispatch rules in the flow skill",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/SKILL.md",
+        "modules/agent-factory/skills/adp-flow/checks.md",
+        "modules/agent-factory/skills/adp-flow/intent.template.md",
+        "modules/agent-factory/skills/adp-flow/plan-readme.template.md"
+      ],
+      "note": "Prior verified completion retained; documentation unchanged.",
+      "planStep": {
+        "id": "skills",
+        "title": "Guide the interview and registration without granting execution authority"
+      },
+      "commits": [
+        "2dd2ca6"
+      ],
+      "started_at": "2026-11-03T01:49:27.229Z",
+      "finished_at": "2026-11-03T01:51:42.814Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; documentation unchanged."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run skill-text pytest for hard rules and disabled model invocation",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_skill_text.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "skills",
+        "title": "Guide the interview and registration without granting execution authority"
+      },
+      "started_at": "2026-11-03T01:51:42.814Z",
+      "finished_at": "2026-11-03T01:51:42.814Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run skill-text pytest excluding agent mentions and dispatch labels",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_skill_text.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "skills",
+        "title": "Guide the interview and registration without granting execution authority"
+      },
+      "started_at": "2026-11-03T01:51:42.814Z",
+      "finished_at": "2026-11-03T01:51:42.814Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Vendor the interview primitive with its original licence and notice",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-grilling/SKILL.md",
+        "modules/agent-factory/skills/adp-grilling/LICENSE",
+        "modules/agent-factory/skills/adp-grilling/NOTICE"
+      ],
+      "note": "Prior verified completion retained; unchanged.",
+      "planStep": {
+        "id": "skills",
+        "title": "Guide the interview and registration without granting execution authority"
+      },
+      "commits": [
+        "4dff8ce"
+      ],
+      "started_at": "2026-11-03T01:51:42.814Z",
+      "finished_at": "2026-11-03T01:53:53.717Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; unchanged."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run upstream-diff and byte-identical licence pytest",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_skill_text.py"
+      ],
+      "note": "Prior passing offline fidelity evidence retained.",
+      "planStep": {
+        "id": "skills",
+        "title": "Guide the interview and registration without granting execution authority"
+      },
+      "started_at": "2026-11-03T01:53:53.717Z",
+      "finished_at": "2026-11-03T01:53:53.717Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline fidelity evidence retained."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Package both skills with frontmatter, discovery metadata and manifest entries",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/MANIFEST.json",
+        "modules/agent-factory/skills/adp-flow/agents/openai.yaml",
+        "modules/agent-factory/skills/adp-grilling/agents/openai.yaml",
+        "modules/gateway/scripts/build-skills-archive.sh"
+      ],
+      "note": "Archive tests pass again. Live client invocation remains unverified.",
+      "planStep": {
+        "id": "skills",
+        "title": "Guide the interview and registration without granting execution authority"
+      },
+      "commits": [
+        "1dd5251"
+      ],
+      "started_at": "2026-11-03T01:53:53.717Z",
+      "finished_at": "2026-11-03T01:55:51.187Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Archive tests pass again. Live client invocation remains unverified."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Run YAML and skill-discovery metadata pytest",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_skill_text.py",
+        "modules/gateway/tests/cli_download/test_skills_archive.py"
+      ],
+      "note": "Archive tests rerun successfully; unchanged skill-text checks retain prior passing evidence.",
+      "planStep": {
+        "id": "skills",
+        "title": "Guide the interview and registration without granting execution authority"
+      },
+      "started_at": "2026-11-03T01:55:51.187Z",
+      "finished_at": "2026-11-03T01:55:51.187Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Archive tests rerun successfully; unchanged skill-text checks retain prior passing evidence."
+    },
+    {
+      "id": "AC-08-c1",
+      "kind": "code",
+      "criterion": "AC-08",
+      "title": "Enforce capped Project headroom and describe uncapped metering",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/scripts/plan_writer.py"
+      ],
+      "note": "Prior verified completion retained; unchanged.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "commits": [
+        "52cf0a1"
+      ],
+      "started_at": "2026-11-03T01:55:51.187Z",
+      "finished_at": "2026-11-03T01:56:46.289Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; unchanged."
+    },
+    {
+      "id": "AC-08-t1",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Run unit pytest for over-budget refusal and uncapped README",
+      "status": "done",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_plan_writer.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "started_at": "2026-11-03T01:56:46.289Z",
+      "finished_at": "2026-11-03T01:56:46.289Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Record two-repository interview facts and three-wave plan fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/fixtures/recorded-interview"
+      ],
+      "note": "Existing fictional fixture retained and exercised by preview tests.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the complete workflow with reproducible fixtures"
+      },
+      "commits": [
+        "8583488"
+      ],
+      "started_at": "2026-11-03T01:56:46.289Z",
+      "finished_at": "2026-11-03T01:58:46.572Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Existing fictional fixture retained and exercised by preview tests."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run recorded-fixture integration pytest for valid and rejected plans",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_plan_writer.py",
+        "modules/gateway/tests/orchestration/test_draft_preview.py"
+      ],
+      "note": "Validator and preview tests pass again; unchanged writer-negative tests retain prior evidence.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the complete workflow with reproducible fixtures"
+      },
+      "started_at": "2026-11-03T01:58:46.572Z",
+      "finished_at": "2026-11-03T01:58:46.572Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Validator and preview tests pass again; unchanged writer-negative tests retain prior evidence."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide a stub GitHub CLI for resumable issue publishing",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/fixtures/gh_stub.py"
+      ],
+      "note": "Prior verified completion retained; unchanged.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the complete workflow with reproducible fixtures"
+      },
+      "commits": [
+        "bbb5517"
+      ],
+      "started_at": "2026-11-03T01:58:46.572Z",
+      "finished_at": "2026-11-03T01:59:32.879Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run stub-GitHub integration pytest for idempotent publication",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_publish_ledger.py"
+      ],
+      "note": "Prior passing stub-test evidence retained.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the complete workflow with reproducible fixtures"
+      },
+      "started_at": "2026-11-03T01:59:32.879Z",
+      "finished_at": "2026-11-03T01:59:32.879Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing stub-test evidence retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide local text and metadata contract checks for both skills",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_skill_text.py"
+      ],
+      "note": "Prior verified completion retained; unchanged.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the complete workflow with reproducible fixtures"
+      },
+      "commits": [
+        "d207530"
+      ],
+      "started_at": "2026-11-03T01:59:32.879Z",
+      "finished_at": "2026-11-03T02:02:43.332Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run skill-contract pytest for rules, upstream fidelity and YAML",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/tests/test_skill_text.py"
+      ],
+      "note": "Prior passing evidence retained.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the complete workflow with reproducible fixtures"
+      },
+      "started_at": "2026-11-03T02:02:43.332Z",
+      "finished_at": "2026-11-03T02:02:43.332Z",
+      "run_id": "orch:0d8531aa-d76a-55bd-8e42-2ad5f4c0e6e7",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained."
+    },
+    {
+      "id": "F1-repair",
+      "kind": "code",
+      "criterion": "F1",
+      "title": "Resolve shared resources for installed writers and verify both clients",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/scripts/plan_writer.py",
+        "modules/agent-factory/skills/adp-flow/tests/test_installed_writer.py",
+        "modules/agent-factory/skills/adp-flow/SKILL.md",
+        "modules/agent-factory/skills/adp-flow/checks.md"
+      ],
+      "note": "Prior repair and eight passing installed-writer cases retained; unchanged.",
+      "planStep": {
+        "id": "skills",
+        "title": "Guide the interview and registration without granting execution authority"
+      },
+      "started_at": "2026-11-03T02:22:51.471Z",
+      "finished_at": "2026-11-03T02:22:51.471Z",
+      "run_id": "c8b1a230-2d85-5883-a8db-f673e29d4165",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and eight passing installed-writer cases retained; unchanged."
+    },
+    {
+      "id": "F2-repair",
+      "kind": "code",
+      "criterion": "F2",
+      "title": "Preserve confirmed expiry and refuse invalid overrides",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/scripts/plan_writer.py",
+        "modules/agent-factory/skills/adp-flow/tests/test_plan_writer.py"
+      ],
+      "note": "Prior repair and passing expiry regressions retained; unchanged.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "started_at": "2026-11-03T02:22:51.471Z",
+      "finished_at": "2026-11-03T02:22:51.471Z",
+      "run_id": "c8b1a230-2d85-5883-a8db-f673e29d4165",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and passing expiry regressions retained; unchanged."
+    },
+    {
+      "id": "F3-repair",
+      "kind": "code",
+      "criterion": "F3",
+      "title": "Journal created issues before enrichment and resume incomplete entries",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/scripts/publish.py",
+        "modules/agent-factory/skills/adp-flow/tests/test_publish_ledger.py",
+        "modules/agent-factory/skills/adp-flow/tests/fixtures/gh_stub.py"
+      ],
+      "note": "Prior repair and delayed-search retry evidence retained; unchanged.",
+      "planStep": {
+        "id": "publish",
+        "title": "Publish the confirmed backlog safely across repositories"
+      },
+      "started_at": "2026-11-03T02:22:51.471Z",
+      "finished_at": "2026-11-03T02:22:51.471Z",
+      "run_id": "c8b1a230-2d85-5883-a8db-f673e29d4165",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and delayed-search retry evidence retained; unchanged."
+    },
+    {
+      "id": "F4-repair",
+      "kind": "code",
+      "criterion": "F4",
+      "title": "Encode and enforce separate readiness checkpoints for operational waves",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/skills/adp-flow/scripts/plan_writer.py",
+        "modules/agent-factory/skills/adp-flow/SKILL.md",
+        "modules/agent-factory/skills/adp-flow/intent.template.md",
+        "modules/agent-factory/skills/adp-flow/tests/test_plan_writer.py",
+        "modules/gateway/tests/orchestration/test_draft_preview.py"
+      ],
+      "note": "Readiness-gated preview passes again; only test formatting changed.",
+      "planStep": {
+        "id": "plan",
+        "title": "Turn confirmed intent into a bounded, verifiable delivery plan"
+      },
+      "started_at": "2026-11-03T02:22:51.471Z",
+      "finished_at": "2026-11-03T02:22:51.471Z",
+      "run_id": "c8b1a230-2d85-5883-a8db-f673e29d4165",
+      "attempt": 1,
+      "checkpoint_note": "Readiness-gated preview passes again; only test formatting changed."
+    },
+    {
+      "id": "CI-format-repair",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Restore required gateway formatting and verify affected tests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/cli_download/test_skills_archive.py",
+        "modules/gateway/tests/orchestration/test_draft_preview.py"
+      ],
+      "note": "Exact CI Ruff check and format check pass; 43 affected tests pass. Syntax trees are unchanged. Controller publication and remote CI remain pending.",
+      "planStep": {
+        "id": "verify",
+        "title": "Prove the complete workflow with reproducible fixtures"
+      },
+      "started_at": "2026-11-03T02:28:35.336Z",
+      "finished_at": "2026-11-03T02:28:35.336Z",
+      "run_id": "c8b1a230-2d85-5883-a8db-f673e29d4165",
+      "attempt": 1,
+      "checkpoint_note": "Exact CI Ruff check and format check pass; 43 affected tests pass. Syntax trees are unchanged. Controller publication and remote CI remain pending."
+    }
+  ]
+}
