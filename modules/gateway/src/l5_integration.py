@@ -2551,21 +2551,25 @@ class GatewayConfigurationBackend:
             }
             connection_refs = authorized_connection_refs(available, self.store.tenant_id, project_id)
             selected = devops if devops is not None else well_architected
-            if devops is not None and devops.get("access_policy_ref") is not None:
+            if devops is not None and devops.get("access_policy_ref") is not None and provider_readback:
                 from src.l5_devops_access_policy import resolve_access_policy
 
                 await resolve_access_policy(self, project_id=project_id, reference=devops["access_policy_ref"], settings=settings)
                 selected = {key: value for key, value in devops.items() if key != "access_policy_ref"}
             resource_refs = []
             if devops is not None:
-                from src.l5_devops_resources import require_workload_refs
+                from src.l5_devops_resources import require_workload_refs, stored_workload_refs
 
-                resource_refs = await require_workload_refs(
-                    self.db,
-                    tenant_id=self.store.tenant_id,
-                    project_id=project_id,
-                    owner_id=self.actor.user_id if self.actor.account_type == "human" else self.store.owner_id,
-                    settings=settings,
+                resource_refs = (
+                    await require_workload_refs(
+                        self.db,
+                        tenant_id=self.store.tenant_id,
+                        project_id=project_id,
+                        owner_id=self.actor.user_id if self.actor.account_type == "human" else self.store.owner_id,
+                        settings=settings,
+                    )
+                    if provider_readback
+                    else stored_workload_refs(settings)
                 )
             for reference in _record_refs(selected):
                 if reference.get("tenant_id") != self.store.tenant_id or reference.get("project_id") != project_id:

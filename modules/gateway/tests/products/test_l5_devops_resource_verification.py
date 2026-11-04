@@ -421,6 +421,27 @@ async def test_resource_worker_and_authentic_selection(test_client, db_session, 
     await db_session.commit()
     assert not await current_execution_scope(db_session, execution)
     assert not await current_execution_scope(db_session, child)  # Changed proof is not the admitted proof.
+    # Viewing saved setup/history must not depend on an expired provider check.
+    current = await test_client.get(setup.path + "/configuration")
+    assert current.status_code == 200, current.text
+    assert current.json()["settings"] == activated.json()["settings"]
+    bindings = await test_client.get(setup.path + "/bindings")
+    assert bindings.status_code == 200, bindings.text
+    detail = await test_client.get(setup.path + "/bindings/" + item.operation["binding_id"])
+    assert detail.status_code == 200, detail.text
+    # A read does not renew readiness or authorize saving those expired pins.
+    expired_save = await test_client.put(
+        setup.path + "/configuration",
+        json=settings,
+        headers={"If-Match": '"' + activated.json()["hash"] + '"', "Idempotency-Key": "devops_expired_pins_save"},
+    )
+    assert expired_save.status_code == 409, expired_save.text
+    assert not await current_execution_scope(db_session, execution)
+    with monkeypatch.context() as denied:
+        from unittest.mock import AsyncMock
+
+        denied.setattr("src.l5_integration.authorized_connections", AsyncMock(return_value=[]))
+        assert (await test_client.get(setup.path + "/configuration")).status_code == 404
     # Expired readbacks do not trap the owner in an unrecoverable configuration.
     settings["enabled"] = False
     settings["devops"]["accounts"][0]["environments"][0]["resource_refs"] = []

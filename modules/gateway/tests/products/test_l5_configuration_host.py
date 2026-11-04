@@ -2489,7 +2489,7 @@ async def test_devops_policy_rechecks_product_after_external_connection_read(
 
 
 @pytest.mark.asyncio
-async def test_devops_policy_changed_reference_denied_but_configuration_repair_remains_available(
+async def test_devops_policy_changed_reference_remains_readable_but_cannot_authorize_new_work(
     db_session,
     l5_owner,
     retained_devops_access_policy,
@@ -2504,14 +2504,20 @@ async def test_devops_policy_changed_reference_denied_but_configuration_repair_r
     receipt = await db_session.get(DevopsSpaceIntent, (l5_owner.org_id, operation_id))
     receipt.resource_observation = {**receipt.resource_observation, "association_id": "different-association"}
     await db_session.commit()
+    retained, saved = await backend.current(scope.product_id, scope.project_id, "devops")
+    assert retained.configuration_id == scope.config_id
+    assert saved.settings["devops"]["access_policy_ref"] == response["policy_ref"]
     with pytest.raises(HTTPException) as denied:
-        await backend.current(scope.product_id, scope.project_id, "devops")
+        await backend.authorize_settings(saved.settings, scope.project_id, "devops")
     assert denied.value.detail["code"] == "access_policy_changed"
     repaired, _ = await backend.current(scope.product_id, scope.project_id, "devops", repair_access_policy=True)
     assert repaired.configuration_id == scope.config_id
     # The repair path still enforces ordinary Product/source authorization.
     await db_session.delete(await db_session.get(UserCredential, scope.credential.id))
     await db_session.commit()
+    with pytest.raises(HTTPException) as read_revoked:
+        await backend.current(scope.product_id, scope.project_id, "devops")
+    assert read_revoked.value.status_code == 404
     with pytest.raises(HTTPException) as revoked:
         await backend.current(scope.product_id, scope.project_id, "devops", repair_access_policy=True)
     assert revoked.value.status_code == 404

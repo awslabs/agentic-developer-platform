@@ -1,5 +1,6 @@
 """Authentic workload references retained by scoped resource verification."""
 
+import re
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
@@ -9,6 +10,31 @@ from l5_services.devops.setup import original_setup
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from sqlalchemy import select
+
+
+def stored_workload_refs(settings):
+    """Authorize retained metadata under its connection, without claiming readiness.
+
+    Only saved versions use this path. Saves and execution continue to require
+    fresh resource and policy verification.
+    """
+    from l5_services.devops_configuration import _references
+
+    from src.products.configuration import RecordRef
+
+    selected = settings.get("devops") or {}
+    connection = selected.get("hosting_connection_ref") or {}
+    try:
+        references = [ref for ref in _references(selected) if ref["record_type"] in {"resource", "telemetry", "policy"}]
+        for reference in references:
+            RecordRef.model_validate(reference)
+            if not re.fullmatch(r"[a-f0-9]{64}", reference["record_revision"]) or any(
+                reference[field] != connection.get(field) for field in ("tenant_id", "project_id", "source_connection_id")
+            ):
+                raise ValueError("retained resource scope changed")
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(404, detail={"code": "not_found"}) from None
+    return references
 
 
 def workload_refs(document):

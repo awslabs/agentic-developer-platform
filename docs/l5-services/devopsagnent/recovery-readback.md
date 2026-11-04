@@ -33,6 +33,12 @@ progress while report recovery is pending. A successful recovery retains the
 native report in Results. Native-origin tasks and other DevOps capabilities do
 not use this investigation recovery window.
 
+Saved setup, bindings and results remain readable when resource verification
+expires. Reading retained metadata checks current Product, source and connection
+access and keeps the original resource and policy references. It does not refresh
+provider verification or grant permission to run. Saving resource selections,
+obtaining an access policy and starting new work still require fresh verification.
+
 ## Inspect retained recovery metadata
 
 `GET /v1/products/{product_id}/projects/{project_id}/services/devops/runs/{run_id}/recovery-state`
