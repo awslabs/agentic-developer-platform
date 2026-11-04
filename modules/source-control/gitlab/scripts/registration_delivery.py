@@ -130,7 +130,7 @@ def check_reviewed_instance_plan(plan, targets, instance_id, *, instance_gate=Fa
         if not isinstance(row, dict) or not isinstance(row.get("change"), dict):
             raise ValueError("invalid saved plan change")
         change = row["change"]
-        if change.get("actions") == ["no-op"]:
+        if change.get("actions") == ["no-op"] or row.get("mode") == "data" and change.get("actions") == ["read"]:
             continue
         if (change.get("actions") != ["update"] or row.get("type") != "aws_instance"
                 or not instance_gate or not isinstance(change.get("before"), dict)
@@ -138,8 +138,10 @@ def check_reviewed_instance_plan(plan, targets, instance_id, *, instance_gate=Fa
                 or change["before"].get("id") != instance_id or change["after"].get("id") != instance_id):
             raise ValueError("unreviewed or ungated instance/prerequisite change")
         before, after = change["before"], change["after"]
-        if (set(before) != set(after) or before.get("user_data") == after.get("user_data")
-                or any(before[key] != after[key] for key in before if key != "user_data")):
+        allowed = {"user_data", "user_data_base64"}
+        if (set(before) != set(after) or not any(before.get(key) != after.get(key) for key in allowed)
+                or any(before[key] != after[key] for key in before if key not in allowed)
+                or any(value for key, value in change.get("after_unknown", {}).items() if key not in allowed)):
             raise ValueError("instance change exceeds reviewed user_data update")
     return True
 

@@ -33,7 +33,7 @@ async def verify_tenant_group(admin, tenant_id, group_id):
         raise RegistrationError("tenant_group_not_verified")
     for endpoint in ("members", "members/all"):
         members = await admin.pages(f"groups/{group_id}/{endpoint}")
-        if not isinstance(members, list) or any(
+        if not isinstance(members, list) or len(members) != 1 or any(
             not isinstance(member, dict)
             or member.get("id") != admin.owner_id
             or member.get("access_level") != 50
@@ -216,6 +216,42 @@ class RunnerLifecycle:
         await self.admin.request("DELETE", f"runners/{runner_id}", missing=True)
         if await self.admin.request("GET", f"runners/{runner_id}", missing=True) is not None:
             raise RegistrationError("runner_removal_not_verified")
+
+    async def probe_revocation(self, operation_id, verify_token):
+        """Revoke only a separately owned paused probe; never delete a group secret.
+
+        Retries reconcile exact marker/group/policy matches left by an interrupted
+        probe. The caller must reserve a distinct operation UUID and serialize
+        the workflow. Token bytes stay in memory, including during cleanup.
+        """
+        if not isinstance(operation_id, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", operation_id):
+            raise RegistrationError("invalid_operation_id")
+        await verify_tenant_group(self.admin, self.tenant_id, self.group_id)
+        for runner_id in await self._candidates(operation_id):
+            await self._remove_runner(runner_id)
+        created = None
+        try:
+            created = await create_paused_runner(self.admin, self.tenant_id, self.group_id,
+                                                 self.tag_list, self.access_level, operation_id)
+            token = created.get("token")
+            if not isinstance(token, str) or not token.startswith("glrt-"):
+                raise RegistrationError("runner_token_missing")
+            if await verify_token(token, created["id"], operation_id) != "accepted":
+                raise RegistrationError("probe_token_baseline_not_verified")
+            await self._remove_runner(created["id"])
+            if await verify_token(token, created["id"], operation_id) != "rejected":
+                raise RegistrationError("probe_token_revocation_not_verified")
+            associated = await self.admin.pages(f"groups/{self.group_id}/runners")
+            if not isinstance(associated, list) or any(row.get("id") == created["id"] for row in associated):
+                raise RegistrationError("runner_removal_not_verified")
+            return {"runner_id": created["id"], "operation_id": operation_id,
+                    "owned_probe_runner": True, "token_before": "accepted",
+                    "token_after": "rejected", "runner_absent": True}
+        finally:
+            # Discovery handles a lost create response. Scope verification in
+            # _candidates refuses modified or foreign runners before removal.
+            for runner_id in await self._candidates(operation_id):
+                await self._remove_runner(runner_id)
 
     async def reconcile(self, operation_id):
         record = self.store.read_record()
