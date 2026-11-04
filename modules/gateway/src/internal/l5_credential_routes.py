@@ -253,9 +253,12 @@ def _security_session_policy(binding: Binding, registration: dict, expires_at: d
     return json.dumps(policy, separators=(",", ":"))
 
 
-def _threat_model_session_policy(binding: Binding, expires_at: datetime) -> str:
+def _threat_model_session_policy(binding: Binding, registration: dict, expires_at: datetime) -> str:
     identity = binding.provider_identity or {}
     resource = _security_space_arn(identity, binding.native_resource_ref)
+    # Reuse the validated exact-role restriction; document updates require a
+    # serviceRole even when the persistent model already records that role.
+    pass_role = json.loads(_security_session_policy(binding, registration, expires_at))["Statement"][-1]
     return json.dumps(
         {
             "Version": "2012-10-17",
@@ -278,7 +281,8 @@ def _threat_model_session_policy(binding: Binding, expires_at: datetime) -> str:
                     ],
                     "Resource": resource,
                     "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
-                }
+                },
+                pass_role,
             ],
         },
         separators=(",", ":"),
@@ -999,7 +1003,7 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     policy = (
         _security_session_policy(binding, registration, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "code_review"
-        else _threat_model_session_policy(binding, expires_at)
+        else _threat_model_session_policy(binding, registration, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "threat_model"
         else _wa_session_policy(binding, run, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "well_architected"

@@ -107,7 +107,7 @@ class ThreatModelAdapter:
             # Scope documents belong to scopeDocs. The live service rejects documents
             # under assets even though the SDK still exposes that legacy member.
             await to_thread(client.update_threat_model, agentSpaceId=space_id, threatModelId=model_id,
-                            scopeDocs=[{"artifactId": artifact_id}])
+                            scopeDocs=[{"artifactId": artifact_id}], serviceRole=models[0]["serviceRole"])
         except ClientError as error:
             code = error.response.get("Error", {}).get("Code")
             if code not in {"ValidationException", "AccessDeniedException", "ResourceNotFoundException"}:

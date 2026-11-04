@@ -87,7 +87,8 @@ class NativeSecurity:
     def batch_get_threat_models(self, *, agentSpaceId, threatModelIds):
         assert agentSpaceId == self.space and threatModelIds == [self.model]
         return {"threatModels": [{"agentSpaceId": self.space, "threatModelId": self.model,
-                                  "scopeDocs": self.scope_docs.copy()}]}
+                                  "scopeDocs": self.scope_docs.copy(),
+                                  "serviceRole": "arn:aws:iam::123456789012:role/security-execution"}]}
 
     def add_artifact(self, *, agentSpaceId, artifactContent, artifactType, fileName):
         assert agentSpaceId == self.space and artifactType == "MD"
@@ -95,9 +96,10 @@ class NativeSecurity:
         self.artifacts[artifact_id] = (fileName, artifactContent)
         return {"artifactId": artifact_id}
 
-    def update_threat_model(self, *, agentSpaceId, threatModelId, scopeDocs, **kwargs):
+    def update_threat_model(self, *, agentSpaceId, threatModelId, scopeDocs, serviceRole, **kwargs):
         assert agentSpaceId == self.space and threatModelId == self.model
         assert not kwargs, "Threat models reject documents in assets; send only scopeDocs"
+        assert serviceRole == "arn:aws:iam::123456789012:role/security-execution"
         self.scope_docs = scopeDocs.copy()
 
     def start_threat_model_job(self, *, agentSpaceId, threatModelId):

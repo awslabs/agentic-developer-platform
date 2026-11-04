@@ -619,10 +619,19 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
         _security_session_policy(
             binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
         ),
-        _threat_model_session_policy(binding, expires_at),
+        _threat_model_session_policy(
+            binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
+        ),
     ):
         assert json.loads(policy)["Statement"][0]["Resource"] == exact
-    assert "securityagent:StartThreatModelJob" in json.loads(_threat_model_session_policy(binding, expires_at))["Statement"][0]["Action"]
+    assert (
+        "securityagent:StartThreatModelJob"
+        in json.loads(
+            _threat_model_session_policy(
+                binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
+            )
+        )["Statement"][0]["Action"]
+    )
     for invalid in ("space*", "../other", "space/other"):
         binding.native_resource_ref = {**space, "record_id": invalid}
         with pytest.raises(HTTPException) as denied:
@@ -631,7 +640,9 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
             )
         assert denied.value.status_code == 409
         with pytest.raises(HTTPException):
-            _threat_model_session_policy(binding, expires_at)
+            _threat_model_session_policy(
+                binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
+            )
 
     intent = SimpleNamespace(
         operation_id="setup-one", tenant_id="tenant-one", product_id="product-one", project_id="project-one", configuration_id="config-one"
