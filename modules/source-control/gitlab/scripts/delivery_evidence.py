@@ -1,5 +1,6 @@
 """Adapt protected GitLab workflow step outcomes to the generic v2 delivery contract."""
 
+import argparse
 import json
 import os
 import stat
@@ -40,11 +41,11 @@ def verified_cleanup(env, checkout, account):
         raise ValueError("final live qualification and cleanup not verified")
 
 
-def produce(env, identity, checkout):
+def verified_identity(env, identity, checkout):
     contract = DeliveryContract.model_validate_json(env["ADP_DELIVERY_CONTRACT_JSON"])
     if contract.digest != env["ADP_CONTRACT_DIGEST"]:
         raise ValueError("operational delivery contract digest mismatch")
-    if checkout != env["GITHUB_SHA"] or checkout != env["ADP_SOURCE_REVISION"]:
+    if checkout != env["ADP_SOURCE_REVISION"]:
         raise ValueError("delivery source differs from the checked-out revision")
     if env["GITHUB_WORKFLOW_SHA"] != env["ADP_DEFINITION_REVISION"]:
         raise ValueError("delivery workflow differs from the approved definition")
@@ -55,6 +56,11 @@ def produce(env, identity, checkout):
         contract.resource_kind, contract.resource_id
     ):
         raise ValueError("delivery resource differs from the operational release")
+    return contract, account
+
+
+def produce(env, identity, checkout):
+    contract, account = verified_identity(env, identity, checkout)
     workflow = env["ADP_DELIVERY_WORKFLOW"]
     steps = REQUIRED_STEPS.get(workflow)
     required = set(contract.required_checks)
@@ -102,13 +108,42 @@ def produce(env, identity, checkout):
     return WorkflowDeliveryEvidence.model_validate(payload)
 
 
+def produce_context(env, identity, checkout):
+    transport_inputs = {"adp_correlation", "adp_source_revision", "adp_definition_revision"}
+
+    contract, account = verified_identity(env, identity, checkout)
+    workflow = env["ADP_DELIVERY_WORKFLOW"]
+    if workflow not in REQUIRED_STEPS:
+        raise ValueError("unapproved GitLab context workflow")
+    inputs = json.loads(env["ADP_DELIVERY_INPUTS_JSON"])
+    if (not isinstance(inputs, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in inputs.items())
+            or any(inputs.get(k) != v for k, v in contract.workflow_inputs.items())
+            or inputs.get("adp_source_revision") != checkout
+            or inputs.get("adp_definition_revision") != env["GITHUB_WORKFLOW_SHA"]
+            or inputs.get("adp_contract_digest") != contract.digest
+            or inputs.get("adp_correlation") != env["ADP_CORRELATION"]):
+        raise ValueError("context inputs differ from the accepted dispatch")
+    return {
+        "schema_version": 1, "repository_id": int(env["GITHUB_REPOSITORY_ID"]),
+        "run_id": int(env["GITHUB_RUN_ID"]), "run_attempt": int(env["GITHUB_RUN_ATTEMPT"]),
+        "workflow_path": f".github/workflows/{workflow}", "workflow_revision": env["GITHUB_WORKFLOW_SHA"],
+        "source_revision": checkout, "account_id": account, "region": env["AWS_REGION"],
+        "resource_kind": contract.resource_kind, "resource_id": contract.resource_id,
+        "inputs": {k: v for k, v in inputs.items() if k not in transport_inputs}, "correlation": env["ADP_CORRELATION"],
+    }
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--context", action="store_true")
+    args = parser.parse_args()
     identity = json.loads(subprocess.check_output(["aws", "sts", "get-caller-identity", "--output", "json"], timeout=30))
     checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=10).strip()
-    evidence = produce(os.environ, identity, checkout)
-    target = Path(os.environ["RUNNER_TEMP"]) / "gitlab-delivery" / "delivery.json"
+    evidence = (produce_context if args.context else produce)(os.environ, identity, checkout)
+    name = "deployment-context.json" if args.context else "delivery.json"
+    target = Path(os.environ["RUNNER_TEMP"]) / "gitlab-delivery" / name
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    target.write_text(evidence.model_dump_json())
+    target.write_text(json.dumps(evidence) if args.context else evidence.model_dump_json())
 
 
 if __name__ == "__main__":

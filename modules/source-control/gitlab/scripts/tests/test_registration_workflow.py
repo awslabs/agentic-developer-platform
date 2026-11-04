@@ -45,7 +45,7 @@ def sample():
                "ca_secret_arn": f"{secret}/gitlab/ca-chain-abcdef"}, "secret_policy_sha256": {}, "instance_change_approval": None,
     }
     config["secret_policy_sha256"] = {arn: "f" * 64 for arn in (config["admin_secret_arn"], config["product"]["token_secret_arn"], config["qualification"]["token_secret_arn"])}
-    env = {"ACCOUNT_ID": account, "AWS_REGION": region, "ENVIRONMENT": environment, "GITHUB_SHA": "a" * 40,
+    env = {"ACCOUNT_ID": account, "AWS_REGION": region, "ENVIRONMENT": environment, "GITHUB_SHA": "b" * 40, "ADP_SOURCE_REVISION": "a" * 40,
            "ADP_CORRELATION": config["correlation"], "ADP_DEPLOY_ROLE_ARN": config["registrar_role_arn"],
            "GITHUB_RUN_ID": "987", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_REPOSITORY_ID": "123"}
     return config, env

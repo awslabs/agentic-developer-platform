@@ -62,6 +62,48 @@ def test_produces_generic_v2_receipt_for_actual_successful_workflow_steps():
     assert all(str(env["GITHUB_RUN_ID"]) in item.evidence_ref for item in evidence.checks)
 
 
+def test_dispatch_head_can_advance_while_reviewed_checkout_stays_pinned():
+    env, _, identity, checkout = inputs()
+    env["GITHUB_SHA"] = env["GITHUB_WORKFLOW_SHA"]
+    evidence = delivery.produce(env, identity, checkout)
+    assert evidence.source_revision == checkout
+    assert evidence.workflow_revision != checkout
+
+
+def context_inputs():
+    env, contract, identity, checkout = inputs()
+    env["GITHUB_SHA"] = env["GITHUB_WORKFLOW_SHA"]
+    env["ADP_CORRELATION"] = "orch:00000000-0000-4000-8000-000000000001"
+    actual = {**contract.workflow_inputs, "adp_source_revision": checkout,
+              "adp_definition_revision": env["GITHUB_WORKFLOW_SHA"],
+              "adp_correlation": env["ADP_CORRELATION"], "adp_contract_digest": contract.digest}
+    env["ADP_DELIVERY_INPUTS_JSON"] = json.dumps(actual)
+    return env, contract, identity, checkout
+
+
+def test_context_retains_the_contract_digest_and_separates_source_from_workflow():
+    env, contract, identity, checkout = context_inputs()
+    context = delivery.produce_context(env, identity, checkout)
+    assert context["source_revision"] == checkout
+    assert context["workflow_revision"] == env["GITHUB_WORKFLOW_SHA"]
+    assert context["inputs"] == {"adp_contract_digest": contract.digest}
+    assert context["correlation"] == env["ADP_CORRELATION"]
+    assert context["account_id"] == identity["Account"]
+
+
+@pytest.mark.parametrize("key,value", [
+    ("adp_source_revision", "c" * 40), ("adp_definition_revision", "c" * 40),
+    ("adp_correlation", "orch:another-operation"), ("adp_contract_digest", "c" * 64),
+])
+def test_context_refuses_changed_dispatch_inputs(key, value):
+    env, _, identity, checkout = context_inputs()
+    actual = json.loads(env["ADP_DELIVERY_INPUTS_JSON"])
+    actual[key] = value
+    env["ADP_DELIVERY_INPUTS_JSON"] = json.dumps(actual)
+    with pytest.raises(ValueError, match="context inputs"):
+        delivery.produce_context(env, identity, checkout)
+
+
 @pytest.mark.parametrize("field,value", [
     ("ADP_CONTRACT_DIGEST", "0" * 64),
     ("ADP_SOURCE_REVISION", "c" * 40),

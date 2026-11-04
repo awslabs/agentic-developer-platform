@@ -63,7 +63,7 @@ def validate_config(config, env):
     require(isinstance(config, dict) and set(config) == required and config["schema_version"] == 1,
             "registration_config_schema_invalid")
     for key, variable in (("account_id", "ACCOUNT_ID"), ("region", "AWS_REGION"),
-                          ("environment", "ENVIRONMENT"), ("source_revision", "GITHUB_SHA"),
+                          ("environment", "ENVIRONMENT"), ("source_revision", "ADP_SOURCE_REVISION"),
                           ("correlation", "ADP_CORRELATION")):
         require(config[key] == env[variable], "registration_config_binding_mismatch")
     require(config["registrar_role_arn"] == env["ADP_DEPLOY_ROLE_ARN"]
