@@ -3,7 +3,7 @@
 import uuid
 
 from fastapi import APIRouter, Request
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.database import async_session_factory
 from app.routers.dispatch_recovery import Decision, Resume, Review, call
@@ -191,10 +191,35 @@ class BootstrapReview(Review):
     max_runtime_seconds: int | None = Field(default=None, strict=True, gt=900, le=10800)
 
 
+class BootstrapObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_version: int = Field(strict=True, ge=1)
+    expected_fence: int = Field(strict=True, ge=1)
+
+
 def bootstrap_service(request):
     return UnstartedBootstrapRecoveryService(
         async_session_factory, _composition(request)
     )
+
+
+@bootstrap_router.post("/observe")
+async def bootstrap_observe(
+    workspace_id: uuid.UUID, body: BootstrapObservation, request: Request
+):
+    async def observe():
+        from app.adapters.bootstrap_observer import publish
+
+        service = bootstrap_service(request)
+        _, original = await service.original(str(workspace_id))
+        return await publish(
+            service.composition.dispatcher,
+            original,
+            expected_version=body.expected_version,
+            expected_fence=body.expected_fence,
+        )
+
+    return await call(observe())
 
 
 @bootstrap_router.post("/review")

@@ -103,6 +103,16 @@ async def dispatch(binding, body, store, *, authorize=None):
                 if operation[key] != getattr(body, key):
                     raise HTTPException(403, "paid operation dispatch refused")
             lease = await connection.fetchrow("SELECT * FROM harness_operation_leases WHERE operation_id=$1", body.operation_id)
+            version, fence = getattr(body, "expected_version", None), getattr(body, "expected_fence", None)
+            if (version is not None or fence is not None) and (
+                body.mode != "recovery"
+                or type(version) is not int
+                or type(fence) is not int
+                or operation["version"] != version
+                or lease is None
+                or lease["fence_token"] != fence
+            ):
+                raise HTTPException(409, "original recovery dispatch boundary changed")
             if body.mode == "execution":
                 if (
                     operation["state"] not in {"pending", "running"}

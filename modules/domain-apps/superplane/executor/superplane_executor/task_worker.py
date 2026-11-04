@@ -75,10 +75,14 @@ def write_private(path, value, *, mode=0o600):
 
 
 async def bootstrap(transport):
+    from .observation_only import require_selected, selector
+
+    selector()  # Refuse malformed deployment configuration before acquiring a task.
     result = await transport.post(PREFIX + "/task/acquire", {}, bootstrap=True)
     if result.get("body") is None:
         return None
     envelope = json.loads(result["body"])
+    require_selected(envelope.get("domain_operation"))
     digest = hashlib.sha256(
         json.dumps(
             envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=True
@@ -261,6 +265,9 @@ async def controller_task(
 
 
 async def execute(transport, original, deadline, stop):
+    from .observation_only import require_selected
+
+    require_selected(original)
     async with AsyncExitStack() as stack:
         if original["mode"] == "recovery":
             scope = await transport.post(PREFIX + "/recovery/scope", {})

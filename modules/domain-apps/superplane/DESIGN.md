@@ -1,5 +1,13 @@
 # Superplane authoritative design
 
+An expired bootstrap can be observed while paid dispatch and KEDA remain paused.
+The original requester selects its exact version and fence; Gateway checks both
+under the normal dispatch lock. One installation-owned, ten-minute observer Job
+uses fresh native recovery authority and refuses execution messages before run
+credential issuance. Shared recovery owns observation, accounting and closure;
+native source/cleanup/human-decision gates still govern any paid successor.
+See [paused bootstrap observation](docs/paused-bootstrap-observation.md).
+
 Dedicated bootstrap installation permission checks run as one finite read batch
 under the original registration fence, with complete fresh grant inventories
 before and after it. Up to four independent permission reads overlap; every

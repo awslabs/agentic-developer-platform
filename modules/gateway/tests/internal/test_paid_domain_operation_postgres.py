@@ -415,6 +415,46 @@ async def test_invalid_body_stays_validation_error(paid):
     assert (await paid.post("/dispatch", {"caller_grant": "forged"}, role="producer")).status_code == 422
 
 
+@pytest.mark.parametrize("changed", ["version", "fence", "missing", "execution"])
+async def test_observer_dispatch_locks_exact_source_before_publishing(paid, changed):
+    from harness_jobs.leases import acquire
+
+    async with paid.connect() as c:
+        await acquire(c, operation_id="original-operation", holder="dead-run#1", attempt_id="dead-run#1")
+        await c.execute("UPDATE harness_operation_leases SET expires_at=clock_timestamp()-interval '1 second'")
+        lease = dict(await c.fetchrow("SELECT * FROM harness_operation_leases WHERE operation_id='original-operation'"))
+        version = await c.fetchval("SELECT version FROM harness_operations WHERE operation_id='original-operation'")
+    body = {**paid.body, "mode": "recovery", "expected_version": version, "expected_fence": lease["fence_token"]}
+    if changed == "version":
+        body["expected_version"] += 1
+    if changed == "fence":
+        body["expected_fence"] += 1
+    if changed == "missing":
+        body.pop("expected_fence")
+    if changed == "execution":
+        body["mode"] = "execution"
+    response = await paid.post("/dispatch", body, role="producer")
+    assert response.status_code == 409, response.text
+    assert not paid.sqs.receive_message(QueueUrl=paid.queue).get("Messages")
+    async with paid.connect() as c:
+        assert dict(await c.fetchrow("SELECT * FROM harness_operation_leases WHERE operation_id='original-operation'")) == lease
+        assert await c.fetchval("SELECT reservation_state FROM harness_approval_consumption") == "confirmed"
+
+
+async def test_bounded_observer_uses_native_recovery_but_cannot_obtain_paid_lease(paid):
+    from harness_jobs.leases import acquire
+
+    async with paid.connect() as c:
+        await acquire(c, operation_id="original-operation", holder="dead-run#1", attempt_id="dead-run#1")
+        await c.execute("UPDATE harness_operation_leases SET expires_at=clock_timestamp()-interval '1 second'")
+        fence = await c.fetchval("SELECT fence_token FROM harness_operation_leases")
+        version = await c.fetchval("SELECT version FROM harness_operations")
+    paid.body.update(mode="recovery", expected_version=version, expected_fence=fence)
+    _, credential = await start(paid)
+    assert (await paid.post("/recovery/scope", credential=credential)).status_code == 200
+    assert (await paid.post("/lease", {"operation_id": "original-operation"}, credential=credential)).status_code == 403
+
+
 async def test_recovery_scope_claim_subject_and_fence_are_current_paid_run(paid):
     from harness_jobs.identity import ResolvedPrincipal
     from harness_jobs.leases import acquire, fence_expired_lease
