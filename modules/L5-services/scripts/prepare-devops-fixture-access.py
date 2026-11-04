@@ -103,7 +103,7 @@ def prepare(config, snapshot, *, previous_plan=None, now=None):
     statements = []
     if stage == "setup":
         statements = [
-            {"Effect": "Allow", "Action": ["aidevops:CreateAgentSpace"], "Resource": prefix + "*", "Condition": {
+            {"Effect": "Allow", "Action": ["aidevops:CreateAgentSpace", "aidevops:TagResource"], "Resource": prefix + "*", "Condition": {
                 **deadline, "StringEquals": {**region, "aws:RequestTag/adp:scope": fingerprint},
                 "ForAllValues:StringEquals": {"aws:TagKeys": ["adp:scope"]}}},
             {"Effect": "Allow", "Action": ["aidevops:GetAgentSpace", "aidevops:ListGoals"], "Resource": prefix + "*", "Condition": {

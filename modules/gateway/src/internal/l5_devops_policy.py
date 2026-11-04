@@ -104,7 +104,8 @@ def setup_policy(intent, verified, expires_at, binding=None):
         statements = [
             {
                 "Effect": "Allow",
-                "Action": ["aidevops:CreateAgentSpace"],
+                # AWS separately authorizes tags supplied during space creation.
+                "Action": ["aidevops:CreateAgentSpace", "aidevops:TagResource"],
                 "Resource": resource,
                 "Condition": {
                     **condition,
@@ -145,15 +146,12 @@ def resource_policy(intent, verified, expires_at, binding):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
     # Reuse the established native identity validation and exact space ARN.
     policy = json.loads(setup_policy(intent, verified, expires_at, binding))
+    # These reads share the exact resource and conditions. Keeping them together
+    # avoids exceeding STS's 2,048-character inline session-policy limit.
+    policy["Statement"][0]["Action"].extend(["aidevops:ListAssociations", "aidevops:GetAssociation"])
     condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
     policy["Statement"].extend(
         [
-            {
-                "Effect": "Allow",
-                "Action": ["aidevops:ListAssociations", "aidevops:GetAssociation"],
-                "Resource": space_arn(binding),
-                "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
-            },
             {
                 "Effect": "Allow",
                 "Action": "aidevops:AssociateService",

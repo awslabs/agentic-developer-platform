@@ -18,6 +18,10 @@ run "setup_is_tag_bound" {
   command = plan
   variables { setup_fingerprint = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
   assert {
+    condition     = jsondecode(aws_iam_role_policy.connection[0].policy).Statement[0].Action == ["aidevops:CreateAgentSpace", "aidevops:TagResource"] && jsondecode(aws_iam_role_policy.connection[0].policy).Statement[0].Condition["ForAllValues:StringEquals"]["aws:TagKeys"] == ["adp:scope"]
+    error_message = "Tagged creation needs its dependent tagging permission, limited to the ownership tag."
+  }
+  assert {
     condition     = length(aws_iam_role.reader) == 0 && length(local.workload_statements) == 0 && jsondecode(aws_iam_role_policy.connection[0].policy).Statement[0].Condition.StringEquals["aws:RequestTag/adp:scope"] == var.setup_fingerprint && jsondecode(aws_iam_role_policy.connection[0].policy).Statement[1].Condition.StringEquals["aws:ResourceTag/adp:scope"] == var.setup_fingerprint
     error_message = "Creation and goal changes require the exact ADP operation fingerprint."
   }

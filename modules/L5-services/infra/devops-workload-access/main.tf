@@ -7,7 +7,7 @@ locals {
   region     = { StringEquals = { "aws:RequestedRegion" = var.aws_region } }
   setup_statements = [for statement in [
     {
-      Effect = "Allow", Action = ["aidevops:CreateAgentSpace"], Resource = "${local.prefix}*"
+      Effect = "Allow", Action = ["aidevops:CreateAgentSpace", "aidevops:TagResource"], Resource = "${local.prefix}*"
       Condition = {
         StringEquals                = { "aws:RequestedRegion" = var.aws_region, "aws:RequestTag/adp:scope" = var.setup_fingerprint }
         "ForAllValues:StringEquals" = { "aws:TagKeys" = ["adp:scope"] }

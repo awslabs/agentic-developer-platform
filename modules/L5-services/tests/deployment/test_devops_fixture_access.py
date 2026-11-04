@@ -48,7 +48,9 @@ def test_setup_replaces_deny_only_with_tagged_short_lived_creation_and_reads(sel
     assert read["Condition"]["StringEquals"]["aws:ResourceTag/adp:scope"] == plan["scope_fingerprint"]
     assert create["Resource"] == read["Resource"] == "arn:aws:aidevops:us-east-1:000000000000:agentspace/*"
     assert discover["Resource"] == "*" and discover["Action"] == ["aidevops:ListAgentSpaces"]
-    assert deny["NotAction"] == sorted(["aidevops:CreateAgentSpace", "aidevops:GetAgentSpace", "aidevops:ListAgentSpaces", "aidevops:ListGoals"])
+    assert create["Action"] == ["aidevops:CreateAgentSpace", "aidevops:TagResource"]
+    assert create["Condition"]["ForAllValues:StringEquals"] == {"aws:TagKeys": ["adp:scope"]}
+    assert deny["NotAction"] == sorted(["aidevops:CreateAgentSpace", "aidevops:TagResource", "aidevops:GetAgentSpace", "aidevops:ListAgentSpaces", "aidevops:ListGoals"])
     for statement in (create, read, discover):
         assert statement["Condition"]["DateLessThan"]["aws:CurrentTime"] == selected.config["expires_at"]
 
