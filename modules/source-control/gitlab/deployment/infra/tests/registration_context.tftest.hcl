@@ -42,7 +42,7 @@ run "instance_grant_only_changes_userdata_on_the_reviewed_instance" {
     reviewed_instance_update = {
       instance_id = "i-0123456789abcdef0", source_revision = sha1("source")
       plan_sha256 = sha256("plan"), approval_ref = "reviewed-owner-decision"
-      expires_at = "2026-11-04T09:00:00Z"
+      expires_at  = "2026-11-04T09:00:00Z"
     }
   }
   assert {
@@ -66,7 +66,7 @@ run "reject_missing_instance_approval_reference" {
     reviewed_instance_update = {
       instance_id = "i-0123456789abcdef0", source_revision = sha1("source")
       plan_sha256 = sha256("plan"), approval_ref = ""
-      expires_at = "2026-11-04T09:00:00Z"
+      expires_at  = "2026-11-04T09:00:00Z"
     }
   }
   expect_failures = [var.reviewed_instance_update]
@@ -78,7 +78,7 @@ run "reject_invalid_instance_expiry" {
     reviewed_instance_update = {
       instance_id = "i-0123456789abcdef0", source_revision = sha1("source")
       plan_sha256 = sha256("plan"), approval_ref = "reviewed-owner-decision"
-      expires_at = "unbounded"
+      expires_at  = "unbounded"
     }
   }
   expect_failures = [var.reviewed_instance_update]
