@@ -270,7 +270,7 @@ async def read(connection, operation, lease, call):
     prior = None
     if receipts:
         prior = await repeated.predecessor(connection, operation, receipts)
-        require(len(calls) == 2)
+        require(len(calls) == len(receipts) + 1)
         calls = await active_call_rows(connection, operation["operation_id"], calls)
     require(current is not None and current_lease is not None and len(calls) == 1)
     require(all(current[k] == operation[k] for k in OPERATION_FIELDS))

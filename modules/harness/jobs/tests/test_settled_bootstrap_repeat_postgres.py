@@ -4,6 +4,7 @@ import copy
 import json
 from datetime import UTC, datetime, timedelta
 
+import asyncpg
 import pytest
 
 from harness_jobs import settled_bootstrap, settled_bootstrap_repeat
@@ -92,9 +93,13 @@ async def component_proof(operation, lease, call, closure, *, prior=None):
         }
         kind = settled_bootstrap_repeat.ORIGINAL_COMPONENTS_KIND
     else:
-        previous = json.loads(prior["proof"])["revoked_bootstrap"]["journals"][0]
+        previous_journals = json.loads(prior["proof"])["revoked_bootstrap"]["journals"]
+        previous = settled_bootstrap_repeat.component_anchor(closure)
         identity = copy.deepcopy(previous)
-        identity.update(generation="e" * 64, claim="f" * 64)
+        identity.update(
+            generation=settled_bootstrap.digest(call["fence_token"]),
+            claim=settled_bootstrap.digest(call["attempt_id"]),
+        )
         grants = identity["retained_plan"]["grants"]
         grants.extend(
             {"key": "reader-issuer-" + str(i), "cluster_arn": identity["cluster_arn"]}
@@ -118,7 +123,7 @@ async def component_proof(operation, lease, call, closure, *, prior=None):
             revoked_progress_sha256=settled_bootstrap.digest(progress),
         )
         revoked = {
-            "journals": [previous, identity],
+            "journals": [*previous_journals, identity],
             "current_generation": identity["generation"],
             "predecessor": {
                 "reauthorization_id": prior["reauthorization_id"],
@@ -362,3 +367,209 @@ async def test_repeated_closure_refuses_changed_chain(repeated, fault):
         value["settlement"]["delivered_at"] = None
     with pytest.raises(OperationRefused):
         settled_bootstrap.validate(value)
+
+
+@pytest.fixture
+async def third_closed(pool, repeated):
+    first, _, _, operation, lease, call, closure = repeated
+    deadline = datetime.now(UTC) + timedelta(hours=3)
+
+    async def authorize(*_):
+        return deadline
+
+    async def prove(*_):
+        value = await component_proof(operation, lease, call, closure, prior=first)
+        value["runtime_authority_expires_at"] = deadline.isoformat()
+        return value
+
+    async with pool.acquire() as connection:
+        second = await recover(
+            connection,
+            _record(operation),
+            reauthorization_id="second-human-decision",
+            recovery_scope="unstarted-bootstrap",
+            settled_bootstrap=True,
+            authorize=authorize,
+            prove_not_started=prove,
+        )
+        granted = await acquire(
+            connection,
+            operation_id=operation["operation_id"],
+            holder="third-worker",
+            attempt_id="third-worker",
+        )
+        current = _record(await connection.fetchrow("SELECT * FROM harness_operations"))
+    await OperationExecutor(granted, connect=pool.acquire).record_intent(
+        idempotency_key=second["replacement_key"],
+        provider=call["provider"],
+        operation_kind=call["operation_kind"],
+        target=call["target"],
+    )
+
+    async def retained(connection, claim, result):
+        await connection.execute(
+            "INSERT INTO "
+            "harness_recovery_settlements(receipt_id,operation_id,org_id,"
+            "workspace_id,job_id,attempt_id,claim_holder,claim_attempt_id,"
+            "claim_fence_token,payload_digest,accounting) "
+            "VALUES('third-settlement',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)",
+            current.operation_id,
+            current.org_id,
+            current.workspace_id,
+            current.job_id,
+            current.attempt_id,
+            claim.holder,
+            claim.attempt_id,
+            claim.fence_token,
+            "c" * 64,
+            json.dumps(
+                {"action": "unknown", "budget": "retain", "release_permitted": False}
+            ),
+        )
+
+    async with pool.acquire() as connection:
+        await connection.execute(
+            "UPDATE harness_operation_leases SET "
+            "expires_at=now()-interval '1 second', "
+            "runtime_deadline=now()-interval '1 second'"
+        )
+        result = await sweep_scoped_expired_leases(
+            connection,
+            principal=ResolvedPrincipal(
+                current.org_id,
+                current.workspace_id,
+                "third-observer",
+                frozenset({"workspace:recover"}),
+            ),
+            max_reconcile_attempts=1,
+            on_settled=retained,
+        )
+        assert result.results[0].action == "unknown"
+        await connection.execute(
+            "UPDATE harness_recovery_settlements SET "
+            "delivered_at=clock_timestamp() WHERE "
+            "receipt_id='third-settlement'"
+        )
+        operation = dict(await connection.fetchrow("SELECT * FROM harness_operations"))
+        lease = dict(
+            await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        )
+        calls = await active_call_rows(
+            connection,
+            operation["operation_id"],
+            await connection.fetch("SELECT * FROM harness_provider_call_intent"),
+        )
+        closure = await settled_bootstrap.read(connection, operation, lease, calls[0])
+    return operation, lease, dict(calls[0]), closure, second
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [None, "ancestor-receipt", "ancestor-settlement", "partial-uid", "invented-marker"],
+)
+async def test_three_native_closures_retain_partial_roster_and_all_history(
+    pool, third_closed, fault
+):
+    operation, lease, call, closure, prior = third_closed
+    assert len(settled_bootstrap_repeat.lineage(closure)) == 2
+    value = await component_proof(operation, lease, call, closure, prior=prior)
+    for target in (value, value["owner_evidence"]):
+        current = next(
+            j
+            for j in target["revoked_bootstrap"]["journals"]
+            if j["generation"] == target["revoked_bootstrap"]["current_generation"]
+        )
+        progress = current["retained_progress"]
+        current["inherited_components"] = copy.deepcopy(progress["components"])
+        progress["components"] = dict(list(progress["components"].items())[:2])
+        progress.pop("component_inventory_complete")
+        progress.pop("component_inventory_mode")
+        progress["prerequisite_inventory"] = {
+            "retained": "tested in native Gateway suite"
+        }
+        if fault == "partial-uid":
+            next(iter(progress["components"].values()))["identity"]["uid"] = "foreign"
+        if fault == "invented-marker":
+            progress["component_inventory_complete"] = True
+        current["revoked_progress_sha256"] = settled_bootstrap.digest(progress)
+    if fault in {"partial-uid", "invented-marker"}:
+        assert not settled_bootstrap_repeat.recoverable(value)
+        return
+    async with pool.acquire() as connection:
+        if fault:
+            statement = (
+                "UPDATE harness_provider_retries SET "
+                "source_attempt_id='foreign' WHERE "
+                "source_fence=(SELECT min(source_fence) FROM "
+                "harness_provider_retries)"
+                if fault == "ancestor-receipt"
+                else (
+                    "UPDATE harness_recovery_settlements SET delivered_at=NULL "
+                    "WHERE receipt_id NOT IN "
+                    "('third-settlement','second-settlement')"
+                )
+            )
+            with pytest.raises(asyncpg.RaiseError, match="immutable"):
+                await connection.execute(statement)
+            assert (
+                await settled_bootstrap.read(connection, operation, lease, call)
+                == closure
+            )
+            changed = copy.deepcopy(closure)
+            previous = json.loads(changed["predecessor"]["proof"])
+            if fault == "ancestor-receipt":
+                previous["settled_bootstrap"]["predecessor"]["source_attempt_id"] = (
+                    "foreign"
+                )
+            else:
+                previous["settled_bootstrap"]["settlement"]["delivered_at"] = None
+            changed["predecessor"]["proof"] = json.dumps(previous)
+            with pytest.raises(OperationRefused):
+                settled_bootstrap.validate(changed)
+            return
+        before = [
+            dict(r)
+            for r in await connection.fetch(
+                "SELECT * FROM harness_provider_retries ORDER BY source_fence"
+            )
+        ]
+        deadline = datetime.now(UTC) + timedelta(hours=3)
+
+        async def authorize(*_):
+            return deadline
+
+        async def prove(*_):
+            return {**value, "runtime_authority_expires_at": deadline.isoformat()}
+
+        await recover(
+            connection,
+            _record(operation),
+            reauthorization_id="third-human-decision",
+            recovery_scope="unstarted-bootstrap",
+            settled_bootstrap=True,
+            authorize=authorize,
+            prove_not_started=prove,
+        )
+        after = [
+            dict(r)
+            for r in await connection.fetch(
+                "SELECT * FROM harness_provider_retries ORDER BY source_fence"
+            )
+        ]
+        assert len(after) == 3 and after[:2] == before
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_recovery_settlements"
+            )
+            == 3
+        )
+        fresh = await acquire(
+            connection,
+            operation_id=operation["operation_id"],
+            holder="fourth-worker",
+            attempt_id="fourth-worker",
+        )
+        assert (
+            fresh.attempts == lease["attempts"] + 1
+            and fresh.max_attempts == lease["max_attempts"]
+        )

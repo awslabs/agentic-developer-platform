@@ -301,31 +301,37 @@ def test_progress_rejects_tampered_evidence():
 
 def test_large_original_provenance_is_losslessly_bounded_in_one_authority_record():
     from superplane_bootstrap.closed_cleanup_permit import (
+        MAX_DOCUMENT_BYTES,
         decode_document,
         encode_document,
     )
 
     p = permit()
     p["original-provenance-example"] = {
-        "untouched": "original approval; original immutable journal; " * 14000
+        "untouched": "original approval; original immutable journal; " * 35000
     }
-    assert len(canonical(p).encode()) > 400 * 1024
+    assert len(canonical(p).encode()) > 1024 * 1024
     encoded = encode_document(p)
     assert len(encoded.encode()) < 380000 and decode_document(encoded) == p
     assert digest(decode_document(encoded)) == digest(p)
     with pytest.raises(BootstrapRefused):
-        encode_document({"too_large": "x" * (1024 * 1024 + 1)})
+        encode_document({"too_large": "x" * (MAX_DOCUMENT_BYTES + 1)})
 
 
 def test_compressed_document_expansion_is_bounded():
     import base64
     import gzip
-    from superplane_bootstrap.closed_cleanup_permit import decode_document
+    from superplane_bootstrap.closed_cleanup_permit import (
+        MAX_DOCUMENT_BYTES,
+        decode_document,
+    )
 
     oversized = canonical(
         {
             "encoding": "gzip-base64-v1",
-            "value": base64.b64encode(gzip.compress(b"x" * (1024 * 1024 + 2))).decode(),
+            "value": base64.b64encode(
+                gzip.compress(b"x" * (MAX_DOCUMENT_BYTES + 2))
+            ).decode(),
         }
     )
     with pytest.raises(BootstrapRefused):

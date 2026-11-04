@@ -1,5 +1,16 @@
 # Superplane authoritative design
 
+Retained reader cleanup follows up to four immutable predecessor receipts within
+the original attempt ceiling. Each settlement and journal must still match its
+recorded bytes. A separately qualified stopped source may have re-observed only
+a nonempty subset of the original five components. Its journal keeps those exact
+partial markers; the oldest complete roster is sealed as `inherited_components`.
+Service-held cleanup independently reads all five original UID/document/creation
+identities before and after revocation, and never invents completed inventory,
+management observation or a system workload baseline. Native unknown closure,
+source/expiry proof and a fresh original-human decision remain separate gates.
+See [closed bootstrap cleanup](docs/closed-bootstrap-cleanup.md).
+
 An expired bootstrap can be observed while paid dispatch and KEDA remain paused.
 The original requester selects its exact version and fence; Gateway checks both
 under the normal dispatch lock. One installation-owned, ten-minute observer Job

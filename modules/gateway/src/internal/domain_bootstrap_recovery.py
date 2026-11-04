@@ -180,10 +180,18 @@ async def registrar_snapshot(
         retry = harness("provider_retry")
         await retry.active_call_rows(connection, operation["operation_id"], [])
         history = await retry.receipts_for(connection, operation["operation_id"])
+        if reader_components:
+            await harness("settled_bootstrap_repeat").predecessor(connection, operation, history)
     previous = dict(history[-1]) if history else None
     if reader_components:
-        require(not retained_namespace and not acquisition and not components and len(history) == 1 and operation["state"] == "unknown")
-        require(json.loads(previous["proof"])["evidence_kind"] == COMPONENTS_KIND)
+        require(
+            not retained_namespace
+            and not acquisition
+            and not components
+            and 1 <= len(history) <= harness("settled_bootstrap_repeat").MAX_PREDECESSORS
+            and operation["state"] == "unknown"
+        )
+        require(json.loads(previous["proof"])["evidence_kind"] in {COMPONENTS_KIND, repeated_components.KIND})
     if components:
         require(complete and not retained_namespace and not acquisition and previous is None and operation["state"] == "unknown")
     baseline, predecessor = [], None
@@ -193,6 +201,12 @@ async def registrar_snapshot(
         require(previous["restored_version"] == operation["version"] - int(reader_components) and previous["recovery_scope"] == "unstarted-bootstrap")
         require(all(previous[k] == operation[k] for k in ("org_id", "workspace_id", "plan_digest")))
         baseline = retry.bootstrap_journals(proof)
+        if reader_components:
+            anchor = (
+                baseline[0]
+                if proof["evidence_kind"] == COMPONENTS_KIND
+                else harness("settled_bootstrap_repeat").component_anchor(proof["settled_bootstrap"])
+            )
         predecessor = {"reauthorization_id": previous["reauthorization_id"], "source_fence": previous["source_fence"], "proof_sha256": digest(proof)}
     async with domain_connect(binding) as connection:
         async with connection.transaction(readonly=True):
@@ -233,11 +247,17 @@ async def registrar_snapshot(
             for row in rows:
                 require(all(row[k] == operation[k] for k in ("operation_id", "org_id", "workspace_id")))
                 if row["generation"] in old:
-                    identity = components_identity(row) if reader_components else retained_identity(row)
+                    identity = (
+                        components_identity(row)
+                        if reader_components and row["generation"] == anchor["generation"]
+                        else repeated_components.transition(row, anchor, complete=True)
+                        if reader_components
+                        else retained_identity(row)
+                    )
                     require(identity == old[row["generation"]])
                 else:
                     identity = (
-                        repeated_components.transition(row, baseline[0], complete=row["revoked"] if not complete else True)
+                        repeated_components.transition(row, anchor, complete=row["revoked"] if not complete else True)
                         if reader_components
                         else components_identity(row)
                         if components

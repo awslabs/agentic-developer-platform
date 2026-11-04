@@ -421,7 +421,7 @@ def record(
         if not check_only:
             item = {
                 "record_id": {"S": evidence["record_id"]},
-                "document": {"S": schema.canonical(evidence)},
+                "document": {"S": schema.encode_document(evidence)},
                 "revision": {"S": schema.digest(evidence)},
             }
             installer.receipt["bootstrap_recovery_publication_intent"] = copy.deepcopy(

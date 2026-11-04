@@ -46,13 +46,19 @@ def _qualify(
     row = repeat.journals_bound(closure, before["journals"])
     if source_options.get("provenance_assumption") is not None:
         source_options["provenance_assumption"].bind_journal(row)
-    previous = repeat.retained_journals(closure)
     identity = schema.transition(
         row,
-        previous[0],
+        repeat.component_anchor(closure),
         complete=row["revoked"] if not complete else True,
         grant_identity=acquisition_contract().journal_identity,
     )
+    if "inherited_components" in identity:
+        require(
+            source_contract()
+            .qualified_source(evidence["source_image"])
+            .get(schema.PARTIAL_SOURCE_FLAG)
+            is True
+        )
     require(before["journal"] == row)
     require(identity["generation"] == before["revoked_bootstrap"]["current_generation"])
     from harness_jobs import bootstrap_provenance_assumption as assumption

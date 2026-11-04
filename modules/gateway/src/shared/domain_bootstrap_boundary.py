@@ -228,6 +228,27 @@ QUALIFIED_SOURCES["sha256:dbbf2eb4b51c61e387e6e4d13a2b141625ade8fa265d1d293fa6fc
 
 def qualified_source(image):
     image_digest = image.rsplit("@", 1)[-1]
+    if image_digest == "sha256:12be55191d1a95e3d116e54c3651638b1c4132ddea2c98e745505053a2e58bf9":
+        import hashlib
+        import json
+        from pathlib import Path
+
+        here = Path(__file__).resolve()
+        path = here.parents[2] / "contracts/superplane-bootstrap-partial-reader-qualification.json"
+        if not path.is_file():
+            path = here.parents[4] / "modules/domain-apps/superplane/installation/evidence/bootstrap-reader-worker-c8f44a0b.json"
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != "717f0e7a1e9470022e387821e5638f4bf4830372fb25e169905d0b5be09933fc":
+            raise ValueError("partial reader bootstrap source qualification changed")
+        evidence = json.loads(raw)
+        if evidence["image_digest"] != image_digest or evidence["revision"] != "c8f44a0b20510a1184a69f61d8fb263480e9bcfa":
+            raise ValueError("partial reader bootstrap source identity changed")
+        return {
+            "revision": evidence["revision"],
+            "hashes": evidence["hashes"],
+            "reader_management_components_recovery": True,
+            "partial_reader_components_recovery": True,
+        }
     if image_digest == "sha256:c1c26cc85a737b818b7d2b70483de8650483d0aa6edc18be1a80728c6f5e9a6c":
         import hashlib
         import json

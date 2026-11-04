@@ -213,3 +213,36 @@ def test_fresh_collection_can_extend_audit_but_not_reuse_a_live_predecessor():
     assert base == original and "renewal" not in fresh
     with pytest.raises(ValueError):
         contract.renew(fresh, proof())
+
+
+def test_complete_large_owner_history_keeps_record_identity_and_revision():
+    value = proof()
+    value["retained_history_example"] = "unchanged original journal; original approval; " * 35000
+    document = contract.encode_document(value)
+    assert len(contract.canonical(value).encode()) > 1024 * 1024
+    assert len(document.encode()) <= contract.MAX_STORED_BYTES
+    stored = {**item(value), "document": {"S": document}}
+    assert contract.decode_item(stored, value["record_id"]) == value
+    assert stored["revision"]["S"] == contract.digest(value)
+    small = proof()
+    assert contract.encode_document(small) == contract.canonical(small)
+    assert contract.decode_item(item(small), small["record_id"]) == small
+    stored["revision"]["S"] = "f" * 64
+    with pytest.raises(ValueError):
+        contract.decode_item(stored, value["record_id"])
+
+
+def test_owner_history_compression_refuses_expansion_and_uncompressible_oversize():
+    import base64
+    import gzip
+    import random
+
+    with pytest.raises(ValueError):
+        contract.encode_document({"oversize": "x" * (contract.MAX_DOCUMENT_BYTES + 1)})
+    document = contract.canonical(
+        {"encoding": "gzip-base64-v1", "value": base64.b64encode(gzip.compress(b"x" * (contract.MAX_DOCUMENT_BYTES + 1))).decode()}
+    )
+    with pytest.raises(ValueError):
+        contract.decode_document(document)
+    with pytest.raises(ValueError):
+        contract.encode_document({"large": random.Random(42).randbytes(400000).hex()})

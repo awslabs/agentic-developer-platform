@@ -37,7 +37,7 @@ def recover_components(
     from harness_jobs import settled_bootstrap_repeat
 
     closure = settled_bootstrap_repeat.validate(evidence["settled_bootstrap"])
-    previous = settled_bootstrap_repeat.retained_journals(closure)[0]
+    previous = settled_bootstrap_repeat.component_anchor(closure)
     with registration_lock(journal.store, journal.target.workspace_id):
         with journal.fenced(recovery=True):
             plan, original = journal.read_locked()
@@ -80,15 +80,27 @@ def recover_components(
                 original[namespace["key"]]["identity"]
                 == previous["retained_progress"][namespace["key"]]["identity"]
             )
-            require(
-                original.get("component_inventory_complete") is True
-                and original.get("component_inventory_mode") == "management"
-            )
-            require(
-                original.get("components")
-                == previous["retained_progress"]["components"]
-            )
-            require(len(original["components"]) == 5)
+            retained = previous["retained_progress"]["components"]
+            partial = "inherited_components" in evidence
+            require(len(retained) == 5)
+            if partial:
+                require(evidence["inherited_components"] == retained)
+                require(
+                    isinstance(original.get("components"), dict)
+                    and 1 <= len(original["components"]) <= 5
+                )
+                require(
+                    all(
+                        k in retained and v == retained[k]
+                        for k, v in original["components"].items()
+                    )
+                )
+            else:
+                require(
+                    original.get("component_inventory_complete") is True
+                    and original.get("component_inventory_mode") == "management"
+                )
+                require(original.get("components") == retained)
             markers = {
                 k: v
                 for k, v in original.items()
@@ -96,14 +108,18 @@ def recover_components(
             }
             require(
                 set(markers)
-                == {
-                    "components",
-                    "component_inventory_complete",
-                    "component_inventory_mode",
-                    "management_observation",
-                    "prerequisite_inventory",
-                    "system_workload_baseline",
-                }
+                == (
+                    {"components", "prerequisite_inventory"}
+                    if partial
+                    else {
+                        "components",
+                        "component_inventory_complete",
+                        "component_inventory_mode",
+                        "management_observation",
+                        "prerequisite_inventory",
+                        "system_workload_baseline",
+                    }
+                )
             )
             require(
                 set(original)
@@ -132,7 +148,7 @@ def recover_components(
 
         def retained_objects():
             require(kube.observe(namespace) == original[namespace["key"]]["identity"])
-            for key, record in original["components"].items():
+            for key, record in retained.items():
                 require(record["phase"] == "owned")
                 observed = read_component(record["desired"])
                 require(isinstance(observed, dict) and component_key(observed) == key)
