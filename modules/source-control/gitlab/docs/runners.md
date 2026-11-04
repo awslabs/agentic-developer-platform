@@ -906,23 +906,50 @@ registration, secrets, tags and infrastructure cleanup remain scoped to the
 runner root, not the product subgroup. These bindings do not grant ownership
 of the product project or broaden independent fixture-stack teardown.
 
-Dispatch on protected `main` with `source_revision` (exact reviewed main SHA),
-`account_id`, `region`, `environment=dev`, `qualification_run_id` (the bundle's
-run UUID), `bundle_sha256`, and the operational binding inputs
+Dispatch on protected `main` with `account_id`, `region`, `environment=dev`
+and the operational binding inputs
 `adp_correlation`, `adp_source_revision`, `adp_definition_revision`,
 `adp_contract_digest`. The last three bind the accepted source SHA, actual
 workflow definition SHA, and approved v2 contract digest. The protected
 `adp-gitlab-deploy-dev` environment supplies `ADP_DEPLOY_ROLE_ARN`,
-`GITLAB_RUNNERS_STATE_BUCKET`, `GITLAB_RUNNERS_RELEASE_LOCK_SHA256`, and
+`GITLAB_RUNNERS_STATE_BUCKET`, `GITLAB_RUNNERS_RELEASE_LOCK_SHA256`,
+`GITLAB_QUALIFICATION_RUN_ID`, `GITLAB_QUALIFICATION_BUNDLE_SHA256`, and
 `GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_JSON`,
 `GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_DIGEST`,
 `GITLAB_RUNNERS_QUALIFICATION_DELIVERY_COMPONENT`,
 `GITLAB_RUNNERS_QUALIFICATION_DELIVERY_RESOURCE_KIND` and
 `GITLAB_RUNNERS_QUALIFICATION_DELIVERY_RESOURCE_ID`. The contract must bind
-the same resource and exact `source`, `inputs`, `identity`, `bundle`, `final`
-checks with `cleanup_required=true`. The OIDC deployment role needs narrowly
+the same resource and all EC-01–EC-04, product pipeline, cross-group control,
+three cold starts/restart, job and manager-loss cleanup, fixture independence,
+and qualification cleanup checks with `cleanup_required=true`. The workflow
+publishes signed context before verification and retains a distinct versioned
+readback for each semantic check only after the complete live verifier passes.
+Optional `source_revision`, `qualification_run_id`, and `bundle_sha256` inputs
+remain available for explicit operator dispatch; native delivery reads the
+reviewed run and bundle binding from the protected environment. The OIDC deployment role needs narrowly
 scoped private bundle read, live provider and GitLab secret readback, and
 evidence-store publication permissions; the runner needs private GitLab/EKS
+
+
+### Product runner activation through native delivery
+
+After foundation resources and their exact IAM policies are reconciled, the
+protected `gitlab-runners-apply.yml` retrieves the reviewed activation plan and
+release lock from versioned private evidence objects. Configure
+`GITLAB_RUNNER_CONFIG_JSON` with the accepted source/correlation, original
+runner backend, immutable artifact versions/hashes, registered product operation,
+actual ASG and launch-template identifiers, approved CA version/hash, and the
+reviewed product smoke branch/commit. The deployment role uses its existing
+exporter delegation for CA readback. Keep tokens out of configuration and logs.
+
+The workflow permits only manager Helm/ConfigMap changes; IAM, foundation,
+instance or destructive changes must be reconciled before activation. It uses
+the registrar lifecycle inside the current job to promote, roll out, verify and
+unpause the manager. It then preserves Developer membership while enabling CI,
+verifies the exact product runner assignment, runs the reviewed smoke commit,
+checks its artifact and waits for all owned job instances to disappear. Seven
+versioned observations feed the accepted delivery contract. A source merge or
+an infrastructure-only foundation apply cannot produce that receipt.
 
 Registration applies start from the approved running instance. If Terraform
 fails after stopping it, the protected workflow starts that same instance again

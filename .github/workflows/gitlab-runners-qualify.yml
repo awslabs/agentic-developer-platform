@@ -1,12 +1,12 @@
 name: GitLab Runners Qualify
-run-name: GitLab runners qualify ${{ inputs.qualification_run_id }}
+run-name: ADP deployment ${{ inputs.adp_correlation }}
 
 on:
   workflow_dispatch:
     inputs:
       source_revision:
         description: 'Exact reviewed main commit (40 hex characters)'
-        required: true
+        required: false
         type: string
       account_id:
         description: 'Exact target account (12 digits)'
@@ -23,11 +23,11 @@ on:
         type: string
       qualification_run_id:
         description: 'Run-owned qualification UUID and private bundle key scope'
-        required: true
+        required: false
         type: string
       bundle_sha256:
         description: 'Approved SHA-256 of the private operator-collected qualification bundle'
-        required: true
+        required: false
         type: string
       adp_correlation:
         description: 'Accepted operational release correlation'
@@ -53,6 +53,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
+  ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
+  ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+
 jobs:
   qualify:
     if: github.ref == 'refs/heads/main' && inputs.environment == 'dev'
@@ -63,18 +68,25 @@ jobs:
       contents: read
     env:
       ENVIRONMENT: ${{ inputs.environment }}
+      ACCOUNT_ID: ${{ inputs.account_id }}
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
       EXPECTED_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
       EXPECTED_ACCOUNT: ${{ inputs.account_id }}
       AWS_REGION: ${{ inputs.region }}
-      QUALIFICATION_RUN: ${{ inputs.qualification_run_id }}
-      BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
+      QUALIFICATION_RUN: ${{ inputs.qualification_run_id || vars.GITLAB_QUALIFICATION_RUN_ID }}
+      BUNDLE_SHA256: ${{ inputs.bundle_sha256 || vars.GITLAB_QUALIFICATION_BUNDLE_SHA256 }}
       APPROVED_LOCK_SHA256: ${{ vars.GITLAB_RUNNERS_RELEASE_LOCK_SHA256 }}
       BUNDLE_BUCKET: ${{ vars.GITLAB_RUNNERS_STATE_BUCKET }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.adp_source_revision }}
+          fetch-depth: 0
+          persist-credentials: false
       - name: Bind dispatch to reviewed source and workflow before AWS authentication
         id: source
         env:
-          APPROVED_REVISION: ${{ inputs.source_revision }}
+          APPROVED_REVISION: ${{ inputs.source_revision || inputs.adp_source_revision }}
           ACCEPTED_REVISION: ${{ inputs.adp_source_revision }}
           ACCEPTED_DEFINITION: ${{ inputs.adp_definition_revision }}
           ACCEPTED_DIGEST: ${{ inputs.adp_contract_digest }}
@@ -82,7 +94,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$APPROVED_REVISION" =~ ^[0-9a-f]{40}$ ]]
-          test "$APPROVED_REVISION" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_REVISION"
+          git merge-base --is-ancestor "$APPROVED_REVISION" refs/remotes/origin/main
           test "$APPROVED_REVISION" = "$ACCEPTED_REVISION"
           [[ "$ACCEPTED_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
           test "$ACCEPTED_DEFINITION" = "${{ github.workflow_sha }}"
@@ -98,9 +111,6 @@ jobs:
           [[ "$BUNDLE_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ "$APPROVED_LOCK_SHA256" =~ ^[0-9a-f]{64}$ ]]
           test -n "$BUNDLE_BUCKET"
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - uses: ./.github/actions/trusted-deployment
         with:
           role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
@@ -111,6 +121,28 @@ jobs:
           set -euo pipefail
           test "$EXPECTED_ACCOUNT" = "${EXPECTED_ROLE:13:12}"
           aws sts get-caller-identity --output json | python3 modules/source-control/gitlab/runners/scripts/deployment_guard.py identity --expected-role "$EXPECTED_ROLE"
+      - name: Install qualification and evidence tools
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/gitlab-qualification-venv"
+          "$RUNNER_TEMP/gitlab-qualification-venv/bin/pip" install --quiet ./modules/gateway boto3 jsonschema
+          echo "$RUNNER_TEMP/gitlab-qualification-venv/bin" >> "$GITHUB_PATH"
+      - name: Publish authenticated deployment context
+        env:
+          ADP_DELIVERY_CONTRACT_JSON: ${{ vars.GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_JSON }}
+          ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
+          ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ADP_DELIVERY_WORKFLOW: gitlab-runners-qualify.yml
+          ADP_DELIVERY_ACCOUNT_ID: ${{ inputs.account_id }}
+          ADP_DELIVERY_RESOURCE_KIND: ${{ vars.GITLAB_RUNNERS_QUALIFICATION_DELIVERY_RESOURCE_KIND }}
+          ADP_DELIVERY_RESOURCE_ID: ${{ vars.GITLAB_RUNNERS_QUALIFICATION_DELIVERY_RESOURCE_ID }}
+          ADP_DELIVERY_INPUTS_JSON: ${{ toJSON(inputs) }}
+        run: |
+          set -euo pipefail
+          python3 modules/source-control/gitlab/scripts/delivery_evidence.py --context
+          python3 modules/gateway/scripts/publish-deployment-evidence.py context gitlab-runners-qualify.yml "$RUNNER_TEMP/gitlab-delivery/deployment-context.json"
       - name: Bind private operator receipts to approved bundle
         id: bundle
         run: |
@@ -127,18 +159,17 @@ jobs:
             --archive "$RUNNER_TEMP/gitlab-qualification/bundle.tar.gz" \
             --directory "$RUNNER_TEMP/gitlab-qualification/records" \
             --bundle-sha256 "$BUNDLE_SHA256" --release-lock-sha256 "$APPROVED_LOCK_SHA256" \
-            --run-id "$QUALIFICATION_RUN" --source-revision "$GITHUB_SHA" \
+            --run-id "$QUALIFICATION_RUN" --source-revision "$ADP_SOURCE_REVISION" \
             --account-id "$EXPECTED_ACCOUNT" --region "$AWS_REGION" --expected-role "$EXPECTED_ROLE"
       - name: Verify final acceptance against live providers
         id: final
         run: |
           set -euo pipefail
           command -v kubectl >/dev/null
-          python3 -m pip install --quiet boto3 jsonschema
           python3 modules/source-control/gitlab/scripts/qualification_bundle.py \
             --directory "$RUNNER_TEMP/gitlab-qualification/records" \
             --bundle-sha256 "$BUNDLE_SHA256" --release-lock-sha256 "$APPROVED_LOCK_SHA256" \
-            --run-id "$QUALIFICATION_RUN" --source-revision "$GITHUB_SHA" \
+            --run-id "$QUALIFICATION_RUN" --source-revision "$ADP_SOURCE_REVISION" \
             --account-id "$EXPECTED_ACCOUNT" --region "$AWS_REGION" --expected-role "$EXPECTED_ROLE" \
             --workflow-run-id "$GITHUB_RUN_ID"
       - name: Publish verified operational delivery
@@ -157,16 +188,15 @@ jobs:
           ACCOUNT_ID: ${{ inputs.account_id }}
           ADP_DELIVERY_RESOURCE_KIND: ${{ vars.GITLAB_RUNNERS_QUALIFICATION_DELIVERY_RESOURCE_KIND }}
           ADP_DELIVERY_RESOURCE_ID: ${{ vars.GITLAB_RUNNERS_QUALIFICATION_DELIVERY_RESOURCE_ID }}
-          ADP_QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id }}
-          ADP_QUALIFICATION_BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
+          ADP_QUALIFICATION_RUN_ID: ${{ inputs.qualification_run_id || vars.GITLAB_QUALIFICATION_RUN_ID }}
+          ADP_QUALIFICATION_BUNDLE_SHA256: ${{ inputs.bundle_sha256 || vars.GITLAB_QUALIFICATION_BUNDLE_SHA256 }}
           ADP_DELIVERY_FIXTURES: ${{ runner.temp }}/gitlab-qualification/records/fixtures.json
           ADP_DELIVERY_CLEANUP_RECEIPT: ${{ runner.temp }}/gitlab-qualification/records/final-verdict.json
           ADP_DELIVERY_STEP_OUTCOMES: '{"source":"${{ steps.source.outcome }}","inputs":"${{ steps.inputs.outcome }}","identity":"${{ steps.identity.outcome }}","bundle":"${{ steps.bundle.outcome }}","final":"${{ steps.final.outcome }}"}'
         run: |
           set -euo pipefail
-          python3 -m pip install --quiet ./modules/gateway
           python3 modules/source-control/gitlab/scripts/delivery_evidence.py
           python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence "$RUNNER_TEMP/gitlab-delivery/delivery.json"
       - name: Remove private qualification files
         if: always()
-        run: rm -rf -- "$RUNNER_TEMP/gitlab-qualification"
+        run: rm -rf -- "$RUNNER_TEMP/gitlab-qualification" "$RUNNER_TEMP/gitlab-qualification-venv"

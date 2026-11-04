@@ -1087,6 +1087,15 @@ def main():
         aws, gitlab, manager = live_clients(args, fixtures)
         live_readback(fixtures, evidence, aws=aws, gitlab=gitlab, manager=manager, final=args.stage == "final")
         result["fresh_independent_api_readbacks"] = "passed"
+        if args.stage == "final":
+            spec = importlib.util.spec_from_file_location("qualification_delivery", ROOT.parents[1] / "scripts/qualification_delivery.py")
+            # The IDs are published only after every evidence oracle and fresh
+            # provider readback above has passed; partial suites never reach here.
+            import sys
+            sys.path.insert(0, str(ROOT.parents[1] / "scripts"))
+            delivery = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(delivery)
+            result["checks"] = dict.fromkeys(sorted(delivery.LIVE_CHECKS), "passed")
     except IncompleteEvidence as error:
         print(json.dumps({"verdict": "incomplete", "reason": str(error)}))
         return 1

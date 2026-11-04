@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "gateway"))
 from src.orchestration.delivery_contract import DeliveryContract, WorkflowDeliveryEvidence
 from registration_delivery import LIVE_CHECKS, private_receipt, verify as verify_registration
 from runner_delivery import LIVE_CHECKS as RUNNER_CHECKS, verify as verify_runners
+from qualification_delivery import LIVE_CHECKS as QUALIFICATION_CHECKS, verify as verify_qualification
 
 REQUIRED_STEPS = {
     "gitlab-infra-apply.yml": frozenset({"source", "identity", "config", "tools", "plan", "safety", "apply"}),
@@ -65,12 +66,14 @@ def produce(env, identity, checkout):
     workflow = env["ADP_DELIVERY_WORKFLOW"]
     steps = REQUIRED_STEPS.get(workflow)
     required = set(contract.required_checks)
-    if steps is None or required not in (steps, LIVE_CHECKS, RUNNER_CHECKS):
+    if steps is None or required not in (steps, LIVE_CHECKS, RUNNER_CHECKS, QUALIFICATION_CHECKS):
         raise ValueError("operational contract omits required protected workflow checks")
     if LIVE_CHECKS & required and workflow != "gitlab-infra-apply.yml":
         raise ValueError("registration checks require the reviewed GitLab infrastructure workflow")
     if RUNNER_CHECKS & required and workflow != "gitlab-runners-apply.yml":
         raise ValueError("runner checks require the reviewed runner apply workflow")
+    if QUALIFICATION_CHECKS & required and workflow != "gitlab-runners-qualify.yml":
+        raise ValueError("qualification checks require the reviewed qualification workflow")
     results = json.loads(env["ADP_DELIVERY_STEP_OUTCOMES"])
     if not isinstance(results, dict) or set(results) != steps:
         raise ValueError("required operational checks do not match workflow steps")
@@ -81,6 +84,8 @@ def produce(env, identity, checkout):
         live_refs = verify_registration(private_receipt(env["ADP_REGISTRATION_RECEIPT"]), env, account, checkout)
     if RUNNER_CHECKS & required:
         live_refs = verify_runners(private_receipt(env["ADP_RUNNER_RECEIPT"]), env, account, checkout)
+    if QUALIFICATION_CHECKS & required:
+        live_refs = verify_qualification(private_receipt(env["ADP_DELIVERY_CLEANUP_RECEIPT"]), env, account, checkout)
     run_url = f"https://github.com/{env['GITHUB_REPOSITORY']}/actions/runs/{int(env['GITHUB_RUN_ID'])}/attempts/{int(env['GITHUB_RUN_ATTEMPT'])}"
     payload = {
         "schema_version": 2,
