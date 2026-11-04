@@ -383,9 +383,14 @@ def test_workflows_wire_private_preflight_and_same_saved_plan():
     workflows = Path(__file__).resolve().parents[5] / ".github/workflows"
     for operation in ("apply", "destroy"):
         text = (workflows / f"gitlab-runners-{operation}.yml").read_text()
-        for required in ("runner-stack-preflight.py", "runner-stack-plan-guard.py " + operation,
-                         '"$EXPECTED_ACCOUNT"', '"$EXPECTED_BUCKET"', '"$AWS_REGION"',
-                         '"$RUNNER_TEMP/runners.tfplan"', "deployment_guard.py backend"):
-            assert required in text
+        if operation == "apply":
+            assert 'python3 modules/source-control/gitlab/scripts/runner_workflow.py' in text
+            assert 'GITLAB_RUNNER_CONFIG_JSON' in text
+            assert 'terraform plan ' not in text
+        else:
+            for required in ("runner-stack-preflight.py", "runner-stack-plan-guard.py destroy",
+                             '"$EXPECTED_ACCOUNT"', '"$EXPECTED_BUCKET"', '"$AWS_REGION"',
+                             '"$RUNNER_TEMP/runners.tfplan"', "deployment_guard.py backend"):
+                assert required in text
         assert "--auto-approve" not in text
         assert "upload-artifact" not in text

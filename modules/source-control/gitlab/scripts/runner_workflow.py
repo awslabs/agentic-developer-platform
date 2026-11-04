@@ -98,6 +98,17 @@ def terraform(directory, *args, allowed=(0,)):
     return result
 
 
+def activation_plan(config, plan):
+    require(plan["terraform_version"] == "1.14.6", "runner_terraform_version_mismatch")
+    changes = [x for x in plan["resource_changes"] if x.get("mode") == "managed" and x["change"]["actions"] != ["no-op"]]
+    require(all(x["type"] in {"helm_release", "kubernetes_config_map_v1"} and x["change"]["actions"] in (["create"], ["update"])
+                for x in changes), "runner_activation_requires_reconciled_foundation")
+    variables = {k: v["value"] for k, v in plan["variables"].items()}
+    require(variables["manager_activation_enabled"] is True and variables["runtime_iam_policies_enabled"] is True
+            and set(variables["groups"]) == {str(config["product"]["group_id"])}, "runner_activation_plan_invalid")
+    return variables
+
+
 def prepare(config, directory, session):
     for name, artifact in config["artifacts"].items():
         write_private(directory / name, download(session.client("s3"), artifact, config["account_id"]))
@@ -112,13 +123,7 @@ def prepare(config, directory, session):
     guard = importlib.util.module_from_spec(spec); spec.loader.exec_module(guard)
     guard.check_saved_plan(plan, "apply", config["account_id"], config["region"], config["backend"]["bucket"],
                            config["plan_sha256"], config["release_lock_sha256"])
-    require(plan["terraform_version"] == "1.14.6", "runner_terraform_version_mismatch")
-    changes = [x for x in plan["resource_changes"] if x.get("mode") == "managed" and x["change"]["actions"] != ["no-op"]]
-    require(all(x["type"] in {"helm_release", "kubernetes_config_map_v1"} and x["change"]["actions"] in (["create"], ["update"])
-                for x in changes), "runner_activation_requires_reconciled_foundation")
-    variables = {k: v["value"] for k, v in plan["variables"].items()}
-    require(variables["manager_activation_enabled"] is True and variables["runtime_iam_policies_enabled"] is True
-            and set(variables["groups"]) == {str(config["product"]["group_id"])}, "runner_activation_plan_invalid")
+    variables = activation_plan(config, plan)
     write_private(directory / "variables.json", canonical(variables))
     import boto3
     credentials = session.client("sts").assume_role(RoleArn=config["exporter_role_arn"],
