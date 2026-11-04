@@ -56,22 +56,25 @@ def journal_identity(row, *, grant_identity=None):
     return _journal_identity(row, grant_identity=grant_identity, reader=False, complete=True)
 
 
-def reader_journal_identity(row, *, complete, grant_identity=None):
+def reader_journal_identity(row, *, complete, grant_identity=None, inherited_components=None):
     """Distinct reader successor shape; callers also bind its prior ownership."""
-    return _journal_identity(row, grant_identity=grant_identity, reader=True, complete=complete)
+    return _journal_identity(row, grant_identity=grant_identity, reader=True, complete=complete, inherited_components=inherited_components)
 
 
-def _journal_identity(row, *, grant_identity, reader, complete):
+def _journal_identity(row, *, grant_identity, reader, complete, inherited_components=None):
     if grant_identity is None:
         from src.shared.domain_bootstrap_acquisition import journal_identity as grant_identity
 
     plan, progress = json.loads(row["plan_json"]), json.loads(row["progress_json"])
+    partial = inherited_components is not None
+    require(not partial or reader)
+    markers = {"components", "prerequisite_inventory"} if partial else MARKERS
     grants = plan.get("grants", [])
     require(isinstance(grants, list) and len(grants) == (29 if reader else 25))
-    require(set(progress) == {g["key"] for g in grants} | MARKERS | {"phase"} | ({"complete"} if complete else set()))
+    require(set(progress) == {g["key"] for g in grants} | markers | {"phase"} | ({"complete"} if complete else set()))
     require(row["revoked"] is complete and progress["phase"] == ("revoked" if complete else "revoking"))
     require(not complete or progress["complete"] is True)
-    require(progress["component_inventory_complete"] is True and progress["component_inventory_mode"] == "management")
+    require(partial or progress["component_inventory_complete"] is True and progress["component_inventory_mode"] == "management")
     # Validate the unchanged historical grant syntax with the existing strict
     # reader. This local projection is never persisted or emitted as acquisition
     # evidence; the identity below binds the entire component-bearing journal.
@@ -89,15 +92,16 @@ def _journal_identity(row, *, grant_identity, reader, complete):
         )
     )
     ns = grants[2]["body"]["metadata"]["name"]
-    observation = progress["management_observation"]
+    observation = progress.get("management_observation")
     expected_observation = {
         **{k: row[k] for k in ("operation_id", "org_id", "workspace_id", "cluster_arn")},
         "registration_claim": row["claim"],
         "namespace": ns,
     }
-    require(isinstance(observation, dict) and set(observation) == set(expected_observation) | {"endpoint"})
-    require(all(observation[k] == v for k, v in expected_observation.items()))
-    require(isinstance(observation["endpoint"], str) and observation["endpoint"].startswith("https://"))
+    if not partial:
+        require(isinstance(observation, dict) and set(observation) == set(expected_observation) | {"endpoint"})
+        require(all(observation[k] == v for k, v in expected_observation.items()))
+        require(isinstance(observation["endpoint"], str) and observation["endpoint"].startswith("https://"))
     account = "superplane-controller"
     expected_components = {
         json.dumps([kind, namespace, name], separators=(",", ":"))
@@ -110,7 +114,13 @@ def _journal_identity(row, *, grant_identity, reader, complete):
         )
     }
     components = progress["components"]
-    require(isinstance(components, dict) and set(components) == expected_components)
+    require(isinstance(components, dict))
+    if partial:
+        require(isinstance(inherited_components, dict) and set(inherited_components) == expected_components)
+        require(1 <= len(components) <= len(inherited_components) and set(components).issubset(inherited_components))
+        require(all(record == inherited_components[key] for key, record in components.items()))
+    else:
+        require(set(components) == expected_components)
     for key, record in components.items():
         require(isinstance(record, dict) and set(record) == {"desired", "phase", "creation", "identity"})
         require(record["phase"] == "owned" and re.fullmatch(r"[a-f0-9]{32}", record["creation"]))
@@ -141,6 +151,11 @@ def _journal_identity(row, *, grant_identity, reader, complete):
         indexed["SecurityGroupRule/private-sts"]["ownership"] == "adopted"
         and re.fullmatch(r"sgr-[a-f0-9]{8,17}", indexed["SecurityGroupRule/private-sts"]["identifier"])
     )
+    if partial:
+        # Do not invent inventory-complete, management-observation or baseline
+        # markers. The exact earlier roster is a separate retained history input;
+        # cleanup independently reads all five live objects before and after.
+        return {**_journal_result(row, plan, progress, complete), "inherited_components": inherited_components}
     baseline = progress["system_workload_baseline"]
     require(
         isinstance(baseline, dict) and set(baseline) == {"version", "cluster_arn", "operation_id", "original_allocation_id", "generation", "objects"}
@@ -163,6 +178,10 @@ def _journal_identity(row, *, grant_identity, reader, complete):
     )
     identities = [o["identity"] for o in objects]
     require(identities == sorted(identities) and len({tuple(i) for i in identities}) == len(identities))
+    return _journal_result(row, plan, progress, complete)
+
+
+def _journal_result(row, plan, progress, complete):
     return {
         **{k: row[k] for k in ("operation_id", "org_id", "workspace_id", "cluster_arn", "generation", "claim")},
         "plan_sha256": digest(plan),

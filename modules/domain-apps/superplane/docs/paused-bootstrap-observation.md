@@ -35,6 +35,16 @@ not an installed-image qualification.
    mounts retained lifecycle state read-only, and adds an exact recovery-only
    selector. It has one pod, no retry and a ten-minute maximum lifetime. It
    changes neither the API nor ScaledJob, and does not join the API Service.
+   If the paused queue also contains another operation's deliveries, the native
+   `expired_delivery.maintain` selection may defer at most four exact recorded
+   body SHA-256 values from the same domain organization for at most 300 seconds.
+   This option requires `immediate_invocation_id` and is retained in its owner
+   receipt. It preserves those messages and every operation/grant; the original
+   operation identity still exclusively controls acknowledgement proof/deletion.
+   Check a complete bounded queue census before creating the one observer Job.
+   An incomplete census requires another reviewed finite maintenance pass, not
+   an observer restart or an unproved queue deletion. Visibility expires normally;
+   no message or authority is recreated during restoration.
 4. The worker rejects execution or foreign messages before requesting a run
    credential. It repeats that check before entering the authenticated recovery
    branch. A rejected message remains subject to ordinary delivery expiry; it is

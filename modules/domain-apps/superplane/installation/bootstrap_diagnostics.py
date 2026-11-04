@@ -21,7 +21,9 @@ COMPONENT_ROOT = Path(__file__).with_name("evidence") / "bootstrap-diagnostics-2
 
 def component_source(cluster, namespace, name):
     """Select only the separately reviewed management-component worker."""
-    return (cluster, namespace, name) == (
+    from .bootstrap_current_diagnostics import matches
+
+    return matches(cluster, namespace, name) or (cluster, namespace, name) == (
         "adp-dev-eks-cluster",
         "superplane",
         "superplane-paid-worker-6nf6p-2gs8d",
@@ -148,6 +150,20 @@ def qualify(
 ):
     """Accept the fixed complete audit set, with unchanged source and operator."""
     metadata = pod["metadata"]
+    from .bootstrap_current_diagnostics import matches, qualify as current_qualify
+
+    if matches(cluster, metadata["namespace"], metadata["name"]):
+        current_qualify(
+            events,
+            cluster=cluster,
+            pod=pod,
+            creation_event=creation_event,
+            terminals=terminals,
+            session=session,
+            management_region=management_region,
+            environment_history=environment_history,
+        )
+        return None
     components = component_source(cluster, metadata["namespace"], metadata["name"])
     root = COMPONENT_ROOT if components else ROOT
     known = json.loads((root / "qualification.json").read_text())

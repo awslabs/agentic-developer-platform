@@ -1,4 +1,4 @@
-"""A second settled bootstrap following one retained management-component retry.
+"""Bounded settled bootstraps preserving their retained component retry lineage.
 
 The original closure and retry remain immutable provenance. This deliberately
 does not authorize arbitrary terminal retries or extend the original attempt cap.
@@ -9,10 +9,29 @@ import json
 KIND = "settled-bootstrap-component-successor-v1"
 COMPONENTS_KIND = "bootstrap-reader-components-revoked-v1"
 ORIGINAL_COMPONENTS_KIND = "bootstrap-management-components-revoked-v1"
+MAX_PREDECESSORS = 4
 
 
 def decoded(value):
     return json.loads(value) if isinstance(value, str) else value
+
+
+def lineage(value):
+    """Bound recursion before validating nested immutable receipts."""
+    from .settled_bootstrap import KIND as FIRST_KIND
+    from .settled_bootstrap import require
+
+    result = []
+    for _ in range(MAX_PREDECESSORS + 1):
+        require(isinstance(value, dict))
+        if value.get("kind") == FIRST_KIND:
+            return list(reversed(result))
+        require(value.get("kind") == KIND and len(result) < MAX_PREDECESSORS)
+        prior = value["predecessor"]
+        require(isinstance(prior, dict))
+        result.append(prior)
+        value = decoded(prior["proof"])["settled_bootstrap"]
+    require(False)
 
 
 def validate(value):
@@ -21,16 +40,24 @@ def validate(value):
 
     require = original.require
     require(isinstance(value, dict) and value.get("kind") == KIND)
+    lineage(value)
     base = {k: v for k, v in value.items() if k != "predecessor"}
     base["kind"] = original.KIND
     original.validate(base)
     prior = value["predecessor"]
     require(isinstance(prior, dict))
     proof = decoded(prior["proof"])
-    require(proof.get("evidence_kind") == ORIGINAL_COMPONENTS_KIND)
+    require(proof.get("evidence_kind") in {ORIGINAL_COMPONENTS_KIND, COMPONENTS_KIND})
     bootstrap_boundary_identity(proof)
     old = original.validate(proof["settled_bootstrap"])
-    require(old["kind"] == original.KIND)
+    require(
+        old["kind"]
+        == (
+            original.KIND
+            if proof["evidence_kind"] == ORIGINAL_COMPONENTS_KIND
+            else KIND
+        )
+    )
     operation, call = value["operation"], value["call"]
     require(prior["recovery_scope"] == "unstarted-bootstrap")
     require(prior["original_key"] == old["call"]["idempotency_key"])
@@ -97,29 +124,45 @@ def validate(value):
 
 
 async def predecessor(connection, operation, receipts):
-    """Read the sole supported predecessor and its still-retained settlement."""
+    """Read every immutable predecessor and its still-retained settlement."""
     from .settled_bootstrap import require, snapshot
     from .settled_bootstrap import validate as original_validate
 
-    require(len(receipts) == 1)
-    prior = receipts[0]
+    require(1 <= len(receipts) <= MAX_PREDECESSORS)
+    prior = receipts[-1]
     proof = decoded(prior["proof"])
-    require(proof.get("evidence_kind") == ORIGINAL_COMPONENTS_KIND)
+    require(proof.get("evidence_kind") in {ORIGINAL_COMPONENTS_KIND, COMPONENTS_KIND})
     old = original_validate(proof["settled_bootstrap"])
-    require(old["kind"] == "settled-bootstrap-v1")
-    retained = await connection.fetchrow(
-        "SELECT * FROM harness_recovery_settlements "
-        "WHERE receipt_id=$1 AND operation_id=$2",
-        old["settlement"]["receipt_id"],
-        operation["operation_id"],
-    )
-    require(retained is not None and snapshot(dict(retained)) == old["settlement"])
+    require([snapshot(dict(r)) for r in receipts[:-1]] == lineage(old))
+    for receipt in receipts:
+        closure = original_validate(decoded(receipt["proof"])["settled_bootstrap"])
+        retained = await connection.fetchrow(
+            "SELECT * FROM harness_recovery_settlements WHERE "
+            "receipt_id=$1 AND operation_id=$2",
+            closure["settlement"]["receipt_id"],
+            operation["operation_id"],
+        )
+        require(
+            retained is not None and snapshot(dict(retained)) == closure["settlement"]
+        )
     return snapshot(dict(prior))
 
 
 def retained_journals(value):
     validate(value)
     return decoded(value["predecessor"]["proof"])["revoked_bootstrap"]["journals"]
+
+
+def component_anchor(value):
+    """The original complete roster is history, never a new component journal."""
+    validate(value)
+    first = lineage(value)[0]
+    proof = decoded(first["proof"])
+    journals = proof["revoked_bootstrap"]["journals"]
+    from .settled_bootstrap import require
+
+    require(proof["evidence_kind"] == ORIGINAL_COMPONENTS_KIND and len(journals) == 1)
+    return journals[0]
 
 
 def recoverable(proof):
@@ -150,10 +193,14 @@ def recoverable(proof):
         current = [
             j for j in journals if j["generation"] == revoked["current_generation"]
         ]
-        require(len(previous) == 1 and len(journals) == 2 and len(current) == 1)
+        require(
+            1 <= len(previous) <= MAX_PREDECESSORS
+            and len(journals) == len(previous) + 1
+            and len(current) == 1
+        )
         require([j for j in journals if j not in current] == previous)
         journal = current[0]
-        require(journal["generation"] != previous[0]["generation"])
+        require(journal["generation"] not in {j["generation"] for j in previous})
         require(
             all(
                 journal[k] == owner[k] == closure["operation"][k]
@@ -196,12 +243,31 @@ def recoverable(proof):
             and progress["complete"] is True
             and "retain_workspace" not in progress
         )
-        require(
-            progress["component_inventory_complete"] is True
-            and progress["component_inventory_mode"] == "management"
-        )
-        old_progress = previous[0]["retained_progress"]
-        require(progress["components"] == old_progress["components"])
+        old_progress = component_anchor(closure)["retained_progress"]
+        if "inherited_components" in journal:
+            inherited = journal["inherited_components"]
+            require(inherited == old_progress["components"] and len(inherited) == 5)
+            require(
+                set(progress)
+                == {g["key"] for g in grants}
+                | {"phase", "complete", "components", "prerequisite_inventory"}
+            )
+            require(
+                isinstance(progress["components"], dict)
+                and 1 <= len(progress["components"]) <= 5
+            )
+            require(
+                all(
+                    k in inherited and v == inherited[k]
+                    for k, v in progress["components"].items()
+                )
+            )
+        else:
+            require(
+                progress["component_inventory_complete"] is True
+                and progress["component_inventory_mode"] == "management"
+            )
+            require(progress["components"] == old_progress["components"])
         require(progress["workspace-namespace"]["phase"] == "adopted")
         require(
             progress["workspace-namespace"]["identity"]
@@ -228,33 +294,37 @@ def recoverable(proof):
 
 
 def journals_bound(value, rows):
-    """Bind both stored plans, preserving the first journal byte-for-byte."""
+    """Bind every stored plan, preserving all prior journals byte-for-byte."""
     from .settled_bootstrap import digest, require
 
     validate(value)
     previous = retained_journals(value)
-    require(len(previous) == 1 and len(rows) == 2)
-    old = previous[0]
-    retained = [r for r in rows if r["generation"] == old["generation"]]
-    current = [r for r in rows if r["generation"] != old["generation"]]
-    require(len(retained) == len(current) == 1)
-    prior_row = retained[0]
-    require(prior_row["revoked"] is True)
-    require(decoded(prior_row["plan_json"]) == old["retained_plan"])
-    require(decoded(prior_row["progress_json"]) == old["retained_progress"])
-    require(
-        all(
-            prior_row[k] == old[k]
-            for k in (
-                "generation",
-                "claim",
-                "operation_id",
-                "org_id",
-                "workspace_id",
-                "cluster_arn",
+    require(1 <= len(previous) <= MAX_PREDECESSORS and len(rows) == len(previous) + 1)
+    old_by_generation = {j["generation"]: j for j in previous}
+    require(len(old_by_generation) == len(previous))
+    require(len({r["generation"] for r in rows}) == len(rows))
+    current = [r for r in rows if r["generation"] not in old_by_generation]
+    require(len(current) == 1)
+    for old in previous:
+        retained = [r for r in rows if r["generation"] == old["generation"]]
+        require(len(retained) == 1)
+        prior_row = retained[0]
+        require(prior_row["revoked"] is True)
+        require(decoded(prior_row["plan_json"]) == old["retained_plan"])
+        require(decoded(prior_row["progress_json"]) == old["retained_progress"])
+        require(
+            all(
+                prior_row[k] == old[k]
+                for k in (
+                    "generation",
+                    "claim",
+                    "operation_id",
+                    "org_id",
+                    "workspace_id",
+                    "cluster_arn",
+                )
             )
         )
-    )
     partial = decoded(value["settlement"]["accounting"])["partial_lifecycle"]
     require(
         partial["phase"] == "bootstrap-workspace"
@@ -262,7 +332,10 @@ def journals_bound(value, rows):
     )
     require(partial["source_artifact_id"] == value["call"]["target"])
     sources = partial["authority_generations"]
-    require(len(sources) == 2 and len({s["generation"] for s in sources}) == 2)
+    require(
+        len(sources) == len(rows)
+        and len({s["generation"] for s in sources}) == len(rows)
+    )
     indexed = {s["generation"]: s for s in sources}
     require(set(indexed) == {r["generation"] for r in rows})
     for row in rows:

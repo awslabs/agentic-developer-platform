@@ -114,3 +114,36 @@ The underlying temporary IAM policy expires with the permit. Expiry alone does
 not remove its EKS mapping, IAM attachment, or journal. Record and verify their
 removal through the steps above. An independent owner observation is required
 before publishing recovery proof.
+
+
+## Retained partial reader generations
+
+A closed reader attempt may follow more than one completed component retry. The
+reader contract verifies every immutable predecessor receipt, its retained native
+settlement and every authority journal, bounded to four predecessors and the
+unchanged original attempt cap. The oldest original 25-grant journal remains the
+complete five-object ownership anchor regardless of journal sorting order.
+
+Only the separately catalogued c8f44a0b/12be5519 stopped image can use the partial
+reader boundary. Its current 29-grant journal must contain exactly the nonempty
+`components` subset and `prerequisite_inventory` markers, alongside ordinary grant
+revocation state. Each recorded component must exactly match the oldest roster.
+The proof seals that roster separately as `inherited_components`; it adds no
+completion, management-observation or system-baseline markers to stored progress.
+The permit's named read scope includes all five originals. Native cleanup and
+lost-response verification read all five identities, preserve the actual partial
+journal, revoke only recorded grants, and release the native registration claim.
+
+Use fresh installed-source qualification and permit/IAM plans after actual native
+unknown/retain closure and expiration of original authority. Earlier cleanup plans
+cannot be reused. The verifier still requires independent teardown and absence
+proof; source qualification does not authorize paid execution or replace the
+original human's fresh recovery decision. No IAM actions or Kubernetes admin
+credentials are added by this lineage extension.
+
+Complete retained closure bytes are encoded losslessly for DynamoDB. Permit and
+owner-proof decoding are capped at four MiB expanded; new encoded items remain
+below 380,000 bytes. Small historical owner items retain their original encoding,
+record IDs and revisions; larger new owner proofs use canonical gzip/base64 with
+revision hashes over the original expanded document. Deploy compatible Gateway
+readers before publishing a compressed proof. No historical item is rewritten.

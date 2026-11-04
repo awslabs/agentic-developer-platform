@@ -55,6 +55,7 @@ def test_gateway_staging_copies_shared_validator_and_fixture(tmp_path):
         "bootstrap-worker-61fcfc.json",
         "bootstrap-management-worker-0025522e.json",
         "bootstrap-reader-worker-1eb49977.json",
+        "bootstrap-reader-worker-c8f44a0b.json",
     ):
         qualification = Path("modules/domain-apps/superplane/installation/evidence") / name
         (repo / qualification).parent.mkdir(parents=True, exist_ok=True)

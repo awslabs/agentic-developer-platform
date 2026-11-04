@@ -98,6 +98,7 @@ async def maintain(
     read_kube,
     retained_visibility_seconds=0,
     immediate_invocation_id=None,
+    deferred_body_sha256=(),
 ):
     """Run under the original installer lock after dispatch/worker quiescence.
 
@@ -107,7 +108,10 @@ async def maintain(
     An optional immediate invocation is retained without acknowledgement and
     released with zero visibility delay; other matching deliveries may be deferred
     for at most 300 seconds. This scheduling exception confers no execution authority
-    and is recorded in the maintenance receipt.
+    and is recorded in the maintenance receipt. While selecting that invocation,
+    an owner may also defer at most four exact, recorded envelope bodies from the
+    same domain organization. This only schedules delivery for at most 300 seconds;
+    it never makes a neighboring operation eligible for acknowledgement or execution.
     """
     from .provider_authority import contract, require
     from datetime import datetime, timezone
@@ -120,6 +124,20 @@ async def maintain(
         immediate_invocation_id is None
         or isinstance(immediate_invocation_id, str)
         and re.fullmatch(r"domain-[0-9a-f]{32}", immediate_invocation_id)
+    )
+    require(
+        isinstance(deferred_body_sha256, (list, tuple))
+        and len(deferred_body_sha256) <= 4
+        and all(
+            isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+            for value in deferred_body_sha256
+        )
+        and len(set(deferred_body_sha256)) == len(deferred_body_sha256)
+        and (
+            not deferred_body_sha256
+            or immediate_invocation_id is not None
+            and retained_visibility_seconds > 0
+        )
     )
     schema = contract()
     authority = schema.validate(enrollment["authority"])
@@ -302,6 +320,7 @@ async def maintain(
                 identity,
                 retained_visibility_seconds,
                 immediate_invocation_id=immediate_invocation_id,
+                deferred_body_sha256=deferred_body_sha256,
             ),
         ),
         identity=identity,
@@ -313,16 +332,24 @@ async def maintain(
         "retained_visibility_seconds": retained_visibility_seconds,
         "immediate_invocation_id": immediate_invocation_id,
     }
+    if deferred_body_sha256:
+        installer.receipt["expired_delivery_maintenance"]["deferred_body_sha256"] = (
+            list(deferred_body_sha256)
+        )
     installer.save()
     return result
 
 
-def retained_visibility(message, identity, seconds, *, immediate_invocation_id=None):
+def retained_visibility(
+    message, identity, seconds, *, immediate_invocation_id=None, deferred_body_sha256=()
+):
     """A finite scheduling lease only for the selected original operation.
 
     No acknowledgement or execution authority is inferred. Restored dispatch
     can publish the unchanged current invocation while these copies remain held.
-    Unrelated or malformed messages are released immediately.
+    Unselected or malformed messages are released immediately. The optional exact
+    same-organization body hashes only defer delivery; drain still excludes every
+    other operation from its acknowledgement proof and deletion path.
     """
     try:
         envelope = json.loads(message["Body"])
@@ -335,6 +362,15 @@ def retained_visibility(message, identity, seconds, *, immediate_invocation_id=N
                 and envelope.get("message_id") == immediate_invocation_id
             ):
                 return 0
+            return seconds
+        if (
+            immediate_invocation_id is not None
+            and isinstance(domain, dict)
+            and domain.get("domain") == "superplane"
+            and domain.get("org_id") == identity["org_id"]
+            and hashlib.sha256(message["Body"].encode()).hexdigest()
+            in deferred_body_sha256
+        ):
             return seconds
     except (ValueError, TypeError, AttributeError):
         pass

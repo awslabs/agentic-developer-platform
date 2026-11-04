@@ -158,7 +158,9 @@ def object_scope(permit):
             "revoked",
         }:
             deletes[key] = copy.deepcopy(progress[spec["key"]]["identity"])
-    for component in progress["components"].values():
+    for component in qualified.get(
+        "inherited_components", progress["components"]
+    ).values():
         body = component["desired"]
         metadata = body["metadata"]
         reads[
@@ -178,7 +180,9 @@ def object_scope(permit):
     return reads, deletes
 
 
-MAX_DOCUMENT_BYTES = 1024 * 1024
+# A third retained closure carries both predecessor proofs twice in the sealed
+# descriptor/qualification. Keep the full bytes and the 380 KB stored-item cap.
+MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
 
 
 def encode_document(value):

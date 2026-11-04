@@ -81,7 +81,7 @@ def component_source(acquisition, monkeypatch):  # noqa: F811 -- Imported Postgr
     closure = {"kind": "tested-by-harness-companion"}
     monkeypatch.setattr(settled_bootstrap_repeat, "validate", lambda value: value)
     monkeypatch.setattr(
-        settled_bootstrap_repeat, "retained_journals", lambda value: [prior]
+        settled_bootstrap_repeat, "component_anchor", lambda value: prior
     )
     monkeypatch.setattr(
         settled_bootstrap_repeat, "journals_bound", lambda value, rows: rows[0]
@@ -144,6 +144,7 @@ def component_source(acquisition, monkeypatch):  # noqa: F811 -- Imported Postgr
 
 
 @pytest.mark.parametrize("acquisition", [(29, "revoke_intent", True)], indirect=True)
+@pytest.mark.parametrize("partial", [False, True])
 @pytest.mark.parametrize(
     "fault",
     [
@@ -151,6 +152,7 @@ def component_source(acquisition, monkeypatch):  # noqa: F811 -- Imported Postgr
         "lost-delete-ack",
         "completed-before-release",
         "component-uid",
+        "unrecorded-component-uid",
         "namespace-uid",
         "live-session",
         "live-grant",
@@ -163,7 +165,7 @@ def component_source(acquisition, monkeypatch):  # noqa: F811 -- Imported Postgr
     ],
 )
 def test_partial_component_cleanup_retains_native_claim_on_any_uncertainty(
-    component_source, fault
+    component_source, fault, partial
 ):
     (
         journal,
@@ -176,11 +178,29 @@ def test_partial_component_cleanup_retains_native_claim_on_any_uncertainty(
         expiry,
         read_snapshot,
     ) = component_source
+    if partial:
+        _, progress = journal.read()
+        qualification["inherited_components"] = copy.deepcopy(progress["components"])
+        progress["components"] = dict(list(progress["components"].items())[:2])
+        for key in (
+            "component_inventory_complete",
+            "component_inventory_mode",
+            "management_observation",
+            "system_workload_baseline",
+        ):
+            progress.pop(key)
+        with journal.fenced(recovery=True):
+            journal.write_locked(progress)
+        qualification.update(
+            retained_progress=progress, revoking_progress_sha256=digest(progress)
+        )
     before_objects = copy.deepcopy(objects)
     original_namespace = copy.deepcopy(resources["workspace-namespace"])
     before_plan, before_progress = journal.read()
     if fault == "component-uid":
         next(iter(objects.values()))["metadata"]["uid"] = "foreign"
+    elif fault == "unrecorded-component-uid":
+        list(objects.values())[-1]["metadata"]["uid"] = "foreign-unrecorded"
     elif fault == "namespace-uid":
         resources["workspace-namespace"]["uid"] = "foreign"
     elif fault == "live-session":
@@ -278,8 +298,35 @@ def test_partial_component_cleanup_retains_native_claim_on_any_uncertainty(
     )
     assert progress["phase"] == "revoked" and progress["complete"] is True
     assert "retain_workspace" not in progress
+    if partial:
+        assert len(progress["components"]) == 2
+        assert "component_inventory_complete" not in progress
+        assert "management_observation" not in progress
+        assert "system_workload_baseline" not in progress
     deleted = backend.deleted[:]
     # Replaying a consumed cleanup cannot reacquire its released reservation.
     with pytest.raises((BootstrapRefused, ValueError)):
         run()
     assert backend.deleted == deleted
+
+
+@pytest.mark.parametrize("acquisition", [(29, "revoke_intent", True)], indirect=True)
+def test_partial_permit_keeps_all_original_reads_and_no_component_deletes(
+    component_source,
+):
+    from superplane_bootstrap.closed_cleanup_permit import object_scope
+
+    qualification = copy.deepcopy(component_source[5])
+    original = qualification["retained_progress"]["components"]
+    qualification["inherited_components"] = copy.deepcopy(original)
+    qualification["retained_progress"]["components"] = dict(list(original.items())[:2])
+    reads, deletes = object_scope({"qualification": qualification})
+    for record in original.values():
+        body = record["desired"]
+        key = (
+            body["apiVersion"],
+            body["kind"],
+            body["metadata"].get("namespace", ""),
+            body["metadata"]["name"],
+        )
+        assert reads[key] == body and key not in deletes
