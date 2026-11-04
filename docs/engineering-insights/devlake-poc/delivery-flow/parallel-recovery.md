@@ -10,7 +10,7 @@ one release campaign. The seven-provider discovery foundation is merged in
 | Work | Owner / story | Completion and integration order |
 |---|---|---|
 | Shared Profile Gateway-to-Go discovery | Connector lane, partial #9449 implementation extracted from #9439 | Review and merge the served authority contract first. Preserve foundation dispatch/staging and native GitHub/Jira. This prerequisite does not close #9449. |
-| Seven-provider Profile and normalized collection | #9449 | Extend the merged served contract, registration, UI/API/CLI and existing collection worker. Actual upstream Jenkins/GitLab converters can be developed independently before the shared API merge. |
+| Seven-provider Profile and normalized collection | #9449 | Extend the shared served contract and selected-job Jenkins path, registration, UI/API/CLI and existing collection worker. Reuse the prerequisite's actual upstream Jenkins/GitLab converters. |
 | Original pilot/closure acceptance producers | #9437 | Finish executable source-to-oracle-to-consumer integrations, grouped by existing source family. Preserve all original criteria and the cleanup success requirement. |
 | Expansion evidence integration | #9449, coordinated with #9437 | Develop provider-specific code/tests independently. Serialize edits to shared campaign consumers and workflow wrappers, then test the combined revision. |
 | Live qualification and cleanup | Existing #8894/#9111/#8895/#9112 nodes | Both code stories merge before one coordinated campaign. Existing private target/source/finalizer prerequisites remain. |
@@ -61,11 +61,12 @@ together; another inventory, refusal-only test or status report does not finish
 missing implementation. Preserve existing AC/SCN identities and do not create
 one new story per acceptance row.
 
-For #9449, first prove one provider through the actual Go process and Profile,
-then extend the same path to the remaining providers. Separately execute actual
-DevLake converters for Jenkins/GitLab and query their common upstream CI/CD
-model. Continue the remaining provider collection and cell/IAM integration
-against that contract. Slack remains tool-layer at the pinned upstream revision.
+The prerequisite supplies a selected-job Jenkins path through the actual Go
+process and Profile, plus real Jenkins/GitLab converter tests querying the common
+upstream CI/CD model. #9449 extends those paths to the remaining providers,
+finishes onboarding setup and governed collection, and integrates expansion
+evidence. The API-first Jenkins slice has no inventory picker or live
+qualification. Slack remains tool-layer at the pinned upstream revision.
 
 For #9437, group remaining work by existing source family: Profile/authority,
 IAM/cell/collection, lineage/publication, operation measurements, and

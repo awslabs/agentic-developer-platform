@@ -242,13 +242,13 @@ open until all its acceptance criteria pass. File plans grant no deployment auth
 | Seven injected providers | merged foundation; consume | `modules/connectors/devlake/patches/0003-provider-expansion.patch`, `0004-workflow-providers.patch` |
 | Independent adapters and tests | merged foundation; consume | `modules/connectors/devlake/providers/`, `modules/connectors/devlake/scripts/test-providers.sh` |
 | Source/provenance | modify | `modules/connectors/devlake/source-lock.json`, `patches/series`, `README.md` |
-| API dispatch and image staging | modify/create in foundation; reconcile #9437 | `modules/connectors/devlake/cmd/connector-api/main.go`, `expanded.go`, `expanded_test.go`, `scripts/build.py`, `scripts/test-discovery.sh` |
+| API dispatch and image staging | extend existing served path | `modules/connectors/devlake/cmd/connector-api/main.go`, `jenkins_profile.go`, `expanded.go`, `scripts/build.py`, `scripts/test-discovery.sh` |
 | Current ADP authority | modify after shared API merge | `modules/gateway/src/internal/connector_source_broker.py`, `modules/gateway/src/product_onboarding/discovery.py` |
 | Profile/capability types | modify | `modules/gateway/src/product_onboarding/source_discovery.py`, `modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx`; related versioned schema and installed CLI definitions |
-| Actual served process checks | create | `tests/e2e/product_onboarding/test_devlake_provider_expansion.py` |
+| Actual served process checks | extend existing process fixture and provider cases | `modules/gateway/tests/products/test_jenkins_profile.py`, `modules/connectors/devlake/cmd/connector-api/jenkins_profile_test.go`, related provider tests |
 | Live test tools | extend existing operations | Minimal declarative tool manifests and seed/readback steps under `modules/insights/poc/devlake/`; reuse campaign ownership ledger/finalizer, no new lab framework |
 | Isolated provider CI | merged foundation; consume | `.github/workflows/devlake-provider-tests.yml`; test-only workflow, no publication or deployment |
-| Upstream normalized collection and cell handoff | modify | `modules/connectors/devlake/sourceapi/records.go`, `modules/insights/poc/devlake/cmd/collector-worker/internal/collection/normalize.go`, cell schema/migrations; retain needed pinned upstream tasks/DAL as specified in `normalization-reuse.md` |
+| Upstream normalized collection and cell handoff | wire existing upstream task entry points into worker | `modules/connectors/devlake/normalization/pipelines.go`, `pipelines_test.go`, `modules/insights/poc/devlake/cmd/collector-worker/internal/collection/normalize.go`, cell schema/migrations; retain pinned upstream tasks/DAL as specified in `normalization-reuse.md` |
 | Pilot and closure consumers | coordinated integration with #9437 | `modules/insights/poc/devlake/provider_profile_source.py`, `criterion_producers.py`, `verify_campaign.py`, `complete_campaign.py` |
 | Expansion evidence tests | create | `modules/insights/tests/devlake_poc/test_provider_expansion.py` |
 | Revised runtime contracts | modify | `docs/engineering-insights/devlake-poc/pilot-contract.json`, `source-field-map.json`, `delivery-flow/acceptance-mapping.json`, `delivery-flow/launch-contract.json` |
