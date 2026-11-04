@@ -1,4 +1,4 @@
-"""Source-qualified native cleanup and evidence for one reader successor."""
+"""Source-qualified native cleanup and evidence for retained reader lineage."""
 
 import importlib.util
 import json

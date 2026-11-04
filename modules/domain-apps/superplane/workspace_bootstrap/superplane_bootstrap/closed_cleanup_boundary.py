@@ -31,7 +31,7 @@ def cleanup_revalidator(qualification, descriptor, *, read_snapshot, read_expiry
 
     The snapshot reader retains the native registration reservation until cleanup
     succeeds and accepts only this current generation's revocation progress.
-    Every callback reads expiry, both journals and expiry again; no result cache
+    Every callback reads expiry, all journals and expiry again; no result cache
     supplies current authority. Native cleanup independently locks/checks progress.
     """
     from harness_jobs import settled_bootstrap_repeat as repeat
