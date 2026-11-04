@@ -147,7 +147,7 @@ describe('DevOps operations', () => {
     expect(screen.getByText(/native_prevention; observation only/)).toBeInTheDocument();
     expect(screen.getByText(/investigation: blocked; stale or unverified/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeDisabled();
   });
 
   it('checks native access from real observations without synthetic native readiness or automatic launch', async () => {
@@ -156,14 +156,14 @@ describe('DevOps operations', () => {
     await selectBinding(false);
     expect(checkNativeEligibility).not.toHaveBeenCalled();
     expect(launchDevOpsBrowser).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
     expect(checkNativeEligibility).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 4);
-    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeEnabled();
     expect(launchDevOpsBrowser).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
     await selectBinding(false);
-    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeDisabled();
   });
 
   it.each(['expired', 'wrong-binding', 'wrong-revision'])('rejects a %s native eligibility response', async mismatch => {
@@ -174,7 +174,7 @@ describe('DevOps operations', () => {
     await selectBinding(false);
     await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Native UI access could not be confirmed');
-    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeDisabled();
     expect(launchDevOpsBrowser).not.toHaveBeenCalled();
   });
 
@@ -325,7 +325,7 @@ describe('DevOps operations', () => {
     vi.mocked(getDevOpsBinding).mockResolvedValue({ value: staleBinding, etag: '"two"' } as never);
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding(false);
-    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
     expect(launchDevOpsBrowser).not.toHaveBeenCalled();
     expect(screen.queryByText(/SigninToken/)).not.toBeInTheDocument();
@@ -502,12 +502,12 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
     await selectBinding();
     await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Open AWS DevOps Agent' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Native UI access could not be confirmed');
     expect(onAccessDenied).not.toHaveBeenCalled();
     expect(screen.getByText(/Binding binding-one: ready/)).toBeInTheDocument();
     expect(screen.queryByText(/SigninToken/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeDisabled();
   });
 
   it('rejects an invalid returned destination without displaying the ticket', async () => {
@@ -515,7 +515,7 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding();
     await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Open AWS DevOps Agent' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Native UI access could not be confirmed');
     expect(screen.queryByText(/private-ticket/)).not.toBeInTheDocument();
   });
@@ -549,10 +549,10 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding(); await attachEvidence('native_ui');
     await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Open AWS DevOps Agent' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Do not repeat an uncertain SSO launch');
     await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Open AWS DevOps Agent' }));
     expect(launchDevOpsBrowser).toHaveBeenCalledTimes(1);
     expect(launchDevOpsBrowser).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one', 4, 'challenge-original');
     expect(screen.getByRole('button', { name: 'Record my native DevOps arrival' })).toBeDisabled();
@@ -565,7 +565,7 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding(); await attachEvidence('native_ui');
     await userEvent.click(screen.getByRole('button', { name: 'Check native UI access' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Open native DevOps UI' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Open AWS DevOps Agent' }));
     const continueLaunch = await screen.findByRole('button', { name: 'Continue with issued SSO launch' });
     expect(open).not.toHaveBeenCalled();
     await userEvent.click(continueLaunch);

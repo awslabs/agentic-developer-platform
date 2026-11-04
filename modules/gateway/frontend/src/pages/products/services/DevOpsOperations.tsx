@@ -21,6 +21,7 @@ export interface DevOpsOperationSections {
   status: ReactNode;
   setup: ReactNode;
   capabilities: ReactNode;
+  nativeConsent?: ReactNode;
   runs: ReactNode;
   results: ReactNode;
 }
@@ -48,8 +49,9 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   const [checkingInvestigation, setCheckingInvestigation] = useState(false);
   const [nativeCheck, setNativeCheck] = useState<{ value: NativeEligibility; configuration: Versioned<DevOpsConfiguration>; binding: Versioned<DevOpsBinding> } | null>(null);
   const [checkingNative, setCheckingNative] = useState(false);
+  const [nativeError, setNativeError] = useState('');
   const nativeGeneration = useRef(0);
-  const invalidateNative = useCallback(() => { nativeGeneration.current += 1; setNativeCheck(null); setCheckingNative(false); }, []);
+  const invalidateNative = useCallback(() => { nativeGeneration.current += 1; setNativeCheck(null); setCheckingNative(false); setNativeError(''); }, []);
   useEffect(() => { invalidateNative(); }, [configuration, invalidateNative]);
   useEffect(() => {
     if (!nativeCheck) return;
@@ -425,7 +427,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       if (request !== nativeGeneration.current || readGeneration !== generation.current) return;
       if (!nativeEligibilityMatches(value, configuration, detail)) throw new Error();
       setNativeCheck({ value, configuration, binding: detail });
-    } catch (checkError) { if (request === nativeGeneration.current && readGeneration === generation.current) setError(nativeAccessError(checkError)); }
+    } catch (checkError) { if (request === nativeGeneration.current && readGeneration === generation.current) setNativeError(nativeAccessError(checkError)); }
     finally { if (request === nativeGeneration.current) setCheckingNative(false); }
   }
 
@@ -450,7 +452,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
         setIssuedLaunchUrl({ url: response.launch_url, expiresAt: response.expires_at });
         setMessage('Your SSO launch is ready. Continue to the native UI, then return here to record your arrival.');
       } else window.location.assign(response.launch_url);
-    } catch (launchError) { if (request === generation.current) { setError(observed ? 'Read the original observation launch receipts before further action. Do not repeat an uncertain SSO launch.' : nativeAccessError(launchError)); } }
+    } catch (launchError) { if (request === generation.current) { setNativeError(observed ? 'Read the original observation launch receipts before further action. Do not repeat an uncertain SSO launch.' : nativeAccessError(launchError)); } }
     finally { if (request === generation.current) setBusy(false); }
   }
 
@@ -567,10 +569,21 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     }
   }
 
+  const nativeAccess = <aside className="devops-native-access" aria-label="AWS DevOps Agent sign-in">
+    <div className="devops-panel-heading"><div><h3>AWS DevOps Agent</h3><p>Open the agent’s own application using your ADP sign-in.</p></div>
+      <button className="product-primary" type="button" disabled={!ready('native_ui') || busy} onClick={() => void launch()}>Open AWS DevOps Agent</button></div>
+    {!detail && <label>DevOps Agent connection <select value={bindingId} disabled={loading || busy || Boolean(uncertain)} onChange={event => void inspectBinding(event.target.value)}>
+      <option value="">Choose a saved DevOps connection</option>{bindings.map((item, index) => <option key={item.binding_id} value={item.binding_id}>Connection {index + 1} · {item.provider_identity?.region ?? 'saved environment'} · {item.state}</option>)}</select></label>}
+    <div className="devops-actions"><button type="button" disabled={!detail || busy || checkingNative || readbackFailed || Boolean(uncertain)} onClick={() => void checkNative()}>{checkingNative ? 'Checking access…' : 'Check native UI access'}</button>
+      <p className="product-muted">{ready('native_ui') ? 'SSO access confirmed. Opening rechecks your ADP session and permission for this space.' : 'Select the connection and check access. First-time SSO setup requires an enabled AWS operator app and a separate owner grant.'}</p></div>
+    {nativeError && <p role="alert">{nativeError} <a href="#l5-devops-setup">Review AWS connection and access</a>.</p>}
+    {issuedLaunchUrl && <button type="button" onClick={() => { if (evidence && Date.parse(evidence.expires_at) > Date.now() && Date.parse(issuedLaunchUrl.expiresAt) > Date.now()) window.open(issuedLaunchUrl.url, '_blank', 'noopener,noreferrer'); else setNativeError('The issued SSO launch expired. Review access again.'); }}>Continue with issued SSO launch</button>}
+  </aside>;
   const status = <>
     {loading && <p role="status">Loading DevOps bindings, runs and results…</p>}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
+    {nativeAccess}
     <div className="devops-status-toolbar"><button type="button" onClick={() => void refresh()} className="product-text-button" disabled={loading || busy}>Refresh status</button></div>
   </>;
   const retryReceipt = (kind: 'binding' | 'run') => uncertain?.kind === kind && !uncertain.observationChallenge && <button type="button" disabled={busy || (kind === 'binding' && (staleBindingReceipt
@@ -620,8 +633,6 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       <p>Binding gaps: {detail.value.gaps.join(', ') || 'none reported'}</p>
       <ul>{detail.value.assets?.map((item, index) => <li key={index}>Asset {item.kind}: {item.status}{item.reason ? ` (${item.reason})` : ''}</li>)}</ul>
       <button type="button" disabled={readbackFailed || busy || Boolean(uncertain)} onClick={() => void startBinding({ action: 'check', configuration_revision: configuration.value.revision, binding_id: detail.value.binding_id })}>Check binding</button>
-      <DevOpsNativeConsent key={`${configuration.value.configuration_id}:${configuration.value.revision}:${configuration.value.hash}:${detail.value.binding_id}:${detail.value.revision}`}
-        productId={productId} projectId={projectId} configuration={configuration} binding={detail} disabled={busy || readbackFailed} onChange={invalidateNative} />
     </div>}
   </>;
   const capabilities = <>
@@ -680,12 +691,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     {runCursor && <button type="button" disabled={paging.runs || loading} onClick={() => void loadMore('runs')}>Load more DevOps runs</button>}
     <div className="devops-secondary-actions">
       <aside className="devops-panel" aria-label="Scheduling availability"><h3>Schedules</h3><p>Scheduled investigations are not available yet. Start an investigation manually using the saved setup.</p></aside>
-      {detail && <><ServiceDisclosure title="Open AWS DevOps Agent" hint="Inspect this space through ADP single sign-on"><button type="button" disabled={busy || checkingNative || readbackFailed || Boolean(uncertain)} onClick={() => void checkNative()}>Check native UI access</button>
-      <button type="button" disabled={!ready('native_ui') || busy} onClick={() => void launch()}>Open native DevOps UI</button>
-      <p>{ready('native_ui') ? 'Current ADP consent permits requesting a native UI launch. Opening rechecks the session, consent and provider app before issuing SSO.'
-        : 'Review native UI owner consent and check access before opening the selected space. Investigation consent does not grant native UI access.'} Checking access never opens a browser or records a native arrival.</p>
-      {issuedLaunchUrl && <button type="button" onClick={() => { if (evidence && Date.parse(evidence.expires_at) > Date.now() && Date.parse(issuedLaunchUrl.expiresAt) > Date.now()) window.open(issuedLaunchUrl.url, '_blank', 'noopener,noreferrer'); else setError('The issued SSO launch expired. Read its original receipt before further action.'); }}>Continue with issued SSO launch</button>}
-      </ServiceDisclosure>
+      {detail && <>
       <ServiceDisclosure title="Prevention schedule" hint="New schedules are not available yet">
       <p>New prevention schedules: Not available yet. Native goal controls exist, but activation of a prevention configuration is not supported yet. Existing schedule status remains visible; an authorized owner can request a pause.</p>
       {preventionError && <p role="status">{preventionError}</p>}
@@ -724,12 +730,14 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       <DevOpsKnowledgeEvidence key={`${detail.value.binding_id}:${detail.value.generation}:${configuration.value.revision}`} selection={{ tenant_id: scope.tenant_id, product_id: productId, project_id: projectId, configuration_id: configuration.value.configuration_id, configuration_revision: configuration.value.revision, binding_id: detail.value.binding_id, binding_generation: detail.value.generation }} disabled={configuration.value.state === 'disabled'} nativeArrival={nativeArrival} onAccessDenied={onAccessDenied} />
     </ServiceDisclosure>}
   </>;
-  const sections = { status, setup, capabilities, runs: runControls, results: resultReadback };
+  const nativeConsent = detail && <DevOpsNativeConsent key={`${configuration.value.configuration_id}:${configuration.value.revision}:${configuration.value.hash}:${detail.value.binding_id}:${detail.value.revision}`}
+        productId={productId} projectId={projectId} configuration={configuration} binding={detail} disabled={busy || readbackFailed} onChange={invalidateNative} />;
+  const sections = { status, setup, capabilities, nativeConsent, runs: runControls, results: resultReadback };
   if (children) return children(sections);
   return <section aria-label="DevOps operations" className="devops-workspace devops-panel space-y-4">
     <h2>DevOps operations</h2>
     {status}
-    <section aria-label="DevOps setup">{setup}</section>
+    <section aria-label="DevOps setup">{setup}{nativeConsent}</section>
     <section aria-label="DevOps capabilities">{capabilities}</section>
     <section aria-label="DevOps runs and schedules">{runControls}</section>
     <section aria-label="DevOps results">{resultReadback}</section>

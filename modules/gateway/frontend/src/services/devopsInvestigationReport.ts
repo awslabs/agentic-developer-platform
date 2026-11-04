@@ -31,9 +31,12 @@ export async function readDevOpsInvestigationReport(productId: string, projectId
   const root = devOpsPath(productId, projectId);
   const current = await apiClient.requestWithEtag<DevOpsResult>(`${root}/results/${encodeURIComponent(selected.result_id)}`, { signal });
   signal.throwIfAborted();
+  // CloudFront weakens ETags when compressing the JSON representation. This is
+  // a read-only revision check; evidence still requires exact identity and SHA-256.
+  // Do not normalize ETags used by write preconditions.
   if (!scoped(current.value) || current.value.result_id !== selected.result_id || current.value.run_id !== selected.run_id
     || current.value.scope.owner_id !== selected.scope.owner_id
-    || current.value.revision !== selected.revision || current.etag !== `"${selected.revision}"`
+    || current.value.revision !== selected.revision || !([`"${selected.revision}"`, `W/"${selected.revision}"`].includes(current.etag))
     || current.value.origin !== selected.origin || current.value.native_task_id !== selected.native_task_id
     || !sameNative(current.value.native_job_ref, selected.native_job_ref) || !sameArtifact(current.value.evidence_ref, reference)) {
     throw new DevOpsReportError('The selected result changed. Refresh DevOps results before reading its report.');

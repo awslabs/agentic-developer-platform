@@ -21,15 +21,15 @@ export default function DevOpsSavedSetup({ configuration, productId, projectId }
     { label: 'Region', value: settings.devops.region || 'Choose a region', source: origin('region') },
     { label: 'Workload', value: resources.map(ref => workloadName(ref.record_id)).join(', ') || 'Select a workload and its logs', source: resources.length ? 'Added for DevOps' : 'Needs your input' },
   ];
-  return <section className="devops-panel" aria-label="DevOps setup overview">
-    <div className="devops-panel-heading"><div><h3>Saved setup</h3><p>The environment and workload this agent will investigate.</p></div>
+  return <section className="devops-saved-overview" aria-label="DevOps setup overview">
+    <div className="devops-panel-heading"><div><h4>Saved setup</h4></div>
       <DevOpsBadge value={settings.enabled ? 'configured' : 'setup required'} /></div>
     <dl className="devops-saved-settings">{rows.map(row => <div key={row.label}>
       <dt>{row.label}</dt><dd>{row.value}<small>{row.source}</small></dd>
     </div>)}</dl>
     <p className="devops-next-step">{settings.enabled
       ? <>Next: open <a href="#l5-devops-runs">Runs &amp; schedules</a> to check access and start an investigation. Saved setup does not confirm current run permission.</>
-      : <>Next: {gaps.includes('investigation.needs_space') ? 'connect a DevOps space in Provider connection below.' : 'review access and verify the workload below to enable investigations.'}</>}</p>
+      : <>Next: {gaps.includes('investigation.needs_space') ? 'connect a DevOps space under AWS connection and access below.' : 'review access and verify the workload below to enable investigations.'}</>}</p>
     <ServiceDisclosure title="Saved references and profile details" hint="Sources, overrides and configuration status">
       <p>Configuration revision {configuration.revision} · Product profile revision {settings.profile_ref.record_revision}.</p>
       <a href={`/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}`}>View Product profile</a>

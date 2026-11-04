@@ -49,7 +49,8 @@ async function openDisclosure(title: string) {
 
 async function editSetup() {
   await navigateTo('Setup');
-  await openDisclosure('Edit DevOps setup');
+  await openDisclosure('Edit AWS connection');
+  await openDisclosure('Change environment');
 }
 
 async function showStatus() {
@@ -146,9 +147,9 @@ describe('DevOps project configuration', () => {
     await screen.findByText(/Inherited from Profile/);
     await waitFor(() => expect(listDevOpsBindings).toHaveBeenCalledTimes(1));
     await editSetup();
-    await openDisclosure('Provider connection');
+    await openDisclosure('Connect or manage a DevOps space');
     const region = screen.getByLabelText('AWS Region');
-    const setup = region.closest('section')!;
+    const setup = region.closest('.l5-service-section')!;
     expect(setup.id).not.toBe('');
     expect(within(setup).getByRole('button', { name: 'Create provider binding' })).toBeInTheDocument();
     const save = within(setup).getByRole('button', { name: 'Save DevOps configuration' }) as HTMLButtonElement;
@@ -160,7 +161,7 @@ describe('DevOps project configuration', () => {
     await userEvent.type(region, 'us-west-2');
     await navigateTo('Capabilities');
     await openDisclosure('Change capability selection');
-    const capabilities = screen.getByRole('group', { name: 'DevOps capabilities' }).closest('section')!;
+    const capabilities = screen.getByRole('group', { name: 'DevOps capabilities' }).closest('.l5-service-section')!;
     expect(setup).not.toBe(capabilities);
     expect(capabilities.id).not.toBe('');
     const links = within(screen.getByRole('navigation', { name: 'DevOps service sections' })).getAllByRole('link');
