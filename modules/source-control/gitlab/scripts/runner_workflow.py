@@ -2,6 +2,7 @@
 """Activate a paused group runner and prove real product CI in one protected job."""
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
@@ -177,17 +178,41 @@ class InlineIntegration:
         details = await self.admin.request("GET", f"runners/{runner_id}")
         require(details.get("paused") is True and details.get("runner_type") == "group_type", "paused_runner_required")
         require(await self.drained(runner_id), "runner_not_drained_before_switch")
-        recover_terminating_manager(self.kube, str(self.config["product"]["group_id"]), self.config["account_id"])
         before = terraform(self.directory, "plan", "-input=false", "-no-color", "-detailed-exitcode",
                            f"-var-file={self.directory / 'variables.json'}", allowed=(0, 2))
         if before.returncode == 2:
             # Terraform rejects a stale saved plan. Never regenerate an apply plan.
-            terraform(self.directory, "apply", "-input=false", "-no-color", str(self.directory / "tfplan"))
+            self.apply_manager()
         self.registration = rollout(self.kube, str(self.config["product"]["group_id"]), self.config["product"]["operation_id"],
                                     self.config["source_revision"], self.config["account_id"], runner_id, call=self.aws)
         post = terraform(self.directory, "plan", "-input=false", "-no-color", "-detailed-exitcode",
                          f"-var-file={self.directory / 'variables.json'}", allowed=(0, 2))
         require(post.returncode == 0, "runner_post_apply_drift")
+
+    def apply_manager(self):
+        group = str(self.config["product"]["group_id"])
+        namespace = f"gitlab-runner-{group}"
+        pods = self.kube("get", "pods", "-n", namespace, "-l", "app=gitlab-runner", "-o", "json")["items"]
+        interrupted = any(pod["metadata"].get("deletionTimestamp") for pod in pods)
+        if not interrupted:
+            return terraform(self.directory, "apply", "-input=false", "-no-color", str(self.directory / "tfplan"))
+        # Helm waits for Recreate. Let it publish the reviewed configuration
+        # before finishing the old pod's shutdown, so the replacement cannot
+        # start with the broken configuration. The caller already proved idle.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            apply = executor.submit(terraform, self.directory, "apply", "-input=false", "-no-color", str(self.directory / "tfplan"))
+            while not apply.done():
+                deployment = self.kube("get", "deployment", "gitlab-runner", "-n", namespace, "-o", "json")
+                containers = {c["name"]: c for c in deployment["spec"]["template"]["spec"]["containers"]}
+                home = {v["name"]: v.get("value") for v in containers["gitlab-runner"].get("env", [])}.get("HOME")
+                guard = self.kube("get", "configmap", "manager-prestart", "-n", namespace, "-o", "json")
+                digest = hashlib.sha256(guard["data"]["prepare_manager.py"].encode()).hexdigest()
+                if (home == "/home/gitlab-runner" and containers["manager-guard"].get("readinessProbe")
+                        and digest == self.lock["manager_guard_sha256"]):
+                    recover_terminating_manager(self.kube, group, self.config["account_id"])
+                    break
+                time.sleep(1)
+            return apply.result()
 
     async def manager_uses(self, runner_id):
         group = self.config["product"]["group_id"]
