@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 import pytest
 import sys
+import threading
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import runner_workflow as runtime
 import runner_delivery as delivery
@@ -41,6 +42,57 @@ def test_protected_runtime_config_binds_original_backend_and_lifecycle():
     config,env=fixture();assert runtime.validate(config,env) is config
     env.update(LIFECYCLE_SOURCE=config['source_revision'],LIFECYCLE_GROUP='42',LIFECYCLE_OPERATION=config['product']['operation_id'],LIFECYCLE_PLAN=config['plan_sha256'])
     assert runtime.validate(config,env) is config
+
+
+@pytest.mark.parametrize('paused,drained', [(False, True), (True, False)])
+def test_manager_recovery_never_mutates_before_paused_and_idle_proof(monkeypatch, paused, drained):
+    integration = runtime.InlineIntegration.__new__(runtime.InlineIntegration)
+    integration.admin = AsyncMock()
+    integration.admin.request.return_value = {'paused': paused, 'runner_type': 'group_type'}
+    integration.drained = AsyncMock(return_value=drained)
+    mutation = Mock()
+    monkeypatch.setattr(runtime, 'recover_terminating_manager', mutation)
+    with pytest.raises(ValueError):
+        asyncio.run(integration.switch(7))
+    mutation.assert_not_called()
+
+
+@pytest.mark.parametrize('already_terminating', [False, True])
+def test_terminating_pod_recovery_waits_for_reviewed_configuration_during_apply(monkeypatch, tmp_path, already_terminating):
+    integration = runtime.InlineIntegration.__new__(runtime.InlineIntegration)
+    integration.config, _ = fixture()
+    integration.directory = tmp_path
+    integration.lock = {'manager_guard_sha256': runtime.hashlib.sha256(b'corrected guard').hexdigest()}
+    applying, recovered = threading.Event(), threading.Event()
+    reads = []
+
+    def terraform(*args):
+        applying.set()
+        assert recovered.wait(3), 'Helm waits for recovery; recovery must run during apply'
+        return SimpleNamespace(returncode=0)
+
+    def kube(*args):
+        if args[:2] == ('get', 'pods'):
+            return {'items': [{'metadata': {'deletionTimestamp': '2026-01-01T00:00:00Z'} if already_terminating else {}}]}
+        if args[:2] == ('get', 'deployment'):
+            assert applying.wait(1)
+            reads.append('deployment')
+            return {'spec': {'template': {'spec': {'containers': [
+                {'name': 'gitlab-runner', 'env': [{'name': 'HOME', 'value': '/' if len(reads) == 1 else '/home/gitlab-runner'}]},
+                {'name': 'manager-guard', 'readinessProbe': {'exec': {'command': ['guard']}}}]}}}}
+        assert args[:2] == ('get', 'configmap')
+        return {'data': {'prepare_manager.py': 'old guard' if len(reads) < 3 else 'corrected guard'}}
+
+    def recover(*args):
+        assert len(reads) >= 3 and applying.is_set()
+        recovered.set()
+
+    integration.kube = kube
+    monkeypatch.setattr(runtime, 'terraform', terraform)
+    monkeypatch.setattr(runtime, 'recover_terminating_manager', recover)
+    monkeypatch.setattr(runtime.time, 'sleep', lambda _: None)
+    assert integration.apply_manager().returncode == 0
+    assert recovered.is_set()
 
 
 @pytest.mark.parametrize('changed',['account','source','backend','role','other_group','plan','lifecycle','unversioned','lock','public_artifact'])

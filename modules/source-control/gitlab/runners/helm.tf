@@ -138,6 +138,12 @@ locals {
         imagePullPolicy = "IfNotPresent"
         command         = ["python3", "/opt/manager/prepare_manager.py"]
         args            = ["--environment", var.environment, "--region", var.aws_region, "--group-id", group_id]
+        readinessProbe = {
+          exec             = { command = ["python3", "-c", "from pathlib import Path; import time; p=Path('/runner-guard'); assert (p/'ack').read_text() == (p/'request').read_text(); assert all(0 <= time.time()-(p/n).stat().st_mtime <= 30 for n in ('alive','lease'))"] }
+          periodSeconds    = 5
+          timeoutSeconds   = 2
+          failureThreshold = 3
+        }
         securityContext = {
           allowPrivilegeEscalation = false
           readOnlyRootFilesystem   = true

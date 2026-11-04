@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import re
+import signal
 import time
 import tomllib
 from pathlib import Path
@@ -13,6 +14,12 @@ from pathlib import Path
 
 class StartupError(Exception):
     pass
+
+
+def stop(signum, frame):
+    # Kubernetes sends SIGTERM to this PID 1 sidecar. An explicit handler is
+    # required: the default action is ignored by a namespace's init process.
+    raise SystemExit(0)
 
 
 def owned_group(client, name, environment, group_id):
@@ -116,6 +123,7 @@ def serve(directory, client, ssm, environment, group_id, *, clock=time.monotonic
 
 
 def main():
+    signal.signal(signal.SIGTERM, stop)
     parser = argparse.ArgumentParser()
     parser.add_argument("--environment", required=True)
     parser.add_argument("--region", required=True)
