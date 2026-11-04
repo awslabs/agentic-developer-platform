@@ -4,14 +4,26 @@ import hashlib
 import re
 
 from src.product_onboarding.discovery import safe_candidate
-from src.products.source_routes import connection_access
+from src.products.source_routes import collection_connection_access, connection_access
 
 FIELD_MAP_VERSION = "devlake-profile-v1"
 OBSERVATION_REVISION = re.compile(r"observation-sha256:[0-9a-f]{64}\Z")
 DESTINATIONS = {
     ("github", "repository"): "/configuration/basic/repositories",
     ("jira", "tracker"): "/configuration/basic/trackers",
+    ("atlassian-mcp", "tracker"): "/configuration/basic/trackers",
 }
+
+
+def selected_native_id(binding):
+    if binding.provider != "atlassian-mcp":
+        return binding.native_id
+    desired = binding.desired if isinstance(binding.desired, dict) else {}
+    project_id = desired.get("jira_project_id")
+    board_id = desired.get("board_id")
+    if not isinstance(project_id, str) or type(board_id) is not int or board_id < 1 or binding.native_id != f"{project_id}:{board_id}":
+        return None
+    return str(board_id)
 
 
 async def selected_source_fact(db, actor, binding, item, coverage):
@@ -25,7 +37,8 @@ async def selected_source_fact(db, actor, binding, item, coverage):
         or item.get("provenance") != "observation_only"
         or (binding.provider, item.get("kind")) not in DESTINATIONS
         or item.get("namespace") != binding.namespace
-        or item.get("native_id") != binding.native_id
+        or selected_native_id(binding) is None
+        or item.get("native_id") != selected_native_id(binding)
     ):
         return None
     candidate = safe_candidate(item)
@@ -35,7 +48,14 @@ async def selected_source_fact(db, actor, binding, item, coverage):
     if not OBSERVATION_REVISION.fullmatch(revision):
         return None
     digest = hashlib.sha256("\x00".join((candidate["kind"], candidate["namespace"], candidate["native_id"], candidate["name"])).encode()).hexdigest()
-    if revision != f"observation-sha256:{digest}" or await connection_access(db, actor, binding) is None:
+    if revision != f"observation-sha256:{digest}":
+        return None
+    if binding.provider == "atlassian-mcp":
+        product_id = binding.desired.get("product_id") if isinstance(binding.desired, dict) else None
+        access = await collection_connection_access(db, actor, binding, product_id)
+    else:
+        access = await connection_access(db, actor, binding)
+    if access is None:
         return None
     connection_id = binding.installation_id or binding.credential_id
     if connection_id is None:

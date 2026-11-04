@@ -235,3 +235,161 @@ async def test_admin_can_reverify_changed_schemas_without_resubmitting_key(sessi
     result = await admin.verify_system_connection(setup[2]["id"], setup[0], session)
     assert result["revision"] != old_revision and result["capabilities"] == ["new"]
     admin.provision_key.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_shared_jira_source_is_visible_only_with_current_product_connection_and_pinned_selection(session, setup, monkeypatch):
+    from src.products import source_routes
+
+    query = await bind(session, monkeypatch, setup)
+    binding = await session.scalar(select(ProductSourceBinding))
+    _, connection = await admin.current_system(session, setup[2]["id"], "org-acme", "product-a")
+    revision = binding.observed["source_revision"]
+    assert len(revision) == 64 and binding.observed["connection_revision"] == connection.revision
+    grant = SimpleNamespace(
+        tenant_id="org-acme",
+        product_id="product-a",
+        project_id="project-a",
+        execution_scope={},
+        operations=["source:read"],
+        credential_id=setup[2]["id"],
+        installation_id=None,
+        sources=[
+            {
+                "tenant_id": "org-acme",
+                "project_id": "project-a",
+                "source_connection_id": setup[2]["id"],
+                "record_type": "tracker",
+                "record_id": binding.native_id,
+                "record_revision": revision,
+            }
+        ],
+    )
+    assert [item.id for item in await source_routes.service_visible_bindings(session, grant)] == [query.source_id]
+    grant.credential_id = "other-credential"
+    assert await source_routes.service_visible_bindings(session, grant) == []
+    grant.credential_id = setup[2]["id"]
+    binding.desired = {**binding.desired, "share_with_product": False}
+    await session.commit()
+    assert await source_routes.service_visible_bindings(session, grant) == []
+    binding.desired = {**binding.desired, "share_with_product": True}
+    connection.revision = "rotated"
+    await session.commit()
+    assert await source_routes.service_visible_bindings(session, grant) == []
+    connection.revision = binding.observed["connection_revision"]
+    binding.namespace = "another-site"
+    await session.commit()
+    assert await source_routes.service_visible_bindings(session, grant) == []
+    binding.namespace = connection.site_id
+    binding.observed = {**binding.observed, "stale_after": "2020-01-01T00:00:00+00:00"}
+    await session.commit()
+    assert await source_routes.service_visible_bindings(session, grant) == []
+
+
+@pytest.mark.asyncio
+async def test_shared_jira_selection_revision_changes_revoke_old_source_grants(session, setup, monkeypatch):
+    from src.products.source_routes import allowed_source_ref
+
+    query = await bind(session, monkeypatch, setup)
+    binding = await session.scalar(select(ProductSourceBinding))
+    previous, generation = binding.observed["source_revision"], binding.generation
+    grant = SimpleNamespace(
+        tenant_id="org-acme",
+        project_id="project-a",
+        execution_scope={},
+        sources=[
+            {
+                "tenant_id": "org-acme",
+                "project_id": "project-a",
+                "source_connection_id": setup[2]["id"],
+                "record_type": "tracker",
+                "record_id": binding.native_id,
+                "record_revision": previous,
+            }
+        ],
+    )
+    assert allowed_source_ref(grant, binding) == grant.sources[0]
+    monkeypatch.setattr(
+        context, "adapter_read", AsyncMock(return_value={"data": {"values": [{"id": "100", "key": "APP", "name": "Changed project"}]}})
+    )
+    await context.select_source(
+        "product-a",
+        "project-a",
+        context.JiraSourceInput(
+            connection_id=setup[2]["id"],
+            jira_project_id="100",
+            jira_project_key="APP",
+            share_with_product=True,
+        ),
+        setup[0],
+        session,
+    )
+    await session.refresh(binding)
+    assert binding.observed["source_revision"] != previous
+    assert binding.generation == generation + 1
+    assert allowed_source_ref(grant, binding) is None
+    assert query.source_id == binding.id
+
+
+@pytest.mark.asyncio
+async def test_shared_jira_source_refuses_rotation_during_provider_observation(session, setup, monkeypatch):
+    _, connection = await admin.current_system(session, setup[2]["id"], "org-acme", "product-a")
+
+    async def changed_connection(*args, **kwargs):
+        connection.revision = "rotated-during-observation"
+        await session.commit()
+        return {"data": {"values": [{"id": "100", "key": "APP", "name": "App"}]}}
+
+    monkeypatch.setattr(context, "adapter_read", changed_connection)
+    with pytest.raises(HTTPException) as error:
+        await context.select_source(
+            "product-a",
+            "project-a",
+            context.JiraSourceInput(
+                connection_id=setup[2]["id"],
+                jira_project_id="100",
+                jira_project_key="APP",
+                share_with_product=True,
+            ),
+            setup[0],
+            session,
+        )
+    assert error.value.status_code == 409
+    assert await session.scalar(select(ProductSourceBinding)) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "location,accepted",
+    [
+        ({"projectId": 100, "projectKey": "APP"}, True),
+        ({"projectId": 200, "projectKey": "APP"}, False),
+        ({"projectId": 100, "projectKey": "OTHER"}, False),
+        ({"projectId": True, "projectKey": "APP"}, False),
+        (None, False),
+    ],
+)
+async def test_explicit_board_selection_requires_matching_project_location(session, setup, monkeypatch, location, accepted):
+    project = {"id": "100", "key": "APP", "name": "Selected project"}
+    board = {"id": 91, "type": "scrum", "name": "Board"}
+    if location is not None:
+        board["location"] = location
+    reader = AsyncMock(side_effect=[{"data": {"values": [project]}}, {"data": board}])
+    monkeypatch.setattr(context, "adapter_read", reader)
+    body = context.JiraSourceInput(
+        connection_id=setup[2]["id"],
+        jira_project_id="100",
+        jira_project_key="APP",
+        board_id=91,
+        share_with_product=True,
+    )
+    if accepted:
+        selected = await context.select_source("product-a", "project-a", body, setup[0], session)
+        saved = await session.get(ProductSourceBinding, (setup[0].org_id, selected["id"]))
+        assert saved.native_id == "100:91" and saved.desired["jira_project_key"] == "APP"
+    else:
+        with pytest.raises(HTTPException) as refused:
+            await context.select_source("product-a", "project-a", body, setup[0], session)
+        assert refused.value.status_code == 503
+        assert await session.scalar(select(ProductSourceBinding)) is None
+    assert reader.await_count == 2

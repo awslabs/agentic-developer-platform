@@ -58,6 +58,7 @@ UNIT_MODULES = [
     "src.products.l5_consumer_routes",
     "src.internal.connector_context_routes",
     "src.internal.connector_source_broker",
+    "src.internal.profile_discovery_authority",
     "src.products.collection_jobs",
     "src.l5_integration",
     "src.internal.l5_snapshot_routes",

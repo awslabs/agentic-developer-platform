@@ -7,12 +7,18 @@ import os
 import re
 import time
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
+import httpx
 from fastapi import HTTPException
 from sqlalchemy import update
 
-from src.products.models import ConnectorModuleAdmission, ProductOperation, ProductSourceBinding
-from src.products.source_routes import connection_access
+from src.products.models import (
+    ConnectorModuleAdmission,
+    ProductOperation,
+    ProductSourceBinding,
+)
+from src.products.source_routes import binding_view, collection_connection_access, connection_access
 from src.shared.models.base import new_uuid, utcnow
 from src.shared.models.vault import ChannelTenantMap
 
@@ -37,6 +43,7 @@ def progress(receipt):
 
 def view(operation, revision, *, coverage=None, resources=None):
     receipt = operation.receipt or {}
+    observed_coverage = coverage or receipt.get("coverage", "partial")
     result = {
         "id": operation.id,
         "tenant_id": operation.tenant_id,
@@ -45,10 +52,32 @@ def view(operation, revision, *, coverage=None, resources=None):
         "revision": revision,
         "kind": operation.operation,
         "state": operation.state,
-        "coverage": coverage or receipt.get("coverage", "partial"),
+        "coverage": observed_coverage,
     }
-    if receipt.get("cursor") and not receipt.get("consumed"):
-        result["cursor"] = operation.id
+    if receipt.get("cursor"):
+        if not receipt.get("consumed"):
+            result["cursor"] = operation.id
+        page = receipt.get("page")
+        index = receipt.get("index")
+        binding_ids = operation.request.get("binding_ids", [])
+        generations = operation.request.get("generations", [])
+        if (
+            operation.request.get("adapter") == "devlake"
+            and observed_coverage in ("partial", "unavailable")
+            and type(index) is int
+            and 0 <= index < len(binding_ids) == len(generations)
+            and isinstance(page, dict)
+            and set(page) == {"contract_version", "cursor", "binding_id", "generation", "namespace"}
+            and type(page["contract_version"]) is int
+            and page["contract_version"] == 1
+            and isinstance(page["cursor"], str)
+            and 0 < len(page["cursor"]) <= 512
+            and page["binding_id"] == binding_ids[index]
+            and page["generation"] == generations[index]
+            and isinstance(page["namespace"], str)
+            and page["namespace"]
+        ):
+            result["checkpoint_sha256"] = hashlib.sha256(json.dumps(page, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if resources is not None:
         result["resources"] = resources
     elif receipt.get("resources"):
@@ -57,7 +86,10 @@ def view(operation, revision, *, coverage=None, resources=None):
 
 
 async def discover_binding_page(db, actor, binding, connection, page, limit):
-    from src.product_onboarding.source_discovery import github_resources, gitlab_resources
+    from src.product_onboarding.source_discovery import (
+        github_resources,
+        gitlab_resources,
+    )
 
     if type(page) is not int:
         return [], None, "unavailable"
@@ -66,6 +98,77 @@ async def discover_binding_page(db, actor, binding, connection, page, limit):
     if binding.provider == "gitlab" and binding.credential_id is not None:
         return await gitlab_resources(db, actor, connection, page=page, limit=limit)
     return [], None, "unavailable"
+
+
+def configured_devlake():
+    address = os.getenv("CONNECTOR_PROFILE_DISCOVERY_URL", "")
+    consumer = os.getenv("CONNECTOR_PROFILE_DISCOVERY_CONSUMER", "")
+    try:
+        parsed = urlsplit(address)
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.scheme != "http"
+        or parsed.path != "/v1/profile-discovery"
+        or parsed.query
+        or parsed.fragment
+        or parsed.username
+        or parsed.password
+        or port != 8080
+        or not re.fullmatch(r"connector-api\.[a-z0-9-]+\.svc\.cluster\.local", parsed.hostname or "")
+        or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", consumer)
+    ):
+        return None
+    return address, consumer
+
+
+async def discover_devlake_page(db, actor, binding, connection, page, limit, operation):
+    config = configured_devlake()
+    if config is None or binding.provider not in ("github", "atlassian-mcp") or limit != PAGE_LIMIT:
+        return [], None, "unavailable"
+    cursor = "" if type(page) is int and page == 1 else page.get("cursor") if isinstance(page, dict) else None
+    if cursor is None or not valid_page(page, binding):
+        return [], None, "unavailable"
+    body = {
+        "tenant_id": operation.tenant_id,
+        "product_id": operation.product_id,
+        "project_id": operation.project_id,
+        "operation_id": operation.id,
+        "attempt_id": operation.lease_owner,
+        "binding_id": binding.id,
+        "cursor": cursor,
+        "limit": limit,
+        "provider": "jira" if binding.provider == "atlassian-mcp" else "github",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=25, follow_redirects=False, trust_env=False) as client:
+            response = await client.post(config[0], json=body)
+        if response.status_code != 200 or len(response.content) > RECEIPT_LIMIT:
+            return [], None, "unavailable"
+        result = response.json()
+        resources = result["items"]
+        next_cursor_value = result["next_cursor"]
+        coverage = result["coverage"]
+        if (
+            result.get("contract_version") != 1
+            or not isinstance(resources, list)
+            or len(resources) > limit
+            or coverage not in ("partial", "complete")
+            or not isinstance(next_cursor_value, str)
+            or (coverage == "partial") != bool(next_cursor_value)
+            or any(
+                safe_candidate(item) is None
+                or item["namespace"] != binding.namespace
+                or item["kind"] != ("tracker" if body["provider"] == "jira" else "repository")
+                or item.get("provenance") != "observation_only"
+                for item in resources
+            )
+        ):
+            return [], None, "unavailable"
+        return resources, {"contract_version": 1, "cursor": next_cursor_value} if next_cursor_value else None, coverage
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return [], None, "unavailable"
 
 
 RESOURCE_KINDS = {"repository", "tracker", "document", "environment", "pipeline", "support", "communication", "finance"}
@@ -152,6 +255,21 @@ def binding_fence(binding):
     )
 
 
+def valid_cursor(cursor, binding):
+    if CURSOR_PATTERN.fullmatch(cursor):
+        return True
+    token = re.fullmatch(r"v1:jira:100:t([1-9][0-9]{0,5})\.([A-Za-z0-9_-]{2,256})", cursor)
+    if token is not None:
+        return binding.provider in ("jira", "atlassian-mcp")
+    match = re.fullmatch(r"v1:(github|jira):([1-9][0-9]{0,2}):([0-9]{1,6})", cursor)
+    return (
+        match is not None
+        and match.group(1) == ("jira" if binding.provider == "atlassian-mcp" else binding.provider)
+        and int(match.group(2)) == PAGE_LIMIT
+        and int(match.group(3)) >= (1 if binding.provider == "github" else 0)
+    )
+
+
 def valid_page(page, binding):
     if type(page) is int:
         return page >= 1
@@ -161,7 +279,7 @@ def valid_page(page, binding):
         and type(page["contract_version"]) is int
         and page["contract_version"] == 1
         and isinstance(page["cursor"], str)
-        and CURSOR_PATTERN.fullmatch(page["cursor"]) is not None
+        and valid_cursor(page["cursor"], binding)
         and page["binding_id"] == binding.id
         and page["generation"] == binding.generation
         and page["namespace"] == binding.namespace
@@ -179,9 +297,29 @@ def next_cursor(receipt, next_page, binding):
         and type(next_page["contract_version"]) is int
         and next_page["contract_version"] == 1
         and isinstance(next_page["cursor"], str)
-        and CURSOR_PATTERN.fullmatch(next_page["cursor"]) is not None
+        and valid_cursor(next_page["cursor"], binding)
     ):
-        marker = hashlib.sha256(next_page["cursor"].encode()).hexdigest()
+        if isinstance(receipt["page"], dict) and receipt["page"]["cursor"].startswith("v1:") != next_page["cursor"].startswith("v1:"):
+            return None
+        if next_page["cursor"].startswith("v1:"):
+            suffix = next_page["cursor"].rsplit(":", 1)[1]
+            position = int(suffix[1:].split(".", 1)[0] if suffix.startswith("t") else suffix)
+            previous = receipt["page"]
+            if isinstance(previous, dict) and previous["cursor"].startswith("v1:"):
+                previous_suffix = previous["cursor"].rsplit(":", 1)[1]
+                if previous_suffix.startswith("t") and not suffix.startswith("t"):
+                    return None
+                if previous_suffix.startswith("t") and suffix.startswith("t") and previous_suffix.split(".", 1)[1] == suffix.split(".", 1)[1]:
+                    return None
+                previous = int(previous_suffix[1:].split(".", 1)[0] if previous_suffix.startswith("t") else previous_suffix)
+            elif type(previous) is int:
+                previous = 1 if binding.provider == "github" else 0
+            else:
+                return None
+            if position <= previous:
+                return None
+        cursor_marker = suffix.split(".", 1)[1] if next_page["cursor"].startswith("v1:jira:100:t") else next_page["cursor"]
+        marker = hashlib.sha256(cursor_marker.encode()).hexdigest()
         if marker in receipt["seen_cursors"]:
             return None
         page = {**next_page, "binding_id": binding.id, "generation": binding.generation, "namespace": binding.namespace}
@@ -232,6 +370,8 @@ async def run_attempt(db, actor, operation: ProductOperation):
     await db.refresh(operation)
     receipt = progress(operation.receipt or {})
     bindings = operation.request["binding_ids"]
+    source_revisions = operation.request.get("source_revisions")
+    connection_fences = operation.request.get("connection_fences")
     seen = set(receipt["seen"])
     deadline = time.monotonic() + ATTEMPT_SECONDS
     pages = 0
@@ -254,18 +394,44 @@ async def run_attempt(db, actor, operation: ProductOperation):
         ):
             failure = "denied"
             break
+        if operation.request.get("adapter") == "devlake" and (
+            not isinstance(source_revisions, list)
+            or len(source_revisions) != len(bindings)
+            or not isinstance(source_revisions[receipt["index"]], str)
+            or not source_revisions[receipt["index"]]
+            or (binding.observed or {}).get("source_revision") != source_revisions[receipt["index"]]
+            or binding_view(binding, True)["status"] != "healthy"
+        ):
+            failure = "denied"
+            break
         if not valid_page(receipt["page"], binding):
             failure = "denied"
             break
-        connection = await connection_access(db, actor, binding)
+        connection = (
+            await collection_connection_access(db, actor, binding, operation.product_id)
+            if operation.request.get("adapter") == "devlake"
+            else await connection_access(db, actor, binding)
+        )
         if connection is None:
+            failure = "denied"
+            break
+        if operation.request.get("adapter") == "devlake" and (
+            not isinstance(connection_fences, list)
+            or len(connection_fences) != len(bindings)
+            or hashlib.sha256(json.dumps([str(value) for value in connection_fence(connection)], separators=(",", ":")).encode()).hexdigest()
+            != connection_fences[receipt["index"]]
+        ):
             failure = "denied"
             break
         expected_binding = binding_fence(binding)
         expected_connection = connection_fence(connection)
         try:
             async with asyncio.timeout(remaining):
-                resources, next_page, coverage = await discover_binding_page(db, actor, binding, connection, receipt["page"], PAGE_LIMIT)
+                reader = discover_devlake_page if operation.request.get("adapter") == "devlake" else discover_binding_page
+                if operation.request.get("adapter") == "devlake":
+                    resources, next_page, coverage = await reader(db, actor, binding, connection, receipt["page"], PAGE_LIMIT, operation)
+                else:
+                    resources, next_page, coverage = await reader(db, actor, binding, connection, receipt["page"], PAGE_LIMIT)
         except TimeoutError:
             failure = "unavailable"
             break
@@ -279,7 +445,17 @@ async def run_attempt(db, actor, operation: ProductOperation):
         if binding is None or binding.status in ("revoked", "unlinked") or binding_fence(binding) != expected_binding:
             failure = "denied"
             break
-        current_connection = await connection_access(db, actor, binding, lock=True)
+        if operation.request.get("adapter") == "devlake" and (
+            (binding.observed or {}).get("source_revision") != source_revisions[receipt["index"]]
+            or binding_view(binding, True)["status"] != "healthy"
+        ):
+            failure = "denied"
+            break
+        current_connection = (
+            await collection_connection_access(db, actor, binding, operation.product_id, lock=True)
+            if operation.request.get("adapter") == "devlake"
+            else await connection_access(db, actor, binding, lock=True)
+        )
         if current_connection is None or connection_fence(current_connection) != expected_connection:
             failure = "denied"
             break
@@ -289,11 +465,16 @@ async def run_attempt(db, actor, operation: ProductOperation):
         next_receipt = {**receipt, "seen": list(receipt["seen"]), "resources": list(receipt["resources"])}
         for resource in resources:
             sanitized = safe_candidate(resource)
-            if sanitized is None:
+            if sanitized is None or (operation.request.get("adapter") == "devlake" and resource.get("provenance") != "observation_only"):
                 failure = "unavailable"
                 break
+            if operation.request.get("adapter") == "devlake":
+                sanitized["provenance"] = "observation_only"
             marker = identity(binding, sanitized)
             if marker in seen:
+                if operation.request.get("adapter") == "devlake":
+                    failure = "unavailable"
+                    break
                 continue
             candidate = {"binding_id": binding.id, **sanitized}
             if len(json.dumps({**next_receipt, "resources": [*next_receipt["resources"], candidate]}).encode()) > RECEIPT_LIMIT:
