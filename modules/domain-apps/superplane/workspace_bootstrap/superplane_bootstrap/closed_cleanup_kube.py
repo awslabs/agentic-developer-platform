@@ -80,6 +80,18 @@ class ScopedKubernetes:
             revalidate,
         )
         self.reads, self.deletes = object_scope(permit)
+        self.retirement_policy = None
+        if any(key[1] == "ValidatingAdmissionPolicyBinding" for key in self.deletes):
+            qualified = permit["qualification"]
+            spec = next(
+                s
+                for s in qualified["retained_plan"]["grants"]
+                if s["key"] == "retirement-fence-policy"
+            )
+            self.retirement_policy = (
+                spec,
+                qualified["retained_progress"][spec["key"]]["identity"],
+            )
         self.connection_factory = connection_factory
         endpoint = urlsplit(target.endpoint)
         require(
@@ -205,6 +217,15 @@ class ScopedKubernetes:
     def delete(self, spec, identity):
         key = self.key(spec["body"])
         require(key in self.deletes and identity == self.deletes[key])
+        if key[1] == "ValidatingAdmissionPolicyBinding":
+            # Native revocation removes the binding first. Its unchanged body
+            # alone cannot prove the policy has remained dormant under the lock.
+            policy, original = self.retirement_policy
+            current = self.request("GET", policy["body"])
+            if current is not None:
+                require(KubeGrants._identity(self, policy, current) == original)
+                self.verify(policy, original)
+                require(not current["metadata"].get("finalizers"))
         body = self.request("GET", spec["body"])
         require(body is not None and KubeGrants._identity(self, spec, body) == identity)
         self.verify(spec, identity)

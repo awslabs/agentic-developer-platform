@@ -32,7 +32,14 @@ checks and cannot consume this permit.
 The original registrar's existing Kubernetes administrator mapping supplies the
 native deletions. This is privileged **service-held** authority. It gives the
 operator neither administrator credentials nor an arbitrary Kubernetes API.
-The transport permits named GETs and original RBAC DELETEs only, with original
+The transport permits named GETs and original RBAC DELETEs, plus the canonical
+dormant native retirement policy/binding pair from the sealed original grant plan.
+Both generated names, complete documents, generation, original allocation and
+registrar ownership must match. Active, foreign or modified admission objects
+are refused. Before deleting the binding, the service independently reads its
+original policy again and refuses activation or identity drift. Native reverse
+revocation order and the registration/operation locks remain in force.
+Every deletion requires original
 UID/digest, current resourceVersion, pinned endpoint/CA and native admission.
 It rejects finalizers, redirects, discovery, list, secrets, exec, impersonation,
 and changed objects. It never creates Kubernetes objects or deletes the namespace
