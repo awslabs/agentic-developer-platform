@@ -203,6 +203,7 @@ def test_workflow_environment_reaches_real_signed_publisher(tmp_path, name):
         "inputs.adp_correlation": env["ADP_CORRELATION"], "inputs.adp_source_revision": checkout,
         "inputs.adp_definition_revision": env["ADP_DEFINITION_REVISION"], "inputs.adp_contract_digest": contract.digest,
         "github.sha": checkout, "github.workflow_sha": env["GITHUB_WORKFLOW_SHA"], "runner.temp": str(tmp_path),
+        "vars.GITLAB_RUNNER_CONFIG_JSON": "{}", "inputs.source_revision": "",
         "vars.ADP_DEPLOY_ROLE_ARN": "arn:aws:iam::123456789012:role/example",
         "vars.GITLAB_RUNNERS_STATE_BUCKET": "private-example", "vars.GITLAB_RUNNERS_RELEASE_LOCK_SHA256": "e" * 64,
         **{f"steps.{check}.outcome": "success" for check in required},
@@ -214,7 +215,7 @@ def test_workflow_environment_reaches_real_signed_publisher(tmp_path, name):
     }.items()})
     supplied = {key: value for key, value in env.items() if key.startswith("GITHUB_")}
     supplied.update({key: re.sub(r"\$\{\{ (.*?) \}\}", lambda match: context[match[1]], value)
-                     for scope in (job["env"], step["env"]) for key, value in scope.items()})
+                     for scope in (document.get("env", {}), job["env"], step["env"]) for key, value in scope.items()})
     records = tmp_path / "gitlab-qualification/records"
     records.mkdir(parents=True)
     fixtures.rename(records / "fixtures.json")

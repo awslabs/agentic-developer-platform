@@ -139,7 +139,7 @@ class ManagerIntegration:
                 and f"adp-group-{config['group_id']}" in details.get("tag_list", []))
         associated = await self.admin.pages(f"groups/{config['group_id']}/runners")
         require(isinstance(associated, list) and any(item.get("id") == runner_id for item in associated))
-        title = f"GitLab runners apply {config['operation_id']}"
+        title = f"ADP deployment {config['adp_correlation']}"
         if not self.path.exists():
             head = self.github("GET", "repos/aws-e/adp/git/ref/heads/main")["object"]["sha"]
             require(head == config["source_revision"])
@@ -190,7 +190,7 @@ class ManagerIntegration:
         require(run.get("status") == "completed" and run.get("conclusion") == "success"
                 and run.get("head_sha") == self.config["source_revision"] and run.get("head_branch") == "main"
                 and run.get("event") == "workflow_dispatch"
-                and run.get("display_title") == f"GitLab runners apply {self.config['operation_id']}"
+                and run.get("display_title") == f"ADP deployment {self.config['adp_correlation']}"
                 and run.get("run_started_at") == receipt.get("run_started_at"))
         group = self.config["group_id"]
         ssm = self.sdk.client("ssm")

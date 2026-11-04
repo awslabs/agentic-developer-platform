@@ -1,37 +1,37 @@
 name: GitLab Runners Apply
-run-name: GitLab runners apply ${{ inputs.activation_operation_id || github.run_id }}
+run-name: ADP deployment ${{ inputs.adp_correlation }}
 
 on:
   workflow_dispatch:
     inputs:
-      source_revision:
-        description: 'Exact reviewed main commit (40 hex characters)'
-        required: true
-        type: string
       account_id:
-        description: 'Exact target account (12 digits)'
+        description: 'Exact target AWS account'
         required: true
         type: string
       region:
-        description: 'Exact reviewed runner deployment region'
+        description: 'Exact reviewed region'
         required: true
         type: string
       environment:
-        description: 'Only dev is currently supported'
+        description: 'Reviewed environment'
         required: true
         default: dev
         type: string
+      source_revision:
+        description: 'Optional lifecycle binding; must equal protected configuration when supplied'
+        required: false
+        type: string
       activation_operation_id:
-        description: 'Registrar operation UUID for paused-manager qualification; empty for infrastructure-only apply'
+        description: 'Optional lifecycle binding; must equal protected configuration when supplied'
         required: false
         type: string
       activation_group_id:
-        description: 'Exact numeric group for that promoted registration'
+        description: 'Optional lifecycle binding; must equal protected configuration when supplied'
         required: false
         type: string
       approved_plan_sha256:
-        description: 'Reviewed canonical SHA-256 of the saved Terraform plan JSON'
-        required: true
+        description: 'Optional lifecycle binding; must equal protected configuration when supplied'
+        required: false
         type: string
       adp_correlation:
         description: 'Accepted operational release correlation'
@@ -57,6 +57,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
+  ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
+  ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+
 jobs:
   apply:
     if: github.ref == 'refs/heads/main' && inputs.environment == 'dev'
@@ -67,49 +72,47 @@ jobs:
       contents: read
     env:
       ENVIRONMENT: ${{ inputs.environment }}
-      EXPECTED_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
-      EXPECTED_ACCOUNT: ${{ inputs.account_id }}
-      EXPECTED_BUCKET: ${{ vars.GITLAB_RUNNERS_STATE_BUCKET }}
+      ACCOUNT_ID: ${{ inputs.account_id }}
       AWS_REGION: ${{ inputs.region }}
-      ADP_SOURCE_SHA: ${{ github.sha }}
-      ACTIVATION_OPERATION: ${{ inputs.activation_operation_id }}
-      ACTIVATION_GROUP: ${{ inputs.activation_group_id }}
-      APPROVED_PLAN_SHA256: ${{ inputs.approved_plan_sha256 }}
-      APPROVED_LOCK_SHA256: ${{ vars.GITLAB_RUNNERS_RELEASE_LOCK_SHA256 }}
+      ADP_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      ADP_CORRELATION: ${{ inputs.adp_correlation }}
+      ADP_RUNNER_CONFIG_JSON: ${{ vars.GITLAB_RUNNER_CONFIG_JSON }}
+      LIFECYCLE_SOURCE: ${{ inputs.source_revision }}
+      LIFECYCLE_OPERATION: ${{ inputs.activation_operation_id }}
+      LIFECYCLE_GROUP: ${{ inputs.activation_group_id }}
+      LIFECYCLE_PLAN: ${{ inputs.approved_plan_sha256 }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.adp_source_revision }}
+          fetch-depth: 0
+          persist-credentials: false
       - name: Bind dispatch to the reviewed source before AWS authentication
         id: source
         env:
-          APPROVED_REVISION: ${{ inputs.source_revision }}
-          DISPATCH_REVISION: ${{ github.sha }}
           ACCEPTED_REVISION: ${{ inputs.adp_source_revision }}
           ACCEPTED_DEFINITION: ${{ inputs.adp_definition_revision }}
           WORKFLOW_REVISION: ${{ github.workflow_sha }}
           ACCEPTED_DIGEST: ${{ inputs.adp_contract_digest }}
           PROTECTED_DIGEST: ${{ vars.GITLAB_RUNNERS_DELIVERY_CONTRACT_DIGEST }}
+          PROTECTED_REGION: ${{ vars.ADP_DEPLOY_REGION }}
         run: |
           set -euo pipefail
-          [[ "$APPROVED_REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Reviewed source revision missing'; exit 1; }
-          test "$DISPATCH_REVISION" = "$APPROVED_REVISION" || { echo '::error::Dispatch source differs from the reviewed revision'; exit 1; }
-          test "$APPROVED_REVISION" = "$ACCEPTED_REVISION"
+          [[ "$ACCEPTED_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$ACCEPTED_REVISION"
+          git merge-base --is-ancestor "$ACCEPTED_REVISION" refs/remotes/origin/main
           [[ "$ACCEPTED_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
           test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"
           [[ "$ACCEPTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"
-      - name: Validate paired activation inputs
+          test "$AWS_REGION" = "$PROTECTED_REGION"
+      - name: Validate protected runtime inputs
         id: inputs
         run: |
           set -euo pipefail
+          [[ "$ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
           [[ "$AWS_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]
-          [[ "$APPROVED_PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$APPROVED_LOCK_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          if [ -n "$ACTIVATION_OPERATION" ] || [ -n "$ACTIVATION_GROUP" ]; then
-            [[ "$ACTIVATION_OPERATION" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
-            [[ "$ACTIVATION_GROUP" =~ ^[1-9][0-9]*$ ]]
-          fi
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+          test -n "$ADP_RUNNER_CONFIG_JSON"
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.14.6'
@@ -122,76 +125,52 @@ jobs:
         id: identity
         run: |
           set -euo pipefail
-          test "$EXPECTED_ACCOUNT" = "${EXPECTED_ROLE:13:12}"
-          aws sts get-caller-identity --output json | python3 modules/source-control/gitlab/runners/scripts/deployment_guard.py identity --expected-role "$EXPECTED_ROLE"
-      - name: Load reviewed private backend and release lock
+          test "$ACCOUNT_ID" = "${ADP_DEPLOY_ROLE_ARN:13:12}"
+          aws sts get-caller-identity --output json | python3 modules/source-control/gitlab/runners/scripts/deployment_guard.py identity --expected-role "$ADP_DEPLOY_ROLE_ARN"
+      - name: Load reviewed runtime tools
         id: config
-        env:
-          BACKEND: ${{ secrets.GITLAB_RUNNERS_BACKEND_TFVARS }}
-          RELEASE_LOCK: ${{ secrets.GITLAB_RUNNERS_RELEASE_LOCK_JSON }}
         run: |
           set -euo pipefail
-          test -n "$BACKEND" && test -n "$RELEASE_LOCK"
-          while IFS= read -r line; do
-            if [ -n "$line" ]; then printf '::add-mask::%s\n' "$line"; fi
-          done <<< "$BACKEND"
-          umask 077
-          trap 'rm -f "$RUNNER_TEMP/runners-backend.tfvars" "$RUNNER_TEMP/runners-release-lock.json"' ERR
-          printf '%s' "$BACKEND" > "$RUNNER_TEMP/runners-backend.tfvars"
-          printf '%s' "$RELEASE_LOCK" > "$RUNNER_TEMP/runners-release-lock.json"
-          test "$(sha256sum "$RUNNER_TEMP/runners-release-lock.json" | cut -d ' ' -f1)" = "$APPROVED_LOCK_SHA256"
-      - name: Retrieve and apply exactly the reviewed saved plan
-        id: apply
-        working-directory: modules/source-control/gitlab/runners
-        run: |
-          set -euo pipefail
-          umask 077
-          trap 'rm -f "$RUNNER_TEMP/runners-backend.tfvars" "$RUNNER_TEMP/runners.tfplan" "$RUNNER_TEMP/runners-plan.json" "$RUNNER_TEMP/runners-release-lock.json" .terraform/runners-release-lock.json' EXIT
-          private_step() {
-            "$@" > /dev/null 2>&1 || {
-              echo '::error::Private runner step failed; inspect protected state and inputs without printing them'
-              return 1
-            }
-          }
-          private_step python3 ../scripts/runner-stack-preflight.py --region "$AWS_REGION" --bucket "$EXPECTED_BUCKET" --release-lock "$RUNNER_TEMP/runners-release-lock.json" --release-lock-sha256 "$APPROVED_LOCK_SHA256"
-          private_step terraform init -input=false -backend-config="$RUNNER_TEMP/runners-backend.tfvars" -reconfigure
-          private_step python3 scripts/deployment_guard.py backend --expected-bucket "$EXPECTED_BUCKET" < .terraform/terraform.tfstate
-          private_step aws s3api get-object --bucket "$EXPECTED_BUCKET" --expected-bucket-owner "$EXPECTED_ACCOUNT" \
-            --key "dev/gitlab-runners/plans/$APPROVED_PLAN_SHA256/tfplan" "$RUNNER_TEMP/runners.tfplan"
-          terraform show -json "$RUNNER_TEMP/runners.tfplan" > "$RUNNER_TEMP/runners-plan.json" 2>/dev/null || {
-            echo '::error::Private runner step failed; inspect protected state and inputs without printing them'
-            exit 1
-          }
-          private_step python3 ../scripts/runner-stack-plan-guard.py apply --account "$EXPECTED_ACCOUNT" --region "$AWS_REGION" --bucket "$EXPECTED_BUCKET" --approved-plan-sha256 "$APPROVED_PLAN_SHA256" --release-lock-sha256 "$APPROVED_LOCK_SHA256" < "$RUNNER_TEMP/runners-plan.json"
-          private_step cp "$RUNNER_TEMP/runners-release-lock.json" .terraform/runners-release-lock.json
-          if [ -n "$ACTIVATION_OPERATION" ]; then
-            private_step python3 scripts/activate_manager.py check-plan --plan "$RUNNER_TEMP/runners-plan.json" \
-              --group-id "$ACTIVATION_GROUP" --operation-id "$ACTIVATION_OPERATION"
-          fi
-          private_step terraform apply -input=false -no-color -auto-approve "$RUNNER_TEMP/runners.tfplan"
-          if [ -n "$ACTIVATION_OPERATION" ]; then
-            private_step python3 scripts/activate_manager.py rollout --plan "$RUNNER_TEMP/runners-plan.json" \
-              --group-id "$ACTIVATION_GROUP" --operation-id "$ACTIVATION_OPERATION"
-          fi
-      - name: Publish verified operational delivery
+          for tool in aws terraform kubectl python3; do command -v "$tool" >/dev/null; done
+          python3 -m venv "$RUNNER_TEMP/gitlab-runner-venv"
+          "$RUNNER_TEMP/gitlab-runner-venv/bin/pip" install --quiet ./modules/gateway boto3 httpx cryptography
+          echo "$RUNNER_TEMP/gitlab-runner-venv/bin" >> "$GITHUB_PATH"
+      - name: Publish authenticated deployment context
         env:
-          ADP_DELIVERY_EVIDENCE_STORE: s3-oidc-v1
           ADP_DELIVERY_CONTRACT_JSON: ${{ vars.GITLAB_RUNNERS_DELIVERY_CONTRACT_JSON }}
           ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
-          ADP_CORRELATION: ${{ inputs.adp_correlation }}
-          ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+          ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ADP_DELIVERY_WORKFLOW: gitlab-runners-apply.yml
+          ADP_DELIVERY_ACCOUNT_ID: ${{ inputs.account_id }}
+          ADP_DELIVERY_RESOURCE_KIND: ${{ vars.GITLAB_RUNNERS_DELIVERY_RESOURCE_KIND }}
+          ADP_DELIVERY_RESOURCE_ID: ${{ vars.GITLAB_RUNNERS_DELIVERY_RESOURCE_ID }}
+          ADP_DELIVERY_INPUTS_JSON: ${{ toJSON(inputs) }}
+        run: |
+          set -euo pipefail
+          python3 modules/source-control/gitlab/scripts/delivery_evidence.py --context
+          python3 modules/gateway/scripts/publish-deployment-evidence.py context gitlab-runners-apply.yml "$RUNNER_TEMP/gitlab-delivery/deployment-context.json"
+      - name: Apply reviewed manager plan and verify real product CI
+        id: apply
+        run: python3 modules/source-control/gitlab/scripts/runner_workflow.py
+      - name: Publish verified operational delivery
+        env:
+          ADP_DELIVERY_CONTRACT_JSON: ${{ vars.GITLAB_RUNNERS_DELIVERY_CONTRACT_JSON }}
+          ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest }}
           ADP_DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
           ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
           GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
           ADP_DELIVERY_WORKFLOW: gitlab-runners-apply.yml
           ADP_DELIVERY_COMPONENT: ${{ vars.GITLAB_RUNNERS_DELIVERY_COMPONENT }}
           ADP_DELIVERY_ACCOUNT_ID: ${{ inputs.account_id }}
-          ACCOUNT_ID: ${{ inputs.account_id }}
           ADP_DELIVERY_RESOURCE_KIND: ${{ vars.GITLAB_RUNNERS_DELIVERY_RESOURCE_KIND }}
           ADP_DELIVERY_RESOURCE_ID: ${{ vars.GITLAB_RUNNERS_DELIVERY_RESOURCE_ID }}
           ADP_DELIVERY_STEP_OUTCOMES: '{"source":"${{ steps.source.outcome }}","inputs":"${{ steps.inputs.outcome }}","identity":"${{ steps.identity.outcome }}","config":"${{ steps.config.outcome }}","apply":"${{ steps.apply.outcome }}"}'
         run: |
           set -euo pipefail
-          python3 -m pip install --quiet ./modules/gateway
           python3 modules/source-control/gitlab/scripts/delivery_evidence.py
           python3 modules/gateway/scripts/publish-deployment-evidence.py delivery delivery-evidence "$RUNNER_TEMP/gitlab-delivery/delivery.json"
+      - name: Remove private runner files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/gitlab-runner-activation" "$RUNNER_TEMP/gitlab-runner-venv" modules/source-control/gitlab/runners/.terraform/runners-release-lock.json

@@ -58,7 +58,7 @@ def setup(tmp_path):
             assert payload["inputs"]["adp_definition_revision"] == config["adp_definition_revision"]
             assert payload["inputs"]["adp_contract_digest"] == config["adp_contract_digest"]
             state["run"] = {"id": 77, "head_sha": "a" * 40, "head_branch": "main", "event": "workflow_dispatch",
-                            "display_title": f"GitLab runners apply {OPERATION}", "status": "completed", "conclusion": "success",
+                            "display_title": f"ADP deployment {config['adp_correlation']}", "status": "completed", "conclusion": "success",
                             "created_at": datetime.now(timezone.utc).isoformat(), "run_started_at": datetime.now(timezone.utc).isoformat()}
             if state["ambiguous"]:
                 raise integration.IntegrationError("lost response")
