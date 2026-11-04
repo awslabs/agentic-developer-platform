@@ -11,6 +11,12 @@ def verify_install_permissions(
     access, namespace, service_account, controller, crds, *, submit=None
 ):
     """Verify installation reads; an optional submitter must join every check."""
+    from .authority_runtime import FencedClusterAccess
+
+    if isinstance(access, FencedClusterAccess):
+        return _verify_fenced_permissions(
+            access, namespace, service_account, controller, crds, submit=submit
+        )
 
     def allowed(verb, resource, scope=None, name=None):
         answer = access.bootstrap_permission(
@@ -68,3 +74,42 @@ def verify_install_permissions(
     ]:
         submit(require, "bind", resource, scope, name)
         submit(require, "escalate", resource, scope, name)
+
+
+def _verify_fenced_permissions(
+    access, namespace, service_account, controller, crds, *, submit
+):
+    """Bracket this finite read batch with fresh complete grant inventories.
+
+    The installation preflight otherwise enters TemporaryAuthority.mutate for
+    each permission read, repeating the entire grant inventory dozens of times.
+    Keep the reservation fence on the caller and join every independent read
+    before releasing it. Actor transports still check current authority on every
+    request. No observation survives this batch; mutation fencing is unchanged.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    if access.supervisor or submit is not None:
+        raise BootstrapRefused("installation permission batch requires its own fence")
+    authority = access.authority
+    with authority.journal.fenced():
+        _, progress = authority.journal.read_locked()
+        authority._require_phase(progress, "active")
+        authority.backend.verify_worker_binding()
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            reads = []
+
+            def enqueue(check, *args):
+                reads.append(executor.submit(check, *args))
+
+            verify_install_permissions(
+                access.raw,
+                namespace,
+                service_account,
+                controller,
+                crds,
+                submit=enqueue,
+            )
+            for read in reads:
+                read.result()
+        authority.backend.verify_worker_binding()

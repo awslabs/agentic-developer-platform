@@ -1,5 +1,13 @@
 # Superplane authoritative design
 
+Dedicated bootstrap installation permission checks run as one finite read batch
+under the original registration fence, with complete fresh grant inventories
+before and after it. Up to four independent permission reads overlap; every
+started read joins before the fence is released, including on refusal. Each
+actor transport still checks its current operation and pinned cluster transport.
+The batch grants no access and retains no proof for a later mutation. Component
+mutations continue to validate their full current grant inventory independently.
+
 Dedicated EKS reader verification recognizes the exact managed-EKS diagnostic
 `webhook authorizer does not support user rule resolution` only after a live
 SelfSubjectReview proves the expected native ServiceAccount, its UID, and exactly
