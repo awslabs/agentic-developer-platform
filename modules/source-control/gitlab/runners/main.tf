@@ -57,3 +57,7 @@ resource "terraform_data" "discovery" {
     }
   }
 }
+
+locals {
+  active_group_bindings = var.manager_activation_enabled ? local.group_bindings : {}
+}

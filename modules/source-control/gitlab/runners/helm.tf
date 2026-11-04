@@ -1,5 +1,5 @@
 resource "kubernetes_config_map_v1" "manager_prestart" {
-  for_each = local.group_bindings
+  for_each = local.active_group_bindings
   metadata {
     name      = "manager-prestart"
     namespace = kubernetes_namespace_v1.manager[each.key].metadata[0].name
@@ -8,7 +8,7 @@ resource "kubernetes_config_map_v1" "manager_prestart" {
 }
 
 resource "kubernetes_config_map_v1" "manager_loader" {
-  for_each = local.group_bindings
+  for_each = local.active_group_bindings
   metadata {
     name      = "manager-loader"
     namespace = kubernetes_namespace_v1.manager[each.key].metadata[0].name
@@ -17,7 +17,7 @@ resource "kubernetes_config_map_v1" "manager_loader" {
 }
 
 resource "kubernetes_config_map_v1" "manager_plugin_installer" {
-  for_each = local.group_bindings
+  for_each = local.active_group_bindings
   metadata {
     name      = "manager-plugin-installer"
     namespace = kubernetes_namespace_v1.manager[each.key].metadata[0].name
@@ -32,7 +32,7 @@ locals {
     limits   = { cpu = "250m", memory = "256Mi" }
   }
   manager_values = {
-    for group_id, binding in local.group_bindings :
+    for group_id, binding in local.active_group_bindings :
     group_id => yamlencode({
       image              = { registry = "", repository = "gitlab/gitlab-runner", tag = trimprefix(local.release_lock.manager_image, "gitlab/gitlab-runner:") }
       gitlabUrl          = data.aws_ssm_parameter.runner_url.value
@@ -177,7 +177,7 @@ locals {
 }
 
 resource "helm_release" "manager" {
-  for_each  = local.group_bindings
+  for_each  = local.active_group_bindings
   name      = "gitlab-runner"
   namespace = kubernetes_namespace_v1.manager[each.key].metadata[0].name
   chart     = local.chart_archive
@@ -197,7 +197,7 @@ resource "helm_release" "manager" {
 }
 
 data "helm_template" "manager" {
-  for_each  = local.group_bindings
+  for_each  = local.active_group_bindings
   name      = "gitlab-runner"
   namespace = each.value.manager_namespace
   chart     = local.chart_archive

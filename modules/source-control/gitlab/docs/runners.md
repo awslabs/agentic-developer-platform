@@ -309,6 +309,24 @@ An operator compatibility review is a prerequisite, not live job evidence.
 
 ## Apply and activate
 
+For a new stack, prepare a foundation plan with
+`manager_activation_enabled=false` and `runtime_iam_policies_enabled=false`.
+Review/import the two identity-only roles through the IAM coordinator first,
+then generate an ordinary plan containing only the module's network, cache,
+zero-capacity ASGs and discovery records. This stage creates no Kubernetes
+manager and cannot consume or activate a staged runner token. Apply only its
+reviewed saved plan under the existing deployment approval.
+
+After foundation creation, keep `manager_activation_enabled=false` and set
+`runtime_iam_policies_enabled=true`. The ordinary plan now contains the exact
+ASG and launch-template identifiers in the manager and reconciler policies.
+Have the coordinator apply those policies and reconcile their state. Only then
+set `manager_activation_enabled=true`, produce the final ordinary saved plan,
+and qualify the promoted registration through the protected manager workflow.
+Both flags default to true to preserve existing deployments. Never turn them
+off on an active stack as a shortcut: the normal apply guard rejects deletes.
+Foundation setup and policy binding do not establish runner or CI readiness.
+
 The apply workflow validates selected identity, discovers read-only platform
 references, verifies the separate runner state key, retrieves the already
 reviewed private saved plan and checks its entire resource/configuration graph.

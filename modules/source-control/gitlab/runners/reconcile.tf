@@ -40,9 +40,15 @@ resource "aws_iam_role" "reconciler" {
   })
 }
 
+moved {
+  from = aws_iam_role_policy.reconciler
+  to   = aws_iam_role_policy.reconciler[0]
+}
+
 resource "aws_iam_role_policy" "reconciler" {
-  name = "runner-owned-instances"
-  role = aws_iam_role.reconciler.id
+  count = var.runtime_iam_policies_enabled ? 1 : 0
+  name  = "runner-owned-instances"
+  role  = aws_iam_role.reconciler.id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat([

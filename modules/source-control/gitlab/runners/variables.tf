@@ -131,3 +131,19 @@ variable "release_lock_sha256" {
   type        = string
   default     = ""
 }
+
+variable "manager_activation_enabled" {
+  description = "Keep false for the reviewed foundation stage; enable only after scoped IAM policies and runner credentials are ready."
+  type        = bool
+  default     = true
+  validation {
+    condition     = !var.manager_activation_enabled || var.runtime_iam_policies_enabled
+    error_message = "Manager activation requires the bound runtime IAM policies."
+  }
+}
+
+variable "runtime_iam_policies_enabled" {
+  description = "Keep false while creating the capacity foundation; enable after its ASG and launch-template identifiers can bind exact policies."
+  type        = bool
+  default     = true
+}

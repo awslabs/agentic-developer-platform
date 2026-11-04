@@ -152,17 +152,17 @@ run "independent_owned_instance_reconciler" {
         "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gitlab-runners/42/registration-receipt"
       ] &&
       aws_ssm_parameter.registration_receipt["42"].name == "/adp/test/gitlab-runners/42/registration-receipt" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[0].Resource == [
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[0].Resource == [
         "arn:aws:ssm:us-east-1:123456789012:parameter/adp/test/gitlab-runners/42/manager-alive"
       ] &&
-      contains(jsondecode(aws_iam_role_policy.reconciler.policy).Statement[1].Action, "ec2:DescribeLaunchTemplateVersions") &&
-      length(jsondecode(aws_iam_role_policy.reconciler.policy).Statement) == 4 &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Action == ["ec2:TerminateInstances"] &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/Component"] == "gitlab-job" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/Environment"] == "test" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "42" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef0" &&
-      !contains(keys(jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals), "ec2:ResourceTag/aws:autoscaling:groupName") &&
+      contains(jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[1].Action, "ec2:DescribeLaunchTemplateVersions") &&
+      length(jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement) == 4 &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Action == ["ec2:TerminateInstances"] &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/Component"] == "gitlab-job" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/Environment"] == "test" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "42" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef0" &&
+      !contains(keys(jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals), "ec2:ResourceTag/aws:autoscaling:groupName") &&
       one([for tag in aws_autoscaling_group.job["42"].tag : tag.value if tag.key == "LaunchTemplateId"]) == "lt-0123456789abcdef0" &&
       one([for tag in aws_autoscaling_group.job["42"].tag : tag.propagate_at_launch if tag.key == "LaunchTemplateId"])
     )
@@ -187,14 +187,14 @@ run "two_groups_have_distinct_terminate_permissions" {
 
   assert {
     condition = (
-      length(jsondecode(aws_iam_role_policy.reconciler.policy).Statement) == 5 &&
-      length(distinct([for statement in jsondecode(aws_iam_role_policy.reconciler.policy).Statement : statement.Sid])) == 5 &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Sid == "TerminateDetachedOwnedInstances42" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[4].Sid == "TerminateDetachedOwnedInstances43" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "42" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[4].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "43" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef0" &&
-      jsondecode(aws_iam_role_policy.reconciler.policy).Statement[4].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef1"
+      length(jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement) == 5 &&
+      length(distinct([for statement in jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement : statement.Sid])) == 5 &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Sid == "TerminateDetachedOwnedInstances42" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[4].Sid == "TerminateDetachedOwnedInstances43" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "42" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[4].Condition.StringEquals["ec2:ResourceTag/GroupId"] == "43" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[3].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef0" &&
+      jsondecode(aws_iam_role_policy.reconciler[0].policy).Statement[4].Condition.StringEquals["ec2:ResourceTag/LaunchTemplateId"] == "lt-0123456789abcdef1"
     )
     error_message = "Reconciliation must not cross-match group ownership or duplicate IAM statement IDs."
   }
@@ -513,4 +513,51 @@ run "reject_public_cache_endpoint_address" {
     values = { private_ip = "8.8.8.8", subnet_id = "subnet-0123456789abcdef0", description = "VPC Endpoint Interface vpce-0123456789abcdef0", security_groups = ["sg-0123456789abcdef2"] }
   }
   expect_failures = [aws_security_group.job["42"]]
+}
+
+run "foundation_has_no_manager_or_unbound_runtime_policy" {
+  command = plan
+  variables {
+    manager_activation_enabled   = false
+    runtime_iam_policies_enabled = false
+  }
+  assert {
+    condition = (
+      length(helm_release.manager) == 0 &&
+      length(kubernetes_namespace_v1.manager) == 0 &&
+      length(kubernetes_service_account_v1.manager) == 0 &&
+      length(kubernetes_config_map_v1.manager_loader) == 0 &&
+      length(aws_iam_role_policy.manager) == 0 &&
+      length(aws_iam_role_policy.reconciler) == 0 &&
+      length(aws_iam_role.manager) == 1 &&
+      aws_autoscaling_group.job["42"].desired_capacity == 0
+    )
+    error_message = "Foundation must leave all managers inactive, capacity at zero, and unbound IAM policies absent."
+  }
+}
+
+run "bind_exact_policies_before_manager_activation" {
+  command = plan
+  variables {
+    manager_activation_enabled   = false
+    runtime_iam_policies_enabled = true
+  }
+  assert {
+    condition = (
+      length(helm_release.manager) == 0 &&
+      length(aws_iam_role_policy.manager) == 1 &&
+      length(aws_iam_role_policy.reconciler) == 1 &&
+      jsondecode(aws_iam_role_policy.manager["42"].policy).Statement[0].Resource == aws_autoscaling_group.job["42"].arn
+    )
+    error_message = "Policy binding must use actual capacity identifiers while managers remain inactive."
+  }
+}
+
+run "reject_activation_without_bound_runtime_policies" {
+  command = plan
+  variables {
+    manager_activation_enabled   = true
+    runtime_iam_policies_enabled = false
+  }
+  expect_failures = [var.manager_activation_enabled]
 }
