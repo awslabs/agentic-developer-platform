@@ -588,3 +588,12 @@ run "reject_foreign_deployment_principal" {
   }
   expect_failures = [aws_eks_access_entry.deployment]
 }
+
+run "root_volume_inherits_the_reviewed_ami_snapshot_size" {
+  command = plan
+  assert {
+    # The mock AWS provider represents the omitted optional integer as zero.
+    condition     = one(one(aws_launch_template.job["42"].block_device_mappings).ebs).volume_size == 0
+    error_message = "Do not shrink the approved AMI snapshot with a fixed launch-template root size."
+  }
+}

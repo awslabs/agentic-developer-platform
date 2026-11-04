@@ -30,7 +30,7 @@ resource "aws_launch_template" "job" {
   block_device_mappings {
     device_name = "/dev/xvda"
     ebs {
-      volume_size           = 30
+      # Inherit the reviewed AMI snapshot size; a smaller override cannot launch.
       volume_type           = "gp3"
       encrypted             = true
       delete_on_termination = true
