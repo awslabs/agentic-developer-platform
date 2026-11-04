@@ -104,7 +104,8 @@ class ThreatModelAdapter:
         artifact_id = artifact["artifactId"]
         assets = models[0].get("assets") or {}
         await to_thread(client.update_threat_model, agentSpaceId=space_id, threatModelId=model_id,
-                        assets={**assets, "documents": [{"artifactId": artifact_id}]})
+                        assets={**assets, "documents": [{"artifactId": artifact_id}]},
+                        scopeDocs=[{"artifactId": artifact_id}])
         started = await to_thread(client.start_threat_model_job,
                                   agentSpaceId=space_id, threatModelId=model_id)
         job_id = started["threatModelJobId"]

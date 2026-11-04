@@ -95,8 +95,9 @@ class NativeSecurity:
         self.artifacts[artifact_id] = (fileName, artifactContent)
         return {"artifactId": artifact_id}
 
-    def update_threat_model(self, *, agentSpaceId, threatModelId, assets):
+    def update_threat_model(self, *, agentSpaceId, threatModelId, assets, scopeDocs):
         assert agentSpaceId == self.space and threatModelId == self.model
+        assert scopeDocs == assets["documents"]
         self.documents = assets["documents"].copy()
 
     def start_threat_model_job(self, *, agentSpaceId, threatModelId):
@@ -294,7 +295,8 @@ def test_securityagent_sdk_shapes():
         "422dd9181e1f42d0ea5d991c8d79252d9c17894ad232754b076368be20d13e24")
     shapes = {
         "AddArtifact": ("artifactContent", "artifactType", "fileName"),
-        "UpdateThreatModel": ("assets", "threatModelId"),
+        "CreateThreatModel": ("scopeDocs", "serviceRole", "agentSpaceId"),
+        "UpdateThreatModel": ("assets", "threatModelId", "scopeDocs"),
         "StartThreatModelJob": ("agentSpaceId", "threatModelId"),
         "BatchGetThreatModelJobs": ("agentSpaceId", "threatModelJobIds"),
         "ListThreatModelJobTasks": ("agentSpaceId", "threatModelJobId"),

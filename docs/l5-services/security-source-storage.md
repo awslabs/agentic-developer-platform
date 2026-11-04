@@ -31,3 +31,22 @@ Check the retained preparation and run state after an interruption. Reuse the
 original idempotency key while preparation is active. A failed preparation does
 not establish that a native assessment ran; inspect its cause and any run record
 before creating a new submission.
+
+Threat-model setup reads the one architecture document selected in the saved
+Security configuration through a fenced internal Product API. It retains a
+versioned source snapshot, uploads its verified bytes as a native artifact, and
+passes that artifact as `scopeDocs` when creating the persistent model. Later
+assessments update both the scope document and supporting document to the run's
+captured revision.
+
+The setup session permits artifact upload only into the selected, ADP-owned
+space. It permits passing the previously registered source role, or the exact
+role identity created by `infra/security-sources` before registration has been
+retained. Both paths constrain the target service to Security Agent. They do not
+grant wildcard role passing or change the selected connection's own permissions.
+
+An authorization failure retains the failed worker stage, an allowlisted gateway
+cause when available, and a recovery action. Provider response bodies, credentials
+and arbitrary exception messages are excluded from that diagnostic. A run blocked
+before any provider attempt can be reconciled using its original input and source
+snapshots; the worker must pass current authorization checks again.

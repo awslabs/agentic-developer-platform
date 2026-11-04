@@ -120,7 +120,14 @@ def _security_space_arn(identity: dict, reference: dict) -> str:
 
 
 def _security_setup_policy(
-    account_id: str, region: str, expires_at: datetime, intent: SetupIntent, operation: BindingOperation, reference: dict | None, owned: bool
+    account_id: str,
+    region: str,
+    expires_at: datetime,
+    intent: SetupIntent,
+    operation: BindingOperation,
+    reference: dict | None,
+    owned: bool,
+    registration: dict | None = None,
 ) -> str:
     condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
     statements = []
@@ -147,10 +154,38 @@ def _security_setup_policy(
         scoped_condition = condition
         actions = ["securityagent:BatchGetAgentSpaces"]
         if owned and operation.action in {"check", "update", "resume"}:
-            actions.extend(["securityagent:CreateThreatModel", "securityagent:ListThreatModels", "securityagent:BatchGetThreatModels"])
+            actions.extend(
+                [
+                    "securityagent:AddArtifact",
+                    "securityagent:CreateThreatModel",
+                    "securityagent:ListThreatModels",
+                    "securityagent:BatchGetThreatModels",
+                ]
+            )
         if owned and operation.action == "cleanup":
             actions.append("securityagent:DeleteAgentSpace")
     statements.append({"Effect": "Allow", "Action": actions, "Resource": resource, "Condition": scoped_condition})
+    if owned and operation.action in {"check", "update", "resume"}:
+        if registration is not None:
+            if (
+                observed_registration({"iamRoles": [registration.get("service_role")], "s3Buckets": [registration.get("bucket")]}, account_id)
+                != registration
+            ):
+                raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+            source_role = registration["service_role"]
+        else:
+            # Same deterministic identity as infra/security-sources; no wildcard
+            # PassRole when native registration has not yet been persisted.
+            scope = [intent.tenant_id, intent.product_id, intent.project_id, intent.configuration_id]
+            source_role = f"arn:aws:iam::{account_id}:role/adp/security/ADP-Security-{_digest(scope)[:16]}"
+        statements.append(
+            {
+                "Effect": "Allow",
+                "Action": ["iam:PassRole"],
+                "Resource": source_role,
+                "Condition": {**condition, "StringEquals": {"iam:PassedToService": "securityagent.amazonaws.com"}},
+            }
+        )
     if operation.action == "create" and reference is None:
         # CreateAgentSpace's tag-on-create authorization also checks TagResource.
         # The provider ID is not known yet; constrain the tag to this setup intent.
@@ -585,7 +620,12 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
             and (not owned or intent.owned_resource_receipt != binding.creation_receipt)
         ):
             raise denied
-        policy = _security_setup_policy(account_id, region, expires_at, intent, operation, reference, bool(owned))
+        registration = (
+            next((item.get("registration") for item in (binding.readiness or []) if item.get("kind") == "code_review_source_registration"), None)
+            if binding
+            else None
+        )
+        policy = _security_setup_policy(account_id, region, expires_at, intent, operation, reference, bool(owned), registration)
     verified = {
         "configuration_id": config.configuration_id,
         "configuration_revision": revision,
@@ -1087,6 +1127,19 @@ async def credential_session(
     work_authorizer: WorkAuthorizer = Depends(get_l5_work_authorizer),
 ):
     return await issue_credential_session(body, request, response, db, secrets_manager, work_authorizer)
+
+
+@router.post("/security/setup-document", operation_id="getSecuritySetupDocument")
+async def security_setup_document(
+    body: CredentialSessionRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    work_authorizer: WorkAuthorizer = Depends(get_l5_work_authorizer),
+):
+    from src.internal.l5_security_setup_source import setup_document
+
+    return await setup_document(body, request, response, db, work_authorizer)
 
 
 async def issue_credential_session(body, request, response, db, secrets_manager, work_authorizer, *, knowledge=False):
