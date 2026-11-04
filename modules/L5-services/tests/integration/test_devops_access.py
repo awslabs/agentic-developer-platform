@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from botocore.exceptions import ClientError
 
 from l5_services.adapters.devops.aws_access import AWSAccessAdapter, AccessDenied, KubernetesReader
 from l5_services.adapters.devops.spaces import SpaceAdapter, SpaceSelection
@@ -714,6 +715,46 @@ async def test_uncertain_association_without_readback_is_not_repeated(access_sce
     assert (await _verify(lifecycle, binding, selected, adapter))["reason"] == "association_outcome_unknown"
     assert native.creates_for_association == 1
     assert native.associations == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code,reason", [("AccessDeniedException", "association_readback_denied"),
+                                        ("InternalServerException", "association_readback_unavailable")])
+async def test_association_read_failure_reports_step_and_never_recreates(access_scenario, monkeypatch, caplog, code, reason):
+    sessions, lifecycle, binding, resource, adapter, provider, reader, broker_calls, iam = access_scenario
+    selected, function, logs, sessions_used = non_eks_scenario(access_scenario)
+    native = lifecycle.adapter.client
+
+    def fail(**kwargs):
+        raise ClientError({"Error": {"Code": code, "Message": "private-provider-payload"},
+                           "ResponseMetadata": {"RequestId": "request-example"}}, "GetAssociation")
+
+    monkeypatch.setattr(native, "get_association", fail)
+    assert (await _verify(lifecycle, binding, selected, adapter))["reason"] == reason
+    assert native.creates_for_association == 1
+    assert "operation=get_association" in caplog.text and "request_id=request-example" in caplog.text
+    assert "private-provider-payload" not in caplog.text and selected.role_arn not in caplog.text
+    # A subsequent absent listing cannot establish that the earlier create had no effect.
+    native.associations.clear()
+    assert (await _verify(lifecycle, binding, selected, adapter))["reason"] == "association_outcome_unknown"
+    assert native.creates_for_association == 1
+
+
+@pytest.mark.asyncio
+async def test_association_discovery_failure_is_actionable_and_does_not_create(access_scenario, monkeypatch):
+    sessions, lifecycle, binding, resource, adapter, provider, reader, broker_calls, iam = access_scenario
+    selected, function, logs, sessions_used = non_eks_scenario(access_scenario)
+    native = lifecycle.adapter.client
+
+    def fail(**kwargs):
+        raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "denied"}}, "ListAssociations")
+
+    monkeypatch.setattr(native, "list_associations", fail)
+    assert (await _verify(lifecycle, binding, selected, adapter))["reason"] == "association_discovery_denied"
+    assert native.creates_for_association == 0
+    monkeypatch.setattr(native, "list_associations", lambda **kwargs: {})
+    assert (await _verify(lifecycle, binding, selected, adapter))["reason"] == "association_discovery_incomplete"
+    assert native.creates_for_association == 0
 
 
 @pytest.mark.asyncio

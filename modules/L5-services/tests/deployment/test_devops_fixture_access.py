@@ -121,6 +121,9 @@ def test_resource_stage_discards_create_and_pins_association_passrole_and_resour
     associate = next(item for item in statements if item.get("Action") == ["aidevops:AssociateService"])
     assert associate["Resource"] == "arn:aws:aidevops:us-east-1:000000000000:agentspace/actual-space"
     assert associate["Condition"]["StringEquals"]["aidevops:ServiceType"] == "aws"
+    read = next(item for item in statements if item.get("Action") == ["aidevops:GetAssociation"])
+    assert read["Resource"] == associate["Resource"] + "/association/*"
+    assert read["Condition"] == statements[0]["Condition"]
     passing = next(item for item in statements if item.get("Action") == ["iam:PassRole"])
     assert passing["Resource"] == resources.config["fixture"]["resource_role_arn"]
     assert passing["Condition"]["StringEquals"] == {"iam:PassedToService": "aidevops.amazonaws.com"}

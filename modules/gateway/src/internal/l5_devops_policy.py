@@ -59,7 +59,13 @@ def run_policy(binding, run, expires_at):
                     "Action": ["aidevops:" + action for action in (*READ_ACTIONS, "CreateBacklogTask", "UpdateBacklogTask")],
                     "Resource": space_arn(binding),
                     "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
-                }
+                },
+                {
+                    "Effect": "Allow",
+                    "Action": "aidevops:GetAssociation",
+                    "Resource": space_arn(binding) + "/association/*",
+                    "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
+                },
             ],
         },
         separators=(",", ":"),
@@ -149,6 +155,9 @@ def resource_policy(intent, verified, expires_at, binding):
     # These reads share the exact resource and conditions. Keeping them together
     # avoids exceeding STS's 2,048-character inline session-policy limit.
     policy["Statement"][0]["Action"].extend(["aidevops:ListAssociations", "aidevops:GetAssociation"])
+    # GetAssociation authorizes BOTH the space and association resource types.
+    # The other reads in this statement support only the parent space ARN.
+    policy["Statement"][0]["Resource"] = [space_arn(binding), space_arn(binding) + "/association/*"]
     condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
     policy["Statement"].extend(
         [
@@ -172,14 +181,10 @@ def resource_policy(intent, verified, expires_at, binding):
             },
             {
                 "Effect": "Allow",
-                "Action": "lambda:GetFunction",
-                "Resource": selection.resource_arn,
-                "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
-            },
-            {
-                "Effect": "Allow",
-                "Action": "logs:FilterLogEvents",
-                "Resource": selection.telemetry_arn,
+                # These actions each support only their own service's resource
+                # ARN. Shared conditions keep this policy within STS's limit.
+                "Action": ["lambda:GetFunction", "logs:FilterLogEvents"],
+                "Resource": [selection.resource_arn, selection.telemetry_arn],
                 "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
             },
         ]

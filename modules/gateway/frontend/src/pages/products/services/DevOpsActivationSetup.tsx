@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getDevOpsBindingOperation, getDevOpsConfiguration, type Versioned } from '@/services/l5Services';
 import { consentScopeMatches, devOpsSetupDraft, expiryValid, listOwnerGrants, sameConsentScope, type ConsentPreview, type OwnerGrant } from '@/services/l5OwnerConsent';
 import { productReceipt } from '@/services/products';
+import { investigationGapAction } from '@/services/devOpsReadiness';
 import {
   activateInvestigation, activationMatches, bindingMatches, buildActivation, grantResourceConsent, listResourceBindings,
   previewResourceConsent, readResourceAccessPolicy, readResourceBinding, readVerifiedResources, readDevOpsConfigurationVersion,
@@ -271,7 +272,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
       if (request !== epoch.current) return;
       if (operation.operation_id !== check.operation!.operation_id || operation.action !== 'check' || operation.binding_id !== check.body.binding_id) throw new Error('The operation readback did not match its retained receipt.');
       retain({ ...journal, check: { ...check, operation } });
-      setMessage(`Resource verification: ${operation.state}. ${operation.gaps.length ? `Resolve: ${operation.gaps.join(', ')}.` : 'Read verified resources after success.'}`);
+      setMessage(`Resource verification: ${operation.state}. ${operation.gaps.length ? operation.gaps.map(investigationGapAction).join(' ') : 'Read verified resources after success.'}`);
     }, 'The original verification operation could not be read. Keep its receipt and try the read again.');
   }
   async function readResources() {
@@ -357,7 +358,8 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     </div>}
     {journal.check && !accessDenied && <div>
       <p>Verification request {journal.check.key}: {journal.check.operation?.state ?? journal.check.state}.</p>
-      {journal.check.operation && <><p>Operation: {journal.check.operation.operation_id}; gaps: {journal.check.operation.gaps.join(', ') || 'none reported'}.</p>
+      {journal.check.operation && <><p>Verification: {journal.check.operation.state}.</p>
+        {journal.check.operation.gaps.map(code => <p key={code}>{investigationGapAction(code)} <small>({code})</small></p>)}
         <button type="button" disabled={blocked} onClick={() => void readOperation()}>Read original resource verification</button></>}
     </div>}
     {readBack && !accessDenied && <button type="button" disabled={blocked || pending || !setupEligible} onClick={() => void readResources()}>Read verified workload references</button>}

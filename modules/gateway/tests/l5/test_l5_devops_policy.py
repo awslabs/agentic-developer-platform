@@ -50,7 +50,13 @@ def test_run_policy_is_native_space_and_deadline_bounded(selected_work, capabili
                 "Resource": "arn:aws:aidevops:us-east-1:123456789012:agentspace/space-one",
                 "Action": ["aidevops:" + action for action in (*READ_ACTIONS, "CreateBacklogTask", "UpdateBacklogTask")],
                 "Condition": {"DateLessThan": {"aws:CurrentTime": deadline.isoformat()}},
-            }
+            },
+            {
+                "Effect": "Allow",
+                "Action": "aidevops:GetAssociation",
+                "Resource": "arn:aws:aidevops:us-east-1:123456789012:agentspace/space-one/association/*",
+                "Condition": {"DateLessThan": {"aws:CurrentTime": deadline.isoformat()}},
+            },
         ],
     }
     assert all("*" not in action and action.startswith("aidevops:") for action in policy["Statement"][0]["Action"])
@@ -194,7 +200,10 @@ def test_resource_verification_fits_sts_limit_with_full_length_names(selected_wo
     statements = json.loads(policy_text)["Statement"]
     reads = statements[0]
     assert set(reads["Action"]) == {"aidevops:GetAgentSpace", "aidevops:ListGoals", "aidevops:ListAssociations", "aidevops:GetAssociation"}
-    assert reads["Resource"] == "arn:aws:aidevops:us-east-1:123456789012:agentspace/00000000-0000-0000-0000-000000000001"
+    space = "arn:aws:aidevops:us-east-1:123456789012:agentspace/00000000-0000-0000-0000-000000000001"
+    assert reads["Resource"] == [space, space + "/association/*"]
+    assert statements[-1]["Action"] == ["lambda:GetFunction", "logs:FilterLogEvents"]
+    assert statements[-1]["Resource"] == [selection["resource_arn"], selection["telemetry_arn"]]
     for statement in statements:
         assert statement["Condition"]["DateLessThan"] == {"aws:CurrentTime": deadline.isoformat()}
     assert statements[1]["Condition"]["StringEquals"]["aidevops:ServiceType"] == "aws"

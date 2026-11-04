@@ -43,6 +43,10 @@ run "workload_removes_creation_and_separates_reader" {
     condition     = local.workload_statements[0].Resource == local.space_arn && !contains(local.workload_statements[0].Action, "aidevops:UpdateGoal") && local.workload_statements[3].Condition.StringEquals["iam:PassedToService"] == "aidevops.amazonaws.com"
     error_message = "Workload access must not modify goals; passing the reader role is DevOps-only."
   }
+  assert {
+    condition     = local.workload_statements[6].Action == ["aidevops:GetAssociation"] && local.workload_statements[6].Resource == "${local.space_arn}/association/*"
+    error_message = "Association readback requires its resource type under only the selected native space."
+  }
 }
 run "foreign_lambda_is_rejected" {
   command = plan

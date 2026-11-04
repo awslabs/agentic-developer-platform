@@ -367,7 +367,10 @@ class SpaceLifecycle:
                 delegation_revision=delegation_revision, operation_id=operation_id, attempt_id=attempt_id,
                 host_account=selection.account_id, space_arn=space_arn,
                 host_client=self.adapter.client, space_id=receipt.native_space_id,
-                reconcile_only=(receipt.resource_observation or {}).get("reason") in {"association_outcome_unknown", "rechecking_current_access"},
+                reconcile_only=(receipt.resource_observation or {}).get("reason") in {
+                    "association_outcome_unknown", "rechecking_current_access", "association_readback_denied",
+                    "association_readback_unavailable", "association_discovery_denied",
+                    "association_discovery_unavailable", "association_discovery_incomplete"},
             )
             observation = {**observation, "resource_selection": asdict(resource_selection),
                            "native_space_id": receipt.native_space_id,

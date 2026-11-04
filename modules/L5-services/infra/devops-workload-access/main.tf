@@ -40,7 +40,9 @@ locals {
       Condition = { StringEquals = { "iam:PassedToService" = "aidevops.amazonaws.com" } }
     },
     { Effect = "Allow", Action = ["lambda:GetFunction"], Resource = var.lambda_arn, Condition = local.region },
-    { Effect = "Allow", Action = ["logs:FilterLogEvents"], Resource = var.log_group_arn, Condition = local.region }
+    { Effect = "Allow", Action = ["logs:FilterLogEvents"], Resource = var.log_group_arn, Condition = local.region },
+    # GetAssociation requires the parent space and this second resource type.
+    { Effect = "Allow", Action = ["aidevops:GetAssociation"], Resource = "${local.space_arn}/association/*", Condition = local.region }
   ] : statement if var.native_space_id != ""]
 }
 resource "aws_iam_role_policy" "connection" {

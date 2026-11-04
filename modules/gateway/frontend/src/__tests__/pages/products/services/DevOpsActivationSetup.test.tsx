@@ -49,6 +49,19 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('explicit DevOps resource and activation setup', () => {
+  it('shows the denied provider step and the action needed to recover verification', async () => {
+    vi.mocked(api.verifyResource).mockResolvedValue({ value: { ...operation, state: 'blocked',
+      gaps: ['association_readback_denied'] }, etag: '"2"' });
+    renderSetup(); await prepareConsent(); await click('Grant resource-verification consent');
+    vi.mocked(listOwnerGrants).mockResolvedValue({ items: [grant] });
+    await read();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Verify the workload in the retained resource consent scope.' }));
+    await click('Verify resource access');
+    expect(screen.getAllByText(/AWS denied reading the workload connection/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/aidevops:GetAssociation access to the selected agent space/).length).toBeGreaterThan(0);
+    expect(api.verifyResource).toHaveBeenCalledOnce();
+    expect(api.activateInvestigation).not.toHaveBeenCalled();
+  });
   it('performs no reads, grants, provider operations or configuration changes on mount', () => {
     renderSetup();
     expect(getDevOpsConfiguration).not.toHaveBeenCalled();

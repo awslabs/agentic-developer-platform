@@ -20,6 +20,11 @@ export function investigationReadbackMatches(value: InvestigationReadiness, conf
       && Date.parse(value.valid_until ?? '') > Date.now() && Date.parse(value.valid_until!) <= Date.parse(value.checked_at!) + 60_000));
 }
 export function investigationGapAction(code: string) {
+  if (code === 'association_discovery_denied') return 'AWS denied listing workload connections. Ask the connection administrator to verify aidevops:ListAssociations access to the selected agent space, then verify resource access again.';
+  if (code === 'association_readback_denied') return 'AWS denied reading the workload connection. Ask the connection administrator to verify aidevops:GetAssociation access to the selected agent space, then verify resource access again.';
+  if (code === 'association_discovery_unavailable' || code === 'association_discovery_incomplete') return 'ADP could not read the complete list of workload connections. Verify resource access again; if this persists, ask the platform administrator to inspect the ListAssociations failure in the DevOps worker logs.';
+  if (code === 'association_readback_unavailable') return 'ADP found the workload connection but could not verify its details. Verify resource access again; if this persists, ask the platform administrator to inspect the GetAssociation failure in the DevOps worker logs.';
+  if (code === 'association_outcome_unknown') return 'ADP could not confirm the workload connection after an interrupted setup. Ask the connection administrator to reconcile the existing association, then verify resource access again.';
   if (code === 'readiness_expired') return 'This readiness snapshot expired. Check Investigation readiness again before submitting.';
   if (code === 'integration_not_ready') return 'Review the selected integration and its current provider access in Setup. Resolve its reported connection or event support gaps, then check Investigation readiness again.';
   if (code === 'binding_or_delegation_unavailable') return 'Refresh the selected binding and resolve its setup gaps. The Product owner can then review execution consent for the current binding.';
