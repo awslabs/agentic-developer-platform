@@ -266,7 +266,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     }
   }
 
-  const accepts = (kind: string) => !section || (section === 'basic' ? ['repository', 'tracker', 'document'] : ['environment', 'pipeline', 'support']).includes(kind);
+  const accepts = (kind: string) => !section || (section === 'basic' ? ['repository', 'tracker', 'document'] : ['environment', 'pipeline', 'ci_job', 'support']).includes(kind);
   const hasAdapter = (kind: string) => sources.some((source) => source.capabilities.includes(kind));
 
   async function prepareRepository(source: ProductSource, resource: SourceResource) {
@@ -381,7 +381,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
         {availableResources.length > 0 && <label>Search {selected.resource_cursor ? 'loaded ' : ''}sources<input type="search" placeholder="Source name" disabled={busy || !!pending.current} value={resourceQuery} onChange={event => { setResourceQuery(event.target.value); setResourcePage(0); }} /></label>}
         {availableResources.length > 0 && !filteredResources.length && <p>No loaded sources match your search.{selected.resource_cursor && ' Load more sources to continue searching.'}</p>}
         {visibleResources.map((resource) => <div role="group" aria-label={`${resource.kind}: ${resource.name}`} className="product-source-resource" key={`${resource.kind}:${resource.namespace}:${resource.native_id}:${resource.source_revision}`}>
-          <div className="product-resource-heading"><strong>{resource.name}</strong><span className="product-muted">{resource.kind}</span></div>
+          <div className="product-resource-heading"><strong>{resource.name}</strong><span className="product-muted">{resource.kind === 'ci_job' ? 'Jenkins job' : resource.kind}</span></div>
           {resource.verified_environment && <p>Verified account {resource.verified_environment.account_id} · role {resource.verified_environment.role_ref} · regions {resource.verified_environment.regions.join(', ')}</p>}
           {resource.kind === 'environment' && <>
             <label>Environment name <input value={environmentName} onChange={(event) => setEnvironmentName(event.target.value)} /></label>
@@ -389,7 +389,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
               {(['development', 'test', 'staging', 'production', 'other'] as const).map((kind) => <option key={kind} value={kind}>{kind}</option>)}
             </select></label>
           </>}
-          {accepts(resource.kind) && <button type="button" disabled={busy || !!pending.current || isLinked(selected, resource) || (resource.kind === 'environment' && !environmentName.trim())} onClick={() => void choose(selected, resource)}>{isLinked(selected, resource) ? 'Linked' : `Link ${resource.kind} to project`}</button>}
+          {accepts(resource.kind) && <button type="button" disabled={busy || !!pending.current || isLinked(selected, resource) || (resource.kind === 'environment' && !environmentName.trim())} onClick={() => void choose(selected, resource)}>{isLinked(selected, resource) ? 'Linked' : `Link ${resource.kind === 'ci_job' ? 'Jenkins job' : resource.kind} to project`}</button>}
           {resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
             <button type="button" disabled={busy || !!pending.current} onClick={event => { workflowButton.current = event.currentTarget; inspectPipelines(resource); }}>Browse workflows</button>}
           {section !== 'advanced' && resource.kind === 'repository' && selected.connection_ref.kind === 'github_installation' &&
@@ -421,7 +421,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     </div>)}
     {coverage === 'ready' && nextCursor && <button type="button" disabled={busy} onClick={() => void moreConnections()}>More connections</button>}
     {coverage === 'ready' && nextCursor && <p>Other connections may have additional adapters; load them to check coverage.</p>}
-    {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
+    {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && !hasAdapter('ci_job') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
     {section !== 'basic' && coverage === 'ready' && !nextCursor && !hasAdapter('support') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
     {repositoryPreview && <div aria-label="Repository creation preview">
       <p>Owner ID {repositoryPreview.plan.owner_native_id} · {repositoryPreview.plan.name} · {repositoryPreview.plan.visibility}</p>

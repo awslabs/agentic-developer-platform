@@ -116,7 +116,7 @@ async def resolve_profile_discovery_work(
         or binding.unlinked_at is not None
         or binding.generation != generations[receipt["index"]]
         or binding.status != "healthy"
-        or binding.provider not in ("github", "jira", "atlassian-mcp")
+        or binding.provider not in ("github", "jira", "atlassian-mcp", "jenkins")
         or not isinstance(source_revisions[receipt["index"]], str)
         or not source_revisions[receipt["index"]]
         or (binding.observed or {}).get("source_revision") != source_revisions[receipt["index"]]
@@ -155,6 +155,46 @@ async def resolve_profile_discovery_work(
         "cursor": body.cursor,
         "limit": PAGE_LIMIT,
     }
+
+
+@router.post("/jenkins-page", operation_id="readProfileJenkinsPage")
+async def read_profile_jenkins_page(body: ResolveProfileWork, request: Request, db: AsyncSession = Depends(get_db)):
+    from src.auth.vault_routes import get_secrets_manager
+    from src.product_onboarding.jenkins import read_jenkins, selection
+
+    work = await resolve_profile_discovery_work(body, request, db)
+    binding = await db.get(ProductSourceBinding, (body.tenant_id, body.binding_id), populate_existing=True)
+    if (
+        work["provider"] != "jenkins"
+        or body.cursor != ""
+        or work["installation"]
+        or binding.kind != "ci_job"
+        or not selection(binding.namespace, binding.native_id)
+        or not isinstance((binding.observed or {}).get("credential_version"), str)
+        or not binding.observed["credential_version"]
+    ):
+        _refuse()
+    pinned_selection = selection_pin(binding)
+    credential = await db.get(UserCredential, work["connection_id"], populate_existing=True)
+    try:
+        data, _ = await read_jenkins(
+            credential,
+            get_secrets_manager(),
+            name=binding.native_id,
+            expected_version=binding.observed["credential_version"],
+        )
+    except HTTPException:
+        _refuse()
+    await db.rollback()
+    db.expire_all()
+    if await resolve_profile_discovery_work(body, request, db) != work:
+        _refuse()
+    binding = await db.get(ProductSourceBinding, (body.tenant_id, body.binding_id), populate_existing=True)
+    if binding is None or selection_pin(binding) != pinned_selection:
+        _refuse()
+    # Preserve the native job object in the envelope expected by the upstream
+    # discovery helper. No parent inventory or sibling reads are authorized.
+    return {"contract_version": 1, "work": work, "data": {"jobs": [data]}}
 
 
 @router.post("/github-page", operation_id="readProfileGithubPage")

@@ -292,6 +292,9 @@ func newProfileBroker(address, region string) (*profileBroker, error) {
 }
 
 func (broker *profileBroker) read(ctx context.Context, input profileJob) (discoveryPage, error) {
+	if input.Provider == "jenkins" {
+		return broker.readJenkins(ctx, input)
+	}
 	if input.Provider != "github" && input.Provider != "jira" || input.TenantID == "" || input.ProductID == "" || input.ProjectID == "" || input.OperationID == "" || input.AttemptID == "" || input.BindingID == "" || input.Limit != 100 || len(input.Cursor) > 512 {
 		return discoveryPage{}, errInvalidPage
 	}

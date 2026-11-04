@@ -128,8 +128,13 @@ async def authorized_connections(db, actor):
         )
     for credential in credentials:
         provider = credential.provider or credential.service
-        if provider not in ("gitlab", "github", "aws", "jira"):
+        if provider not in ("gitlab", "github", "aws", "jira", "jenkins"):
             continue
+        if provider == "jenkins":
+            from src.product_onboarding.discovery import connector_enabled
+
+            if credential.credential_type != "basic_auth" or not await connector_enabled(db, actor.org_id):
+                continue
         expiry = credential.expires_at
         if expiry is not None and expiry.replace(tzinfo=expiry.tzinfo or UTC) <= utcnow():
             continue
@@ -140,7 +145,13 @@ async def authorized_connections(db, actor):
                     "provider": provider,
                     "label": safe_name(credential.label) or "[unavailable]",
                     "health": "unverified",
-                    "capabilities": ["environment"] if provider == "aws" else ["tracker"] if provider == "jira" else ["repository"],
+                    "capabilities": ["ci_job"]
+                    if provider == "jenkins"
+                    else ["environment"]
+                    if provider == "aws"
+                    else ["tracker"]
+                    if provider == "jira"
+                    else ["repository"],
                 },
                 credential,
             )

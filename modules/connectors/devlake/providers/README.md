@@ -86,4 +86,55 @@ The suite fetches the locked source, verifies/applies all patches and executes
 real extracted helper calls against local HTTP fixtures. It does not start real
 provider servers or contact an ADP deployment.
 
-Production API staging includes this package and `cmd/connector-api/expanded.go` maps it into the existing discovery dispatch. The test runner uses that same staging path. Served Gateway/Profile integration remains #9449 after #9437.
+Production API staging includes this package and `cmd/connector-api/expanded.go`
+maps it into the existing discovery dispatch. The test runner uses that same
+staging path. The shared served prerequisite permits #9449 provider integration
+to proceed alongside the remaining #9437 campaign repair.
+
+## Jenkins selected-job Profile slice
+
+The served `/v1/profile-discovery` path now supports an explicitly selected
+Jenkins job. The existing `POST /auth/credentials` interface accepts
+`service: jenkins`, `credential_type: basic_auth` and a JSON string in `value`
+containing `url`, `username` and `token`. This uses the native vault's opaque
+secret-value convention; the provider is inferred from `service`. The registered URL
+must be HTTPS and may include a Jenkins context path. No credential is sent to
+Go or written to a second store.
+
+Use the existing Profile binding API with `provider: jenkins`, `kind: ci_job`,
+the full job name as `native_id` and its parent folder as `namespace` (`/` for
+a root job). Verify that binding, then run the onboarding session's discovery
+with `adapter: devlake` and apply its source enrichment. The result is a typed
+source reference in `configuration.advanced.pipelines`; it proves job identity,
+not a successful build or deployment. Frontend source types accept this kind;
+an unbound Jenkins inventory picker remains future #9449 work.
+
+Verification and discovery read only that exact encoded job path. The broker
+uses the secret version observed during verification and checks it again around
+the read. It resolves persisted operation authority before the read and rechecks
+the actor, binding, connection and selection afterward. Master flag and tenant
+admission gate the path. Registered workload permission must cover
+`/internal/v1/profile-discovery/resolve` and `/jenkins-page` callbacks.
+
+The callback returns only the selected native job's `fullName`, `name` and
+`_class`, wrapped in the `jobs` envelope expected by DevLake. Go then invokes the
+existing extracted Jenkins helper and returns one complete observation page.
+It accepts no continuation or caller-selected endpoint. FreeStyleProject and
+WorkflowJob are supported; parent inventory, folder selection and multibranch
+qualification remain outside this slice. Other expanded providers still require
+their served Profile integration.
+
+Run the actual Gateway → Go executable → Gateway broker → controlled Jenkins
+transport test using the same production source staging:
+
+```sh
+DEVLAKE_PROFILE_PYTEST=/path/to/gateway-test-environment/bin/pytest \
+  modules/connectors/devlake/scripts/test-providers.sh
+```
+
+The optional test creates local HTTPS callback and workload-identity fixtures,
+then exercises real Profile binding/verification/discovery/application/readback.
+It checks exact folder encoding, unavailable Go without native fallback, revoked
+work before provider access, provider failure and sibling substitution. It
+creates no live provider, cloud credential or deployment. Live qualification,
+remaining providers and collection-worker integration remain #9449 work.

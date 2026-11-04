@@ -30,7 +30,7 @@ from src.shared.services.secrets_manager import SecretsManagerHelper
 
 router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}", tags=["products"])
 bindings_router = APIRouter(prefix="/bindings")
-KINDS = Literal["repository", "tracker", "document", "environment", "pipeline", "support", "communication", "finance"]
+KINDS = Literal["repository", "tracker", "document", "environment", "pipeline", "ci_job", "support", "communication", "finance"]
 
 
 class ConnectionRef(BaseModel):
@@ -67,6 +67,16 @@ class BindingInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_selection(self):
+        if self.provider == "jenkins" or self.kind == "ci_job":
+            from src.product_onboarding.jenkins import selection
+
+            if (
+                self.provider != "jenkins"
+                or self.kind != "ci_job"
+                or self.connection_ref.kind != "credential"
+                or not selection(self.namespace, self.native_id)
+            ):
+                raise ValueError("Jenkins selection requires its parent folder and full job name")
         if self.kind == "environment" and self.environment is None:
             raise ValueError("environment selection requires environment metadata")
         if self.kind == "pipeline" and (not self.repository_id or not self.source_revision):
@@ -82,6 +92,11 @@ class BindingInput(BaseModel):
 async def connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, *, lock=False):
     if actor.account_type != "human":
         return None
+    if binding.provider == "jenkins":
+        from src.product_onboarding.discovery import connector_enabled
+
+        if binding.kind != "ci_job" or not await connector_enabled(db, actor.org_id, lock=lock):
+            return None
     actor = await connection_actor(db, actor)
     if actor is None:
         return None
@@ -196,6 +211,7 @@ _SOURCE_CHECKS = {
     "document": "documents",
     "environment": "environment",
     "pipeline": "pipeline",
+    "ci_job": "pipeline",
 }
 
 

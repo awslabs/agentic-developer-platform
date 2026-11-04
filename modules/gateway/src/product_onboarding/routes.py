@@ -619,7 +619,7 @@ async def discover_sources(
         bindings.append(binding)
         if request.adapter == "devlake":
             connection = await collection_connection_access(db, actor, binding, product_id)
-            if connection is None or binding.provider not in ("github", "atlassian-mcp"):
+            if connection is None or binding.provider not in ("github", "atlassian-mcp", "jenkins"):
                 raise HTTPException(404, detail={"code": "not_found"})
             source_revision = (binding.observed or {}).get("source_revision")
             if binding_view(binding, True)["status"] != "healthy" or not isinstance(source_revision, str) or not source_revision:

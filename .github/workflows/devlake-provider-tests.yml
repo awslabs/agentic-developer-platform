@@ -11,6 +11,19 @@ on:
       - 'modules/connectors/devlake/scripts/build.sh'
       - 'modules/connectors/devlake/scripts/test-providers.sh'
       - 'modules/connectors/devlake/scripts/test-discovery.sh'
+      - 'modules/gateway/src/product_onboarding/**'
+      - 'modules/gateway/src/products/**'
+      - 'modules/gateway/src/internal/profile_discovery_authority.py'
+      - 'modules/gateway/src/internal/connector_source_broker.py'
+      - 'modules/gateway/src/internal/auth_deps.py'
+      - 'modules/gateway/src/internal/service_authorization.py'
+      - 'modules/gateway/tests/products/**'
+      - 'modules/gateway/tests/conftest.py'
+      - 'modules/gateway/tests/sqlite_schema.py'
+      - 'modules/gateway/pyproject.toml'
+      - 'modules/L5-services/pyproject.toml'
+      - 'libs/python/adp-common/pyproject.toml'
+      - '.github/actions/setup-gateway-python/**'
       - '.github/workflows/devlake-provider-tests.yml'
   workflow_dispatch:
 
@@ -29,6 +42,7 @@ jobs:
     env:
       GOMAXPROCS: '2'
       GOFLAGS: '-p=2'
+      AWS_EC2_METADATA_DISABLED: 'true'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,8 +51,6 @@ jobs:
         with:
           go-version: '1.26.0'
           cache: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Exercise extracted providers through isolated HTTP fixtures
-        run: modules/connectors/devlake/scripts/test-providers.sh
+      - uses: ./.github/actions/setup-gateway-python
+      - name: Exercise extracted providers and served Profile discovery
+        run: DEVLAKE_PROFILE_PYTEST="$(command -v pytest)" modules/connectors/devlake/scripts/test-providers.sh

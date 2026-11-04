@@ -12,6 +12,7 @@ DESTINATIONS = {
     ("github", "repository"): "/configuration/basic/repositories",
     ("jira", "tracker"): "/configuration/basic/trackers",
     ("atlassian-mcp", "tracker"): "/configuration/basic/trackers",
+    ("jenkins", "ci_job"): "/configuration/advanced/pipelines",
 }
 
 
@@ -47,7 +48,10 @@ async def selected_source_fact(db, actor, binding, item, coverage):
     revision = candidate["source_revision"]
     if not OBSERVATION_REVISION.fullmatch(revision):
         return None
-    digest = hashlib.sha256("\x00".join((candidate["kind"], candidate["namespace"], candidate["native_id"], candidate["name"])).encode()).hexdigest()
+    fields = (candidate["kind"], candidate["namespace"], candidate["native_id"], candidate["name"])
+    if candidate["kind"] == "ci_job":
+        fields += (candidate["full_name"],)
+    digest = hashlib.sha256("\x00".join(fields).encode()).hexdigest()
     if revision != f"observation-sha256:{digest}":
         return None
     if binding.provider == "atlassian-mcp":
@@ -90,9 +94,7 @@ def source_changes(configuration, provenance, facts):
     for fact in facts:
         path = fact["field_path"]
         reference = RecordRef.model_validate(fact["value"]).model_dump()
-        if path not in proposed or path != DESTINATIONS.get(
-            ("github" if reference["record_type"] == "repository" else "jira", reference["record_type"])
-        ):
+        if path not in proposed or path != {kind: target for (_, kind), target in DESTINATIONS.items()}.get(reference["record_type"]):
             raise ValueError("unsupported source fact")
         proposed[path].append((fact, reference))
     updated = {**configuration}

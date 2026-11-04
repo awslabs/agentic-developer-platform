@@ -125,7 +125,7 @@ def configured_devlake():
 
 async def discover_devlake_page(db, actor, binding, connection, page, limit, operation):
     config = configured_devlake()
-    if config is None or binding.provider not in ("github", "atlassian-mcp") or limit != PAGE_LIMIT:
+    if config is None or binding.provider not in ("github", "atlassian-mcp", "jenkins") or limit != PAGE_LIMIT:
         return [], None, "unavailable"
     cursor = "" if type(page) is int and page == 1 else page.get("cursor") if isinstance(page, dict) else None
     if cursor is None or not valid_page(page, binding):
@@ -139,7 +139,7 @@ async def discover_devlake_page(db, actor, binding, connection, page, limit, ope
         "binding_id": binding.id,
         "cursor": cursor,
         "limit": limit,
-        "provider": "jira" if binding.provider == "atlassian-mcp" else "github",
+        "provider": "jira" if binding.provider == "atlassian-mcp" else binding.provider,
     }
     try:
         async with httpx.AsyncClient(timeout=25, follow_redirects=False, trust_env=False) as client:
@@ -160,7 +160,7 @@ async def discover_devlake_page(db, actor, binding, connection, page, limit, ope
             or any(
                 safe_candidate(item) is None
                 or item["namespace"] != binding.namespace
-                or item["kind"] != ("tracker" if body["provider"] == "jira" else "repository")
+                or item["kind"] != {"jira": "tracker", "github": "repository", "jenkins": "ci_job"}[body["provider"]]
                 or item.get("provenance") != "observation_only"
                 for item in resources
             )
@@ -171,7 +171,7 @@ async def discover_devlake_page(db, actor, binding, connection, page, limit, ope
         return [], None, "unavailable"
 
 
-RESOURCE_KINDS = {"repository", "tracker", "document", "environment", "pipeline", "support", "communication", "finance"}
+RESOURCE_KINDS = {"repository", "tracker", "document", "environment", "pipeline", "ci_job", "support", "communication", "finance"}
 
 
 def safe_candidate(resource):
@@ -199,6 +199,10 @@ def safe_candidate(resource):
         branch = safe_name(resource["default_branch"])
         if branch:
             candidate["default_branch"] = branch
+    if resource.get("kind") == "ci_job":
+        if not safe_native(resource.get("full_name")) or resource["full_name"] != resource["native_id"]:
+            return None
+        candidate["full_name"] = resource["full_name"]
     return candidate
 
 
@@ -256,6 +260,8 @@ def binding_fence(binding):
 
 
 def valid_cursor(cursor, binding):
+    if binding.provider == "jenkins":
+        return False  # This first integration enriches one explicit selected job.
     if CURSOR_PATTERN.fullmatch(cursor):
         return True
     token = re.fullmatch(r"v1:jira:100:t([1-9][0-9]{0,5})\.([A-Za-z0-9_-]{2,256})", cursor)

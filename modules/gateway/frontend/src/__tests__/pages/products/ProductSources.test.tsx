@@ -38,6 +38,17 @@ beforeEach(() => {
 const renderPicker = () => render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} /></MemoryRouter>);
 
 describe('Product sources', () => {
+  it('recognizes a registered Jenkins job capability in the advanced section', async () => {
+    const jenkins: ProductSource = {
+      connection_ref: { kind: 'credential', id: 'jenkins-connection' }, provider: 'jenkins',
+      label: 'Existing Jenkins', health: 'unverified', coverage: 'unavailable', capabilities: ['ci_job'],
+    };
+    vi.mocked(listProductSources).mockResolvedValue({ items: [jenkins], next_cursor: null });
+    render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} section="advanced" /></MemoryRouter>);
+    await screen.findByRole('button', { name: /Browse Existing Jenkins/ });
+    expect(screen.queryByText(/Pipeline selection unavailable/)).not.toBeInTheDocument();
+  });
+
   it('shows one delivery home row and the planning caveat for two bound GitHub repositories', async () => {
     vi.mocked(listSourceBindings).mockResolvedValue({ items: [
       { id: 'binding-one', project_id: 'project-1', status: 'healthy', selection: { kind: 'repository', provider: 'github', namespace: 'github', native_id: '101' } },
