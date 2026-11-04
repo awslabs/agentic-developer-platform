@@ -1,4 +1,4 @@
-import type { SecurityResult } from '@/services/l5Services';
+import type { SecurityFindingLocation, SecurityResult } from '@/services/l5Services';
 import './securityWorkspace.css';
 
 export const securityCapabilityName = (capability?: string) => capability === 'threat_model' ? 'Threat modeling'
@@ -22,6 +22,9 @@ export const securityResultName = (result: SecurityResult) => {
 
 const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, informational: 4 };
 export const securitySeverityRank = (severity: string) => severityOrder[severity.toLowerCase()] ?? 5;
+
+export const securityLocationLabel = (location: SecurityFindingLocation) => typeof location === 'string' ? location
+  : `${location.filePath}:${location.lineStart}${location.lineEnd && location.lineEnd !== location.lineStart ? `–${location.lineEnd}` : ''}`;
 
 export function SecurityBadge({ value }: { value: string }) {
   const normalized = value.toLowerCase();

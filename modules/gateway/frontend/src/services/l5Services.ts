@@ -535,6 +535,8 @@ export interface SecurityResult {
   publication_id?: string;
 }
 
+export type SecurityFindingLocation = string | { filePath: string; lineStart: number; lineEnd?: number };
+
 export interface SecurityFinding {
   finding_id: string;
   native_id: string;
@@ -544,7 +546,7 @@ export interface SecurityFinding {
   validation: 'candidate' | 'supported' | 'contradicted' | 'unverified';
   source_refs: RecordReference[];
   evidence: { artifact_id: string; version: string }[];
-  locations: string[];
+  locations: SecurityFindingLocation[];
   assumptions: string[];
   mitigations: string[];
 }

@@ -338,4 +338,15 @@ describe('Security results', () => {
     expect(screen.getByText('Coverage is incomplete or unknown. Review the findings, but do not treat unchecked sources as clean.')).toBeVisible();
   });
 
+  it('renders native code locations as file and line references instead of React objects', async () => {
+    vi.mocked(getSecurityResult).mockResolvedValue({ ...partial, coverage_mode: 'full_snapshot' });
+    vi.mocked(listSecurityFindings).mockResolvedValue({ items: [{ ...finding, kind: 'static_finding',
+      locations: [{ filePath: 'src/auth.ts', lineStart: 21, lineEnd: 29 }] }] });
+    mount(); await selectResult();
+    await userEvent.click(await screen.findByRole('button', { name: /Review access to source.*src\/auth.ts:21–29/ }));
+    const detail = await screen.findByLabelText('Finding detail');
+    expect(within(detail).getByText(/Locations: src\/auth.ts:21–29/)).toBeInTheDocument();
+    expect(screen.queryByText(/\[object Object\]/)).not.toBeInTheDocument();
+  });
+
 });

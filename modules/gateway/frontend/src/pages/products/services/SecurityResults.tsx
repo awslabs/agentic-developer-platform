@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { compareSecurityResults, getSecurityPublication, getSecurityResult, listSecurityFindings, listSecurityResults, listSecurityTriage, retrySecurityPublication, setSecurityTriage, matchesSecurityScope, type SecurityComparison, type SecurityConfiguration, type SecurityFinding, type SecurityPublication, type SecurityResult, type SecurityTriage, type SecurityTriageInput, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
-import { SecurityBadge, securityDate, securityResultName, securitySeverityRank } from './SecurityPresentation';
+import { SecurityBadge, securityDate, securityResultName, securitySeverityRank, securityLocationLabel } from './SecurityPresentation';
 import { ServiceDisclosure } from './L5ServiceJourney';
 
 interface Props { productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void }
@@ -260,7 +260,7 @@ export default function SecurityResults({ productId, projectId, configuration, o
         <div className="security-panel-heading"><div><h3>Findings to review</h3><p>{findings.length} loaded{findingCursor ? ' · more findings available' : ''}. Candidate threats need independent validation.</p></div></div>
         <div className="security-list security-finding-list" aria-label="Finding list">
           {[...findings].sort((a, b) => securitySeverityRank(a.provider_severity) - securitySeverityRank(b.provider_severity)).map(item => <button type="button" className="security-list-row" key={item.finding_id} aria-pressed={findingId === item.finding_id} onClick={() => void inspectFinding(item.finding_id)}>
-            <span><strong>{item.claim}</strong><small>{item.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} · {item.locations[0] || 'See source evidence'}</small></span><SecurityBadge value={item.provider_severity} />
+            <span><strong>{item.claim}</strong><small>{item.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} · {item.locations[0] ? securityLocationLabel(item.locations[0]) : 'See source evidence'}</small></span><SecurityBadge value={item.provider_severity} />
           </button>)}
         </div>
         <ServiceDisclosure title="Select finding by reference">
@@ -279,7 +279,7 @@ export default function SecurityResults({ productId, projectId, configuration, o
           <ServiceDisclosure title="Finding evidence" hint="Locations, source references and provider identifiers"><div className="security-technical">
           <p>{finding.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} {finding.finding_id} (native {finding.native_id}): {finding.claim}</p>
           <p>Source revisions: {finding.source_refs.map(label).join('; ') || 'Unavailable'}</p>
-          <p>Locations: {finding.locations.join('; ') || 'Unavailable'}; evidence: {finding.evidence.map(item => `${item.artifact_id} (revision ${item.version})`).join('; ') || 'Unavailable'}</p>
+          <p>Locations: {finding.locations.map(securityLocationLabel).join('; ') || 'Unavailable'}; evidence: {finding.evidence.map(item => `${item.artifact_id} (revision ${item.version})`).join('; ') || 'Unavailable'}</p>
           <p>Assumptions: {finding.assumptions.join('; ') || 'None recorded'}; mitigations: {finding.mitigations.join('; ') || 'None recorded'}</p>
           </div></ServiceDisclosure>
           <h4>Review decision</h4>
