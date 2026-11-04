@@ -588,3 +588,32 @@ run "reject_foreign_deployment_principal" {
   }
   expect_failures = [aws_eks_access_entry.deployment]
 }
+
+run "qualification_has_independent_shared_resources" {
+  command = plan
+  variables {
+    qualification_run_id         = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+    manager_activation_enabled   = false
+    runtime_iam_policies_enabled = false
+  }
+  assert {
+    condition = (
+      endswith(aws_s3_bucket.cache.bucket, "-q-4ed14edcf4c34e42") &&
+      endswith(aws_security_group.cache_endpoint.name, "-q-4ed14edcf4c34e42") &&
+      aws_iam_role.reconciler.name == "adp-test-gitlab-runners-reconciler-q-4ed14edcf4c34e42" &&
+      length(aws_eks_access_entry.deployment) == 0 &&
+      length(helm_release.manager) == 0 &&
+      length(terraform_data.qualification_scope) == 1
+    )
+    error_message = "Qualification must own distinct shared resources without taking the production EKS access entry or activating managers."
+  }
+}
+
+run "qualification_cannot_own_shared_eks_entry" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+    deployment_role_arn  = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
+  }
+  expect_failures = [terraform_data.qualification_scope]
+}

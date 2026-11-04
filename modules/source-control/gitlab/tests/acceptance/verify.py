@@ -820,7 +820,12 @@ def live_ec01_readback(fixtures, evidence, *, aws, gitlab):
     registrations = evidence["ec01"]["registrations"]
     secrets = aws.client("secretsmanager").get_paginator("list_secrets").paginate(
         Filters=[{"Key": "name", "Values": ["adp/dev/gitlab-runner/"]}])
-    names = [secret["Name"] for page in secrets for secret in page["SecretList"]]
+    # The independent fixture stack must coexist with production registrations.
+    # Still inspect the complete provider inventory and reject an unexpected
+    # token in either owned fixture group; unrelated groups are outside teardown.
+    owned_names = {f"adp/dev/gitlab-runner/{fixtures[key]}" for key in ("group_a", "group_b")}
+    names = [secret["Name"] for page in secrets for secret in page["SecretList"]
+             if secret["Name"] in owned_names]
     require(len(names) == len(registrations)
             and set(names) == {row["token_secret_name"] for row in registrations}, "live_token_inventory_wrong")
     for row in registrations:

@@ -308,7 +308,7 @@ def test_ec01_receipts_fail_closed(sample, change, reason):
 
 
 @pytest.mark.parametrize("mutation,reason", [
-    ("none", None), ("extra_secret", "live_token_inventory_wrong"),
+    ("none", None), ("unrelated_product", None), ("extra_secret", "live_token_inventory_wrong"),
     ("wrong_group", "live_runner_scope_wrong"), ("instance_runner", "live_instance_runner_scope_wrong"),
 ])
 def test_ec01_live_provider_inventory_matches_receipts(sample, mutation, reason):
@@ -317,6 +317,8 @@ def test_ec01_live_provider_inventory_matches_receipts(sample, mutation, reason)
     runner = {"id": 42, "runner_type": "group_type", "locked": True, "run_untagged": False,
               "groups": [{"id": 10}]}
     instance_runners = []
+    if mutation == "unrelated_product":
+        secrets.append({"Name": "adp/dev/gitlab-runner/37"})
     if mutation == "extra_secret":
         secrets.append({"Name": "adp/dev/gitlab-runner/20"})
     if mutation == "wrong_group":

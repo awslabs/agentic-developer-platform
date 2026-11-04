@@ -13,7 +13,7 @@ data "aws_lb" "gitlab" {
 }
 
 resource "aws_security_group" "cache_endpoint" {
-  name   = "adp-${var.environment}-gitlab-runner-cache-endpoint"
+  name   = "adp-${var.environment}-gitlab-runner-cache-endpoint${local.qualification_suffix}"
   vpc_id = data.terraform_remote_state.platform.outputs.vpc_id
   tags   = { Component = "gitlab-runner-cache", Environment = var.environment }
 }
