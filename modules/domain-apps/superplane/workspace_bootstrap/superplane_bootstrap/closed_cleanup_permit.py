@@ -158,7 +158,9 @@ def object_scope(permit):
             "revoked",
         }:
             deletes[key] = copy.deepcopy(progress[spec["key"]]["identity"])
-    for component in qualified.get("inherited_components", progress["components"]).values():
+    for component in qualified.get(
+        "inherited_components", progress["components"]
+    ).values():
         body = component["desired"]
         metadata = body["metadata"]
         reads[

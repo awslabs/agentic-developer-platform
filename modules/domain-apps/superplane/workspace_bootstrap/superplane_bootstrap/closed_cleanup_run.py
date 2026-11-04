@@ -34,7 +34,9 @@ def committed_result(
                 require(current["phase"] == "revoked")
                 if spec["kind"] == "kubernetes":
                     require(kube.observe(spec) is None)
-        for key, component in qualified.get("inherited_components", progress["components"]).items():
+        for key, component in qualified.get(
+            "inherited_components", progress["components"]
+        ).items():
             observed = read_component(component["desired"])
             require(isinstance(observed, dict) and component_key(observed) == key)
             require(
