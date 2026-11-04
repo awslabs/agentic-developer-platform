@@ -86,6 +86,51 @@ async def test_replayed_and_overlapping_provider_intervals_charge_only_uncovered
 
 
 @pytest.mark.asyncio
+async def test_contiguous_observations_extend_one_row_per_hour_instead_of_adding_a_row_each_pass(usage_database):
+    """#9548: a 7-second observation cadence must not create a row per pass. Contiguous, same-rate
+    intervals extend the latest unreconciled row up to one hour; the charge stays exact."""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    async with usage_database() as db:
+        cursor = start
+        for _ in range(600):  # 70 minutes of 7-second passes
+            assert await record_interval(db, "instance", cursor, cursor + timedelta(seconds=7), ".12", "policy:p1:.12") == 1
+            cursor += timedelta(seconds=7)
+        await db.commit()
+    async with usage_database() as db:
+        rows = list((await db.scalars(select(DevBoxUsage).where(DevBoxUsage.resource_id == "instance").order_by(DevBoxUsage.interval_start))).all())
+        assert len(rows) == 2
+        assert rows[0].interval_start == start.replace(tzinfo=None)
+        assert rows[0].interval_end == rows[1].interval_start
+        assert rows[1].interval_end == (start + timedelta(seconds=4200)).replace(tzinfo=None)
+        assert all((row.interval_end - row.interval_start) <= timedelta(hours=1) for row in rows)
+        assert sum((row.cost_usd for row in rows), Decimal(0)) == (Decimal("4200") / Decimal("3600") * Decimal(".12")).quantize(Decimal("0.000001"))
+
+
+@pytest.mark.asyncio
+async def test_rate_changes_gaps_and_reconciled_rows_start_a_new_row(usage_database):
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    async with usage_database() as db:
+        assert await record_interval(db, "disk", start, start + timedelta(minutes=10), ".001", "policy:p1:.001") == 1
+        # same rate, contiguous: extended
+        assert await record_interval(db, "disk", start + timedelta(minutes=10), start + timedelta(minutes=20), ".001", "policy:p1:.001") == 1
+        # rate change: new row
+        assert await record_interval(db, "disk", start + timedelta(minutes=20), start + timedelta(minutes=30), ".002", "policy:p1:.002") == 1
+        # gap: new row
+        assert await record_interval(db, "disk", start + timedelta(minutes=40), start + timedelta(minutes=50), ".002", "policy:p1:.002") == 1
+        await db.commit()
+    async with usage_database() as db:
+        rows = list((await db.scalars(select(DevBoxUsage).where(DevBoxUsage.resource_id == "disk").order_by(DevBoxUsage.interval_start))).all())
+        assert [(row.interval_start.minute, row.interval_end.minute) for row in rows] == [(0, 20), (20, 30), (40, 50)]
+        rows[-1].reconciled = True
+        await db.commit()
+    async with usage_database() as db:
+        # a reconciled row is never extended
+        assert await record_interval(db, "disk", start + timedelta(minutes=50), start + timedelta(minutes=55), ".002", "policy:p1:.002") == 1
+        rows = list((await db.scalars(select(DevBoxUsage).where(DevBoxUsage.resource_id == "disk").order_by(DevBoxUsage.interval_start))).all())
+        assert len(rows) == 4 and rows[-1].reconciled is False and rows[-1].interval_start.minute == 50
+
+
+@pytest.mark.asyncio
 async def test_unknown_or_deleted_resource_never_produces_estimated_charge(usage_database):
     start = datetime(2026, 1, 1, tzinfo=UTC)
     async with usage_database() as db:
