@@ -178,7 +178,7 @@ def selected(monkeypatch):
                         "agentSpaceId": space["record_id"],
                         "threatModelId": model["record_id"],
                         "threatModelJobId": reference["threat_model_job_id"],
-                        "documents": [{"artifactId": reference["artifact_id"]}],
+                        "scopeDocs": [{"artifactId": reference["artifact_id"]}],
                         "status": "COMPLETED",
                     }
                 ]
@@ -193,14 +193,14 @@ def selected(monkeypatch):
         def list_threat_model_jobs(self, **kwargs):
             return {
                 "threatModelJobSummaries": [
-                    {"agentSpaceId": space["record_id"], "threatModelId": model["record_id"], "threatModelJobId": reference["threat_model_job_id"]}
+                    {"threatModelId": model["record_id"], "threatModelJobId": reference["threat_model_job_id"]}
                 ]
             }
 
         def batch_get_code_review_jobs(self, **kwargs):
             return {
                 "codeReviewJobs": [
-                    {"agentSpaceId": space["record_id"], "codeReviewId": "review-example", "codeReviewJobId": "job-example", "status": "COMPLETED"}
+                    {"codeReviewId": "review-example", "codeReviewJobId": "job-example", "status": "COMPLETED"}
                 ]
             }
 
@@ -211,11 +211,11 @@ def selected(monkeypatch):
             return {"codeReviewJobTaskSummaries": []}
 
         def list_code_reviews(self, **kwargs):
-            return {"codeReviewSummaries": [{"agentSpaceId": space["record_id"], "codeReviewId": "review-example"}]}
+            return {"codeReviewSummaries": [{"codeReviewId": "review-example"}]}
 
         def list_code_review_jobs_for_code_review(self, **kwargs):
             return {
-                "codeReviewJobSummaries": [{"agentSpaceId": space["record_id"], "codeReviewId": "review-example", "codeReviewJobId": "job-example"}]
+                "codeReviewJobSummaries": [{"codeReviewId": "review-example", "codeReviewJobId": "job-example"}]
             }
 
     monkeypatch.setattr(readback, "assume_role", assume)
