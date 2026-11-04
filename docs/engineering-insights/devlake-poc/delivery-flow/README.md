@@ -21,6 +21,8 @@ amendment. One coordinated campaign must consume the seven-provider supplement
 as well as the original 44 criteria; both pilot and closure evaluators must reject
 missing/stale expansion evidence. S14 owns executable manifest/mapping/consumer
 updates before release. It does not reset old passes or imply live acceptance.
+For a blocked execution whose reviewer has exited failed, use the
+[owner settlement procedure](failed-review-settlement.md) before replanning.
 
 
 **Prepare and merge the compatible code, then qualify one coordinated release.**

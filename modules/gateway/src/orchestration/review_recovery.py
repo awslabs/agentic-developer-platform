@@ -35,7 +35,7 @@ RECOVERY_ACTOR = "system:stalled-story-review"
 
 class ReviewRecoveryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["review", "settle_merged", "review_existing_work", "review_released_reviewer", "resume_delivery"] = "review"
+    mode: Literal["review", "settle_merged", "review_existing_work", "review_released_reviewer", "resume_delivery", "settle_failed"] = "review"
     source_run_id: str | None = Field(default=None, min_length=1, max_length=255)
     renew_decision_id: str | None = Field(default=None, min_length=1, max_length=255)
     expected_attempt: int = Field(strict=True, ge=1)
@@ -177,6 +177,14 @@ async def prepare_recovery(session, *, org_id, node_id, actor_id, actor_role, re
 
 
 async def request_review_recovery(session, *, org_id, node_id, actor_id, actor_role, request, accept=False, resolver=None, autonomous=False):
+    if request.mode == "settle_failed":
+        if autonomous:
+            raise CycleBlockedError("human_plan_approver_required")
+        from .failed_review_settlement import request_settlement
+
+        return await request_settlement(
+            session, org_id=org_id, node_id=node_id, actor_id=actor_id, actor_role=actor_role, request=request, accept=accept
+        )
     if request.mode == "review_released_reviewer":
         if autonomous:
             raise CycleBlockedError("human_plan_approver_required")
