@@ -283,7 +283,7 @@ describe('Security assessment lifecycle', () => {
   it('shows the retained recovery action and collapses diagnostic details', async () => {
     const failed: SecurityRun = { ...observed, state: 'failed', provider_state: 'not_started', monitoring: {
       ...observed.monitoring!, last_poll_error: { code: 'threat_model_scope_rejected', stage: 'update_threat_model',
-        cause: 'ValidationException', next_action: 'Correct the scope document and start a new run. No assessment was started.' },
+        cause: 'ValidationException', action: 'Correct the scope document and start a new run. No assessment was started.' },
     } };
     vi.mocked(listSecurityRuns).mockResolvedValue({ items: [failed] });
     vi.mocked(getSecurityRun).mockResolvedValue({ value: failed, etag: '"failed"' });
@@ -316,15 +316,15 @@ describe('Security assessment lifecycle', () => {
     expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
   });
 
-  async function followRunningAssessment(onAccessDenied?: () => void) {
+  async function followRunningAssessment(onAccessDenied?: () => void, selected?: SecurityRun) {
     vi.useFakeTimers();
-    const running: SecurityRun = { ...observed, state: 'running', provider_state: 'running' };
+    const running: SecurityRun = selected ?? { ...observed, state: 'running', provider_state: 'running' };
     vi.mocked(listSecurityRuns).mockResolvedValue({ items: [running] });
     vi.mocked(getSecurityRun).mockResolvedValue({ value: running, etag: '"running"' });
     const view = render(<SecurityRuns productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
     await act(async () => {});
     await act(async () => { fireEvent.change(screen.getByLabelText('Visible assessments'), { target: { value: 'run-one' } }); });
-    expect(screen.getByText('Local run state: running')).toBeInTheDocument();
+    expect(screen.getByText(`Local run state: ${running.state}`)).toBeInTheDocument();
     return view;
   }
 
@@ -342,6 +342,20 @@ describe('Security assessment lifecycle', () => {
       expect(getSecurityRun).toHaveBeenCalledTimes(completedReads);
       expect(listSecurityBindings).toHaveBeenCalledTimes(bindingReads);
       expect(apiClient.post).not.toHaveBeenCalled();
+      expect(submitSecurityRun).not.toHaveBeenCalled();
+      expect(mutateSecurityRun).not.toHaveBeenCalled();
+    } finally { view.unmount(); vi.useRealTimers(); }
+  });
+
+  it('continues refreshing an expired assessment while results are being recovered', async () => {
+    const recovering: SecurityRun = { ...observed, state: 'expired', monitoring: { ...observed.monitoring!, state: 'recovery_pending' } };
+    const view = await followRunningAssessment(undefined, recovering);
+    try {
+      expect(screen.getByText(/Checking the existing AWS assessment/)).toBeInTheDocument();
+      vi.mocked(getSecurityRun).mockResolvedValue({ value: { ...observed, state: 'succeeded' }, etag: '"recovered"' });
+      vi.mocked(listSecurityRuns).mockResolvedValue({ items: [{ ...observed, state: 'succeeded' }] });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(screen.getByText('Local run state: succeeded')).toBeInTheDocument();
       expect(submitSecurityRun).not.toHaveBeenCalled();
       expect(mutateSecurityRun).not.toHaveBeenCalled();
     } finally { view.unmount(); vi.useRealTimers(); }

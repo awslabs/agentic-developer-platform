@@ -211,7 +211,7 @@ class RunStore:
             return previous
         work_kind = "reconcile"
         if (self.service_id == "security" and run.native_job_ref is not None
-                and run.state in {"running", "collecting", "outcome_unknown"}):
+                and run.state in {"running", "collecting", "outcome_unknown", "expired"}):
             instant = now or datetime.now(UTC)
             active = await self.session.scalar(select(Work.work_id).where(
                 Work.tenant_id == self.tenant_id, Work.run_id == run_id,
@@ -226,6 +226,10 @@ class RunStore:
                      lease_owner=None, lease_until=None, dispatch_owner=None, dispatch_until=None),
                 execution_options={"synchronize_session": False})
             work_kind = "collect" if run.provider_state == "completed" else "poll"
+            if run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC) <= instant:
+                from l5_services.security_recovery import request_recovery
+
+                run.monitoring = request_recovery(run, instant)
         if self.service_id == "security" and run.state == "blocked" and run.native_job_ref is None:
             from l5_services.models.attempt import WorkerAttempt
 

@@ -292,6 +292,12 @@ async def test_native_job_scoped_findings_and_zero_finding_coverage(denied, tamp
     assert observed.result["finding_count"] == 2
     assert observed.result["coverage"] == "complete"
     assert all(item["source_refs"] == [source] for item in observed.result["findings"])
+    provider.findings[0]["codeLocations"][0]["filePath"] = "/tmp/opt/source_code/code_sc-00000000-0000-0000-0000-000000000000/src/main.py"
+    provider.findings[0]["codeLocations"].append({"filePath": "src/main.py", "label": "supporting file"})
+    recovered = await adapter.collect(run, submitted.native_job_ref, attempt, Session())
+    assert recovered.result["findings"][0]["locations"][0]["filePath"] == "src/main.py"
+    assert recovered.result["findings"][0]["native_locations"][0]["filePath"].startswith("/tmp/opt/")
+    assert recovered.result["findings"][0]["locations"][1] == {"filePath": "src/main.py", "label": "supporting file"}
     provider.findings = []
     empty = await adapter.collect(run, submitted.native_job_ref, attempt, Session())
     assert empty.result["finding_count"] == 0 and empty.result["coverage"] == "complete"
@@ -1068,3 +1074,10 @@ async def test_code_review_progress_is_scoped_serializable_and_static(state, cla
     missing = await adapter.observe(run, native, None, Session())
     assert missing.observation["progress_coverage"] == "unavailable"
     assert missing.observation["progress_fingerprint"] is None
+
+
+@pytest.mark.parametrize("path", ["/other/src/main.py", "../src/main.py", "/tmp/opt/source_code/code_sc-00000000-0000-0000-0000-000000000000/../src/main.py", "unknown.py", "/tmp/opt/source_code/untrusted/src/main.py"])
+def test_native_source_locations_reject_unknown_roots_and_traversal(path):
+    from l5_services.adapters.security.code_review import source_location_path
+    with pytest.raises(ValueError):
+        source_location_path(path, {"src/main.py"})

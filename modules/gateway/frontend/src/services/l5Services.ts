@@ -459,12 +459,12 @@ export interface SecurityRunInput {
 }
 
 export interface SecurityRunMonitoring {
-  state: 'not_started' | 'current' | 'overdue' | 'degraded' | 'finished';
+  state: 'not_started' | 'current' | 'overdue' | 'degraded' | 'finished' | 'recovery_pending';
   progress_state: 'unknown' | 'observed' | 'suspected_stalled';
   poll_attempts: number;
   consecutive_poll_errors: number;
   last_poll_attempt_at?: string;
-  last_poll_error?: { code: string; stage?: string; cause?: string; next_action?: string };
+  last_poll_error?: { code: string; stage?: string; cause?: string; message?: string; action?: string; next_action?: string };
   last_successful_poll_at?: string;
   next_poll_at?: string;
   last_progress_at?: string;
@@ -535,7 +535,7 @@ export interface SecurityResult {
   publication_id?: string;
 }
 
-export type SecurityFindingLocation = string | { filePath: string; lineStart: number; lineEnd?: number };
+export type SecurityFindingLocation = string | { filePath: string; lineStart?: number; lineEnd?: number };
 
 export interface SecurityFinding {
   finding_id: string;

@@ -55,6 +55,18 @@ def _attempt_key(run, manifest, attempt):
     return f"security-agent/source/{expected_token}.zip"
 
 
+def source_location_path(path, files):
+    """Map only the provider's known checkout prefix onto a sealed source file."""
+    import re
+
+    if not isinstance(path, str):
+        raise ValueError("native finding lacks a source path")
+    relative = re.sub(r"^/tmp/opt/source_code/code_sc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/", "", path)
+    if relative not in files or any(part in {"", ".", ".."} for part in relative.split("/")):
+        raise ValueError("native finding cites an unverified file")
+    return relative
+
+
 def _native_ref(run, job_id, review_id):
     return {"tenant_id": run.tenant_id, "project_id": run.project_id,
             "source_connection_id": run.admission["connection_ref"]["source_connection_id"],
@@ -350,8 +362,11 @@ class CodeReviewAdapter:
             if (item.get("codeReviewJobId") != native_job_ref["record_id"]
                     or item.get("agentSpaceId") != space_id or not item.get("codeLocations")):
                 raise ValueError("native finding lacks scoped source locations")
-            locations = item["codeLocations"]
-            if any(location.get("filePath") not in files or not location.get("lineStart")
+            locations = [{**location, "filePath": source_location_path(location.get("filePath"), files)}
+                         for location in item["codeLocations"]]
+            if any(("lineStart" in location and (type(location["lineStart"]) is not int or location["lineStart"] < 1))
+                   or ("lineEnd" in location and (type(location["lineEnd"]) is not int
+                       or "lineStart" not in location or location["lineEnd"] < location["lineStart"]))
                    for location in locations):
                 raise ValueError("native finding cites an unverified file")
             refs = list({json.dumps(files[location["filePath"]], sort_keys=True)
@@ -360,7 +375,7 @@ class CodeReviewAdapter:
                               "claim": item.get("description") or item.get("name") or "Static finding",
                               "provider_severity": item.get("riskLevel") or "unknown",
                               "source_refs": [json.loads(value) for value in refs],
-                              "locations": locations, "evidence": []})
+                              "locations": locations, "native_locations": item["codeLocations"], "evidence": []})
         result = {"native_job_ref": native_job_ref, "findings": converted,
                   "finding_count": len(converted), "coverage": "complete",
                   "coverage_mode": run.manifest["coverage_mode"]}

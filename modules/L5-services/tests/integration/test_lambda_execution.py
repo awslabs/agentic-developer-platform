@@ -1982,3 +1982,71 @@ async def test_service_dispatch_rechecks_durable_ownership_before_queue_send(wor
     publish.assert_not_awaited()
     assert await dispatch_work(work_db, "tenant-one", "work-one", publish, now=NOW, service_id="security") is True
     publish.assert_awaited_once_with({"schema_version": "1.0", "work_id": "work-one", "generation": 1}, 0)
+
+
+@pytest.mark.parametrize("capability", ["code_review", "threat_model"])
+async def test_expired_security_collects_same_job_once(work_db, capability):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from l5_services.models import AssessmentResult
+    from l5_services.models.attempt import WorkerAttempt
+    from l5_services.security_recovery import request_recovery
+    from l5_services.workers.execution import ExecutionService
+
+    native = {"record_id": "retained-job", "record_revision": "retained-review"}
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        run.state, run.provider_state, run.native_job_ref = "expired", "running", native
+        run.deadline_at = NOW - timedelta(hours=2)
+        run.input = {"capability": capability, "sources": []}
+        run.admission = {**run.admission, "monitoring_policy": {"poll_interval_seconds": 60, "poll_grace_seconds": 300},
+                         "scope": {"tenant_id": run.tenant_id, "product_id": run.product_id, "project_id": run.project_id}}
+        run.monitoring = request_recovery(run, NOW)
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        work.kind = "poll"
+        await session.commit()
+    observation = {"native_job_ref": native, "outcome": "completed", "observed_at": NOW.isoformat()}
+    result = {"native_job_ref": native, "findings": [], "finding_count": 0, "coverage": "complete"}
+    adapter = SimpleNamespace(observe=AsyncMock(return_value=SimpleNamespace(classification="completed", observation=observation)),
+        collect=AsyncMock(return_value=SimpleNamespace(classification="completed", result=result,
+            observation=observation if capability == "code_review" else None)))
+    authority, publish = AsyncMock(return_value=object()), AsyncMock()
+    service = ExecutionService(work_db, None, adapter, publish, authority, security_threat_adapter=adapter, clock=lambda: NOW)
+    envelope = {"schema_version": "1.0", "work_id": "work-one", "generation": 1}
+    assert await service.execute(envelope)
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        assert run.state == "collecting" and run.native_job_ref == native
+        successor = (await session.scalars(select(Work).where(Work.completed_at.is_(None)))).one()
+        assert successor.kind == "collect"
+        envelope = {"schema_version": "1.0", "work_id": successor.work_id, "generation": 1}
+    assert await service.execute(envelope)
+    assert not await service.execute(envelope)
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        assert run.state == "succeeded" and run.provider_state == "completed"
+        assert run.deadline_at.replace(tzinfo=UTC) == NOW - timedelta(hours=2)
+        assert len((await session.scalars(select(AssessmentResult))).all()) == 1
+        assert not (await session.scalars(select(WorkerAttempt))).all()
+    assert [call.args[2] for call in authority.await_args_list] == ["observe", "collect"]
+
+
+async def test_expired_security_without_recovery_window_never_contacts_provider(work_db):
+    from unittest.mock import AsyncMock
+    from l5_services.workers.execution import ExecutionService
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        run.state, run.native_job_ref = "expired", {"record_id": "original"}
+        run.deadline_at = NOW - timedelta(hours=2)
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        work.kind = "poll"
+        await session.commit()
+    authority = AsyncMock(side_effect=AssertionError("expired authority"))
+    service = ExecutionService(work_db, None, None, AsyncMock(), authority, clock=lambda: NOW)
+    assert await service.execute({"schema_version": "1.0", "work_id": "work-one", "generation": 1})
+    authority.assert_not_awaited()
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        assert run.state == "expired"
+        assert run.monitoring["last_poll_error"]["code"] == "security_observation_window_expired"
+        assert "Reconcile" in run.monitoring["last_poll_error"]["action"]

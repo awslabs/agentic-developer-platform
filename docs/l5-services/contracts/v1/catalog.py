@@ -455,12 +455,17 @@ def schemas():
                                                  "provider_readback_ref": ref("ArtifactRef"),
                                                  "attribution": enum("observed", "unverified")})
     definitions["MonitoringError"] = obj({"code": text(128), "message": text(1000)}, optional=("code", "message"))
+    definitions["MonitoringError"]["properties"].update({
+        "action": text(1000), "next_action": text(1000), "stage": text(128), "cause": text(128),
+        "http_status": {"type": "integer", "minimum": 100, "maximum": 599},
+    })
     definitions["MonitoringError"]["anyOf"] = [{"required": ["code"]}, {"required": ["message"]}]
     definitions["PhaseObservation"] = obj({"name": text(128), "native_status": text(128), "provider_updated_at": ref("Instant")}, optional=("native_status", "provider_updated_at"))
     definitions["TaskSummary"] = obj({key: {"type": "integer", "minimum": 0} for key in ("running", "completed", "failed", "stopped", "unknown")})
     definitions["ProviderObservation"] = obj({"observed_at": ref("Instant"), "native_job_ref": ref("RecordRef"), "native_status": text(128), "outcome": enum("running", "completed", "failed", "stopped", "unknown"), "provider_updated_at": ref("Instant"), "execution_started_at": ref("Instant"), "execution_ended_at": ref("Instant"), "phases": array(ref("PhaseObservation"), 20), "tasks": ref("TaskSummary"), "progress_coverage": enum("complete", "partial", "unavailable"), "progress_fingerprint": ref("Hash"), "error": ref("MonitoringError"), "details_ref": ref("ArtifactRef")}, optional=("native_status", "provider_updated_at", "execution_started_at", "execution_ended_at", "phases", "tasks", "progress_fingerprint", "error", "details_ref"))
-    definitions["RunMonitoring"] = obj({"state": enum("not_started", "current", "overdue", "degraded", "finished"), "progress_state": enum("unknown", "observed", "suspected_stalled"), "poll_attempts": {"type": "integer", "minimum": 0}, "consecutive_poll_errors": {"type": "integer", "minimum": 0}, "last_poll_attempt_at": ref("Instant"), "last_successful_poll_at": ref("Instant"), "last_progress_at": ref("Instant"), "next_poll_at": ref("Instant"), "last_poll_error": ref("MonitoringError"), "latest_observation": ref("ProviderObservation")}, optional=("last_poll_attempt_at", "last_successful_poll_at", "last_progress_at", "next_poll_at", "last_poll_error", "latest_observation"))
+    definitions["RunMonitoring"] = obj({"state": enum("not_started", "current", "overdue", "degraded", "finished", "recovery_pending"), "progress_state": enum("unknown", "observed", "suspected_stalled"), "poll_attempts": {"type": "integer", "minimum": 0}, "consecutive_poll_errors": {"type": "integer", "minimum": 0}, "last_poll_attempt_at": ref("Instant"), "last_successful_poll_at": ref("Instant"), "last_progress_at": ref("Instant"), "next_poll_at": ref("Instant"), "last_poll_error": ref("MonitoringError"), "latest_observation": ref("ProviderObservation")}, optional=("last_poll_attempt_at", "last_successful_poll_at", "last_progress_at", "next_poll_at", "last_poll_error", "latest_observation"))
     definitions["Run"]["properties"]["monitoring"] = ref("RunMonitoring")
+    definitions["RunMonitoring"]["properties"]["manual_recovery_attempts"] = {"type": "integer", "minimum": 0}
     definitions["RunMonitoring"]["properties"]["progress_baseline_at"] = ref("Instant")
     definitions["Run"]["properties"]["admission"] = ref("Admission")
     # Readback retains historical accepted input. Submit operations continue to

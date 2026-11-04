@@ -323,7 +323,12 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
     loop = asyncio.get_running_loop()
 
     async def verify_current():
-        if has_sources:
+        from l5_services.security_recovery import recovery_deadline
+
+        # Late reads use the sealed manifest; the broker checks current source
+        # rights without rereading source bytes whose capture lease has expired.
+        recovering = recovery_deadline(run, getattr(claim, "kind", None), datetime.now(UTC)) is not None
+        if has_sources and not recovering:
             await verify_source_receipts(run, claim, sources, service_id)
         if service_id == "security" or not has_sources:
             await verify_broker()

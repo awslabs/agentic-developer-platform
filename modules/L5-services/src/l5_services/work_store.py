@@ -170,7 +170,7 @@ async def finish_work(sessions, claim, *, state, provider_state=None, next_kind=
                 monitoring["state"] = ("recovery_pending" if next_kind is not None else
                                        "finished" if result is not None and provider_state == "completed" else
                                        "recovery_blocked")
-            elif (run.service_id in {"finops", "transform"} and state in {"cancelled", "expired"}
+            elif (run.service_id in {"finops", "transform", "security"} and state in {"cancelled", "expired"}
                   and next_kind is not None):
                 monitoring["state"] = "recovery_pending"
             elif state in {"succeeded", "partial", "failed", "cancelled", "expired", "blocked", "outcome_unknown"} and poll_error is None:

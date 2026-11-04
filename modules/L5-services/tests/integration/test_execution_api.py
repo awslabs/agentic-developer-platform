@@ -371,7 +371,8 @@ async def test_invalid_input_has_no_capture_or_storage(execution_scenario, inval
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider_state,kind", [("running", "poll"), ("completed", "collect")])
 @pytest.mark.parametrize("leased", [False, True])
-async def test_security_reconcile_recovers_existing_job_without_resubmission(execution_scenario, provider_state, kind, leased):
+@pytest.mark.parametrize("expired", [False, True])
+async def test_security_reconcile_recovers_existing_job_without_resubmission(execution_scenario, provider_state, kind, leased, expired):
     scenario = execution_scenario
     fixture = scenario["products"]["tenant-a"]
     client, path = scenario["client"], run_path(fixture)
@@ -383,6 +384,9 @@ async def test_security_reconcile_recovers_existing_job_without_resubmission(exe
         run = await session.get(Run, (fixture["tenant_id"], run_id))
         run.state = "collecting" if provider_state == "completed" else "running"
         run.provider_state, run.native_job_ref = provider_state, native
+        if expired:
+            run.state = "expired"
+            run.deadline_at = FIXED_TIME - timedelta(hours=2)
         await session.execute(update(Work).where(Work.run_id == run_id).values(
             kind=kind, lease_owner="active-worker" if leased else None,
             lease_until=FIXED_TIME + timedelta(minutes=1) if leased else None))
@@ -396,6 +400,10 @@ async def test_security_reconcile_recovers_existing_job_without_resubmission(exe
         assert pending[0].lease_owner == ("active-worker" if leased else None)
         run = await session.get(Run, (fixture["tenant_id"], run_id))
         assert run.native_job_ref == native and run.input == original["input"]
+        if expired and not leased:
+            assert run.monitoring["state"] == "recovery_pending"
+            assert run.monitoring["security_recovery"]["native_job_ref"] == native
+            assert run.deadline_at.replace(tzinfo=UTC) == FIXED_TIME - timedelta(hours=2)
         assert {**run.admission, "configuration_id": run.configuration_id,
                 "configuration_revision": run.configuration_revision} == original["admission"]
     if not leased:

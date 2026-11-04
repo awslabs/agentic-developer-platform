@@ -341,12 +341,13 @@ describe('Security results', () => {
   it('renders native code locations as file and line references instead of React objects', async () => {
     vi.mocked(getSecurityResult).mockResolvedValue({ ...partial, coverage_mode: 'full_snapshot' });
     vi.mocked(listSecurityFindings).mockResolvedValue({ items: [{ ...finding, kind: 'static_finding',
-      locations: [{ filePath: 'src/auth.ts', lineStart: 21, lineEnd: 29 }] }] });
+      locations: [{ filePath: 'src/auth.ts', lineStart: 21, lineEnd: 29 }, { filePath: 'config/policy.yaml' }] }] });
     mount(); await selectResult();
     await userEvent.click(await screen.findByRole('button', { name: /Review access to source.*src\/auth.ts:21–29/ }));
     const detail = await screen.findByLabelText('Finding detail');
     expect(within(detail).getByText(/Locations: src\/auth.ts:21–29/)).toBeInTheDocument();
-    expect(screen.queryByText(/\[object Object\]/)).not.toBeInTheDocument();
+    expect(within(detail).getByText(/config\/policy.yaml/)).toBeInTheDocument();
+    expect(screen.queryByText(/undefined|\[object Object\]/)).not.toBeInTheDocument();
   });
 
 });

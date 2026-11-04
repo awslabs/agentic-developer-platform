@@ -4665,6 +4665,31 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1000
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "next_action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "cause": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "http_status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
         }
       },
       "required": [],
@@ -4816,7 +4841,8 @@
             "current",
             "overdue",
             "degraded",
-            "finished"
+            "finished",
+            "recovery_pending"
           ]
         },
         "progress_state": {
@@ -4852,6 +4878,10 @@
         },
         "latest_observation": {
           "$ref": "#/$defs/ProviderObservation"
+        },
+        "manual_recovery_attempts": {
+          "type": "integer",
+          "minimum": 0
         },
         "progress_baseline_at": {
           "$ref": "#/$defs/Instant"

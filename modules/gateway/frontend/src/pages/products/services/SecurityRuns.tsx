@@ -11,6 +11,7 @@ interface Props { productId: string; projectId: string; configuration: Versioned
 type Capability = SecurityRunInput['capability'];
 
 const activeStates = new Set(['admitted', 'materializing', 'queued', 'submitting', 'running', 'collecting', 'cancel_requested', 'outcome_unknown']);
+const followingRun = (run: SecurityRun) => activeStates.has(run.state) || run.monitoring?.state === 'recovery_pending';
 const sourceType = (capability: Capability | '') => capability === 'threat_model' ? 'document' : 'repository_commit';
 const referenceKey = (reference: RecordReference) => JSON.stringify([reference.tenant_id, reference.project_id, reference.source_connection_id, reference.record_type, reference.record_id, reference.record_revision]);
 
@@ -97,8 +98,8 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
   }, [productId, projectId, configuration, selectedRunId, onAccessDenied, invalidateCheck]);
 
   useEffect(() => { void refresh(); return () => { loadGeneration.current += 1; checkGeneration.current += 1; }; }, [refresh]);
-  const followingProgress = Boolean(configuration && !revoked.current && (runs.some(run => activeStates.has(run.state))
-    || detail && activeStates.has(detail.value.state)));
+  const followingProgress = Boolean(configuration && !revoked.current && (runs.some(followingRun)
+    || detail && followingRun(detail.value)));
   useEffect(() => {
     if (!followingProgress || !configuration || busy || pending) return;
     let stopped = false;
@@ -176,7 +177,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
   const ready = Boolean(currentCheck?.result.ready && !currentCheck.result.gaps.length && currentCheck.expiresAt > Date.now() && !checking);
   const canSubmit = Boolean(configuration && settings?.enabled && capability && binding && selectedSources.length && trigger
     && (capability !== 'code_review' || (!prBase && !prHead || Boolean(prBase && prHead)))
-    && ready && !pending && !busy && !admission.blocked && !revoked.current && !runs.some(run => activeStates.has(run.state)));
+    && ready && !pending && !busy && !admission.blocked && !revoked.current && !runs.some(followingRun));
 
   async function checkReadiness() {
     if (!configuration || !binding || !capability || busy || checking || pending || revoked.current) return;
@@ -291,9 +292,11 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
         </div> : <p className="security-note">Task progress has not been reported yet.</p>}
         {observation?.phases?.length ? <ol className="security-phases" aria-label="Assessment stages">{observation.phases.map(phase => <li key={phase.name}><span>{phase.name.replace(/_/g, ' ')}</span><SecurityBadge value={phase.status ?? phase.native_status ?? 'unknown'} /></li>)}</ol> : null}
         <p className="product-muted">Last confirmed check: {securityDate(monitoring?.last_successful_poll_at)} · Deadline: {securityDate(detail.value.deadline_at)}</p>
+        {monitoring?.state === 'recovery_pending' && <p className="security-note">Checking the existing AWS assessment and recovering its results. Progress updates automatically.</p>}
         {monitoring?.progress_state === 'suspected_stalled' && <p className="security-note">No recent progress has been observed. Review the monitoring details before deciding whether to intervene.</p>}
         {monitoring?.last_poll_error && <div role="alert" className="rounded-md bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
-          <p>{monitoring.last_poll_error.next_action || 'The last run step could not finish. Refresh this assessment and inspect the failure details before retrying.'}</p>
+          {monitoring.last_poll_error.message && <p>{monitoring.last_poll_error.message}</p>}
+          <p>{monitoring.last_poll_error.action || monitoring.last_poll_error.next_action || 'The last run step could not finish. Refresh this assessment and inspect the failure details before retrying.'}</p>
           <details>
             <summary>Failure details</summary>
             <p>{monitoring.last_poll_error.code}{monitoring.last_poll_error.stage ? ` at ${monitoring.last_poll_error.stage}` : ''}{monitoring.last_poll_error.cause ? `: ${monitoring.last_poll_error.cause}` : ''}</p>
@@ -342,7 +345,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
         <label className="block">Pull request head revision (optional) <input value={prHead} onChange={event => setPrHead(event.target.value)} /></label>
       </div></ServiceDisclosure>}
       {capability && bindingId && sourceKeys.length > 0 && !trigger && <p className="security-note">No enabled manual trigger matches these choices. Review manual assessment access below.</p>}
-      {runs.some(run => activeStates.has(run.state)) && <p>An assessment is still active or its outcome is unknown. Inspect it before starting another paid assessment.</p>}
+      {runs.some(followingRun) && <p>An assessment is still active or its outcome is unknown. Inspect it before starting another paid assessment.</p>}
       <button type="button" disabled={busy || checking || Boolean(pending) || !settings?.enabled || !binding || !capability} onClick={() => void checkReadiness()}>Check Security readiness</button>
       {currentCheck && <div role="status"><p>Security: {ready ? 'ready to request admission' : 'not ready'}. Submission still rechecks current consent, source access and limits.</p>
         {currentCheck.result.gaps.map(code => <p key={code}>{securityReadinessAction(code)} <small>({code})</small></p>)}

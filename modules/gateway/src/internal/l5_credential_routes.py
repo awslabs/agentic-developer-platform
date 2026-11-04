@@ -23,6 +23,7 @@ from l5_services.models.event import EventReceipt
 from l5_services.models.run import Run
 from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
 from l5_services.models.work import Work
+from l5_services.security_recovery import recovery_deadline as security_recovery_deadline
 from l5_services.security_registration import current_model, current_registration, observed_registration
 from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION
 from pydantic import BaseModel, ConfigDict, Field
@@ -251,6 +252,28 @@ def _security_session_policy(binding: Binding, registration: dict, expires_at: d
         ],
     }
     return json.dumps(policy, separators=(",", ":"))
+
+
+def _security_observation_policy(binding: Binding, capability: str, expires_at: datetime) -> str:
+    actions = (
+        ["BatchGetCodeReviewJobs", "ListCodeReviewJobTasks", "ListFindings", "BatchGetFindings"]
+        if capability == "code_review"
+        else ["BatchGetThreatModelJobs", "ListThreatModelJobTasks", "BatchGetThreatModelJobTasks", "ListThreats", "BatchGetThreats"]
+    )
+    return json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": [f"securityagent:{action}" for action in actions],
+                    "Resource": _security_space_arn(binding.provider_identity, binding.native_resource_ref),
+                    "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
+                }
+            ],
+        },
+        separators=(",", ":"),
+    )
 
 
 def _threat_model_session_policy(binding: Binding, registration: dict, expires_at: datetime) -> str:
@@ -738,13 +761,15 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     ):
         raise denied
     run = await db.get(Run, (grant.tenant_id, work.run_id), populate_existing=True)
+    recovery_until = security_recovery_deadline(run, work.kind, now) if run is not None else None
     if (
         run is None
         or not isinstance(run.admission, dict)
         or (run.product_id, run.project_id, run.service_id, run.binding_generation)
         != (grant.product_id, grant.project_id, service_for_worker(grant.service_id), grant.binding_generation)
-        or run.state in {"cancelled", "expired", "blocked", "failed", "succeeded"}
-        or _aware(run.deadline_at) <= now
+        or (run.state in {"cancelled", "expired", "blocked", "failed", "succeeded"} and recovery_until is None)
+        or (_aware(run.deadline_at) <= now and recovery_until is None)
+        or (recovery_until is not None and body.connection_ref.record_type != "credential")
         or run.admission.get("delegation_id") != grant.id
         or run.admission.get("delegation_version") != grant.revision
         or run.admission.get("binding_generation") != grant.binding_generation
@@ -872,6 +897,18 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             or run.input.get("capability") not in {"code_review", "threat_model"}
         ):
             raise denied
+        if recovery_until is not None:
+            from src.products.source_routes import source_ref_authorized
+
+            sources = run.input.get("sources")
+            snapshots = run.admission.get("source_snapshots") or []
+            visible = await service_visible_bindings(db, grant)
+            if (
+                not sources
+                or [snapshot.get("source_ref") for snapshot in snapshots] != sources
+                or any(not any(source_ref_authorized(grant, candidate, source) for candidate in visible) for source in sources)
+            ):
+                raise denied
     if run.service_id == "finops":
         readback = binding_readback(binding)
         if (
@@ -902,6 +939,7 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             or (
                 run.service_id in {"security", "transform"} and (attempt is None or attempt.status not in {"prepared", "accepted", "outcome_unknown"})
             )
+            or (recovery_until is not None and (attempt is None or attempt.status != "accepted" or attempt.native_job_ref != run.native_job_ref))
             or (run.service_id == "transform" and work.kind not in {"submit", "reconcile", "poll", "collect"})
             or credential is None
             or credential.aws_verified_version_id != selected["record_revision"]
@@ -999,9 +1037,11 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             raise denied
         await db.commit()
         return await verify_l5_work(db, grant, body)
-    expires_at = min(_aware(grant.expires_at), _aware(run.deadline_at), _aware(work.lease_until))
+    expires_at = min(_aware(grant.expires_at), recovery_until or _aware(run.deadline_at), _aware(work.lease_until))
     policy = (
-        _security_session_policy(binding, registration, expires_at)
+        _security_observation_policy(binding, run.input["capability"], expires_at)
+        if recovery_until is not None
+        else _security_session_policy(binding, registration, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "code_review"
         else _threat_model_session_policy(binding, registration, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "threat_model"
