@@ -1646,7 +1646,8 @@ def test_credential_schema_replaces_stale_catalogue_only_when_granted_and_consen
 
 
 @pytest.mark.parametrize("operation", ["assume_role", "materialize"])
-def test_credential_private_operations_not_discovered_until_private_channel_exists(decision_api, monkeypatch, operation):
+@pytest.mark.parametrize("native_enabled", [False, True])
+def test_credential_private_operations_never_execute_through_generic_authorization(decision_api, monkeypatch, operation, native_enabled):
     client, _, _, policy, budget, _ = decision_api
     bearer_identity(monkeypatch)
     permission = f"credentials.{operation}"
@@ -1654,6 +1655,16 @@ def test_credential_private_operations_not_discovered_until_private_channel_exis
     policy["consented_tools"].append(permission)
     policy["tool_max_cost_usd"][permission] = "0.01"
     fresh = {"name": permission, "connector": "credentials", "description": "Private delivery", "inputSchema": {"type": "object"}}
+    if native_enabled:
+        from src.auth.native_credential_authority import NativeConfig
+        from src.internal import tools_catalogue
+
+        monkeypatch.setenv("ADP_NATIVE_CREDENTIALS_ENABLED", "true")
+        monkeypatch.delenv("ADP_TOOLS_GATEWAY_ROLE_ARN", raising=False)
+        monkeypatch.setattr(NativeConfig, "configured", lambda: object())
+        catalogue = tools_catalogue.tool_catalogue()
+        fresh = next(tool for tool in catalogue["tools"] if tool["name"] == permission)
+        assert fresh["native_private_delivery"] is True
     monkeypatch.setattr(routes, "gateway_catalogue", lambda: {"tools": [fresh], "connectors": []})
     headers = {"x-adp-user-authorization": "Bearer signed-login"}
     listed = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)

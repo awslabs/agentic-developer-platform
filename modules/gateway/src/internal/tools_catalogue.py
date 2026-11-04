@@ -215,13 +215,53 @@ def _read_gateway_catalogue(role: str) -> dict:
         raise HTTPException(503, "tool catalogue unavailable") from None
 
 
+def _native_credential_catalogue() -> dict:
+    """Permission metadata for the configured issuer, never a generic execution target."""
+    if os.environ.get("ADP_NATIVE_CREDENTIALS_ENABLED") != "true":
+        return {"tools": [], "connectors": []}
+    from src.auth.native_credential_authority import NativeConfig
+    from src.auth.native_credential_wire import CreateRequest
+
+    # Use the issuer's own validation. An enabled but incomplete configuration is
+    # unavailable, not a reason to advertise a permission that cannot be used.
+    NativeConfig.configured()
+    fields = CreateRequest.model_json_schema()["properties"]
+    tools = []
+    for operation, description in (
+        ("assume_role", "Use a 900-second AWS role session in an approved private local command through adp credential use."),
+        ("materialize", "Use a credential file in an approved private local command through adp credential use."),
+    ):
+        selected = ("service", "label", "purpose") if operation == "assume_role" else ("service", "label")
+        tools.append(
+            {
+                "name": f"credentials.{operation}",
+                "description": description,
+                "connector": "credentials",
+                "credential_kinds": [],
+                "native_private_delivery": True,
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {name: fields[name] for name in selected},
+                    "required": ["service", "label"],
+                    "additionalProperties": False,
+                },
+            }
+        )
+    return {
+        "tools": tools,
+        "connectors": [{"name": "credentials", "credential_kinds": [], "dynamic": False, "native_private_delivery": True}],
+    }
+
+
 def tool_catalogue() -> dict:
-    """The tenant tool catalogue: deployed AgentCore targets plus first-party platform tools (#8113).
+    """The tenant catalogue: deployed targets, platform reads and configured native permissions.
 
     ``gateway_catalogue()`` keeps its fail-closed contract for the façade authorization
     path, where every tool must be a READY gateway target. Admin entitlement, per-user
-    policy, consent and access reporting use this composed view so first-party tools
-    are governed by the same layers. "Not configured" is distinguished from
+    policy, consent and access reporting use this composed view so platform reads
+    and native private delivery are governed by the same layers. Native permissions
+    remain explicit grants; they do not inherit platform read tools' implicit allow.
+    "Not configured" is distinguished from
     "unavailable": a deployment without the tools platform (no
     ``ADP_TOOLS_GATEWAY_ROLE_ARN``) still has its first-party tools, while a configured
     gateway that cannot be read stays a 503 rather than a silently shorter catalogue.
@@ -229,15 +269,28 @@ def tool_catalogue() -> dict:
     from src.internal.tools_platform import PLATFORM_CONNECTOR, platform_catalogue
 
     first_party = platform_catalogue()
-    if not os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN"):
-        return first_party
-    deployed = gateway_catalogue()
+    native = _native_credential_catalogue()
+    deployed = gateway_catalogue() if os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN") else {"tools": [], "connectors": []}
     if any(entry["connector"] == PLATFORM_CONNECTOR for entry in deployed["tools"]) or any(
         connector["name"] == PLATFORM_CONNECTOR for connector in deployed["connectors"]
     ):
         # A gateway target that borrows the first-party namespace would make one name mean two tools.
         raise HTTPException(503, "tool catalogue unavailable")
+    # The optional broker target can already describe these exact permissions.
+    # Preserve its schemas and connector instead of duplicating either name.
+    deployed_tools = {entry["name"] for entry in deployed["tools"]}
+    deployed_connectors = {entry["name"] for entry in deployed["connectors"]}
     return {
-        "tools": sorted([*deployed["tools"], *first_party["tools"]], key=lambda entry: entry["name"]),
-        "connectors": sorted([*deployed["connectors"], *first_party["connectors"]], key=lambda entry: entry["name"]),
+        "tools": sorted(
+            [*deployed["tools"], *first_party["tools"], *(entry for entry in native["tools"] if entry["name"] not in deployed_tools)],
+            key=lambda entry: entry["name"],
+        ),
+        "connectors": sorted(
+            [
+                *deployed["connectors"],
+                *first_party["connectors"],
+                *(entry for entry in native["connectors"] if entry["name"] not in deployed_connectors),
+            ],
+            key=lambda entry: entry["name"],
+        ),
     }
