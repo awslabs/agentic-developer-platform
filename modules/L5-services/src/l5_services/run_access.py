@@ -202,11 +202,13 @@ class RunStore:
             run.revision += 1
         return await self._commit_mutation("cancel", idempotency_key, request, request_hash, run)
 
-    async def reconcile(self, run_id, reason, idempotency_key, *, now=None):
+    async def reconcile(self, run_id, reason, idempotency_key, *, now=None,
+                        recovery_authorization=None, recovery_request=None):
         run = await self.owned(run_id)
-        request = {"run_id": run_id, "reason": reason}
+        operation = "report_recovery" if recovery_request is not None else "reconcile"
+        request = {"run_id": run_id, **(recovery_request or {"reason": reason})}
         request_hash = sha256(json.dumps(request, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        previous = await self.replay("reconcile", idempotency_key, request_hash)
+        previous = await self.replay(operation, idempotency_key, request_hash)
         if previous is not None:
             return previous
         work_kind = "reconcile"
@@ -235,6 +237,8 @@ class RunStore:
                     from l5_services.security_recovery import request_recovery
 
                 run.monitoring = request_recovery(run, instant)
+                if recovery_authorization is not None:
+                    run.monitoring["devops_recovery"]["authorization"] = recovery_authorization
         if self.service_id == "security" and run.state == "blocked" and run.native_job_ref is None:
             from l5_services.models.attempt import WorkerAttempt
 
@@ -274,7 +278,7 @@ class RunStore:
             tenant_id=self.tenant_id, work_id=str(uuid4()), run_id=run_id,
             kind=work_kind, generation=1, step=run.revision, due_at=now or datetime.now(UTC),
         ))
-        return await self._commit_mutation("reconcile", idempotency_key, request, request_hash, run)
+        return await self._commit_mutation(operation, idempotency_key, request, request_hash, run)
 
     async def retryable(self, run_id):
         run = await self.owned(run_id)

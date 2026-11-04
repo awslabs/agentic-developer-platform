@@ -283,10 +283,12 @@ export const listDevOpsRuns = (productId: string, projectId: string, cursor?: st
   apiClient.get<{ items: DevOpsRun[]; next_cursor?: string }>(`${devOpsPath(productId, projectId)}/runs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const getDevOpsRun = (productId: string, projectId: string, runId: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
-export const reconcileDevOpsRun = (productId: string, projectId: string, runId: string, receipt: string) =>
+export const reconcileDevOpsRun = (productId: string, projectId: string, runId: string, receipt: string,
+  recovery?: Pick<DevOpsRun, 'revision' | 'native_job_ref'>) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}/reconcile`, {
     method: 'POST', headers: { 'Idempotency-Key': receipt },
-    body: { reason: 'Read the existing investigation and collect its report without starting another investigation.' },
+    body: { reason: 'Read the existing investigation and collect its report without starting another investigation.',
+      ...(recovery ? { authorize_readback: true, expected_revision: recovery.revision, native_job_ref: recovery.native_job_ref } : {}) },
   });
 export const submitDevOpsRun = (productId: string, projectId: string, input: DevOpsRunInput, receipt = productReceipt(), observationId?: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs`, {

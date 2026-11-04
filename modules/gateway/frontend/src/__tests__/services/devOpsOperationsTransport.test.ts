@@ -17,6 +17,17 @@ describe('DevOps operation transport', () => {
     }));
   });
 
+  it('pins fresh read-only report authorization to the displayed run and native task', async () => {
+    const native = { tenant_id: 'tenant', project_id: 'project/b', source_connection_id: 'connection',
+      record_type: 'native_job', record_id: 'execution-one', record_revision: 'task-one' };
+    fetchMock.mockResolvedValue(new Response('{"run_id":"run/one","revision":8}', { headers: { ETag: '"8"' } }));
+    await reconcileDevOpsRun('product/a', 'project/b', 'run/one', 'retained-recovery-receipt', { revision: 7, native_job_ref: native });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      reason: 'Read the existing investigation and collect its report without starting another investigation.',
+      authorize_readback: true, expected_revision: 7, native_job_ref: native,
+    });
+  });
+
   it('uses shared scoped readback paths and an authenticated browser-only POST', async () => {
     fetchMock.mockImplementation(async (_: string, request: RequestInit) => new Response('{}', {
       headers: request.method === 'GET' ? { ETag: '"binding"' } : {},

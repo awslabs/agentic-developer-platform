@@ -17,6 +17,17 @@ worker lease are still required. The broker grants read-only access to the
 original space, bounded by the consent, lease and recovery expiry. Expired or
 revoked consent is not extended. Cancellation and new submission are excluded.
 
+If the original grant expired, **Collect existing report** records fresh,
+task-specific read-only consent for up to fifteen minutes. The request includes
+`authorize_readback: true`, `expected_revision`, the exact `native_job_ref`, and
+`reason` on the same reconciliation endpoint. Keep the entire payload and key
+for retries. The caller must have a current human owner session. The server
+requires the original accepted task, unchanged configuration and binding, and
+current Product and connection access. Revoked original consent cannot use this
+continuation. The original grants and admission are preserved; a separate audited
+grant can only read the selected report under a live worker lease. It cannot
+start, cancel or modify investigations or schedules. This action needs no budget.
+
 The run card displays collection failures and their next action, and follows
 progress while report recovery is pending. A successful recovery retains the
 native report in Results. Native-origin tasks and other DevOps capabilities do

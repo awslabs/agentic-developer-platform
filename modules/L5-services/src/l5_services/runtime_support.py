@@ -290,8 +290,13 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
             scope.get(field) != getattr(run, field) for field in ("tenant_id", "product_id", "project_id")):
         raise AuthorityRevoked("work admission scope changed")
     connection = admission["connection_ref"]
-    request = {"delegation_id": admission["delegation_id"],
-               "delegation_revision": admission["delegation_version"],
+    authority = admission
+    if service_id == "devops":
+        from l5_services.devops.recovery import readback_authority
+
+        authority = readback_authority(run, getattr(claim, "kind", None), datetime.now(UTC))
+    request = {"delegation_id": authority["delegation_id"],
+               "delegation_revision": authority["delegation_version"],
                "operation_id": run.run_id, "attempt_id": claim.work_id,
                "lease_owner": claim.owner, "lease_fence": claim.fence,
                "connection_ref": {**connection, "record_type": "credential"}}
@@ -303,7 +308,7 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
         result = response.json()
         selected = result.get("provider_identity") or {}
         if (result.get("operation_id") != run.run_id or result.get("attempt_id") != claim.work_id
-                or result.get("delegation_revision") != admission["delegation_version"]
+                or result.get("delegation_revision") != authority["delegation_version"]
                 or any(selected.get(field) != identity.get(field) or not identity.get(field)
                        for field in ("account_id", "role_arn", "region"))):
             raise AuthorityRevoked("broker returned another work or provider identity")

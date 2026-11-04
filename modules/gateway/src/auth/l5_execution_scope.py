@@ -14,6 +14,10 @@ from src.shared.models.vault import UserCredential
 
 
 async def current_execution_scope(db, grant, *, check_binding=False, binding_id=None, binding_generation=None):
+    from src.auth.l5_devops_report_scope import current_report_recovery, is_report_recovery
+
+    if is_report_recovery(grant):
+        return await current_report_recovery(db, grant)
     scope = grant.execution_scope
     if scope is None:
         return True

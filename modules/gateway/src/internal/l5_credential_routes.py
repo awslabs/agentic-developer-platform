@@ -732,6 +732,10 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
 
 
 async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, body: CredentialSessionRequest) -> L5WorkPermit:
+    from l5_services.devops.recovery import readback_authority
+
+    from src.auth.l5_devops_report_scope import is_report_recovery
+
     await db.refresh(grant)
     now = utcnow()
     denied = HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
@@ -765,6 +769,9 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     recovery_until = (
         (devops_recovery_deadline if run.service_id == "devops" else security_recovery_deadline)(run, work.kind, now) if run is not None else None
     )
+    authority = (
+        readback_authority(run, work.kind, now) if run is not None and run.service_id == "devops" else run.admission if run is not None else {}
+    )
     if (
         run is None
         or not isinstance(run.admission, dict)
@@ -773,8 +780,9 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         or (run.state in {"cancelled", "expired", "blocked", "failed", "succeeded"} and recovery_until is None)
         or (_aware(run.deadline_at) <= now and recovery_until is None)
         or (recovery_until is not None and body.connection_ref.record_type != "credential")
-        or run.admission.get("delegation_id") != grant.id
-        or run.admission.get("delegation_version") != grant.revision
+        or authority.get("delegation_id") != grant.id
+        or authority.get("delegation_version") != grant.revision
+        or (is_report_recovery(grant) and recovery_until is None)
         or run.admission.get("binding_generation") != grant.binding_generation
         or run.admission.get("actor_id") != grant.created_by
         or not isinstance(run.admission.get("scope"), dict)
@@ -967,14 +975,18 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             raise denied
     snapshots = run.admission.get("source_snapshots") or []
     admitted_ids = frozenset(snapshot["snapshot_id"] for snapshot in snapshots if snapshot.get("source_ref") == selected)
-    if grant.operation_id is None:
+    if grant.operation_id is None or (is_report_recovery(grant) and grant.attempt_id is None):
         if not body.lease_owner or body.lease_owner != work.lease_owner or body.lease_fence != work.fence:
             raise denied
         bound = await db.execute(
             update(CredentialServiceDelegation)
             .where(
                 CredentialServiceDelegation.id == grant.id,
-                CredentialServiceDelegation.operation_id.is_(None),
+                (
+                    CredentialServiceDelegation.operation_id == run.run_id
+                    if is_report_recovery(grant)
+                    else CredentialServiceDelegation.operation_id.is_(None)
+                ),
                 CredentialServiceDelegation.attempt_id.is_(None),
                 CredentialServiceDelegation.lease_fence.is_(None),
                 CredentialServiceDelegation.revoked_at.is_(None),

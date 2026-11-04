@@ -406,6 +406,7 @@ async def authorize(backend, product_id, project_id, service_id, body, key, etag
     active_query = _query(backend, product_id, project_id, service_id).where(
         CredentialServiceDelegation.revoked_at.is_(None),
         CredentialServiceDelegation.expires_at > now,
+        CredentialServiceDelegation.operation_id.is_(None),
     )
     # Human UI authority can coexist with agent work; it can never satisfy its scope.
     native_purpose = CredentialServiceDelegation.execution_scope["purpose"].as_string()
@@ -511,6 +512,7 @@ def create_owner_delegation_router(backend_dependency):
         grants = (
             await backend.db.scalars(
                 _query(backend, product_id, project_id, service_id)
+                .where(CredentialServiceDelegation.operation_id.is_(None))
                 .order_by(
                     CredentialServiceDelegation.expires_at.desc(),
                     CredentialServiceDelegation.id,

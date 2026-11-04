@@ -25,6 +25,98 @@ from tests.products.test_l5_devops_setup_activation import (
 __all__ = ["api_setup", "l5_owner"]
 
 
+async def assert_report_recovery_after_consent_expiry(client, db, setup, run, original, parent, prior_work):
+    from fastapi import HTTPException
+    from l5_services.models.work import Work
+    from sqlalchemy import select
+
+    from src.auth.l5_execution_scope import current_execution_scope
+    from src.internal.l5_credential_routes import CredentialSessionRequest, active_grant, get_l5_work_authorizer
+    from src.shared.models.vault import CredentialServiceDelegation
+
+    now = datetime.now(UTC)
+    old = (run.deadline_at, deepcopy(run.monitoring), original.expires_at, parent.expires_at)
+    admission, inputs, native = deepcopy(run.admission), deepcopy(run.input), deepcopy(run.native_job_ref)
+    run.state, run.deadline_at = "expired", now - timedelta(hours=1)
+    original.expires_at = parent.expires_at = now - timedelta(minutes=1)
+    prior_work.completed_at, prior_work.lease_until = now, None
+    await db.commit()
+    request = {"reason": "Collect this existing report", "authorize_readback": True, "expected_revision": run.revision, "native_job_ref": native}
+    headers = {"Idempotency-Key": "devops_report_fresh_consent_01"}
+    path = setup.path + "/runs/" + run.run_id + "/reconcile"
+    rejected = await client.post(path, json={**request, "expected_revision": run.revision + 1}, headers=headers)
+    assert rejected.status_code == 412, rejected.text
+    recovered = await client.post(path, json=request, headers=headers)
+    assert recovered.status_code == 202, recovered.text
+    replay = await client.post(path, json=request, headers=headers)
+    assert replay.status_code == 202 and replay.json() == recovered.json()
+    conflict = await client.post(path, json={**request, "reason": "Changed request"}, headers=headers)
+    assert conflict.status_code == 409 and conflict.json()["detail"]["code"] == "idempotency_conflict"
+    await db.refresh(run)
+    authority = run.monitoring["devops_recovery"]["authorization"]
+    fresh = await db.get(CredentialServiceDelegation, authority["delegation_id"], populate_existing=True)
+    assert fresh.id != original.id and fresh.parent_delegation_id is None
+    assert fresh.operations == ["product:read", "credential:session"]
+    assert fresh.expires_at.replace(tzinfo=UTC) <= now + timedelta(minutes=16)
+    assert original.expires_at.replace(tzinfo=UTC) < now and parent.expires_at.replace(tzinfo=UTC) < now
+    assert run.admission == admission and run.input == inputs and run.native_job_ref == native
+    assert run.deadline_at.replace(tzinfo=UTC) == now - timedelta(hours=1)
+    assert "authorization" not in str(recovered.json().get("monitoring"))
+    assert await current_execution_scope(db, fresh)
+    work = await db.scalar(select(Work).where(Work.tenant_id == run.tenant_id, Work.run_id == run.run_id, Work.step == run.revision))
+    assert work.kind in {"poll", "collect"}
+    work.lease_owner, work.fence, work.lease_until = "report-worker", 1, now + timedelta(minutes=3)
+    await db.commit()
+    body = CredentialSessionRequest(
+        delegation_id=fresh.id,
+        delegation_revision=fresh.revision,
+        operation_id=run.run_id,
+        attempt_id=work.work_id,
+        lease_owner=work.lease_owner,
+        lease_fence=1,
+        connection_ref={**setup.fixture.reference, "record_type": "credential"},
+    )
+    permit = await get_l5_work_authorizer(db)(fresh, body)
+    assert "CreateBacklogTask" not in permit.session_policy and "UpdateBacklogTask" not in permit.session_policy
+    active_grant(fresh, body, permit, minimum_remaining=timedelta(seconds=1))
+    expiry = fresh.expires_at
+    for fault in ("submit", "cancel", "expired", "revoked", "original_revoked", "parent_revoked", "foreign_job", "stale_fence"):
+        if fault in {"submit", "cancel"}:
+            work.kind = fault
+        elif fault == "expired":
+            fresh.expires_at = now - timedelta(seconds=1)
+        elif fault == "revoked":
+            fresh.revoked_at = now
+        elif fault == "original_revoked":
+            original.revoked_at = now
+        elif fault == "parent_revoked":
+            parent.revoked_at = now
+        elif fault == "foreign_job":
+            run.native_job_ref = {**native, "record_id": "foreign"}
+        elif fault == "stale_fence":
+            work.fence = 2
+        await db.commit()
+        with pytest.raises(HTTPException):
+            await get_l5_work_authorizer(db)(fresh, body)
+        work.kind, work.fence = "poll", 1
+        fresh.expires_at, fresh.revoked_at = expiry, None
+        original.revoked_at = parent.revoked_at = None
+        run.native_job_ref = native
+        await db.commit()
+    parent.revoked_at = now
+    work.completed_at, work.lease_until = now, None
+    await db.commit()
+    rejected = await client.post(
+        path, json={**request, "expected_revision": run.revision}, headers={"Idempotency-Key": "devops_report_revoked_consent"}
+    )
+    assert rejected.status_code == 403, rejected.text
+    parent.revoked_at = None
+    run.deadline_at, run.monitoring, original.expires_at, parent.expires_at = old
+    run.state = "running"
+    await db.commit()
+    setup.native.create_backlog_task.assert_not_called()
+
+
 async def resource_consent(client, setup, operation, selection, key="devops_resource_consent_01"):
     request = {
         "binding_id": operation["binding_id"],
@@ -322,6 +414,7 @@ async def test_resource_worker_and_authentic_selection(test_client, db_session, 
         stored.admission = {**stored.admission, "admitted_at": admitted}
         await db_session.commit()
         assert await current_execution_scope(db_session, child)
+        await assert_report_recovery_after_consent_expiry(test_client, db_session, setup, stored, child, execution, work)
     observed = deepcopy(refreshed.resource_observation)
     observed["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
     refreshed.resource_observation = observed

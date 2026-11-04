@@ -69,7 +69,9 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     expect(await screen.findByText(/Report collection timed out/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Collect existing report' }));
-    expect(reconcileDevOpsRun).toHaveBeenCalledWith('product-one', 'project-one', 'run-one', 'devops-report-run-one-1');
+    expect(reconcileDevOpsRun).toHaveBeenCalledWith('product-one', 'project-one', 'run-one', 'devops-report-run-one-1',
+      { revision: 1, native_job_ref: reference });
+    expect(screen.getByText(/15 minutes of read-only access/)).toBeInTheDocument();
     expect(await screen.findByText('Collecting the existing investigation report…')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Collect existing report' })).toBeDisabled();
     expect(screen.getByText('Updating automatically')).toBeInTheDocument();

@@ -149,8 +149,8 @@ async def test_source_less_finops_session_rechecks_broker_before_effect(monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("capability", ("investigation", "release_verification"))
-async def test_devops_source_free_session_rechecks_scoped_broker_before_native_read(monkeypatch, capability):
+@pytest.mark.parametrize("capability,recovering", (("investigation", False), ("release_verification", False), ("investigation", True)))
+async def test_devops_source_free_session_rechecks_scoped_broker_before_native_read(monkeypatch, capability, recovering):
     monkeypatch.setenv("L5_SERVICE_ID", "devops")
     identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
                 "region": "us-east-1"}
@@ -164,6 +164,15 @@ async def test_devops_source_free_session_rechecks_scoped_broker_before_native_r
     run = SimpleNamespace(service_id="devops", **scope, run_id="run-one",
                           input={"capability": capability, "sources": []}, admission=admission)
     claim = SimpleNamespace(work_id="work-one", owner="leased-worker", fence=3)
+    if recovering:
+        from l5_services.devops.recovery import request_recovery
+
+        run.state, run.origin = "expired", "adp_submitted"
+        run.deadline_at = datetime.now(UTC) - timedelta(hours=1)
+        run.native_job_ref, run.monitoring = {"record_id": "existing-task"}, None
+        run.monitoring = request_recovery(run, datetime.now(UTC))
+        run.monitoring["devops_recovery"]["authorization"] = {"delegation_id": "read-only-grant", "delegation_version": 2}
+        claim.kind = "poll"
     issued = {"operation_id": "run-one", "attempt_id": "work-one", "delegation_revision": 2,
               "provider_identity": identity, "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
     gateway = AsyncMock()
@@ -187,6 +196,8 @@ async def test_devops_source_free_session_rechecks_scoped_broker_before_native_r
     assert await asyncio.to_thread(scoped.client("devops-agent").get_agent_space) == {"agentSpaceId": "fictional-space"}
     assert gateway.post.await_count == 2 and provider.reads == 1
     assert gateway.post.await_args.kwargs["json"]["lease_fence"] == 3
+    assert gateway.post.await_args.kwargs["json"]["delegation_id"] == ("read-only-grant" if recovering else "grant-one")
+    assert run.admission["delegation_id"] == "grant-one"
     gateway.post.side_effect = RuntimeError("revoked grant or stale lease")
     with pytest.raises(AuthorityRevoked, match="current Product work unavailable"):
         await asyncio.to_thread(scoped.client("devops-agent").get_agent_space)

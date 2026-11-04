@@ -43,7 +43,11 @@ async def issue_l5_work_delegation(
     *,
     source_occurrence=None,
 ):
+    from src.auth.l5_devops_report_scope import is_report_recovery
+
     denied = HTTPException(403, detail={"code": "delegation_denied"})
+    if is_report_recovery(template):
+        raise denied
     if template.execution_scope is not None:
         await require_execution_scope(db, template, check_binding=True, binding_id=binding.binding_id, binding_generation=binding.generation)
         if binding.configuration_id != template.execution_scope["configuration_id"]:

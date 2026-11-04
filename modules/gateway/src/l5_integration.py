@@ -309,6 +309,7 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.created_by == configuration.owner_id,
                 CredentialServiceDelegation.service_id == worker_id("devops"),
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                CredentialServiceDelegation.operation_id.is_(None),
                 (
                     CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
                     | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
@@ -498,6 +499,7 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.service_id == worker_id(service_id),
                 CredentialServiceDelegation.created_by == self.actor.user_id,
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                CredentialServiceDelegation.operation_id.is_(None),
                 (
                     CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
                     | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
@@ -598,6 +600,7 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.created_by == self.actor.user_id,
                 CredentialServiceDelegation.service_id == worker_id(service_id),
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                CredentialServiceDelegation.operation_id.is_(None),
                 (
                     CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
                     | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
@@ -1278,6 +1281,7 @@ class GatewayConfigurationBackend:
                     CredentialServiceDelegation.created_by == configuration.owner_id,
                     CredentialServiceDelegation.service_id == worker_id(service_id),
                     CredentialServiceDelegation.parent_delegation_id.is_(None),
+                    CredentialServiceDelegation.operation_id.is_(None),
                     (
                         CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
                         | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
@@ -1775,6 +1779,7 @@ class GatewayConfigurationBackend:
                 CredentialServiceDelegation.created_by == configuration.owner_id,
                 CredentialServiceDelegation.service_id == worker_id("devops"),
                 CredentialServiceDelegation.parent_delegation_id.is_(None),
+                CredentialServiceDelegation.operation_id.is_(None),
                 (
                     CredentialServiceDelegation.execution_scope["purpose"].as_string().is_(None)
                     | (CredentialServiceDelegation.execution_scope["purpose"].as_string() != "devops_native_ui")
@@ -2339,6 +2344,11 @@ class GatewayConfigurationBackend:
         await self.get_run(product_id, project_id, service_id, run_id)
         store = await self.run_store(product_id, project_id, service_id)
         return await reconcile_and_dispatch(store, self.sessions, self.publish, run_id, reason, idempotency_key)
+
+    async def recover_devops_report(self, product_id, project_id, run_id, request, idempotency_key):
+        from src.l5_devops_report_recovery import recover_report
+
+        return await recover_report(self, product_id, project_id, run_id, request, idempotency_key)
 
     async def retry_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
         await self.get_run(product_id, project_id, service_id, run_id)

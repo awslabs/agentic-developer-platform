@@ -38,6 +38,16 @@ def request_recovery(run, now):
     }}
 
 
+def readback_authority(run, kind, now):
+    """Use fresh read-only consent only inside this run's pinned recovery window."""
+    if recovery_deadline(run, kind, now) is not None:
+        authority = run.monitoring["devops_recovery"].get("authorization")
+        if isinstance(authority, dict) and set(authority) == {"delegation_id", "delegation_version"}:
+            return authority
+    admission = run.admission if isinstance(run.admission, dict) else {}
+    return {key: admission.get(key) for key in ("delegation_id", "delegation_version")}
+
+
 def recovery_error(code="devops_observation_window_expired"):
     return {"code": code,
             "message": "ADP's observation window ended before the investigation report was collected.",

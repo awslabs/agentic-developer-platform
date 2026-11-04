@@ -483,7 +483,9 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     setBusy(true); setError('');
     try {
       // The same displayed revision reuses its receipt after a lost response.
-      const current = await reconcileDevOpsRun(productId, projectId, run.run_id, `devops-report-${run.run_id}-${run.revision}`);
+      const late = run.state === 'expired' || Date.parse(run.deadline_at) <= Date.now();
+      const current = await reconcileDevOpsRun(productId, projectId, run.run_id, `devops-report-${run.run_id}-${run.revision}`,
+        late ? { revision: run.revision, native_job_ref: run.native_job_ref } : undefined);
       if (request !== generation.current) return;
       if (!matches(current.value) || current.value.run_id !== run.run_id
         || !sameConsentScope(current.value.native_job_ref, run.native_job_ref)) throw { status: 403 };
@@ -675,6 +677,8 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
         {item.origin === 'adp_submitted' && item.input?.capability === 'investigation' && item.native_job_ref
           && ['outcome_unknown', 'expired'].includes(item.state) && <button type="button"
             disabled={busy || readbackFailed || item.monitoring?.state === 'recovery_pending'} onClick={() => void recoverRun(item)}>Collect existing report</button>}
+      {item.state === 'expired' && item.origin === 'adp_submitted' && item.native_job_ref
+        && item.input?.capability === 'investigation' && <p className="devops-muted">Collecting grants up to 15 minutes of read-only access to this existing report.</p>}
         {results.some(result => result.run_id === item.run_id) && <a href="#l5-devops-results">Review results</a>}</div>
       <details><summary>Run details</summary><p className="devops-technical">{item.run_id}</p></details>
     </li>)}</ul>
