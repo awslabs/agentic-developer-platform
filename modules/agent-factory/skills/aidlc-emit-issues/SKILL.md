@@ -518,9 +518,16 @@ story node, set `repository_identity` to the verified target repository's full
 `repository_connection` to the matching GitHub App installation id. The worker
 exports `TARGET_REPO` from its run envelope and `GH_APP_INSTALLATION_ID` from
 the same envelope for App-backed runs; do not assume `GITHUB_REPOSITORY` is set.
-Read the repository with `gh api --method GET "repos/$TARGET_REPO"`. Check the
-returned `full_name` against `TARGET_REPO` before using its positive numeric `id`
-for `provider_repository_id`. Do not substitute `gh repo view --json id`: that
+It also exports `TARGET_REPOS` (issue #9550): a comma-separated list, starting
+with `TARGET_REPO`, of every repository the run's GitHub token can reach. The
+list is wider than `TARGET_REPO` only when the gateway proved the run's
+repository is a source of exactly one Product that binds other repositories in
+the same installation. A story may target any repository in `TARGET_REPOS`; a
+repository outside it is not reachable with this token, so stop and name it in
+the gate comment rather than filing the story elsewhere.
+Read each target repository with `gh api --method GET "repos/<owner>/<name>"`.
+Check the returned `full_name` against the entry in `TARGET_REPOS` before using
+its positive numeric `id` for `provider_repository_id`. Do not substitute `gh repo view --json id`: that
 returns an opaque GraphQL identifier, not the numeric repository id. The skill
 path uses its preflight repository and installation facts instead. A PAT-backed run
 does not export `GH_APP_INSTALLATION_ID`: stop and request a verified installation

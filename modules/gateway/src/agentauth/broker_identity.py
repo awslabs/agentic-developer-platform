@@ -120,10 +120,14 @@ async def verify_broker_worker(request: Request) -> None:
             # from the execution row just compared above — never from the body. The
             # route re-asserts it on the default path, so both paths bind the same
             # fact and a protected caller is not silently exempted from the check.
+            recorded_repository_id = execution.get("provider_repository_id", {}).get("N")
             request.state.agent_installation_binding = InstallationBinding(
                 tenant_id=caller.tenant_id,
                 installation_id=int(body["installation_id"]),
                 repo=execution.get("repo", {}).get("S") or None,
+                # #9550: the repository id the trusted producer recorded, for the
+                # Product-scoped token set; never read from the body.
+                repository_id=int(recorded_repository_id) if recorded_repository_id and str(recorded_repository_id).isdecimal() else None,
             )
         else:
             # Exact trusted row, never a caller-selected partition/query result.

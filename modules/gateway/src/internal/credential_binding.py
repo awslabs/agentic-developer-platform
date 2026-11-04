@@ -195,6 +195,11 @@ class InstallationBinding:
     tenant_id: str
     installation_id: int
     repo: str | None = None
+    # Issue #9550: the bound repository's GitHub id when the trusted execution
+    # row recorded it (``provider_repository_id``, written by webhook-ingress from
+    # the delivery payload). ``None`` when the row predates it; the token route
+    # then reads the id back from GitHub by name before any Product widening.
+    repository_id: int | None = None
 
 
 def resolve_installation_binding(

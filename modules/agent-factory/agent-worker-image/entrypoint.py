@@ -485,7 +485,33 @@ def _broker_installation_token(
             raise ValueError("missing token or app ID")
     except (ValueError, TypeError, AttributeError):
         raise RuntimeError("GitHub broker returned an unusable token or expiry") from None
+    _remember_broker_token_repositories(result.get("repositories"), f"{repo_owner}/{repo_name}")
     return result["token"], str(result["app_id"]), expires_at
+
+
+# Issue #9550: the repositories the gateway minted the run's token for. The run's
+# own repository is always present; more entries only when the gateway proved the
+# run's repository is a source of exactly one Product that binds others in the same
+# installation. Exported to the agent as ``TARGET_REPOS`` so the hosted AIDLC emit
+# step can file stories in their own repositories.
+_BROKER_TOKEN_REPOSITORIES: list[str] = []
+_REPOSITORY_FULL_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+
+
+def _remember_broker_token_repositories(listed: object, primary: str) -> None:
+    repositories = [primary]
+    if isinstance(listed, list):
+        for item in listed:
+            if isinstance(item, str) and _REPOSITORY_FULL_NAME.fullmatch(item) and item not in repositories:
+                repositories.append(item)
+    _BROKER_TOKEN_REPOSITORIES[:] = repositories
+
+
+def broker_token_repositories(primary: str) -> list[str]:
+    """Repositories the current GitHub token reaches; ``[primary]`` when not brokered."""
+    if _BROKER_TOKEN_REPOSITORIES and _BROKER_TOKEN_REPOSITORIES[0] == primary:
+        return list(_BROKER_TOKEN_REPOSITORIES)
+    return [primary]
 
 
 class PatResolutionResult:
@@ -2277,6 +2303,8 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         "REPO_OWNER": repo_owner,
         "REPO_NAME": repo_name,
         "TARGET_REPO": repo,
+        # #9550: comma-separated ``owner/name`` list the token reaches; TARGET_REPO first.
+        "TARGET_REPOS": ",".join(broker_token_repositories(repo)),
         "WORK_DIR": str(WORK_DIR),
         "TENANT_ID": tenant_id,
         "CLAUDE_CODE_USE_BEDROCK": "1",
