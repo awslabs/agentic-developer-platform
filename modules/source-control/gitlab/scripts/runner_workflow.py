@@ -193,8 +193,7 @@ class InlineIntegration:
         group = str(self.config["product"]["group_id"])
         namespace = f"gitlab-runner-{group}"
         pods = self.kube("get", "pods", "-n", namespace, "-l", "app=gitlab-runner", "-o", "json")["items"]
-        interrupted = any(pod["metadata"].get("deletionTimestamp") for pod in pods)
-        if not interrupted:
+        if not pods:
             return terraform(self.directory, "apply", "-input=false", "-no-color", str(self.directory / "tfplan"))
         # Helm waits for Recreate. Let it publish the reviewed configuration
         # before finishing the old pod's shutdown, so the replacement cannot
@@ -210,7 +209,6 @@ class InlineIntegration:
                 if (home == "/home/gitlab-runner" and containers["manager-guard"].get("readinessProbe")
                         and digest == self.lock["manager_guard_sha256"]):
                     recover_terminating_manager(self.kube, group, self.config["account_id"])
-                    break
                 time.sleep(1)
             return apply.result()
 

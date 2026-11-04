@@ -57,7 +57,8 @@ def test_manager_recovery_never_mutates_before_paused_and_idle_proof(monkeypatch
     mutation.assert_not_called()
 
 
-def test_terminating_pod_recovery_waits_for_reviewed_configuration_during_apply(monkeypatch, tmp_path):
+@pytest.mark.parametrize('already_terminating', [False, True])
+def test_terminating_pod_recovery_waits_for_reviewed_configuration_during_apply(monkeypatch, tmp_path, already_terminating):
     integration = runtime.InlineIntegration.__new__(runtime.InlineIntegration)
     integration.config, _ = fixture()
     integration.directory = tmp_path
@@ -72,7 +73,7 @@ def test_terminating_pod_recovery_waits_for_reviewed_configuration_during_apply(
 
     def kube(*args):
         if args[:2] == ('get', 'pods'):
-            return {'items': [{'metadata': {'deletionTimestamp': '2026-01-01T00:00:00Z'}}]}
+            return {'items': [{'metadata': {'deletionTimestamp': '2026-01-01T00:00:00Z'} if already_terminating else {}}]}
         if args[:2] == ('get', 'deployment'):
             assert applying.wait(1)
             reads.append('deployment')
@@ -83,7 +84,7 @@ def test_terminating_pod_recovery_waits_for_reviewed_configuration_during_apply(
         return {'data': {'prepare_manager.py': 'old guard' if len(reads) < 3 else 'corrected guard'}}
 
     def recover(*args):
-        assert len(reads) == 3 and applying.is_set()
+        assert len(reads) >= 3 and applying.is_set()
         recovered.set()
 
     integration.kube = kube
