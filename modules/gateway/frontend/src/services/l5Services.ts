@@ -464,7 +464,7 @@ export interface SecurityRunMonitoring {
   poll_attempts: number;
   consecutive_poll_errors: number;
   last_poll_attempt_at?: string;
-  last_poll_error?: { code: string };
+  last_poll_error?: { code: string; stage?: string; cause?: string; next_action?: string };
   last_successful_poll_at?: string;
   next_poll_at?: string;
   last_progress_at?: string;
