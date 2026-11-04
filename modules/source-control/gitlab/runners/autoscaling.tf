@@ -1,3 +1,16 @@
+data "aws_ami" "job" {
+  filter {
+    name   = "image-id"
+    values = [var.host_ami_id]
+  }
+}
+
+locals {
+  job_root_device = one([for mapping in data.aws_ami.job.block_device_mappings : mapping
+    if mapping.device_name == data.aws_ami.job.root_device_name
+  ])
+}
+
 resource "aws_launch_template" "job" {
   for_each      = local.group_bindings
   name          = "adp-${var.environment}-gitlab-job-${each.key}"
@@ -28,9 +41,11 @@ resource "aws_launch_template" "job" {
     instance_metadata_tags      = "disabled"
   }
   block_device_mappings {
-    device_name = "/dev/xvda"
+    device_name = data.aws_ami.job.root_device_name
     ebs {
-      volume_size           = 30
+      # Set the exact approved AMI size explicitly: omitting this computed
+      # field can retain a smaller size from an existing launch template.
+      volume_size           = tonumber(local.job_root_device.ebs.volume_size)
       volume_type           = "gp3"
       encrypted             = true
       delete_on_termination = true
@@ -47,7 +62,7 @@ resource "aws_launch_template" "job" {
   lifecycle {
     precondition {
       condition     = can(regex("^ami-[0-9a-f]{8,17}$", var.host_ami_id))
-      error_message = "A reviewed immutable host AMI is required; no lookup or default AMI is allowed."
+      error_message = "A reviewed immutable host AMI ID is required; metadata reads must use that exact ID."
     }
   }
 }
