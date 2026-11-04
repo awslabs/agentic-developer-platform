@@ -3,6 +3,7 @@
 
 import argparse
 import asyncio
+import base64
 import hashlib
 import importlib.util
 import json
@@ -164,7 +165,13 @@ def terraform(directory, *args, allowed=(0,)):
     environment.update(TF_DATA_DIR=str(directory / "terraform-data"), TF_IN_AUTOMATION="true", TF_WORKSPACE="default")
     result = subprocess.run(["terraform", f"-chdir={INFRA}", *args], capture_output=True,
                             timeout=1800, env=environment, check=False)
-    # Terraform diagnostics can contain secret state. They never reach Actions logs.
+    # Retain complete provider output privately; never print state or diagnostics.
+    if result.returncode not in allowed:
+        failure = directory / "terraform-failure.json"
+        if not failure.exists():
+            write_private(failure, canonical({"phase": args[0], "exit_code": result.returncode,
+                "stdout_base64": base64.b64encode(result.stdout).decode(),
+                "stderr_base64": base64.b64encode(result.stderr).decode()}))
     require(result.returncode in allowed, "registration_terraform_operation_failed")
     return result
 
@@ -208,7 +215,7 @@ def guard(config, directory):
     check_reviewed_instance_plan(plan, config["targets"], config["instance_id"], instance_gate=instance_gate(config))
 
 
-def apply(config, directory):
+def apply_plan(config, directory):
     guard(config, directory)
     terraform(directory, "apply", "-input=false", "-no-color", str(directory / "tfplan"))
     # Replan from the exact reviewed variables, never refresh-only or -target.
@@ -220,6 +227,54 @@ def apply(config, directory):
             "registration_post_apply_drift")
     write_private(directory / "apply.json", canonical({"reviewed_plan_sha256": config["targets"]["reviewed_plan_sha256"],
                   "applied_plan_matches_review": True, "post_apply_zero_change_plan": True}))
+
+
+
+def instance_state(client, instance_id):
+    result = client.describe_instances(InstanceIds=[instance_id])
+    rows = [row for reservation in result["Reservations"] for row in reservation["Instances"]]
+    require(len(rows) == 1 and rows[0]["InstanceId"] == instance_id, "registration_instance_identity_mismatch")
+    return rows[0]["State"]["Name"]
+
+
+def restore_running(client, instance_id):
+    state = instance_state(client, instance_id)
+    if state == "stopping":
+        client.get_waiter("instance_stopped").wait(InstanceIds=[instance_id], WaiterConfig={"Delay": 5, "MaxAttempts": 60})
+        state = instance_state(client, instance_id)
+    require(state in {"running", "pending", "stopped"}, "registration_instance_not_recoverable")
+    if state == "stopped":
+        client.start_instances(InstanceIds=[instance_id])
+    if state != "running":
+        client.get_waiter("instance_running").wait(InstanceIds=[instance_id], WaiterConfig={"Delay": 5, "MaxAttempts": 120})
+    require(instance_state(client, instance_id) == "running", "registration_instance_restore_failed")
+
+
+def apply(config, directory, session):
+    # The approved operation starts from running. A failed attribute update must
+    # restore that state without changing metadata, replacing or deleting anything.
+    guard(config, directory)
+    client = session.client("ec2")
+    require(instance_state(client, config["instance_id"]) == "running", "reviewed_instance_not_running")
+    try:
+        apply_plan(config, directory)
+    except Exception:
+        restore_running(client, config["instance_id"])
+        raise
+
+
+def retain_failure(config, directory, session, env):
+    path = directory / "terraform-failure.json"
+    if not path.exists():
+        return
+    repository = int(env["GITHUB_REPOSITORY_ID"])
+    run, attempt = int(env["GITHUB_RUN_ID"]), int(env["GITHUB_RUN_ATTEMPT"])
+    require(repository > 0 and run > 0 and attempt > 0, "registration_diagnostic_identity_invalid")
+    key = f"gitlab-registration-diagnostics/repos/{repository}/runs/{run}/attempts/{attempt}/terraform-failure.json"
+    result = session.client("s3").put_object(Bucket=f"adp-{config['environment']}-deployment-evidence-{config['account_id']}",
+        Key=key, Body=path.read_bytes(), ContentType="application/json", ServerSideEncryption="AES256",
+        IfNoneMatch="*", ExpectedBucketOwner=config["account_id"])
+    require(result.get("VersionId") not in (None, "null"), "registration_diagnostic_version_missing")
 
 
 def registrar_module():
@@ -401,7 +456,7 @@ def main():
             identity(exporter, config["exporter_role_arn"])
             asyncio.run(preflight(config, directory, session, exporter))
         elif args.phase == "apply":
-            apply(config, directory)
+            apply(config, directory, session)
         else:
             credentials = session.client("sts").assume_role(RoleArn=config["exporter_role_arn"],
                             RoleSessionName=f"gitlab-ca-{int(os.environ['GITHUB_RUN_ID'])}", DurationSeconds=900)["Credentials"]
@@ -415,6 +470,11 @@ def main():
                 output.write(f"ADP_REGISTRATION_RECEIPT={directory / 'receipt.json'}\n")
                 output.write(f"ADP_REGISTRATION_TARGETS_JSON={json.dumps(config['targets'])}\n")
     except Exception as error:
+        if "config" in locals() and "directory" in locals() and "session" in locals():
+            try:
+                retain_failure(config, directory, session, os.environ)
+            except Exception:
+                print("registration_private_failure_retention_failed", file=sys.stderr)
         # Only our fixed error vocabulary may be logged. Never provider messages,
         # subprocess output, arguments, tokens, PEM, policy or configuration data.
         code = str(error) if type(error) is ValueError and re.fullmatch(r"[a-z_]{3,96}", str(error)) else "registration_phase_failed"

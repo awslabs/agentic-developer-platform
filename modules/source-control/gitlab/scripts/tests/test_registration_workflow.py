@@ -128,7 +128,7 @@ def test_apply_rechecks_exact_plan_and_refuses_drift_without_receipt(tmp_path, m
         if args[0] == "plan": return SimpleNamespace(returncode=2, stdout=b"")
         return SimpleNamespace(returncode=0, stdout=b'{"resource_changes":[]}')
     monkeypatch.setattr(workflow, "terraform", terraform)
-    with pytest.raises(ValueError, match="post_apply_drift"): workflow.apply(config, tmp_path)
+    with pytest.raises(ValueError, match="post_apply_drift"): workflow.apply_plan(config, tmp_path)
     assert calls[0] == "guard" and calls[1][0] == "apply" and calls[2][0] == "plan"
     assert not (tmp_path / "apply.json").exists()
     assert not any("-target" in str(call) or "-refresh-only" in str(call) for call in calls)
@@ -390,3 +390,48 @@ def test_project_isolation_requires_real_post_write_readback(monkeypatch):
     with pytest.raises(ValueError, match='shared_project_runners_enabled'):
         asyncio.run(workflow.verify_project_bindings(Admin(), config, configure=True))
     assert calls == [('PUT', 'projects/7', {'json': {'shared_runners_enabled': False}})]
+
+
+@pytest.mark.parametrize('during', ['stopped', 'stopping', 'running'])
+def test_failed_apply_restores_only_the_same_previously_running_instance(tmp_path, monkeypatch, during):
+    config, _ = sample(); client = Mock()
+    states = ['running', during] + (['stopped'] if during == 'stopping' else []) + ['running']
+    client.describe_instances.side_effect = [{'Reservations': [{'Instances': [{'InstanceId': config['instance_id'], 'State': {'Name': state}}]}]} for state in states]
+    session = SimpleNamespace(client=lambda name: client)
+    monkeypatch.setattr(workflow, 'guard', lambda *args: None)
+    monkeypatch.setattr(workflow, 'apply_plan', Mock(side_effect=ValueError('original_apply_failure')))
+    with pytest.raises(ValueError, match='original_apply_failure'):
+        workflow.apply(config, tmp_path, session)
+    if during == 'running':client.start_instances.assert_not_called()
+    else:client.start_instances.assert_called_once_with(InstanceIds=[config['instance_id']])
+    client.modify_instance_attribute.assert_not_called()
+    client.terminate_instances.assert_not_called()
+
+
+def test_unexpected_initial_stopped_state_never_applies_or_starts(tmp_path, monkeypatch):
+    config, _ = sample(); client = Mock()
+    client.describe_instances.return_value = {'Reservations': [{'Instances': [{'InstanceId': config['instance_id'], 'State': {'Name': 'stopped'}}]}]}
+    monkeypatch.setattr(workflow, 'guard', lambda *args: None)
+    apply = Mock(); monkeypatch.setattr(workflow, 'apply_plan', apply)
+    with pytest.raises(ValueError, match='reviewed_instance_not_running'):
+        workflow.apply(config, tmp_path, SimpleNamespace(client=lambda name: client))
+    apply.assert_not_called(); client.start_instances.assert_not_called()
+
+
+def test_full_provider_failure_is_private_and_persisted_without_console_output(tmp_path, monkeypatch, capsys):
+    import base64
+    output = b'complete provider stdout glrt-secret-canary'
+    diagnostic = b'Encoded authorization failure message: ' + b'x' * 4096
+    monkeypatch.setattr(workflow.subprocess, 'run', Mock(return_value=SimpleNamespace(returncode=1, stdout=output, stderr=diagnostic)))
+    with pytest.raises(ValueError, match='registration_terraform_operation_failed'):
+        workflow.terraform(tmp_path, 'apply', 'reviewed-plan')
+    path = tmp_path / 'terraform-failure.json'; saved = json.loads(path.read_bytes())
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert base64.b64decode(saved['stdout_base64']) == output and base64.b64decode(saved['stderr_base64']) == diagnostic
+    assert not capsys.readouterr().out and not capsys.readouterr().err
+    config, _ = sample(); s3 = Mock(); s3.put_object.return_value = {'VersionId': 'retained-version'}
+    workflow.retain_failure(config, tmp_path, SimpleNamespace(client=lambda name: s3),
+                            {'GITHUB_REPOSITORY_ID': '123', 'GITHUB_RUN_ID': '456', 'GITHUB_RUN_ATTEMPT': '1'})
+    args = s3.put_object.call_args.kwargs
+    assert args['Key'] == 'gitlab-registration-diagnostics/repos/123/runs/456/attempts/1/terraform-failure.json'
+    assert args['Body'] == path.read_bytes() and args['ServerSideEncryption'] == 'AES256' and args['IfNoneMatch'] == '*'
