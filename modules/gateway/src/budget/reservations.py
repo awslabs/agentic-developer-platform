@@ -89,7 +89,13 @@ ABANDONED_PENDING_GRACE_SECONDS = 300
 # Check EVERY key's headroom before incrementing ANY of them.
 #
 # KEYS  = one reservation hash per (entity, period) budget being enforced
-# ARGV = [request_id, amount, now, headroom_1, ttl_1, initialized_1, retained_1, ...]
+# ARGV = [request_id, amount, now,
+#         headroom_1, ttl_1, initialized_1, retained_1, pending_1, amount_1, ...]
+#
+# Issue #9536: ``amount_i`` is the amount reserved against KEYS[i]. Every target
+# passes the shared request estimate except a target that carries its own
+# ``reserve_usd`` (the Project meter holding a quote ceiling). The headroom
+# check and the stored field both use the per-target amount.
 #
 # Each hash maps request_id -> "<amount>:<deadline>". Storing the deadline
 # per-field (rather than relying on the key TTL) is what makes an abandoned
@@ -111,7 +117,7 @@ ABANDONED_PENDING_GRACE_SECONDS = 300
 # admitted.
 _RESERVE_SCRIPT = """
 local request_id = ARGV[1]
-local amount = tonumber(ARGV[2])
+-- ARGV[2] is the shared estimate; each target's own amount arrives per target.
 local now = tonumber(ARGV[3])
 
 -- An authenticated policy meter already records which requests still await
@@ -136,7 +142,7 @@ for i = 1, #KEYS do
         end
     end
     retained_targets[i] = retained
-    if ARGV[1 + (i * 5)] == '1' then
+    if ARGV[i * 6] == '1' then
         -- The anchor marks an initialized meter; its deadline is bookkeeping,
         -- not an expiry (the hash TTL governs the meter's lifetime).
         local anchor = redis.call('HGET', KEYS[i], '__initialized__')
@@ -175,7 +181,8 @@ end
 local waiting_index = 0
 local waiting_total = 0
 for i = 1, #KEYS do
-    local headroom = tonumber(ARGV[(i * 5) - 1])
+    local headroom = tonumber(ARGV[(i * 6) - 2])
+    local amount_i = tonumber(ARGV[3 + (i * 6)])
     local in_flight, awaiting_usage, settled = 0, 0, 0
     local entries = redis.call('HGETALL', KEYS[i])
     for j = 1, #entries, 2 do
@@ -194,8 +201,8 @@ for i = 1, #KEYS do
             end
         end
     end
-    if in_flight + amount > headroom then
-        if awaiting_usage > 0 and settled + amount <= headroom then
+    if in_flight + amount_i > headroom then
+        if awaiting_usage > 0 and settled + amount_i <= headroom then
             if waiting_index == 0 then waiting_index = i; waiting_total = in_flight end
         else
             return {0, i, 0, tostring(in_flight)}
@@ -206,9 +213,10 @@ if waiting_index > 0 then return {0, waiting_index, 1, tostring(waiting_total)} 
 
 -- Pass 2: every budget had room, so commit to all of them.
 for i = 1, #KEYS do
-    local ttl = tonumber(ARGV[i * 5])
-    local strict = ARGV[1 + (i * 5)] == '1'
-    local retain = ARGV[2 + (i * 5)] == '1'
+    local ttl = tonumber(ARGV[(i * 6) - 1])
+    local strict = ARGV[i * 6] == '1'
+    local retain = ARGV[1 + (i * 6)] == '1'
+    local amount_i = tonumber(ARGV[3 + (i * 6)])
     local deadline = now + ttl
     -- Prune expired fields opportunistically so the hash cannot grow without
     -- bound under sustained traffic on a long period (e.g. monthly).
@@ -225,9 +233,9 @@ for i = 1, #KEYS do
             redis.call('HDEL', KEYS[i], entries[j])
         end
     end
-    redis.call('HSET', KEYS[i], request_id, amount .. ':' .. deadline)
+    redis.call('HSET', KEYS[i], request_id, amount_i .. ':' .. deadline)
     if strict then
-        redis.call('HSET', KEYS[i], 'pending:' .. request_id, '0:' .. (now + tonumber(ARGV[3 + (i * 5)])))
+        redis.call('HSET', KEYS[i], 'pending:' .. request_id, '0:' .. (now + tonumber(ARGV[2 + (i * 6)])))
     end
     if retain then
         redis.call('HSET', KEYS[i], 'retained:' .. request_id, '0:' .. deadline)
@@ -335,6 +343,14 @@ class ReservationTarget:
     # their eventual reduction. The immutable marker is written by reserve Lua.
     retain_until_settlement: bool = False
     pending_marker_seconds: int = PENDING_MARKER_SECONDS
+    # Issue #9536: the amount THIS target reserves when it differs from the
+    # request estimate every other target reserves. ``None`` means "the shared
+    # amount". A Project meter holds a provider quote's full-context ceiling so
+    # an unknown outcome can be charged at that ceiling, while the run, chain,
+    # flow and hierarchy caps admit against the request-sized estimate; before
+    # this field the ceiling was pushed into the shared estimate and a 25 USD run
+    # cap refused a reviewer's first 0.5 USD request because its ceiling was 30.
+    reserve_usd: Decimal | None = None
 
     def key(self) -> str:
         """Redis key for this budget's in-flight reservations.
@@ -468,7 +484,9 @@ class ReservationStore:
 
         now = self._clock()
 
-        # Interleaved (headroom, ttl, initialization, retained hold) per target.
+        # Interleaved (headroom, ttl, initialization, retained hold, pending
+        # marker, amount) per target. The amount is the shared estimate unless the
+        # target carries its own ``reserve_usd`` (#9536).
         per_target_args: list[str | int] = []
         for target in targets:
             per_target_args.append(str(target.headroom_usd))
@@ -476,6 +494,7 @@ class ReservationStore:
             per_target_args.append("1" if target.require_initialization else "0")
             per_target_args.append("1" if target.retain_until_settlement else "0")
             per_target_args.append(target.pending_marker_seconds)
+            per_target_args.append(str(target.reserve_usd if target.reserve_usd is not None else amount_usd))
 
         try:
             client = await self._get_client()

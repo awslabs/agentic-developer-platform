@@ -385,11 +385,17 @@ def graph_readback(payload):
         state = node.get("state") or "unknown"
         counts[state] = counts.get(state, 0) + 1
     policy = payload.get("execution_policy")
+    budget_blocked = [
+        node.get("node_ref") or node.get("title") or node.get("id", "")
+        for node in nodes
+        if (node.get("delivery_progress") or {}).get("blocker") == "budget_exhausted"
+    ]
     return {
         "flow_id": payload.get("flow_id"),
         "title": payload.get("title"),
         "state": payload.get("state"),
         "node_states": counts,
+        "budget_blocked": budget_blocked,
         "total_nodes": len(nodes),
         "outstanding_gates": [node_summary(node) for node in gates],
         "blocked": [
@@ -425,6 +431,15 @@ def show_next_action(detail):
     person who is not told about the block will wait on work that cannot clear
     it. Ordering this by graph position instead would bury the blocker.
     """
+    # #9536: a node refused at a budget ceiling keeps its state (running/awaiting_review), so it is
+    # not in `blocked`; "Nothing is waiting on you" hid an owner action for an hour on dev.
+    if detail.get("budget_blocked"):
+        names = ", ".join(detail["budget_blocked"])
+        return (
+            f"{len(detail['budget_blocked'])} node(s) are waiting on budget ({names}): a run was refused at a spend "
+            f"ceiling. Raise the flow's limits (dashboard Budget panel, or the flow's budget increase preview/accept) "
+            f"and the engine rechecks on its own; a recorded increase needs no resume."
+        )
     if detail["blocked"]:
         return f"{len(detail['blocked'])} node(s) need attention. Inspect them with --json, then resume or re-plan in the dashboard."
     if detail["outstanding_gates"]:
@@ -1527,7 +1542,9 @@ def register_preview_accept(api, document, *, verb, reason, assume_yes, expected
     if common.crew_binding():
         detail["preview"] = dry_run
         return common.envelope(
-            "pending", verb, detail,
+            "pending",
+            verb,
+            detail,
             f"Flow {flow_id} is registered as an inert draft. Review its plan and approve it from the laptop adp CLI or ADP dashboard.",
         )
 
@@ -3235,7 +3252,8 @@ def run(args, api):
     if args.command == "gate" and common.crew_binding():
         raise CliError(
             "A Dev Box cannot approve or reject a flow gate. Use the laptop adp CLI or the ADP dashboard.",
-            "usage_error", 2,
+            "usage_error",
+            2,
         )
     if args.command == "start" and args.resume is None and not any((args.outcome, args.repo, args.issue)):
         return HANDLERS[args.command](args, api)

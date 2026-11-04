@@ -1050,8 +1050,21 @@ class BudgetEnforcementService:
                     project_target = await prepare_project_budget(session, self._get_reservations(), context._project_attribution)
                     await session.commit()
                     if context._policy_quote is not None:
-                        estimated_cost = max(estimated_cost, context._policy_quote.maximum_cost_usd)
-                        project_target = replace(project_target, pending_marker_seconds=1000000000000)
+                        # Issue #9536: the Project meter holds the quote's provider
+                        # ceiling so an unknown outcome can be charged at that
+                        # ceiling (see the retained maximum in
+                        # ``reconcile_reservation``). The ceiling is NOT the
+                        # request estimate: pushing it into the shared amount made
+                        # the run cap refuse a reviewer's first request whose
+                        # full-context ceiling (about 30 USD for Codex) exceeded the
+                        # 25 USD run cap while nothing had been spent. Only this
+                        # target reserves the ceiling; every other cap admits the
+                        # request-sized estimate.
+                        project_target = replace(
+                            project_target,
+                            pending_marker_seconds=1000000000000,
+                            reserve_usd=max(estimated_cost, context._policy_quote.maximum_cost_usd),
+                        )
                     reservation_targets.append(project_target)
                     context._run_scope_reservations = [target for target in context._run_scope_reservations if target.entity_type != "project"] + [
                         project_target

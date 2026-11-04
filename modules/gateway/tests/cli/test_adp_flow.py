@@ -275,6 +275,35 @@ def test_a_stalled_node_is_blocked_even_while_its_state_reads_running(server):
     assert [node["id"] for node in result["detail"]["blocked"]] == ["n1"]
 
 
+def test_show_names_a_node_waiting_on_budget_instead_of_saying_nothing_is_waiting(server):
+    """#9536: the reviewer was refused at the per-run ceiling; the node stayed `running` with
+    delivery_progress.blocker budget_exhausted and `show` said nothing was waiting."""
+    engine_on(server)
+    route(
+        server,
+        "GET",
+        f"/api/orchestration/flows/{FLOW_ID}",
+        _graph(
+            [
+                {
+                    "id": "n1",
+                    "node_ref": "ready-api",
+                    "state": "running",
+                    "kind": "story",
+                    "title": "API story",
+                    "delivery_progress": {"stage": "awaiting_review", "blocker": "budget_exhausted"},
+                },
+                {"id": "n2", "node_ref": "evidence", "state": "pending", "kind": "eval", "title": "Evaluation"},
+            ]
+        ),
+    )
+    code, result = run_cli(["show", FLOW_ID])
+    assert code == 0
+    assert result["detail"]["budget_blocked"] == ["ready-api"]
+    assert "waiting on budget" in result["next_action"] and "ready-api" in result["next_action"]
+    assert "Nothing is waiting" not in result["next_action"]
+
+
 def test_show_leads_with_the_blocker_not_the_gate(server):
     """Worst news first: a gate a human is told about outranks eligible work, and
     a blocker outranks both, because running work will not clear a stall."""
