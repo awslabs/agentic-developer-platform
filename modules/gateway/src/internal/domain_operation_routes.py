@@ -80,6 +80,8 @@ class CurrentIdentityRequest(DomainScope):
 
 
 class DispatchRequest(DomainScope):
+    expected_version: int | None = Field(default=None, strict=True, ge=1)
+    expected_fence: int | None = Field(default=None, strict=True, ge=1)
     operation_id: str = Field(min_length=1, max_length=255)
     job_id: str = Field(min_length=1, max_length=255)
     attempt_id: str = Field(min_length=1, max_length=255)
