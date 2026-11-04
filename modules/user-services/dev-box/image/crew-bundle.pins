@@ -3,9 +3,9 @@
 # test keeps the kirocrew wheel, awscli and embedding-model pins identical to
 # modules/agent-factory/agent/Dockerfile.sandbox. Change a pin here and in the
 # Dockerfile together. Every download is verified against its SHA-256 before use.
-CREW_VERSION=0.8.0
-KIROCREW_WHEEL_URL=https://download.crew.kiro.dev/cli/stable/0.8.0/kirocrew-0.8.0-py3-none-any.whl
-KIROCREW_WHEEL_SHA256=0a11b9ba3cb1d47508865bd116c4631d7899a39c770d590a53f358a871fc0ee8
+CREW_VERSION=0.11.2
+KIROCREW_WHEEL_URL=https://download.crew.kiro.dev/cli/stable/0.11.2/kirocrew-0.11.2-py3-none-any.whl
+KIROCREW_WHEEL_SHA256=76f280e1716e0eb9b4b6b590d60f3cee4bed364b19ac636af1ceee5dd2fbe750
 AWSCLI_VERSION=1.46.1
 EMBEDDING_MODEL_URL=https://d3j0sthz5doyui.cloudfront.net/models/qwen3-embedding-0.6b.gguf
 EMBEDDING_MODEL_SHA256=06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439
@@ -15,7 +15,7 @@ EMBEDDING_MODEL_FILE=qwen3-embedding-0.6b-q8_0.gguf
 NODE_VERSION=22.23.3
 NODE_TARBALL_URL=https://nodejs.org/dist/v22.23.3/node-v22.23.3-linux-x64.tar.xz
 NODE_TARBALL_SHA256=df450af89261115ef9f9e3830c3eeb2cc9213b63c720b1af623cb5dcbe2e02de
-# kirocrew 0.8.0 requires Python >= 3.12; the AL2023 guest ships 3.9 and the
+# kirocrew 0.11.2 requires Python >= 3.12; the AL2023 guest ships 3.9 and the
 # private build instance has no package-repository egress, so the bundle carries
 # a relocatable CPython (astral-sh/python-build-standalone SHA256SUMS, release 20261013).
 PYTHON_VERSION=3.12.15

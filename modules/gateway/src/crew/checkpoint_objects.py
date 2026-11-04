@@ -15,7 +15,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 HEX_SHA256 = re.compile(r"^[a-f0-9]{64}$")
-COMPATIBLE_CREW_VERSION = "0.8.0"
+COMPATIBLE_CREW_VERSION = "0.11.2"
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_MANIFEST_BYTES = 1024 * 1024
 ALLOWED_FILES = frozenset({"memory.db", "memory_index.db", "lessons.jsonl", "notifications.jsonl", "telemetry_salt"})

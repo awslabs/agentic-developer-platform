@@ -1,4 +1,4 @@
-"""Consistent, allowlisted Crew 0.8.0 home archives for an external checkpoint helper."""
+"""Consistent, allowlisted Crew 0.11.2 home archives for an external checkpoint helper."""
 
 from contextlib import closing, nullcontext
 import hashlib
@@ -14,8 +14,8 @@ import tarfile
 import tempfile
 
 
-CREW_VERSION = "0.8.0"
-# Owner-continuity inventory of a Kiro Crew 0.8.0 home (#7202, memory-backup-contract-6930.md).
+CREW_VERSION = "0.11.2"
+# Owner-continuity inventory of a Kiro Crew 0.11.2 home (#7202, memory-backup-contract-6930.md).
 #
 # PARITY INVARIANT: the gateway verifies every archive it is asked to record against its own
 # inventory rules (modules/gateway/src/crew/checkpoint_objects.py ``valid_path``: ALLOWED_FILES,

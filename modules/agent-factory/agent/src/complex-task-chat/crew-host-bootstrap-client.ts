@@ -24,7 +24,7 @@ const scopeSchema = z.object({
 { message: 'Crew host restore scope mixes fresh and pinned fields' });
 
 const grantSchema = z.object({ id: z.string().min(1), restore_token: z.string().min(32),
-  crew_version: z.literal('0.8.0'), schema_version: z.literal(1),
+  crew_version: z.literal('0.11.2'), schema_version: z.literal(1),
   manifest_version: z.number().int().positive(), objects: z.record(z.string(), z.unknown()),
 }).strict();
 

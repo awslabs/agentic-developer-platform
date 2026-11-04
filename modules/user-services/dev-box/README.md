@@ -580,7 +580,7 @@ acceptance; an offline probe cannot lift E51's blocked live status.
 `image/install_crew.py --manifest <approved-profile.json> --bundle <local-crew.tar.gz>`
 installs a locally supplied profile; it never fetches `latest` or embeds an
 owner credential. The manifest has exactly `schema_version: 1`, `revision`,
-`source_revision` (full commit), `crew_version: "0.8.0"`, and `bundle_sha256`.
+`source_revision` (full commit), `crew_version: "0.11.2"`, and `bundle_sha256`.
 The SHA-256 covers the complete tarball of the pinned Crew Python environment,
 Claude clients, default agent, embedding model, and private guest transport;
 the tarball must contain `venv/bin/kirocrew`, both client executables under
@@ -1030,7 +1030,7 @@ guest needs but the container does not:
 
 | Bundle member | Pinned input |
 |---|---|
-| `venv/` (kirocrew 0.8.0 + awscli 1.46.1), `default-agent.json` | wheel URL + sha256 from the Dockerfile; relocated to `/opt/adp/crew/current/venv` |
+| `venv/` (kirocrew 0.11.2 + awscli 1.46.1), `default-agent.json` | wheel URL + sha256 from the Dockerfile; relocated to `/opt/adp/crew/current/venv` |
 | `python/` | CPython 3.12 `install_only_stripped` x86_64 tarball + sha256 from astral-sh/python-build-standalone `SHA256SUMS` — kirocrew requires >= 3.12, the AL2023 guest has 3.9 and the private build instance has no package egress |
 | `clients/node_modules` | `npm ci` from `modules/agent-factory/agent/kirocrew-clients/package-lock.json` |
 | `host/node` | `bin/node` of the Node 22 LTS linux-x64 tarball + sha256 from `nodejs.org/dist/v<ver>/SHASUMS256.txt` (also the npm used to build) |
@@ -1040,7 +1040,7 @@ guest needs but the container does not:
 `scripts/crew_bundle.py pack` writes the archive deterministically (sorted
 members, root ownership, commit-time mtimes, gzip without a timestamp, no
 `__pycache__` or pip `direct_url.json`) and `profile.json` with exactly
-`{schema_version: 1, revision, source_revision, crew_version: "0.8.0",
+`{schema_version: 1, revision, source_revision, crew_version: "0.11.2",
 bundle_sha256}`, then validates both with `image/install_crew.py`'s own checks.
 The default revision is `crew-<yyyymmdd>-<sha12>`; `source_revision` is the full
 HEAD commit. Transitive Python dependencies of `awscli` are resolved by pip at

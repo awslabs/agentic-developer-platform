@@ -53,14 +53,14 @@ def host(tmp_path):
         entry.size = len(content)
         archive.addfile(entry, io.BytesIO(content))
     archived = archive_stream.getvalue()
-    manifest = json.dumps({"format": 1, "crew_version": "0.8.0", "archive_sha256": hashlib.sha256(archived).hexdigest(),
+    manifest = json.dumps({"format": 1, "crew_version": "0.11.2", "archive_sha256": hashlib.sha256(archived).hexdigest(),
                            "files": {"memory.db": {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}}}).encode()
     scope["manifest_sha256"] = hashlib.sha256(manifest).hexdigest()
     objects = {label: {"bucket": "example-bucket", "key": label, "version_id": "version-1",
                        "sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
                        "url": f"https://example-bucket.s3.amazonaws.com/{label}?versionId=version-1"}
                for label, data in (("archive", archived), ("manifest", manifest))}
-    grant = {"id": "checkpoint", "crew_version": "0.8.0", "schema_version": 1,
+    grant = {"id": "checkpoint", "crew_version": "0.11.2", "schema_version": 1,
              "manifest_version": 7, "restore_token": "a" * 32, "objects": objects}
 
     class Responses:
@@ -265,7 +265,7 @@ def test_restore_writes_a_root_only_marker_before_configuring(host):
     marker = seen[0]
     assert marker["tenant_id"] == "tenant" and marker["box_id"] == "box" and marker["resume_count"] == 0
     assert marker["provisioned_from"] == {"checkpoint_id": "checkpoint", "manifest_sha256": scope["manifest_sha256"]}
-    assert marker["provisioned_at"] == 1_700_000_000 and marker["crew_version"] == "0.8.0"
+    assert marker["provisioned_at"] == 1_700_000_000 and marker["crew_version"] == "0.11.2"
     assert "example-run" not in json.dumps(marker)  # only a digest of the run id is kept
     directory = home / RESTORE.MARKER_DIRECTORY
     assert directory.stat().st_mode & 0o777 == 0o700 and (directory / "provision.json").stat().st_mode & 0o777 == 0o600

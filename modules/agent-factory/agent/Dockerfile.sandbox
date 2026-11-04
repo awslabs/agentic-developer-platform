@@ -16,11 +16,11 @@ FROM public.ecr.aws/docker/library/python:3.12-slim-trixie AS wheel
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 RUN curl --proto '=https' --tlsv1.2 --fail --location --retry 3 --max-time 1800 \
-      --output /tmp/kirocrew-0.8.0-py3-none-any.whl \
-      https://download.crew.kiro.dev/cli/stable/0.8.0/kirocrew-0.8.0-py3-none-any.whl \
-    && echo '0a11b9ba3cb1d47508865bd116c4631d7899a39c770d590a53f358a871fc0ee8  /tmp/kirocrew-0.8.0-py3-none-any.whl' | sha256sum -c - \
+      --output /tmp/kirocrew-0.11.2-py3-none-any.whl \
+      https://download.crew.kiro.dev/cli/stable/0.11.2/kirocrew-0.11.2-py3-none-any.whl \
+    && echo '76f280e1716e0eb9b4b6b590d60f3cee4bed364b19ac636af1ceee5dd2fbe750  /tmp/kirocrew-0.11.2-py3-none-any.whl' | sha256sum -c - \
     && python -m venv /opt/kirocrew/venv \
-    && /opt/kirocrew/venv/bin/pip install --no-cache-dir /tmp/kirocrew-0.8.0-py3-none-any.whl awscli==1.46.1 \
+    && /opt/kirocrew/venv/bin/pip install --no-cache-dir /tmp/kirocrew-0.11.2-py3-none-any.whl awscli==1.46.1 \
     && /opt/kirocrew/venv/bin/kirocrew --version \
     && /opt/kirocrew/venv/bin/python -c 'import kiro_crew.cli; from importlib.resources import files; from shutil import copyfile; copyfile(files("kiro_crew.config").joinpath("defaults.json"), "/opt/kirocrew/default-agent.json")'
 
