@@ -487,7 +487,12 @@ async def test_selected_shared_jira_discovery_checkpoints_protected_page_and_app
         if rotate:
             fixture["system"].revision = "rotated"
             await db_session.commit()
-        return {"data": {"id": 12, "name": "Selected board", "type": "scrum", "location": {"projectId": 100, "projectKey": "APP"}}}
+        return {
+            "data": {
+                "id": 12, "name": "Selected board", "type": "scrum",
+                "location": {"type": "project", "id": "100", "key": "APP"},
+            }
+        }
 
     class ConnectorTransport:
         def __init__(self, **kwargs):
@@ -598,12 +603,14 @@ async def test_project_wide_jira_discovery_does_not_apply_an_unselected_board(te
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [None, "wrong_board", "wrong_project", "wrong_type", "missing_capability", "cursor", "rotated"])
+@pytest.mark.parametrize("location", [{"type": "project", "projectKeyOrId": "100"}, {"type": "project", "id": "100", "key": "APP"}])
 async def test_profile_selected_jira_board_reads_only_pinned_board(
     test_client,
     db_session,
     profile_jira_work,
     monkeypatch,
     failure,
+    location,
 ):
     fixture = profile_jira_work
     binding = fixture["binding"]
@@ -617,11 +624,11 @@ async def test_profile_selected_jira_board_reads_only_pinned_board(
 
     async def read(connection, operation, arguments, **kwargs):
         reads.append((connection.credential_id, operation, arguments))
-        board = {"id": 12, "name": "Selected board", "type": "scrum", "location": {"projectId": 100, "projectKey": "APP"}}
+        board = {"id": 12, "name": "Selected board", "type": "scrum", "location": dict(location)}
         if failure == "wrong_board":
             board["id"] = 13
         elif failure == "wrong_project":
-            board["location"]["projectId"] = 200
+            board["location"]["projectKeyOrId" if "projectKeyOrId" in location else "id"] = "200"
         elif failure == "wrong_type":
             board["type"] = "kanban"
         elif failure == "rotated":

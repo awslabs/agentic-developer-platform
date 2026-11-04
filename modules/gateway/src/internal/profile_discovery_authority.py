@@ -18,6 +18,7 @@ from src.internal.service_authorization import service_tenant
 from src.product_onboarding.discovery import PAGE_LIMIT, connection_fence, connector_enabled, safe_candidate, valid_page
 from src.product_onboarding.routes import scoped_session
 from src.product_onboarding.source_discovery import github_resources
+from src.products.jira_context_contract import jira_board_in_project
 from src.products.models import ProductOperation, ProductSourceBinding
 from src.products.source_routes import binding_view, collection_connection_access
 from src.shared.database import get_db
@@ -296,14 +297,10 @@ async def read_profile_jira_boards_page(
     if not isinstance(data, dict):
         _refuse()
     if board_id is not None:
-        location = data.get("location")
         if (
             str(data.get("id")) != str(board_id)
             or data.get("type") != binding.desired["board_type"]
-            or not isinstance(location, dict)
-            or type(location.get("projectId")) not in (int, str)
-            or str(location["projectId"]) != project_id
-            or location.get("projectKey") != project_key
+            or not jira_board_in_project(data, project_id, project_key)
         ):
             _refuse()
         data = {"startAt": 0, "maxResults": PAGE_LIMIT, "total": 1, "isLast": True, "values": [data]}
@@ -340,13 +337,7 @@ async def read_profile_jira_boards_page(
     for board in boards:
         if not isinstance(board, dict) or type(board.get("id")) not in (int, str):
             _refuse()
-        location = board.get("location")
-        if (
-            not isinstance(location, dict)
-            or type(location.get("projectId")) not in (int, str)
-            or str(location["projectId"]) != project_id
-            or location.get("projectKey") != project_key
-        ):
+        if not jira_board_in_project(board, project_id, project_key):
             _refuse()
         board_id = str(board["id"])
         if (

@@ -45,6 +45,39 @@ def context_tool():
     return {"name": CONTEXT_OPERATION, "description": CONTEXT_DESCRIPTION, "inputSchema": CONTEXT_SCHEMA}
 
 
+def jira_board_in_project(board: dict, project_id: str, project_key: str) -> bool:
+    """Check the provider's location, whose detail and config shapes differ.
+
+    Board details use projectId/projectKey. Configuration uses a typed
+    projectKeyOrId, or the expanded id/key shown in Jira's REST example.
+    Every supplied identity must agree; a user location is never a project.
+    """
+    location = board.get("location") if isinstance(board, dict) else None
+    if not isinstance(location, dict) or location.get("type", "project") != "project":
+        return False
+    matches = []
+    if "projectId" in location or "projectKey" in location:
+        matches.append(
+            type(location.get("projectId")) in (int, str)
+            and str(location["projectId"]) == project_id
+            and location.get("projectKey") == project_key
+        )
+    if "id" in location or "key" in location:
+        matches.append(
+            location.get("type") == "project"
+            and type(location.get("id")) in (int, str)
+            and str(location["id"]) == project_id
+            and location.get("key") == project_key
+        )
+    if "projectKeyOrId" in location:
+        matches.append(
+            location.get("type") == "project"
+            and isinstance(location["projectKeyOrId"], str)
+            and location["projectKeyOrId"] in (project_id, project_key)
+        )
+    return bool(matches) and all(matches)
+
+
 def jira_jql(project_ids: list[str], query: JiraContextQuery) -> str:
     """Build the entire query ourselves; public input is never executable JQL."""
     if not project_ids or any(not value.isascii() or not value.isdigit() or int(value) <= 0 for value in project_ids):

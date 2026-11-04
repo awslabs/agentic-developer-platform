@@ -360,16 +360,34 @@ async def test_shared_jira_source_refuses_rotation_during_provider_observation(s
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "location,accepted",
+    "connection_method,location,accepted",
     [
-        ({"projectId": 100, "projectKey": "APP"}, True),
-        ({"projectId": 200, "projectKey": "APP"}, False),
-        ({"projectId": 100, "projectKey": "OTHER"}, False),
-        ({"projectId": True, "projectKey": "APP"}, False),
-        (None, False),
+        # Jira board details and the configuration schema/example use distinct
+        # location fields. Forge returns the current board-detail location.
+        ("forge_app", {"projectId": 100, "projectKey": "APP"}, True),
+        ("forge_app", {"projectId": 200, "projectKey": "APP"}, False),
+        ("forge_app", None, False),
+        ("service_account", {"projectId": 100, "projectKey": "APP"}, True),
+        ("service_account", {"type": "project", "projectKeyOrId": "100"}, True),
+        ("service_account", {"type": "project", "projectKeyOrId": "APP"}, True),
+        ("service_account", {"type": "project", "id": "100", "key": "APP", "name": "App"}, True),
+        ("service_account", {"type": "project", "projectKeyOrId": "200"}, False),
+        ("service_account", {"type": "project", "id": "200", "key": "APP"}, False),
+        ("service_account", {"type": "user", "projectKeyOrId": "100"}, False),
+        ("service_account", {"projectKeyOrId": "100"}, False),
+        ("service_account", {"type": "project", "id": "100"}, False),
+        ("service_account", {"type": "project", "projectKeyOrId": "100", "id": "200", "key": "APP"}, False),
+        ("service_account", {"projectId": 100, "projectKey": "OTHER"}, False),
+        ("service_account", {"projectId": True, "projectKey": "APP"}, False),
+        ("service_account", None, False),
     ],
 )
-async def test_explicit_board_selection_requires_matching_project_location(session, setup, monkeypatch, location, accepted):
+async def test_explicit_board_selection_requires_matching_project_location(
+    session, setup, monkeypatch, connection_method, location, accepted
+):
+    _, connection = await admin.current_system(session, setup[2]["id"], "org-acme", "product-a")
+    connection.connection_method = connection_method
+    await session.commit()
     project = {"id": "100", "key": "APP", "name": "Selected project"}
     board = {"id": 91, "type": "scrum", "name": "Board"}
     if location is not None:
@@ -393,3 +411,4 @@ async def test_explicit_board_selection_requires_matching_project_location(sessi
         assert refused.value.status_code == 503
         assert await session.scalar(select(ProductSourceBinding)) is None
     assert reader.await_count == 2
+    assert all(call.args[0].connection_method == connection_method for call in reader.await_args_list)

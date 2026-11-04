@@ -13,7 +13,7 @@ from src.auth.atlassian_system_routes import adapter_read, audit, current_system
 from src.auth.dependencies import get_current_user
 from src.internal.tool_adapter_observation import canonical
 from src.knowledge.product_access import require_product_access
-from src.products.jira_context_contract import JiraContextQuery, jira_jql
+from src.products.jira_context_contract import JiraContextQuery, jira_board_in_project, jira_jql
 from src.products.models import ProductProjectBinding, ProductSourceBinding
 from src.products.routes import scoped_product
 from src.shared.database import get_db
@@ -314,14 +314,10 @@ async def select_source(product_id: str, project_id: str, body: JiraSourceInput,
         board = await adapter_read(connection, "board", {"boardId": body.board_id})
         board_data = board.get("data")
         board_type = board_data.get("type") if isinstance(board_data, dict) else None
-        location = board_data.get("location") if isinstance(board_data, dict) else None
         if (
             not isinstance(board_type, str)
             or str(board_data.get("id")) != str(body.board_id)
-            or not isinstance(location, dict)
-            or type(location.get("projectId")) not in (int, str)
-            or str(location["projectId"]) != body.jira_project_id
-            or location.get("projectKey") != body.jira_project_key
+            or not jira_board_in_project(board_data, body.jira_project_id, body.jira_project_key)
         ):
             raise HTTPException(503, detail={"error": "board_configuration_unavailable"})
     _, current = await current_system(db, body.connection_id, actor.org_id, product_id, lock=True)
