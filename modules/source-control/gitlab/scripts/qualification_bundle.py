@@ -58,7 +58,7 @@ def prepare(archive, directory, args):
             and hashlib.sha256(private(directory / "release-lock.json")).hexdigest() == args.release_lock_sha256)
 
 
-def verify(directory, args):
+def verify(directory, args, *, env=None, s3=None):
     fixtures = json.loads(private(directory / "fixtures.json"))
     settings = json.loads(private(directory / "settings.json"))
     require(hashlib.sha256(private(directory.parent / "bundle.tar.gz")).hexdigest() == args.bundle_sha256
@@ -82,7 +82,10 @@ def verify(directory, args):
     require(completed.returncode == 0 and len(completed.stdout) < 4096)
     result = json.loads(completed.stdout)
     require(result.get("verdict") == "pass" and result.get("fresh_independent_api_readbacks") == "passed")
-    result.update(run_id=args.run_id, workflow_run_id=args.workflow_run_id, bundle_sha256=args.bundle_sha256)
+    from qualification_delivery import publish
+    import boto3
+    result = publish(result, args, os.environ if env is None else env,
+                     boto3.client("s3", region_name=args.region) if s3 is None else s3)
     with os.fdopen(os.open(directory / "final-verdict.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as output:
         json.dump(result, output)
 

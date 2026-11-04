@@ -413,7 +413,7 @@ def test_qualification_workflow_binds_private_final_receipts_to_generic_delivery
     inputs = document["on"]["workflow_dispatch"]["inputs"]
     assert set(document["on"]) == {"workflow_dispatch"}
     assert all(inputs[name]["required"] == "true" for name in (
-        "source_revision", "account_id", "region", "qualification_run_id", "bundle_sha256",
+        "account_id", "region",
         "adp_correlation", "adp_source_revision", "adp_definition_revision", "adp_contract_digest"))
     assert document["permissions"] == {"contents": "read"}
     assert document["concurrency"]["cancel-in-progress"] == "false"
@@ -425,10 +425,13 @@ def test_qualification_workflow_binds_private_final_receipts_to_generic_delivery
     by_id = {step["id"]: step for step in steps if "id" in step}
     assert [step["id"] for step in steps if "id" in step] == ["source", "inputs", "identity", "bundle", "final"]
     auth = next(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
-    assert auth > 1 and all(steps[index]["id"] in {"source", "inputs"} for index in (0, 1))
+    assert auth > 2 and all(steps[index]["id"] in {"source", "inputs"} for index in (1, 2))
     checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["persist-credentials"] == "false"
-    assert "github.workflow_sha" in steps[0]["run"] and "GITHUB_SHA" in steps[0]["run"]
+    assert "github.workflow_sha" in by_id["source"]["run"] and "git merge-base" in by_id["source"]["run"]
+    assert document["run-name"] == "ADP deployment ${{ inputs.adp_correlation }}"
+    assert document["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
+    assert "publish-deployment-evidence.py context gitlab-runners-qualify.yml" in source
     assert "deployment_guard.py identity" in source
     assert "qualification_bundle.py" in source and "--stage" not in by_id["final"]["run"]
     assert "--workflow-run-id" in by_id["final"]["run"]
@@ -449,7 +452,8 @@ def test_qualification_workflow_binds_private_final_receipts_to_generic_delivery
 @pytest.mark.parametrize("invalid", ["source", "definition", "digest", "run", "bundle_hash", "lock_hash"])
 def test_qualification_refuses_bad_reviewed_input_before_provider_access(invalid):
     document, _ = workflow("qualify")
-    first, second = document["jobs"]["qualify"]["steps"][:2]
+    by_id = {x["id"]: x for x in document["jobs"]["qualify"]["steps"] if "id" in x}
+    first, second = by_id["source"], by_id["inputs"]
     source = "a" * 40
     definition = "b" * 40
     digest = "c" * 64
@@ -472,7 +476,7 @@ def test_qualification_refuses_bad_reviewed_input_before_provider_access(invalid
         environment["BUNDLE_SHA256"] = "unreviewed"
     else:
         environment["APPROVED_LOCK_SHA256"] = "unreviewed"
-    source_step = first["run"].replace("${{ github.workflow_sha }}", definition)
+    source_step = 'git() { if [[ "$1" == rev-parse ]]; then echo "$GITHUB_SHA"; fi; }\n' + first["run"].replace("${{ github.workflow_sha }}", definition)
     result = subprocess.run(["bash", "-c", source_step + "\n" + second["run"]],
                             env=environment, capture_output=True, text=True, timeout=5)
     assert result.returncode != 0

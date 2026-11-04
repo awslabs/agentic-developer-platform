@@ -200,6 +200,8 @@ def test_workflow_environment_reaches_real_signed_publisher(tmp_path, name):
         "inputs.activation_operation_id": "", "inputs.activation_group_id": "",
         "inputs.approved_plan_sha256": "d" * 64, "inputs.bundle_sha256": env["ADP_QUALIFICATION_BUNDLE_SHA256"],
         "inputs.qualification_run_id": env["ADP_QUALIFICATION_RUN_ID"],
+        "inputs.qualification_run_id || vars.GITLAB_QUALIFICATION_RUN_ID": env["ADP_QUALIFICATION_RUN_ID"],
+        "inputs.bundle_sha256 || vars.GITLAB_QUALIFICATION_BUNDLE_SHA256": env["ADP_QUALIFICATION_BUNDLE_SHA256"],
         "inputs.adp_correlation": env["ADP_CORRELATION"], "inputs.adp_source_revision": checkout,
         "inputs.adp_definition_revision": env["ADP_DEFINITION_REVISION"], "inputs.adp_contract_digest": contract.digest,
         "github.sha": checkout, "github.workflow_sha": env["GITHUB_WORKFLOW_SHA"], "runner.temp": str(tmp_path),

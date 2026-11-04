@@ -7,6 +7,10 @@ import importlib.util
 import json
 import tarfile
 from pathlib import Path
+from unittest.mock import Mock
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from qualification_delivery import LIVE_CHECKS, publish, verify as verify_delivery
 
 import pytest
 
@@ -83,7 +87,7 @@ def test_final_verifier_receipt_requires_provider_readback(tmp_path, monkeypatch
     bundle.prepare(archive, directory, args)
     class Result:
         returncode = 0
-        stdout = json.dumps({"verdict": verdict, "fresh_independent_api_readbacks": readback}).encode()
+        stdout = json.dumps({"verdict": verdict, "fresh_independent_api_readbacks": readback, "checks": dict.fromkeys(LIVE_CHECKS, "passed"), "network_cases": 15, "executor_cases": 9, "cleanup_cases": 4}).encode()
 
     def run(command, **kwargs):
         assert "--stage" in command and command[command.index("--stage") + 1] == "final"
@@ -91,11 +95,37 @@ def test_final_verifier_receipt_requires_provider_readback(tmp_path, monkeypatch
         return Result()
 
     monkeypatch.setattr(bundle.subprocess, "run", run)
+    env = {"ADP_SOURCE_REVISION": args.source_revision, "ACCOUNT_ID": args.account_id, "AWS_REGION": args.region,
+           "GITHUB_RUN_ID": str(args.workflow_run_id), "GITHUB_RUN_ATTEMPT": "1", "ADP_CORRELATION": "accepted", "ENVIRONMENT": "dev", "GITHUB_REPOSITORY_ID": "123"}
+    s3 = Mock();saved = {}
+    s3.get_bucket_versioning.return_value = {"Status": "Enabled"}
+    def put(**kwargs):
+        assert kwargs["IfNoneMatch"] == "*" and kwargs["ServerSideEncryption"] == "AES256"
+        saved[kwargs["Key"]] = kwargs["Body"];return {"VersionId": "v1"}
+    s3.put_object.side_effect = put
+    s3.get_object.side_effect = lambda **kwargs: {"VersionId": "v1", "Body": io.BytesIO(saved[kwargs["Key"]])}
     if accepted:
-        bundle.verify(directory, args)
+        bundle.verify(directory, args, env=env, s3=s3)
         receipt = json.loads(bundle.private(directory / "final-verdict.json"))
         assert receipt["run_id"] == args.run_id and receipt["workflow_run_id"] == args.workflow_run_id
     else:
         with pytest.raises(ValueError):
-            bundle.verify(directory, args)
+            bundle.verify(directory, args, env=env, s3=s3)
         assert not (directory / "final-verdict.json").exists()
+
+
+@pytest.mark.parametrize("changed", ["missing_check", "failed_check", "partial_cleanup", "wrong_source", "wrong_run", "readback"])
+def test_partial_or_unbound_qualification_cannot_publish(changed):
+    args = argparse.Namespace(source_revision="a"*40, account_id="123456789012", region="us-east-1", workflow_run_id=123, run_id="owned", bundle_sha256="b"*64)
+    env = {"ADP_SOURCE_REVISION": args.source_revision, "ACCOUNT_ID": args.account_id, "AWS_REGION": args.region,
+           "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1", "ADP_CORRELATION": "accepted", "ENVIRONMENT": "dev", "GITHUB_REPOSITORY_ID": "456"}
+    result = {"verdict": "pass", "fresh_independent_api_readbacks": "passed", "checks": dict.fromkeys(LIVE_CHECKS, "passed"), "network_cases": 15, "executor_cases": 9, "cleanup_cases": 4}
+    if changed == "missing_check": result["checks"].pop("EC-04")
+    elif changed == "failed_check": result["checks"]["EC-03"] = "incomplete"
+    elif changed == "partial_cleanup": result["cleanup_cases"] = 3
+    elif changed == "wrong_source": env["ADP_SOURCE_REVISION"] = "c"*40
+    elif changed == "wrong_run": env["GITHUB_RUN_ID"] = "456"
+    s3=Mock();s3.get_bucket_versioning.return_value={"Status":"Enabled"};s3.put_object.return_value={"VersionId":"v1"}
+    s3.get_object.return_value={"VersionId":"v1","Body":io.BytesIO(b"changed")}
+    with pytest.raises(ValueError):publish(result,args,env,s3)
+    if changed != "readback":s3.put_object.assert_not_called()
