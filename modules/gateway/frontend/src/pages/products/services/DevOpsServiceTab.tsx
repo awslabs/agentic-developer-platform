@@ -168,33 +168,17 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       <ServiceSection service="devops" step="setup" description="Review the saved workload and complete any missing access.">
 
         <button type="button" onClick={() => { if (!stale || window.confirm("Refreshing discards local DevOps edits. Review the current revision before saving again.")) void load(); }} disabled={loading || saving}>Refresh DevOps configuration</button>
-        {configuration && <DevOpsSavedSetup configuration={configuration.value} productId={productId} projectId={projectId} />}
-        {options && !revoked && <>
-          <ServiceDisclosure title="Edit DevOps setup" hint="Hosting, region, space and access policy" open={!configuration || Boolean(error)}>
-          <h3>Connection and environment</h3>
-          <p className="product-muted">Select the hosting and space for DevOps. The saved Product environments are reused unless you change them below.</p>
-          <div className="devops-form-grid"><label className="block">Hosting AWS connection <select value={hosting} onChange={event => setHosting(event.target.value)}><option value="-1">Choose connection</option>{options.connections.map((ref, index) => <option key={index} value={index}>{label(ref)}</option>)}</select></label>
-          <label className="block">AWS Region <input value={region} onChange={event => setRegion(event.target.value)} placeholder="Select a project Region" list="devops-regions" /></label>
-          <datalist id="devops-regions">{options.regions.map(value => <option key={value} value={value} />)}</datalist></div>
-          <label className="block">Space mode <select value={spaceMode} onChange={event => setSpaceMode(event.target.value as 'create' | 'adopt')}><option value="create">Create a scoped space later</option><option value="adopt">Adopt an existing scoped space</option></select></label>
-          {spaceMode === 'adopt' && <label className="block">Existing space ID <input value={existingSpace} onChange={event => setExistingSpace(event.target.value)} /></label>}
-          <ServiceDisclosure title="Change Product environments" hint="Overrides the saved environment selection">
-          <fieldset><legend>Selected project environments</legend>{options.sources.map((ref, index) => <label key={index} className="block"><input type="checkbox" checked={sources.includes(String(index))} onChange={event => { setSourcesTouched(true); setSources(current => event.target.checked ? [...current, String(index)] : current.filter(item => item !== String(index))); }} /> {label(ref)}</label>)}</fieldset>
-          </ServiceDisclosure>
-          <label className="block">Reason for explicit Region or environment override <input value={reason} onChange={event => setReason(event.target.value)} /></label>
-          <details>
-            <summary>Advanced account and access settings</summary>
-            <p>Workload verification provides the access policy before activation. You can save a disabled connection draft first. Inspect or edit exact references here when needed.</p>
-            <label className="block">Project access policy reference (revisioned JSON) <textarea value={accessPolicy} onChange={event => setAccessPolicy(event.target.value)} /></label>
-            <label className="block">Accounts and workload references (JSON array) <textarea value={accounts} onChange={event => setAccounts(event.target.value)} /></label>
-          </details>
-          <p>Save your changes before reviewing access or setting up the workload.</p>
-          <button className="product-primary" type="submit" disabled={loading || saving || stale || !capabilities.length}>Save DevOps configuration</button>
-          </ServiceDisclosure>
-        </>}
-        <L5OwnerConsent service="devops" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={loading || saving || stale || revoked} />
-        <ServiceDisclosure title="Provider connection" hint="Create or connect a DevOps space">{operations?.setup}</ServiceDisclosure>
-        <ServiceDisclosure title="Investigation resources and limits" hint="Select a workload and its logs, then enable manual runs">
+        <section className="devops-panel devops-setup-group" aria-label="Application and workload">
+          <div className="devops-panel-heading"><div><h3>Application and workload</h3><p>The environment, application resources and logs the agent can investigate.</p></div></div>
+          {configuration && <DevOpsSavedSetup configuration={configuration.value} productId={productId} projectId={projectId} />}
+          {options && !revoked && <ServiceDisclosure title="Change environment" hint="Use the Product environment or save an override" open={!configuration}>
+            <label>AWS Region <input value={region} onChange={event => setRegion(event.target.value)} placeholder="Select a project Region" list="devops-regions" /></label>
+            <datalist id="devops-regions">{options.regions.map(value => <option key={value} value={value} />)}</datalist>
+            <fieldset><legend>Selected project environments</legend>{options.sources.map((ref, index) => <label key={index} className="block"><input type="checkbox" checked={sources.includes(String(index))} onChange={event => { setSourcesTouched(true); setSources(current => event.target.checked ? [...current, String(index)] : current.filter(item => item !== String(index))); }} /> {ref.record_id}</label>)}</fieldset>
+            <label>Reason for explicit Region or environment override <input value={reason} onChange={event => setReason(event.target.value)} /></label>
+            <button className="product-primary" type="submit" disabled={loading || saving || stale || !capabilities.length}>Save environment</button>
+          </ServiceDisclosure>}
+          <ServiceDisclosure title="Choose workload and logs" hint="Add the resources this agent is allowed to read">
         {configuration && <DevOpsActivationSetup productId={productId} projectId={projectId} configuration={configuration}
           disabled={loading || saving || stale || revoked} onActivated={(current, confirmedRevision) => {
             setConfiguration(current); setStale(true);
@@ -202,9 +186,31 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
               ? `The original activation is confirmed in revision ${confirmedRevision}. Current revision ${current.value.revision} contains later edits. Your local setup edits remain visible; refresh and review the current settings before running Investigation.`
               : 'Investigation activation is saved. Your local setup edits remain visible; refresh and review the saved resources before editing this new revision. Review owner execution consent before starting a run.');
           }} />}
-        </ServiceDisclosure>
+          </ServiceDisclosure>
+        </section>
+        <section className="devops-panel devops-setup-group" aria-label="AWS connection and access">
+          <div className="devops-panel-heading"><div><h3>AWS connection and access</h3><p>Connect an AWS account and DevOps space, then allow the agent to use them.</p></div></div>
+          <p className="product-muted">Added for DevOps: space connection and time-limited access. The Product owner reviews and grants access here.</p>
+          {options && !revoked && <ServiceDisclosure title="Edit AWS connection" hint="AWS account, DevOps space and advanced access settings" open={!configuration || Boolean(error)}>
+            <label>Hosting AWS connection <select value={hosting} onChange={event => setHosting(event.target.value)}><option value="-1">Choose connection</option>{options.connections.map((ref, index) => <option key={index} value={index}>{label(ref)}</option>)}</select></label>
+            <label>Space mode <select value={spaceMode} onChange={event => setSpaceMode(event.target.value as 'create' | 'adopt')}><option value="create">Create a scoped space later</option><option value="adopt">Adopt an existing scoped space</option></select></label>
+            {spaceMode === 'adopt' && <label>Existing space ID <input value={existingSpace} onChange={event => setExistingSpace(event.target.value)} /></label>}
+            <details><summary>Advanced account and access settings</summary>
+              <p>Workload verification provides the access policy before activation. You can save a disabled connection draft first.</p>
+              <label>Project access policy reference (revisioned JSON) <textarea value={accessPolicy} onChange={event => setAccessPolicy(event.target.value)} /></label>
+              <label>Accounts and workload references (JSON array) <textarea value={accounts} onChange={event => setAccounts(event.target.value)} /></label>
+            </details>
+            <p>Save your changes before reviewing access or setting up the workload.</p>
+            <button className="product-primary" type="submit" disabled={loading || saving || stale || !capabilities.length}>Save DevOps configuration</button>
+          </ServiceDisclosure>}
+          {operations?.nativeConsent}
+          <L5OwnerConsent service="devops" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={loading || saving || stale || revoked} />
+          <ServiceDisclosure title="Connect or manage a DevOps space" hint="Create a space or check an existing connection">{operations?.setup}</ServiceDisclosure>
+        </section>
       </ServiceSection>
       <ServiceSection service="devops" step="capabilities" description="Choose the work this service should support, then review its current readiness.">
+        <section className="devops-panel devops-setup-group" aria-label="What the agent can do">
+        <div className="devops-panel-heading"><div><h3>What the agent can do</h3><p>Capabilities available with this setup. Run access is checked when you start work.</p></div></div>
         {options && !revoked ? <>
           <ul className="devops-capability-list" aria-label="DevOps capability availability">{serviceCapabilities.devops.map(item => <li key={item.id}>
             <div><strong>{item.title}</strong><p>{item.description}</p></div>
@@ -220,10 +226,11 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
             <p>Supported integrations are GitHub repositories and CloudWatch telemetry. Keep selections explicit and scoped to this project; each requires current provider readback.</p>
             <label className="block">Integration choices (JSON array) <textarea value={integrations} onChange={event => setIntegrations(event.target.value)} /></label>
           </details>
-          <p>Save these selections with Save DevOps configuration in Setup.</p>
+          <button type="submit" disabled={loading || saving || stale || !capabilities.length}>Save capabilities</button>
           </ServiceDisclosure>
         </> : <p>Load an accessible project configuration to review available capabilities.</p>}
         <ServiceDisclosure title="Provider readiness details" hint="Current checks for the selected connection">{operations?.capabilities}</ServiceDisclosure>
+        </section>
       </ServiceSection>
     </form>
     <ServiceSection service="devops" step="runs" description="Ask a question about the saved workload and follow the investigation.">

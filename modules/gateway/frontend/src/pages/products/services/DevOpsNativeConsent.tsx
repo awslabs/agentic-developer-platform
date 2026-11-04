@@ -59,7 +59,7 @@ export default function DevOpsNativeConsent({ productId, projectId, configuratio
       if (!alive.current) return;
       if (!sameConsentScope(result.value.execution_scope, request.scope) || Date.parse(result.value.expires_at) !== Date.parse(expiry)) throw new Error();
       setGrants(current => [result.value, ...(current ?? [])]); setPending(null); setPreview(null); setReviewed(false);
-      setMessage('Native UI consent saved. Check native UI access, then choose Open native DevOps UI.');
+      setMessage('Native UI consent saved. Check native UI access, then choose Open AWS DevOps Agent.');
     } catch (error) { if (alive.current) {
       const status = (error as { status?: number })?.status;
       if (status && [400, 401, 403, 404, 409, 412, 422].includes(status)) { setPending(null); setPreview(null); setReviewed(false); }
@@ -78,7 +78,11 @@ export default function DevOpsNativeConsent({ productId, projectId, configuratio
   }
   return <details onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault(); }}>
     <summary>Native UI owner consent</summary>
-    <p>Only the Product owner can grant access. This separate grant permits a human SSO launch into this space. It does not authorize agent investigations, setup, prevention or changes to IAM roles. Existing operator-app permissions determine actions inside the native app. Revocation blocks new ADP handoffs under this grant. Already-issued handoffs and native app sessions may remain valid until provider expiry. The 15-minute bound applies to launcher authority, not the duration of a native operator session.</p>
+    <p>The Product owner can allow sign-in to this DevOps space for a chosen time. This access is separate from permission to run investigations.</p>
+    {(!launcher || !operator) && <div className="devops-next-step"><strong>One-time SSO setup needed</strong><p>A platform administrator must enable the operator app for this space and provide its separate launcher and operator roles. Add those roles below, then review and grant sign-in access.</p></div>}
+    <details><summary>Session permissions and expiry</summary>
+    <p>Only the Product owner can grant access. This separate grant permits a human SSO launch into this space. It does not authorize agent investigations, setup, prevention or changes to IAM roles. Existing operator-app permissions determine actions inside the native app. Revocation blocks new ADP handoffs under this grant. Already-issued handoffs and native app sessions may remain valid until provider expiry. The 15-minute bound applies to launcher authority, not the duration of a native operator session.</p>    </details>
+
     <button type="button" disabled={disabled || busy} onClick={() => void read()}>Read native UI grants</button>
     {grants?.map(grant => <p key={grant.delegation_id}>Native UI grant {grant.delegation_id}: {grant.active ? 'active' : 'inactive'}; expires {grant.expires_at}.
       <button type="button" disabled={disabled || busy || Boolean(grant.revoked_at)} onClick={() => void revoke(grant)}>Revoke native UI grant</button></p>)}

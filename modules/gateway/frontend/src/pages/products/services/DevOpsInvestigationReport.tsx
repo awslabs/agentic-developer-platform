@@ -1,4 +1,5 @@
 import ReactMarkdown from 'react-markdown';
+import { ArtifactVerificationError } from '@/services/api';
 import remarkGfm from 'remark-gfm';
 import { DevOpsBadge } from './DevOpsPresentation';
 import { useEffect, useRef, useState } from 'react';
@@ -89,6 +90,8 @@ export default function DevOpsInvestigationReport({ productId, projectId, scope,
       setState({ selection, error: denied
         ? 'Report access is no longer available. Refresh DevOps results and check your access to this project.'
         : failure instanceof DevOpsReportError ? failure.message
+          : failure instanceof ArtifactVerificationError
+            ? `The retained report could not be read and verified. ${failure.message} Refresh results and retry. If this repeats, ask the platform administrator to check the stored artifact and response headers.`
           : 'The retained report could not be read and verified. Refresh results and retry; if this continues, ask the platform administrator to inspect the report evidence.' });
       if (denied) onAccessDenied();
     }

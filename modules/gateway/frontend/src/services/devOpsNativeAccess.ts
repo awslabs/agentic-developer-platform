@@ -58,6 +58,7 @@ export function nativeAccessError(error: unknown) {
   if (code === 'launch_configuration_unavailable') return 'Ask the platform administrator to verify the ADP HTTPS issuer and distinct launcher/operator roles for this hosting account.';
   if (code === 'federation_unavailable') return 'AWS did not issue a usable sign-in handoff. Verify the launcher role trust and selected-space permissions, then check access again.';
   if (code === 'session_required') return 'Sign in to ADP again, then check native UI access.';
+  if (code === 'not_found') return 'SSO is not ready for this selection. The Product owner should select the connected space and review Native UI owner consent in AWS connection and access. The platform administrator must enable its AWS operator app and configure the separate launcher and operator roles.';
   if (code === 'native_ui_scope_invalid') return 'Select a ready binding and distinct launcher and operator roles from its verified hosting account.';
   if (code?.includes('delegation') || code?.includes('consent')) return 'Review the current native UI grant in Setup. The Product owner must grant this exact space, role policy and expiry separately from Investigation.';
   if (code === 'selected_connection_unavailable') return 'Verify the saved hosting connection and refresh this binding before checking native UI access again.';

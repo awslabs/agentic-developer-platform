@@ -159,3 +159,17 @@
   .devops-workspace .l5-disclosure > summary > span { display: block; margin-left: 0; }
   .devops-workspace .devops-capability-list li { flex-direction: column; gap: 6px; }
 }
+
+/* Three plain-language setup groups, with technical controls inside each group. */
+.devops-workspace .devops-setup-group + .devops-setup-group { margin-top: 20px; }
+.devops-workspace #l5-devops-capabilities > header { display: none; }
+.devops-workspace .devops-saved-overview > * + * { margin-top: 16px; }
+.devops-workspace .devops-native-access { border: 1px solid var(--devops-line); border-radius: 10px; padding: 18px 20px; background: var(--devops-subtle); }
+.devops-workspace .devops-native-access > * + * { margin-top: 12px; }
+.devops-workspace .devops-native-access label { max-width: 460px; }
+.devops-workspace .devops-native-access .devops-actions { align-items: center; flex-wrap: nowrap; }
+.devops-workspace .devops-native-access .devops-actions button { flex-shrink: 0; }
+@media (max-width: 700px) {
+  .devops-workspace .devops-native-access { padding: 16px; }
+  .devops-workspace .devops-native-access .devops-actions { align-items: flex-start; flex-direction: column; }
+}

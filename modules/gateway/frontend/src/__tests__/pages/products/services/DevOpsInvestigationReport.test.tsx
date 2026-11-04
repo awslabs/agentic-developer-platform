@@ -67,6 +67,23 @@ describe('retained DevOps investigation report', () => {
       && options.headers.Authorization === 'Bearer offline-token')).toBe(true);
   });
 
+  it('reads a report when CloudFront compression weakens its revision ETag', async () => {
+    const value = fixture(); const replies = responses(value);
+    replies[0] = new Response(JSON.stringify(value.result), { headers: { ETag: 'W/"1"' } });
+    queue(replies); render(<DevOpsInvestigationReport {...props(value.result)} />); await read();
+    expect(await screen.findByText('Restore the previous timeout')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['W/"2"', 'W/"01"', '"1", "2"', '*'])('rejects a different or malformed revision ETag %s', async etag => {
+    const value = fixture(); const replies = responses(value);
+    replies[0] = new Response(JSON.stringify(value.result), { headers: { ETag: etag } });
+    queue(replies); render(<DevOpsInvestigationReport {...props(value.result)} />); await read();
+    expect(await screen.findByRole('alert')).toHaveTextContent('selected result changed');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('supports native-origin evidence without inventing journal observations or recommendations', async () => {
     const value = fixture('native'); queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />);
     await read();
@@ -157,6 +174,7 @@ describe('retained DevOps investigation report', () => {
       'X-Adp-Content-Sha256': change === 'header' ? '0'.repeat(64) : value.artifact.sha256 } });
     queue(replies); render(<DevOpsInvestigationReport {...props(value.result)} />); await read();
     expect(await screen.findByRole('alert')).toHaveTextContent('could not be read and verified');
+    expect(screen.getByRole('alert')).toHaveTextContent(`Report artifact ${['type', 'header'].includes(change) ? 'metadata' : change} changed.`);
     expect(screen.queryByText('Configuration changed')).not.toBeInTheDocument();
   });
 

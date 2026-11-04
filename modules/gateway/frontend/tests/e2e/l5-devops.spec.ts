@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { expect, test, type Page, type Route } from '@playwright/test';
 
 // All provider interactions in this suite are fictional fixtures. An unmatched
@@ -16,11 +17,10 @@ async function section(page: Page, name: string) {
 }
 async function selectWorkload(page: Page, bindingId: string) {
   await section(page, 'Setup');
-  await openPanel(page, 'Provider connection');
+  await openPanel(page, 'Connect or manage a DevOps space');
   await page.getByRole('combobox', { name: 'Existing DevOps bindings' }).selectOption(bindingId);
   await section(page, 'Runs & schedules');
-  await openPanel(page, 'Open AWS DevOps Agent');
-  await page.getByRole('button', { name: 'Check native UI access' }).click();
+    await page.getByRole('button', { name: 'Check native UI access' }).click();
 }
 
 const tenantId = 'tenant-fixture';
@@ -133,7 +133,8 @@ test('test_ui_configuration: two project drafts and late responses stay isolated
   await openPanel(page, 'Saved references and profile details');
   await expect(configuration.getByText(/^region override: Use project-river workload/)).toBeVisible();
   await expect(configuration.getByText(/investigation.needs_space/)).toBeVisible();
-  await openPanel(page, 'Edit DevOps setup');
+  await openPanel(page, 'Edit AWS connection');
+  await openPanel(page, 'Change environment');
   await configuration.getByLabel('AWS Region').fill('us-east-2');
   await configuration.getByLabel('Reason for explicit Region or environment override').fill('Use River production region');
   await configuration.getByRole('button', { name: 'Save DevOps configuration' }).click();
@@ -153,7 +154,8 @@ test('test_ui_configuration: two project drafts and late responses stay isolated
   await page.goto(`/products/${productId}/projects/${projects[1]}/services/devops`);
   await openPanel(page, 'Saved references and profile details');
   await expect(configuration.getByText(/^region override: Use project-lake workload/)).toBeVisible();
-  await openPanel(page, 'Edit DevOps setup');
+  await openPanel(page, 'Edit AWS connection');
+  await openPanel(page, 'Change environment');
   fixture.releaseOptions();
   await expect(configuration.getByText(/Product product-example · Project project-lake/)).toBeAttached();
   await expect(configuration.getByLabel('AWS Region')).toHaveValue('us-west-2');
@@ -291,7 +293,7 @@ test('test_ui_operation: scoped binding, run, prevention, native work and browse
   const fixture = await installOperationFixture(page);
   await page.goto(`/products/${productId}/projects/${projects[0]}/services/devops`);
   const operations = page.getByRole('region', { name: 'DevOps configuration' });
-  await expect(operations.getByRole('button', { name: 'Open native DevOps UI' })).toHaveCount(0);
+  await expect(operations.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeDisabled();
   await selectWorkload(page, fixture.bindingId);
   await section(page, 'Results');
   await openPanel(page, 'Native events and evidence');
@@ -299,7 +301,7 @@ test('test_ui_operation: scoped binding, run, prevention, native work and browse
   await section(page, 'Runs & schedules');
   await openPanel(page, 'Prevention schedule');
   await expect(operations.getByText(/Prevention: blocked; desired: enabled; observed: not observed/)).toBeVisible();
-  await expect(operations.getByRole('button', { name: 'Open native DevOps UI' })).toBeEnabled();
+  await expect(operations.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeEnabled();
   await section(page, 'Setup');
   await operations.getByRole('button', { name: 'Check binding' }).click();
   await expect(operations.getByRole('status').filter({ hasText: /^Binding operation operation-example: accepted/ })).toBeVisible();
@@ -340,10 +342,10 @@ test('test_ui_operation: scoped binding, run, prevention, native work and browse
     events: { items: [{ origin: 'native_event', result_ref: { record_id: 'result-native' } }] } });
   await operations.getByRole('button', { name: 'Refresh status' }).click();
   await selectWorkload(page, fixture.bindingId);
-  await expect(operations.getByRole('button', { name: 'Open native DevOps UI' })).toBeEnabled();
+  await expect(operations.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeEnabled();
   await page.route('https://signin.aws.amazon.com/federation?**', route => route.fulfill({ status: 200,
     contentType: 'text/html', body: '<main>Fictional native handoff complete</main>' }));
-  await operations.getByRole('button', { name: 'Open native DevOps UI' }).click();
+  await operations.getByRole('button', { name: 'Open AWS DevOps Agent' }).click();
   await expect(page.getByText('Fictional native handoff complete')).toBeVisible();
   expect(fixture.mutations.filter(item => item.path.endsWith('/browser-launch'))).toHaveLength(1);
   expect(fixture.mutations.at(-1)?.body).toEqual({ configuration_revision: 3 });
@@ -387,15 +389,16 @@ test('test_ui_failure_states: stale, unavailable and denied actions preserve or 
   const configuration = page.getByRole('region', { name: 'DevOps configuration' });
   const operations = page.getByRole('region', { name: 'DevOps configuration' });
   await selectWorkload(page, fixture.bindingId);
-  await expect(operations.getByRole('button', { name: 'Open native DevOps UI' })).toBeEnabled();
-  await operations.getByRole('button', { name: 'Open native DevOps UI' }).click();
+  await expect(operations.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeEnabled();
+  await operations.getByRole('button', { name: 'Open AWS DevOps Agent' }).click();
   await expect(operations.getByRole('alert')).toContainText('Native UI access could not be confirmed');
   expect(fixture.launchAttempts()).toBe(1);
   await expect(page).toHaveURL(new RegExp(`/projects/${projects[0]}/services/devops(?:#.*)?$`));
   await expect(page.locator('body')).not.toContainText('fixture-ticket');
 
   await section(page, 'Setup');
-  await openPanel(page, 'Edit DevOps setup');
+  await openPanel(page, 'Edit AWS connection');
+  await openPanel(page, 'Change environment');
   fixture.setSaveFault(412);
   await configuration.getByLabel('AWS Region').fill('us-east-2');
   await configuration.getByLabel('Reason for explicit Region or environment override').fill('Keep River workload close');
@@ -415,7 +418,8 @@ test('test_ui_failure_states: stale, unavailable and denied actions preserve or 
   await configuration.getByRole('button', { name: 'Refresh DevOps configuration' }).click();
   await openPanel(page, 'Saved references and profile details');
   await expect(configuration.getByText(/Configuration revision 4/)).toBeVisible();
-  await openPanel(page, 'Edit DevOps setup');
+  await openPanel(page, 'Edit AWS connection');
+  await openPanel(page, 'Change environment');
   await expect(configuration.getByLabel('AWS Region')).toHaveValue('us-east-1');
   expect(fixture.saves).toHaveLength(1);
 
@@ -444,4 +448,72 @@ test('test_ui_failure_states: stale, unavailable and denied actions preserve or 
   await expect(configuration.getByLabel('AWS Region')).toHaveValue('us-west-2');
   expect(fixture.saved.get(projects[0])?.settings.devops.region).toBe('us-east-1');
   expect(fixture.saves).toHaveLength(2);
+});
+
+
+test('reads a compressed retained report and presents its summary without weakening evidence verification', async ({ page }, testInfo) => {
+  const fixture = await installOperationFixture(page);
+  const native = reference(projects[0], 'devops_execution', 'execution-example');
+  const evidence = { kind: 'devops_investigation', native_job_ref: native,
+    task: { taskId: 'task-example', executionId: 'execution-example', status: 'COMPLETED', description: JSON.stringify({ question: 'Why are requests timing out?' }) },
+    journal_records: [
+      { recordType: 'investigation_summary_md', content: '## Connection timeout\n\nRequests timed out while waiting for the downstream application.' },
+      { recordType: 'mitigation_summary_md', content: 'Compare the timeout settings with the last successful deployment.' },
+    ], operational_recommendations: [], padding: 'retained observation '.repeat(100),
+  };
+  const bytes = JSON.stringify(evidence);
+  const artifact = { artifact_id: 'readback-result-example', version: '1', media_type: 'application/json', bytes: Buffer.byteLength(bytes), sha256: createHash('sha256').update(bytes).digest('hex') };
+  const result = { ...fixture.result, result_id: 'result-example', service_id: 'devops', publication_id: undefined,
+    origin: 'adp_submitted', native_task_id: 'task-example', native_job_ref: native, evidence_ref: artifact };
+  let corrupt = true;
+  const requests: string[] = [];
+  await page.route(`**${fixture.prefix}/**`, async route => {
+    const path = new URL(route.request().url()).pathname;
+    const respond = (body: unknown, headers = {}) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body), headers });
+    if (path === `${fixture.prefix}/results`) return respond({ items: [result] });
+    if (path === `${fixture.prefix}/results/result-example/findings`) return respond({ items: [] });
+    if (path === `${fixture.prefix}/results/result-example`) {
+      requests.push(path);
+      return respond(result, { ETag: 'W/"1"' }); // CloudFront weakens the tag after compression.
+    }
+    if (path === `${fixture.prefix}/artifacts/${artifact.artifact_id}`) return respond({ artifact,
+      download_path: `${fixture.prefix.replace('/api', '')}/artifacts/${artifact.artifact_id}/content`, expires_at: new Date(Date.now() + 60000).toISOString() });
+    if (path === `${fixture.prefix}/artifacts/${artifact.artifact_id}/content`) return route.fulfill({ contentType: 'application/json',
+      body: corrupt ? bytes.replace('downstream', 'unexpected') : bytes, headers: { 'X-Adp-Content-Sha256': artifact.sha256 } });
+    return route.fallback();
+  });
+  await page.goto(`/products/${productId}/projects/${projects[0]}/services/devops`);
+  await section(page, 'Results');
+  await page.getByRole('button', { name: 'View result' }).click();
+  await page.getByRole('button', { name: 'Read investigation report' }).click();
+  await expect(page.getByRole('alert')).toContainText('could not be read and verified');
+  await expect(page.getByRole('heading', { name: 'Connection timeout' })).toHaveCount(0);
+  corrupt = false;
+  await page.getByRole('button', { name: 'Read investigation report' }).click();
+  await expect(page.getByRole('heading', { name: 'Connection timeout' })).toBeVisible();
+  await expect(page.getByText('Compare the timeout settings with the last successful deployment.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(page.locator('body')).toHaveJSProperty('scrollWidth', await page.locator('body').evaluate(node => node.clientWidth));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: testInfo.outputPath(`report-${width}.png`), fullPage: true });
+  }
+});
+
+test('makes SSO visible and explains missing access without opening any provider page', async ({ page }) => {
+  const fixture = await installOperationFixture(page);
+  await page.route(`**${fixture.prefix}/bindings/${fixture.bindingId}/browser-launch/check`, route => route.fulfill({
+    status: 404, contentType: 'application/json', body: JSON.stringify({ detail: { code: 'not_found' } }),
+  }));
+  await page.goto(`/products/${productId}/projects/${projects[0]}/services/devops`);
+  const signIn = page.getByRole('complementary', { name: 'AWS DevOps Agent sign-in' });
+  await expect(signIn.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeVisible();
+  await signIn.getByLabel('DevOps Agent connection').selectOption(fixture.bindingId);
+  await signIn.getByRole('button', { name: 'Check native UI access' }).click();
+  await expect(signIn.getByRole('alert')).toContainText('enable its AWS operator app');
+  await expect(signIn.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeDisabled();
+  await expect(page).toHaveURL(/127.0.0.1/);
+  expect(fixture.mutations.some(item => item.path.endsWith('/browser-launch'))).toBe(false);
 });
