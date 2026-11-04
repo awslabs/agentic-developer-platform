@@ -139,7 +139,7 @@ def test_apply_and_destroy_share_the_same_account_environment_lock():
     assert "inputs.confirm == 'gitlab-runners'" in destroy["jobs"]["destroy"]["if"]
 
 
-@pytest.mark.parametrize("name", ["apply", "destroy", "build", "ami"])
+@pytest.mark.parametrize("name", ["destroy", "build", "ami"])
 @pytest.mark.parametrize("approved,dispatched,accepted", [
     ("a" * 40, "a" * 40, True),
     ("a" * 40, "b" * 40, False),
@@ -170,7 +170,7 @@ def test_dispatch_ref_race_is_refused_before_any_aws_authentication(name, approv
         assert (result.returncode == 0) is accepted
 
 
-@pytest.mark.parametrize("name", ["apply", "destroy"])
+@pytest.mark.parametrize("name", ["destroy"])
 def test_saved_plan_guard_runs_before_that_exact_plan_is_applied(name):
     _, source = workflow(name)
     plan = source.index('aws s3api get-object' if name == "apply" else 'terraform plan ')
@@ -189,34 +189,13 @@ def test_saved_plan_guard_runs_before_that_exact_plan_is_applied(name):
     assert "deployment_guard.py backend" in source
 
 
-def test_private_runner_lock_and_reviewed_plan_are_bound_before_apply(tmp_path):
-    document, source = workflow("apply")
-    steps = document["jobs"]["apply"]["steps"]
-    load = next(step for step in steps if step.get("id") == "config")
-    plan = next(step for step in steps if step.get("id") == "apply")
-    assert '--release-lock-sha256 "$APPROVED_LOCK_SHA256"' in plan["run"]
-    assert '--approved-plan-sha256 "$APPROVED_PLAN_SHA256"' in plan["run"]
-    assert source.index("runner-stack-preflight.py") < source.index("aws s3api get-object")
-    assert '--release-lock-sha256 "$APPROVED_LOCK_SHA256"' in plan["run"]
-    assert 'cp "$RUNNER_TEMP/runners-release-lock.json" .terraform/runners-release-lock.json' in plan["run"]
-    setup = next(step for step in steps if step.get("uses") == "hashicorp/setup-terraform@v3")
-    assert setup["with"] == {"terraform_version": "1.14.6", "terraform_wrapper": "false"}
-    assert source.index("runner-stack-plan-guard.py apply") < source.index("terraform apply ")
-    result = subprocess.run(["bash", "-c", load["run"]], capture_output=True, text=True,
-                            env={**os.environ, "RUNNER_TEMP": str(tmp_path), "BACKEND": "private-backend",
-                                 "VARIABLES": "private-variables", "RELEASE_LOCK": "reviewed-lock",
-                                 "APPROVED_LOCK_SHA256": "0" * 64})
-    assert result.returncode != 0
-    assert all(not (tmp_path / file).exists() for file in
-               ("runners-backend.tfvars", "runners.tfvars", "runners-release-lock.json"))
 
 
 @pytest.mark.parametrize("name,fail_at", [
-    (name, fail_at) for name in ("apply", "destroy")
+    (name, fail_at) for name in ("destroy",)
     for fail_at in ("", "terraform:init", "aws:s3api" if name == "apply" else "terraform:plan", "terraform:show",
                     "python3:runner-stack-plan-guard.py", "terraform:apply")
-] + [("apply", "python3:activate_manager.py:check-plan"),
-     ("apply", "python3:activate_manager.py:rollout")])
+])
 def test_private_plan_paths_hide_synthetic_canaries_and_delete_temporary_files(tmp_path, name, fail_at):
     document, _ = workflow(name)
     steps = document["jobs"][name]["steps"]
@@ -347,23 +326,6 @@ def test_ami_workflow_uses_fixed_receipt_and_retains_failure_evidence():
     assert "terraform apply" not in source and "--force" not in source
 
 
-@pytest.mark.parametrize("operation,group,accepted", [
-    ("", "", True), ("00000000-0000-4000-8000-000000000001", "42", True),
-    ("00000000-0000-4000-8000-000000000001", "", False), ("", "42", False),
-    ("unreviewed", "42", False), ("00000000-0000-4000-8000-000000000001", "42;id", False),
-])
-def test_activation_group_and_operation_must_be_paired_before_authentication(operation, group, accepted):
-    document, source = workflow("apply")
-    steps = document["jobs"]["apply"]["steps"]
-    guard = next(step for step in steps if step.get("name") == "Validate paired activation inputs")
-    auth = next(step for step in steps if step.get("uses") == "./.github/actions/trusted-deployment")
-    assert steps.index(guard) < steps.index(auth)
-    result = subprocess.run(["bash", "-c", guard["run"]], capture_output=True, text=True, timeout=5,
-                            env={**os.environ, "ACTIVATION_OPERATION": operation, "ACTIVATION_GROUP": group,
-                                 "AWS_REGION": "us-east-1", "APPROVED_PLAN_SHA256": "a" * 64,
-                                 "APPROVED_LOCK_SHA256": "b" * 64})
-    assert (result.returncode == 0) is accepted
-    assert source.index("activate_manager.py check-plan") < source.index("terraform apply") < source.index("activate_manager.py rollout")
 
 
 def test_offline_runner_binary_and_scoped_builder_checks_are_wired():
@@ -514,3 +476,21 @@ def test_qualification_refuses_bad_reviewed_input_before_provider_access(invalid
     result = subprocess.run(["bash", "-c", source_step + "\n" + second["run"]],
                             env=environment, capture_output=True, text=True, timeout=5)
     assert result.returncode != 0
+
+
+def test_runner_activation_is_native_and_private_before_semantic_publication():
+    document, source = workflow("apply")
+    assert document["run-name"] == "ADP deployment ${{ inputs.adp_correlation }}"
+    assert document["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
+    assert document["env"]["ADP_DELIVERY_EVIDENCE_STORE"] == "s3-oidc-v1"
+    steps = document["jobs"]["apply"]["steps"]
+    checkout = next(x for x in steps if x.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"]["ref"] == "${{ inputs.adp_source_revision }}" and checkout["with"]["fetch-depth"] == "0"
+    context = next(x for x in steps if x.get("name") == "Publish authenticated deployment context")
+    apply = next(x for x in steps if x.get("id") == "apply")
+    publisher = next(x for x in steps if x.get("name") == "Publish verified operational delivery")
+    assert steps.index(context) < steps.index(apply) < steps.index(publisher)
+    assert "publish-deployment-evidence.py context gitlab-runners-apply.yml" in context["run"]
+    assert apply["run"] == "python3 modules/source-control/gitlab/scripts/runner_workflow.py"
+    assert steps[-1]["if"] == "always()" and "gitlab-runner-activation" in steps[-1]["run"]
+    assert "upload-artifact" not in source and "set -x" not in source
