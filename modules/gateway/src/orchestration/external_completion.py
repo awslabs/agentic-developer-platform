@@ -31,7 +31,8 @@ CONTRACT = "external-operations-completion/v1"
 
 class CriterionEvidence(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    criterion_id: str = Field(min_length=1, max_length=128)
+    # Accepted plans use the full criterion text as its identity, including prose.
+    criterion_id: str = Field(min_length=1, max_length=4000)
     job_id: int = Field(strict=True, gt=0)
     evidence_ref: str = Field(min_length=1, max_length=2048)
 
