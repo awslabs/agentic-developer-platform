@@ -154,3 +154,22 @@ def test_each_live_observation_is_written_once_and_read_back_at_exact_version():
         with pytest.raises(ValueError):delivery.verify(bad,e,c['account_id'],c['source_revision'])
     bad=copy.deepcopy(receipt);bad['workflow_run_id']+=1
     with pytest.raises(ValueError):delivery.verify(bad,e,c['account_id'],c['source_revision'])
+
+
+@pytest.mark.parametrize("resource,actions,accepted", [
+    ("helm_release", ["create"], True), ("kubernetes_config_map_v1", ["update"], True),
+    ("aws_iam_role_policy", ["create"], False), ("aws_autoscaling_group", ["update"], False),
+    ("aws_instance", ["update"], False), ("helm_release", ["delete", "create"], False),
+])
+def test_activation_plan_cannot_apply_unreconciled_foundation_or_iam(resource, actions, accepted):
+    config, _ = fixture()
+    plan = {"terraform_version": "1.14.6", "resource_changes": [
+        {"mode": "managed", "type": resource, "change": {"actions": actions}}],
+        "variables": {k: {"value": v} for k, v in {
+            "manager_activation_enabled": True, "runtime_iam_policies_enabled": True,
+            "groups": {"42": {}}}.items()}}
+    if accepted:
+        assert runtime.activation_plan(config, plan)["manager_activation_enabled"] is True
+    else:
+        with pytest.raises(ValueError, match="runner_activation_requires_reconciled_foundation"):
+            runtime.activation_plan(config, plan)
