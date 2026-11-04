@@ -583,6 +583,10 @@ class ExecutionService:
                                     recovery_until if finops_late else run.deadline_at.replace(
                                         tzinfo=run.deadline_at.tzinfo or UTC))}
                     if outcome is not None and outcome.classification == "definitive_failure":
+                        if run.service_id == "security" and outcome.observation is not None:
+                            return {"state": "failed", "provider_state": "not_started",
+                                    "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure",
+                                    "poll_error": outcome.observation}
                         if finops_late:
                             return {"state": run.state, "provider_state": "not_started",
                                     "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}

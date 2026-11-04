@@ -79,7 +79,7 @@ class NativeSecurity:
         self.space = space
         self.model = model
         self.artifacts = {}
-        self.documents = []
+        self.scope_docs = []
         self.jobs = {}
         self.threats = {}
         self.starts = 0
@@ -87,7 +87,7 @@ class NativeSecurity:
     def batch_get_threat_models(self, *, agentSpaceId, threatModelIds):
         assert agentSpaceId == self.space and threatModelIds == [self.model]
         return {"threatModels": [{"agentSpaceId": self.space, "threatModelId": self.model,
-                                  "assets": {"documents": self.documents.copy()}}]}
+                                  "scopeDocs": self.scope_docs.copy()}]}
 
     def add_artifact(self, *, agentSpaceId, artifactContent, artifactType, fileName):
         assert agentSpaceId == self.space and artifactType == "MD"
@@ -95,17 +95,17 @@ class NativeSecurity:
         self.artifacts[artifact_id] = (fileName, artifactContent)
         return {"artifactId": artifact_id}
 
-    def update_threat_model(self, *, agentSpaceId, threatModelId, assets, scopeDocs):
+    def update_threat_model(self, *, agentSpaceId, threatModelId, scopeDocs, **kwargs):
         assert agentSpaceId == self.space and threatModelId == self.model
-        assert scopeDocs == assets["documents"]
-        self.documents = assets["documents"].copy()
+        assert not kwargs, "Threat models reject documents in assets; send only scopeDocs"
+        self.scope_docs = scopeDocs.copy()
 
     def start_threat_model_job(self, *, agentSpaceId, threatModelId):
         assert agentSpaceId == self.space and threatModelId == self.model
         self.starts += 1
         job_id = f"job-{self.starts}"
         self.jobs[job_id] = {"agentSpaceId": self.space, "threatModelId": self.model,
-                             "threatModelJobId": job_id, "documents": self.documents.copy(),
+                             "threatModelJobId": job_id, "scopeDocs": self.scope_docs.copy(),
                              "status": "COMPLETED", "createdAt": NOW}
         self.threats[job_id] = [{"threatId": f"threat-{self.starts}", "threatJobId": job_id,
                                  "title": "Verify boundaries", "statement": "Shared document permissions",
@@ -168,7 +168,7 @@ async def test_source_attributed_assessment():
         job_ref = accepted.native_job_ref
         assert accepted.classification == "accepted"
         assert native.artifacts["artifact-1"] == (f"{run.run_id}.md", sources.document)
-        assert native.jobs[job_ref["threat_model_job_id"]]["documents"] == [{"artifactId": "artifact-1"}]
+        assert native.jobs[job_ref["threat_model_job_id"]]["scopeDocs"] == [{"artifactId": "artifact-1"}]
         assert sources.reads[-1][3]["delegation_id"] == "grant"
         observed = await adapter.observe(run, job_ref, attempt, session)
         assert observed.classification == observed.observation["outcome"] == "completed"
@@ -196,8 +196,8 @@ async def test_revision_and_replay():
     assert native.starts == 2
     assert native.artifacts["artifact-1"][1] == first_source.document
     assert native.artifacts["artifact-2"][1] == second_source.document
-    assert native.documents == [{"artifactId": "artifact-2"}]
-    assert native.jobs[first_job["threat_model_job_id"]]["documents"] == [{"artifactId": "artifact-1"}]
+    assert native.scope_docs == [{"artifactId": "artifact-2"}]
+    assert native.jobs[first_job["threat_model_job_id"]]["scopeDocs"] == [{"artifactId": "artifact-1"}]
     assert first_result["findings"][0]["source_refs"] == first.input["sources"]
     assert second_result["findings"][0]["source_refs"] == second.input["sources"]
     assert first_result["findings"][0]["native_id"] != second_result["findings"][0]["native_id"]
@@ -269,10 +269,10 @@ async def test_invalid_and_partial_evidence():
     native.list_threats = paged
     complete = await adapter.collect(run, job_ref, attempt, session)
     assert complete.result["finding_count"] == 2 and complete.result["coverage"] == "complete"
-    native.jobs[job_ref["threat_model_job_id"]]["documents"] = [{"artifactId": "foreign-artifact"}]
+    native.jobs[job_ref["threat_model_job_id"]]["scopeDocs"] = [{"artifactId": "foreign-artifact"}]
     with pytest.raises(ValueError, match="readback mismatch"):
         await adapter.observe(run, job_ref, attempt, session)
-    native.jobs[job_ref["threat_model_job_id"]]["documents"] = [{"artifactId": job_ref["artifact_id"]}]
+    native.jobs[job_ref["threat_model_job_id"]]["scopeDocs"] = [{"artifactId": job_ref["artifact_id"]}]
     native.jobs[job_ref["threat_model_job_id"]]["status"] = "FAILED"
     native.jobs[job_ref["threat_model_job_id"]]["errorInformation"] = {
         "code": "CLIENT_ERROR", "message": "Invalid document"}
@@ -316,9 +316,18 @@ def test_securityagent_sdk_shapes():
     ("tenant-five", "product-five", "foreign", False),
     ("tenant-six", "product-six", "stale", False),
     ("tenant-seven", "product-seven", "expired", False),
+    ("tenant-eight", "product-eight", "scope_rejected", False),
 ))
 async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny, lost_start):
     run, sources, native, provider_session, _ = await prepared(tenant, product)
+    if deny == "scope_rejected":
+        from botocore.exceptions import ClientError
+
+        def reject_scope(**kwargs):
+            raise ClientError({"Error": {"Code": "ValidationException",
+                                         "Message": "private provider document details"}}, "UpdateThreatModel")
+
+        native.update_threat_model = reject_scope
     if lost_start:
         original_start = native.start_threat_model_job
 
@@ -412,6 +421,21 @@ async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny
                 native.list_threats = original_list
                 clock["now"] += timedelta(seconds=61)
             assert await service.execute(delivered[step])
+            if step == 1 and deny == "scope_rejected":
+                async with sessions() as database:
+                    stored = await database.get(Run, (run.tenant_id, run.run_id))
+                    attempts = (await database.scalars(select(WorkerAttempt))).all()
+                    assert stored.state == "failed" and stored.provider_state == "not_started"
+                    assert stored.native_job_ref is None
+                    assert len(attempts) == 1 and attempts[0].status == "definitive_failure"
+                    diagnosis = stored.monitoring["last_poll_error"]
+                    assert diagnosis["stage"] == "update_threat_model"
+                    assert diagnosis["cause"] == "ValidationException"
+                    assert "No assessment was started" in diagnosis["next_action"]
+                    assert "private provider" not in json.dumps(stored.monitoring)
+                assert native.starts == 0 and len(delivered) == 2
+                assert not await service.execute(delivered[step])
+                return
             if step == 1 and lost_start:
                 async with sessions() as database:
                     stored = await database.get(Run, (run.tenant_id, run.run_id))
@@ -472,8 +496,8 @@ async def test_worker_source_attributed_readback(tmp_path, tenant, product, deny
             if step == 1:
                 clock["now"] += timedelta(minutes=10)
         assert not await service.execute(delivered[0])
-        assert native.starts == 2 and native.documents == [{"artifactId": "artifact-2"}]
-        assert native.jobs["job-1"]["documents"] == [{"artifactId": "artifact-1"}]
+        assert native.starts == 2 and native.scope_docs == [{"artifactId": "artifact-2"}]
+        assert native.jobs["job-1"]["scopeDocs"] == [{"artifactId": "artifact-1"}]
         async with sessions() as database:
             results = (await database.scalars(select(AssessmentResult).order_by(AssessmentResult.run_id))).all()
             findings = (await database.scalars(select(Finding).order_by(Finding.native_id))).all()
@@ -556,7 +580,7 @@ async def test_two_workers_serialize_jobs_on_one_product_model(tmp_path):
         assert len(stored) == 2 and native.starts == 2
         for run in stored:
             artifact_id = run.native_job_ref["artifact_id"]
-            assert native.jobs[run.native_job_ref["threat_model_job_id"]]["documents"] == [
+            assert native.jobs[run.native_job_ref["threat_model_job_id"]]["scopeDocs"] == [
                 {"artifactId": artifact_id}]
             assert native.artifacts[artifact_id][0] == f"{run.run_id}.md"
         assert not await workers[0].execute(first_message)
@@ -654,3 +678,25 @@ async def test_installed_security_factory_executes_document_model_without_ambien
         assert native.starts == 1
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["ValidationException", "AccessDeniedException", "ResourceNotFoundException",
+                                 "InternalServerException", "ThrottlingException"])
+async def test_native_scope_error_classification(code):
+    from botocore.exceptions import ClientError
+
+    run, sources, native, session, attempt = await prepared("tenant", "product")
+    def reject(**kwargs):
+        raise ClientError({"Error": {"Code": code, "Message": "private document contents"}}, "UpdateThreatModel")
+    native.update_threat_model = reject
+    adapter = ThreatModelAdapter(sources, clock=lambda: NOW)
+    if code in {"InternalServerException", "ThrottlingException"}:
+        with pytest.raises(ClientError):
+            await adapter.submit(run, run.manifest, attempt, session)
+    else:
+        result = await adapter.submit(run, run.manifest, attempt, session)
+        assert result.classification == "definitive_failure"
+        assert result.observation["cause"] == code
+        assert "private document" not in json.dumps(result.observation)
+    assert native.starts == 0
