@@ -194,7 +194,9 @@ def test_board_type_and_scope_come_from_current_board_detail(location, expected_
             return httpx.Response(
                 200,
                 json={
-                    "id": 5, "name": "Project board", "estimation": {"type": "field"},
+                    "id": 5,
+                    "name": "Project board",
+                    "estimation": {"type": "field"},
                     "location": {"type": "project", "id": "100", "key": "APP"},
                 },
             )
