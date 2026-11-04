@@ -21,7 +21,7 @@ from runner_delivery import LIVE_CHECKS, verify
 ROOT = Path(__file__).resolve().parents[1]
 RUNNERS = ROOT / "runners"
 sys.path.insert(0, str(RUNNERS / "scripts"))
-from activate_manager import fresh_registration, rollout, stamp
+from activate_manager import fresh_registration, recover_terminating_manager, rollout, stamp
 
 
 def require(value, code):
@@ -176,6 +176,8 @@ class InlineIntegration:
     async def switch(self, runner_id):
         details = await self.admin.request("GET", f"runners/{runner_id}")
         require(details.get("paused") is True and details.get("runner_type") == "group_type", "paused_runner_required")
+        require(await self.drained(runner_id), "runner_not_drained_before_switch")
+        recover_terminating_manager(self.kube, str(self.config["product"]["group_id"]), self.config["account_id"])
         before = terraform(self.directory, "plan", "-input=false", "-no-color", "-detailed-exitcode",
                            f"-var-file={self.directory / 'variables.json'}", allowed=(0, 2))
         if before.returncode == 2:

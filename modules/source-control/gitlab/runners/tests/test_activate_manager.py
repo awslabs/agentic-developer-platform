@@ -15,6 +15,58 @@ SOURCE = "a" * 40
 
 
 class ActivationTests(unittest.TestCase):
+    def terminating_fixture(self, change=None):
+        ns = "gitlab-runner-42"
+        pod = {"metadata": {"name": "gitlab-runner-abc-def", "namespace": ns, "uid": "pod-uid", "resourceVersion": "7",
+                "deletionTimestamp": "2026-01-01T00:00:00Z", "ownerReferences": [
+                    {"kind": "ReplicaSet", "name": "gitlab-runner-abc", "uid": "rs-uid", "controller": True}]},
+               "spec": {"serviceAccountName": "gitlab-runner"}}
+        rs = {"metadata": {"namespace": ns, "uid": "rs-uid", "ownerReferences": [
+            {"kind": "Deployment", "name": "gitlab-runner", "uid": "deployment-uid", "controller": True}]}}
+        deployment = {"metadata": {"namespace": ns, "uid": "deployment-uid"}, "spec": {"strategy": {"type": "Recreate"}, "replicas": 1}}
+        if change == "active":
+            del pod["metadata"]["deletionTimestamp"]
+        elif change == "finalizer":
+            pod["metadata"]["finalizers"] = ["retain"]
+        elif change == "foreign":
+            rs["metadata"]["ownerReferences"][0]["uid"] = "foreign-deployment"
+        elif change == "account":
+            pod["spec"]["serviceAccountName"] = "foreign"
+        mutations = []
+
+        def kube(*args):
+            if args[:2] == ("get", "pods"):
+                return {"items": [pod]}
+            if args[:2] == ("get", "serviceaccount"):
+                return {"metadata": {"annotations": {"eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/adp-dev-gitlab-runner-42"}}}
+            if args[:2] == ("get", "replicaset"):
+                return rs
+            if args[:2] == ("get", "deployment"):
+                return deployment
+            if args[0] == "delete":
+                mutations.append((args[2], json.loads(Path(args[-1]).read_text())))
+            elif args[0] != "wait":
+                raise AssertionError(args)
+        return kube, mutations
+
+    def test_only_owned_terminating_pod_receives_bounded_uid_conditional_delete(self):
+        kube, mutations = self.terminating_fixture()
+        activation.recover_terminating_manager(kube, "42", "123456789012")
+        self.assertEqual(mutations, [("/api/v1/namespaces/gitlab-runner-42/pods/gitlab-runner-abc-def",
+            {"apiVersion": "v1", "kind": "DeleteOptions", "gracePeriodSeconds": 30,
+             "preconditions": {"uid": "pod-uid", "resourceVersion": "7"}})])
+
+    def test_active_foreign_or_finalized_manager_never_deleted(self):
+        kube, mutations = self.terminating_fixture("active")
+        activation.recover_terminating_manager(kube, "42", "123456789012")
+        self.assertEqual(mutations, [])
+        for change in ("finalizer", "foreign", "account"):
+            with self.subTest(change=change):
+                kube, mutations = self.terminating_fixture(change)
+                with self.assertRaises(activation.ActivationError):
+                    activation.recover_terminating_manager(kube, "42", "123456789012")
+                self.assertEqual(mutations, [])
+
     def test_group_not_in_reviewed_plan_cannot_activate(self):
         plan = {"planned_values": {"outputs": {"group_namespaces": {"value": {"42": {"manager": "gitlab-runner-42"}}}},
                 "root_module": {"resources": [{"address": "terraform_data.discovery", "values": {"input": {"cluster_name": "test-cluster"}}}]}}}

@@ -50,6 +50,31 @@ def registration_paths(directory):
 
 
 class ManagerLifecycleTests(unittest.TestCase):
+    def test_guard_sigterm_exits_cleanly_instead_of_waiting_for_kubernetes_kill(self):
+        code = """
+import sys, time, types
+sys.path.insert(0, sys.argv.pop(1))
+import prepare_manager as manager
+sys.modules['boto3'] = types.SimpleNamespace(client=lambda *a, **kw: None)
+def serve(*args):
+    print('ready', flush=True)
+    while True:
+        time.sleep(1)
+manager.serve = serve
+manager.main()
+"""
+        process = subprocess.Popen([os.sys.executable, "-c", code, str(ROOT / "scripts"),
+            "--environment", "test", "--region", "us-east-1", "--group-id", "42"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(process.stdout.readline().strip(), "ready")
+            process.send_signal(signal.SIGTERM)
+            self.assertEqual(process.wait(timeout=5), 0)
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.communicate(timeout=5)
+
     def test_fresh_start_and_each_finished_failed_or_cancelled_host_drain(self):
         for outcome in ("success", "failure", "cancelled", "manager-restart"):
             with self.subTest(outcome=outcome):

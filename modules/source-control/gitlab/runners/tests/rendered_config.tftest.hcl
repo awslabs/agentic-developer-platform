@@ -257,6 +257,8 @@ run "verify_one_use_manager_restart_gate" {
       yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.strategy.type == "Recreate" &&
       yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[1].name == "manager-guard" &&
       yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[1].image == try(local.release_lock.bootstrap_image, "") &&
+      strcontains(join(" ", yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[1].readinessProbe.exec.command), "('alive','lease')") &&
+      strcontains(join(" ", yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/deployment.yaml"])).spec.template.spec.containers[1].readinessProbe.exec.command), "(p/'ack').read_text() == (p/'request').read_text()") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["pre-entrypoint-script"], "/runner-guard/ack") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "max_use_count = 1") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "capacity_per_instance = 1") &&

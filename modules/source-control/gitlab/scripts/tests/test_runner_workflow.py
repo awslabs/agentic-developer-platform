@@ -43,6 +43,19 @@ def test_protected_runtime_config_binds_original_backend_and_lifecycle():
     assert runtime.validate(config,env) is config
 
 
+@pytest.mark.parametrize('paused,drained', [(False, True), (True, False)])
+def test_manager_recovery_never_mutates_before_paused_and_idle_proof(monkeypatch, paused, drained):
+    integration = runtime.InlineIntegration.__new__(runtime.InlineIntegration)
+    integration.admin = AsyncMock()
+    integration.admin.request.return_value = {'paused': paused, 'runner_type': 'group_type'}
+    integration.drained = AsyncMock(return_value=drained)
+    mutation = Mock()
+    monkeypatch.setattr(runtime, 'recover_terminating_manager', mutation)
+    with pytest.raises(ValueError):
+        asyncio.run(integration.switch(7))
+    mutation.assert_not_called()
+
+
 @pytest.mark.parametrize('changed',['account','source','backend','role','other_group','plan','lifecycle','unversioned','lock','public_artifact'])
 def test_invalid_runtime_input_refused_before_any_provider_operation(changed):
     config,env=fixture()
