@@ -2,6 +2,11 @@
 
 ## Current provider amendments (2026-11-01 and 2026-11-04)
 
+[The approved parallel recovery](parallel-recovery.md) separates #9449 connector
+integration from #9437 campaign repair after the shared served API merges. Both
+remain prerequisites of the existing release. It supersedes the earlier serial
+ordering below; the baseline proposal remains historical.
+
 The owner selected SonarQube, Jenkins and Argo CD with disposable instances,
 then added GitLab, PagerDuty, Linear and Slack. GitLab and SaaS live qualification
 require consented test scopes; synthetic fixtures do not provision these services. [The scope amendment](../provider-expansion.md) and
