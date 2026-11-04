@@ -43,6 +43,7 @@ from src.knowledge.dispatch import (
 )
 from src.knowledge.product_access import ProductAccess, require_product_access
 from src.knowledge.product_source_routes import router as product_source_router
+from src.knowledge.product_storage_routes import router as product_storage_router
 from src.knowledge.schemas import (
     AssetCreateRequest,
     AssetDetailResponse,
@@ -63,6 +64,7 @@ from src.knowledge.type_registry import is_valid_asset_type, validate_source_ref
 from src.shared.database import get_db
 from src.shared.database_agent_context import get_agent_context_db
 from src.shared.identity import resolve_canonical_user_id
+from src.shared.models.base import utcnow
 
 logger = logging.getLogger("bedrockgateway.knowledge.routes")
 
@@ -121,6 +123,7 @@ async def register_asset(
     # For repos: determine public/private, resolve installation, verify ownership.
     accessibility: AccessibilityResult | None = None
     product_source = None
+    upload = None
     if body.source_binding_id:
         from src.knowledge.product_source_routes import require_source_storage
         from src.knowledge.product_sources import grant_source
@@ -154,7 +157,7 @@ async def register_asset(
     scope_key = body.scope
     installation_id = product_source["installation_id"] if product_source else accessibility.installation_id if accessibility else None
     if body.scope == "product":
-        await require_product_access(gateway_db, current_user, body.product_id, write=True, lock=True)
+        access = await require_product_access(gateway_db, current_user, body.product_id, write=True, lock=True)
         await _require_product_storage(db)
     elif body.scope == "personal":
         _require_scoped_imports()
@@ -166,6 +169,26 @@ async def register_asset(
             tenant_id = accessibility.tenant_id
         elif not current_user.is_admin:
             raise HTTPException(403, detail="Tenant-scope registration requires admin privileges")
+
+    # Both single and bulk registration share the verified-upload boundary.
+    from src.knowledge.product_storage import require_verified_import
+
+    require_verified_import(body.source_ref, tenant_id, body.product_id, upload_id=body.source_upload_id)
+
+    if body.source_upload_id:
+        from src.knowledge.product_storage import load_storage
+        from src.knowledge.product_storage_routes import upload_record
+
+        configured_storage = await load_storage(db, tenant_id, body.product_id)
+        upload = await upload_record(db, tenant_id, body.product_id, body.source_upload_id, access)
+        if (
+            upload["asset_id"]
+            or not upload["source_version_id"]
+            or upload["expires_at"] <= utcnow()
+            or upload["bucket"] != configured_storage.bucket
+            or body.source_ref != f"s3://{upload['bucket']}/{upload['object_key']}"
+        ):
+            raise HTTPException(409, "Complete and verify the original upload before registering it")
 
     try:
         await admit_source(body.asset_type, body.source_ref, tenant_id, owner_sub, product_id=body.product_id)
@@ -277,12 +300,14 @@ async def register_asset(
                 INSERT INTO knowledge_assets
                     (id, asset_type, source_ref, tenant_id, owner_sub, project_id,
                      status, registered_by, metadata, display_name, tags,
-                     installation_id{", product_id" if body.product_id else ""}{", product_source, refresh_enabled" if product_source else ""})
+                     installation_id{", product_id" if body.product_id else ""}{", product_source, refresh_enabled" if product_source else ""}
+                     {", source_upload_id, source_object_version, refresh_enabled" if upload else ""})
                 VALUES
                     (:id, :asset_type, :source_ref, :tenant_id, :owner_sub, NULL,
                      'registered', :registered_by, CAST(:metadata AS jsonb),
                      :display_name, CAST(:tags AS jsonb), :installation_id{", :product_id" if body.product_id else ""}
-                     {", CAST(:product_source AS jsonb), :refresh_enabled" if product_source else ""})
+                     {", CAST(:product_source AS jsonb), :refresh_enabled" if product_source else ""}
+                     {", CAST(:source_upload_id AS uuid), :source_version, false" if upload else ""})
             """),
             {
                 "id": asset_id,
@@ -298,8 +323,15 @@ async def register_asset(
                 "product_id": body.product_id,
                 "product_source": json.dumps(product_source),
                 "refresh_enabled": body.keep_updated,
+                "source_upload_id": body.source_upload_id,
+                "source_version": upload["source_version_id"] if upload else None,
             },
         )
+        if upload:
+            await db.execute(
+                text("UPDATE product_context_uploads SET asset_id=CAST(:asset AS uuid) WHERE id=CAST(:upload AS uuid)"),
+                {"asset": asset_id, "upload": body.source_upload_id},
+            )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -966,6 +998,9 @@ async def bulk_commit(
         acc = accessibility_map.get(item.source_ref)
         if acc:
             item_installation_id = acc.installation_id
+        from src.knowledge.product_storage import require_verified_import
+
+        require_verified_import(item.source_ref, item_tenant_id, body.product_id)
         try:
             await admit_source(item.asset_type, item.source_ref, item_tenant_id, item_owner_sub, product_id=body.product_id)
         except SourceAdmissionError as exc:
@@ -1170,6 +1205,7 @@ async def _fetch_asset_by_id(db: AsyncSession, asset_id: str) -> Any | None:
                    last_error, retry_count, registered_by, installation_id,
                    to_jsonb(knowledge_assets)->'product_source' AS product_source,
                    to_jsonb(knowledge_assets)->'refresh_enabled' AS refresh_enabled,
+                   to_jsonb(knowledge_assets)->>'source_upload_id' AS source_upload_id,
                    created_at, updated_at
             FROM knowledge_assets
             WHERE id = :id AND status != 'removed'
@@ -1193,6 +1229,7 @@ def _row_to_response(row: Any, *, can_manage: bool = False) -> AssetResponse:
         project_id=str(row.project_id) if row.project_id else None,
         product_id=getattr(row, "product_id", None),
         can_manage=can_manage,
+        can_download=bool(getattr(row, "source_upload_id", None)),
         status=row.status,
         last_error=row.last_error,
         retry_count=row.retry_count,
@@ -1269,6 +1306,7 @@ _router.include_router(_legacy_router, prefix="/api")
 _router.include_router(_cli_router)
 _router.include_router(_search_router)
 _router.include_router(product_source_router)
+_router.include_router(product_storage_router)
 
 if os.environ.get("AGENT_CONTEXT_ENABLED", "").lower() == "true":
     router = _router

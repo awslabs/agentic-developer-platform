@@ -12913,6 +12913,229 @@
       "tests": [
         "tests/cli/test_l5_security.py"
       ]
+    },
+    {
+      "command": "adp knowledge storage show",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": [
+        "--json",
+        "--product"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/agent-context/products/{product_id}/storage"
+        ]
+      },
+      "response": {
+        "stdout": "envelope-json-or-text",
+        "stderr": "errors",
+        "exit_codes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          130
+        ],
+        "stream": "single-json"
+      },
+      "required_capabilities": [],
+      "tests": [
+        "tests/cli/test_context_storage.py"
+      ]
+    },
+    {
+      "command": "adp knowledge storage configure",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "knowledge.asset.write",
+      "flags": [
+        "--dry-run",
+        "--encryption",
+        "--json",
+        "--kms-key-arn",
+        "--product",
+        "--revision",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "PUT"
+        ],
+        "paths": [
+          "/agent-context/products/{product_id}/storage",
+          "/me/cli-capabilities"
+        ]
+      },
+      "response": {
+        "stdout": "envelope-json-or-text",
+        "stderr": "errors",
+        "exit_codes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          130
+        ],
+        "stream": "single-json"
+      },
+      "required_capabilities": [
+        "knowledge.asset.write"
+      ],
+      "tests": [
+        "tests/cli/test_context_storage.py"
+      ]
+    },
+    {
+      "command": "adp knowledge storage upload",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "knowledge.asset.write",
+      "flags": [
+        "--dry-run",
+        "--file",
+        "--json",
+        "--product",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST",
+          "PUT"
+        ],
+        "paths": [
+          "/agent-context/products/{product_id}/storage/uploads",
+          "/agent-context/products/{product_id}/storage/uploads/{upload_id}/complete",
+          "/me/cli-capabilities"
+        ]
+      },
+      "response": {
+        "stdout": "envelope-json-or-text",
+        "stderr": "errors",
+        "exit_codes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          130
+        ],
+        "stream": "single-json"
+      },
+      "required_capabilities": [
+        "knowledge.asset.write"
+      ],
+      "tests": [
+        "tests/cli/test_context_storage.py"
+      ]
+    },
+    {
+      "command": "adp knowledge storage complete",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "knowledge.asset.write",
+      "flags": [
+        "--dry-run",
+        "--json",
+        "--product",
+        "--upload-id",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/agent-context/products/{product_id}/storage/uploads/{upload_id}/complete",
+          "/me/cli-capabilities"
+        ]
+      },
+      "response": {
+        "stdout": "envelope-json-or-text",
+        "stderr": "errors",
+        "exit_codes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          130
+        ],
+        "stream": "single-json"
+      },
+      "required_capabilities": [
+        "knowledge.asset.write"
+      ],
+      "tests": [
+        "tests/cli/test_context_storage.py"
+      ]
+    },
+    {
+      "command": "adp knowledge storage download",
+      "helper": "adp-knowledge.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": [
+        "--asset-id",
+        "--json",
+        "--output",
+        "--product"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST",
+          "GET"
+        ],
+        "paths": [
+          "/agent-context/products/{product_id}/storage/assets/{asset_id}/download"
+        ]
+      },
+      "response": {
+        "stdout": "envelope-json-or-text",
+        "stderr": "errors",
+        "exit_codes": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          130
+        ],
+        "stream": "single-json"
+      },
+      "required_capabilities": [],
+      "tests": [
+        "tests/cli/test_context_storage.py"
+      ]
     }
   ]
 }

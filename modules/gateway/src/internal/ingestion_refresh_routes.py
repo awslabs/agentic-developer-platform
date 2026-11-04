@@ -74,6 +74,18 @@ async def refresh_registered(body: RefreshRequest, db: AsyncSession = Depends(ge
     queued = 0
     blocked = 0
     for row in rows:
+        from src.knowledge import product_storage
+
+        if row.get("product_id") and product_storage.configured():
+            try:
+                await product_storage.require_service_product(gateway_db, row["tenant_id"], row["product_id"])
+            except HTTPException:
+                await db.execute(
+                    text("UPDATE knowledge_assets SET refresh_error=:error WHERE id=:id"),
+                    {"id": row["id"], "error": "Product Context is no longer available for ingestion"},
+                )
+                blocked += 1
+                continue
         if row.get("product_source"):
             from src.knowledge.product_sources import current_grant
             from src.knowledge.routes import _require_scoped_imports

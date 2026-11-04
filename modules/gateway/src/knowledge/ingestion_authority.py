@@ -39,6 +39,7 @@ class IngestionAuthority:
     product_id: str | None
     installation_id: int | None
     product_source: dict | None = None
+    source_object_version: str | None = None
 
     @property
     def source(self) -> str:
@@ -126,7 +127,8 @@ async def authorize_ingestion(token: str, db: AsyncSession, *, terminal: bool = 
                 text("""
         SELECT id, asset_type, source_ref, tenant_id, owner_sub, project_id,
                product_id, installation_id, ingestion_attempt_id,
-               callback_grant_sha256, status, to_jsonb(knowledge_assets)->'product_source' AS product_source
+               callback_grant_sha256, status, to_jsonb(knowledge_assets)->'product_source' AS product_source,
+               to_jsonb(knowledge_assets)->>'source_object_version' AS source_object_version
         FROM knowledge_assets WHERE id = CAST(:id AS uuid) FOR UPDATE
     """),
                 {"id": grant.asset_id},
@@ -155,6 +157,7 @@ async def authorize_ingestion(token: str, db: AsyncSession, *, terminal: bool = 
             project_id=str(row["project_id"]) if row["project_id"] else None,
             **{k: row[k] for k in ("asset_type", "source_ref", "tenant_id", "owner_sub", "product_id", "installation_id")},
             product_source=row.get("product_source"),
+            source_object_version=row.get("source_object_version"),
         )
         authority.scope
     except (ValueError, TypeError):

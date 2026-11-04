@@ -27,7 +27,7 @@ def bucket_name():
     return value
 
 
-def object_command(authority: IngestionAuthority, command: str, args: dict):
+def object_command(authority: IngestionAuthority, command: str, args: dict, *, storage=None):
     bucket, key = args.get("Bucket"), args.get("Key")
     if command == "list":
         key = args.get("Prefix")
@@ -43,7 +43,34 @@ def object_command(authority: IngestionAuthority, command: str, args: dict):
     )
     if not input_read and (bucket != bucket_name() or not authority.permits_object(key)):
         raise deny()
-    s3 = client("s3")
+    from src.knowledge.product_storage import configured, overlaps_uploads, read_session, s3_session
+    from src.knowledge.source_policy.s3_source_guard import canonicalize_key
+
+    version = authority.source_object_version if input_read and key == source_key else None
+    params = {"Bucket": bucket, "Key": key, **({"VersionId": version} if version else {})}
+    scoped = storage is not None and bucket == storage.bucket
+    head = None
+    if input_read and storage is None and configured() and bucket == bucket_name():
+        parts = (canonicalize_key(key) or "").rstrip("/").split("/")
+        if parts[0] == "tenants" and ((len(parts) > 2 and parts[2] == "products") or (command == "list" and len(parts) <= 2)):
+            # Legacy tenant-folder grants cannot fall back to ambient Gateway
+            # credentials to read or list Product-owned objects.
+            raise deny()
+    if scoped and input_read and overlaps_uploads(storage.tenant_id, storage.product_id, key) and not version:
+        # A previously registered folder or bulk source cannot bypass the
+        # original-object receipt and its pinned version at worker read time.
+        raise deny()
+    if scoped:
+        if command == "put":
+            s3 = s3_session(storage, key, write=True, encryption_key=storage.kms_key_arn)
+        elif command == "list":
+            s3 = s3_session(storage, key, listing=True)
+        else:
+            s3, head = read_session(storage, key, version=version)
+    else:
+        # Explicitly admitted external sources remain external inputs. They do
+        # not authorize writes or access to another Product's managed storage.
+        s3 = client("s3")
     if command == "list":
         if not input_read or not source_key.endswith("/"):
             raise deny()
@@ -56,10 +83,10 @@ def object_command(authority: IngestionAuthority, command: str, args: dict):
             "IsTruncated": result.get("IsTruncated", False),
         }
     if command == "head":
-        result = s3.head_object(Bucket=bucket, Key=key)
+        result = head or s3.head_object(**params)
         return {k: result[k] for k in ("ContentLength", "ContentType", "ETag") if k in result}
     if command == "get":
-        return {"url": s3.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=300)}
+        return {"url": s3.generate_presigned_url("get_object", Params=params, ExpiresIn=300)}
     if command == "put":
         length = args.get("ContentLength")
         if type(length) is not int or not 0 <= length <= MAX_OBJECT_BYTES:
@@ -69,11 +96,14 @@ def object_command(authority: IngestionAuthority, command: str, args: dict):
             raise deny()
         # S3 enforces the exact key and bounded length, including if the worker
         # bypasses its client. No write-capable AWS credential leaves the gateway.
+        fields = {"Content-Type": content_type}
+        if scoped:
+            fields.update({"x-amz-server-side-encryption": "aws:kms", "x-amz-server-side-encryption-aws-kms-key-id": storage.kms_key_arn})
         return s3.generate_presigned_post(
             Bucket=bucket,
             Key=key,
-            Fields={"Content-Type": content_type},
-            Conditions=[{"Content-Type": content_type}, ["content-length-range", length, length]],
+            Fields=fields,
+            Conditions=[{name: value} for name, value in fields.items()] + [["content-length-range", length, length]],
             ExpiresIn=300,
         )
     raise deny()
