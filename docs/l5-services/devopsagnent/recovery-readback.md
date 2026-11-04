@@ -1,5 +1,29 @@
 # Retained DevOps recovery readback
 
+## Recover an investigation report
+
+For an ADP-submitted investigation with a retained native task, use **Collect
+existing report** on its run card, or
+`POST /v1/products/{product_id}/projects/{project_id}/services/devops/runs/{run_id}/reconcile`
+with a reason and an `Idempotency-Key`. Reuse the same key and reason after a
+lost response. This queues observation or collection of that task; it does not
+submit a replacement investigation. An active worker lease returns
+`409 work_pending`; refresh the run before trying again.
+
+After the execution deadline, an explicit reconciliation opens a fifteen-minute
+readback window. The original deadline, input, native task and accepted attempt
+remain unchanged. Current owner consent, connection, configuration, binding and
+worker lease are still required. The broker grants read-only access to the
+original space, bounded by the consent, lease and recovery expiry. Expired or
+revoked consent is not extended. Cancellation and new submission are excluded.
+
+The run card displays collection failures and their next action, and follows
+progress while report recovery is pending. A successful recovery retains the
+native report in Results. Native-origin tasks and other DevOps capabilities do
+not use this investigation recovery window.
+
+## Inspect retained recovery metadata
+
 `GET /v1/products/{product_id}/projects/{project_id}/services/devops/runs/{run_id}/recovery-state`
 returns existing SQL recovery metadata for an ADP-submitted DevOps run. The
 response uses the same `run`, `attempts`, `work` and `publications` envelope as the

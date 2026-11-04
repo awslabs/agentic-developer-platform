@@ -239,7 +239,7 @@ export type DevOpsBinding = Omit<SecurityBinding, 'readiness'> & {
   assets?: { kind: string; status: string; reason?: string }[];
   readiness: (SecurityReadinessEntry & { configuration_revision?: number; binding_generation?: number; valid_until?: string })[];
 };
-export type DevOpsRun = Omit<SecurityRun, 'input'> & { input?: DevOpsRunInput; origin?: 'adp_submitted' | 'native'; admission?: SecurityRun['admission'] & { admitted_at?: string } };
+export type DevOpsRun = Omit<SecurityRun, 'input'> & { input?: DevOpsRunInput; origin?: 'adp_submitted' | 'native'; native_job_ref?: RecordReference | null; admission?: SecurityRun['admission'] & { admitted_at?: string } };
 export interface DevOpsReportArtifact { artifact_id: string; version: string; sha256: string; media_type: 'application/json'; bytes: number }
 export type DevOpsResult = Omit<SecurityResult, 'provider_outcome' | 'native_job_ref'> & { native_job_ref: RecordReference; origin?: 'adp_submitted' | 'native'; service_id?: string; native_event_ref?: RecordReference; native_task_id?: string; evidence_ref?: DevOpsReportArtifact; provider_outcome?: 'completed' | 'failed' | 'stopped' | 'outcome_unknown' };
 export interface DevOpsEvent { event_id: string; scope: SecurityScope; binding_id: string; origin: 'native_event'; state: string; received_at: string; result_ref?: RecordReference }
@@ -283,6 +283,11 @@ export const listDevOpsRuns = (productId: string, projectId: string, cursor?: st
   apiClient.get<{ items: DevOpsRun[]; next_cursor?: string }>(`${devOpsPath(productId, projectId)}/runs${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const getDevOpsRun = (productId: string, projectId: string, runId: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}`);
+export const reconcileDevOpsRun = (productId: string, projectId: string, runId: string, receipt: string) =>
+  apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs/${encodeURIComponent(runId)}/reconcile`, {
+    method: 'POST', headers: { 'Idempotency-Key': receipt },
+    body: { reason: 'Read the existing investigation and collect its report without starting another investigation.' },
+  });
 export const submitDevOpsRun = (productId: string, projectId: string, input: DevOpsRunInput, receipt = productReceipt(), observationId?: string) =>
   apiClient.requestWithEtag<DevOpsRun>(`${devOpsPath(productId, projectId)}/runs`, {
     method: 'POST', headers: { 'Idempotency-Key': receipt, ...(observationId ? { 'X-ADP-Observation-Effect': observationId, 'X-ADP-Observation-Operation': 'submit' } : {}) }, body: input,

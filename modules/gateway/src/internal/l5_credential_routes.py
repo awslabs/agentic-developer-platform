@@ -16,6 +16,7 @@ from l5_services.adapters.finops.binding import binding_readback
 from l5_services.api.bindings import BindingStore, _digest, _intent_hash, view_binding
 from l5_services.api.configuration import view as view_configuration
 from l5_services.configuration_readiness import assess_readiness
+from l5_services.devops.recovery import recovery_deadline as devops_recovery_deadline
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
@@ -761,7 +762,9 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     ):
         raise denied
     run = await db.get(Run, (grant.tenant_id, work.run_id), populate_existing=True)
-    recovery_until = security_recovery_deadline(run, work.kind, now) if run is not None else None
+    recovery_until = (
+        (devops_recovery_deadline if run.service_id == "devops" else security_recovery_deadline)(run, work.kind, now) if run is not None else None
+    )
     if (
         run is None
         or not isinstance(run.admission, dict)
@@ -1040,7 +1043,7 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     expires_at = min(_aware(grant.expires_at), recovery_until or _aware(run.deadline_at), _aware(work.lease_until))
     policy = (
         _security_observation_policy(binding, run.input["capability"], expires_at)
-        if recovery_until is not None
+        if recovery_until is not None and run.service_id == "security"
         else _security_session_policy(binding, registration, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "code_review"
         else _threat_model_session_policy(binding, registration, expires_at)

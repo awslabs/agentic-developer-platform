@@ -210,7 +210,9 @@ class RunStore:
         if previous is not None:
             return previous
         work_kind = "reconcile"
-        if (self.service_id == "security" and run.native_job_ref is not None
+        observation_recovery = (self.service_id == "security" or self.service_id == "devops"
+                                and run.input.get("capability") == "investigation" and run.origin == "adp_submitted")
+        if (observation_recovery and run.native_job_ref is not None
                 and run.state in {"running", "collecting", "outcome_unknown", "expired"}):
             instant = now or datetime.now(UTC)
             active = await self.session.scalar(select(Work.work_id).where(
@@ -227,7 +229,10 @@ class RunStore:
                 execution_options={"synchronize_session": False})
             work_kind = "collect" if run.provider_state == "completed" else "poll"
             if run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC) <= instant:
-                from l5_services.security_recovery import request_recovery
+                if self.service_id == "devops":
+                    from l5_services.devops.recovery import request_recovery
+                else:
+                    from l5_services.security_recovery import request_recovery
 
                 run.monitoring = request_recovery(run, instant)
         if self.service_id == "security" and run.state == "blocked" and run.native_job_ref is None:

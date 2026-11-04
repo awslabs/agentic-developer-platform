@@ -617,7 +617,7 @@ async def reconcile_and_dispatch(store, sessions, publish, run_id, reason, idemp
     try:
         async with sessions() as independent:
             work_id = await independent.scalar(select(Work.work_id).where(
-                Work.tenant_id == store.tenant_id, Work.run_id == run_id, Work.kind.in_(("reconcile", "execute")),
+                Work.tenant_id == store.tenant_id, Work.run_id == run_id, Work.kind.in_(("reconcile", "execute", "poll", "collect")),
                 Work.generation == 1, Work.step == response["revision"],
             ))
         if work_id is not None:

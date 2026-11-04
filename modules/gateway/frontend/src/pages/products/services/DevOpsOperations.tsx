@@ -15,6 +15,7 @@ import { checkNativeEligibility, nativeEligibilityMatches, nativeAccessError, ty
 import { checkInvestigationReadiness, investigationGapAction, investigationReadbackMatches, type InvestigationReadiness } from '@/services/devOpsReadiness';
 import { appendReadbackPage } from '@/services/l5ReadbackPages';
 import DevOpsInvestigationReport from './DevOpsInvestigationReport';
+import { reconcileDevOpsRun } from '@/services/l5Services';
 
 export interface DevOpsOperationSections {
   status: ReactNode;
@@ -183,7 +184,8 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
 
   useEffect(() => { void refresh(); return () => { generation.current += 1; }; }, [refresh]);
 
-  const following = runs.some(run => ['admitted', 'queued', 'submitting', 'running', 'collecting', 'outcome_unknown'].includes(run.state));
+  const following = runs.some(run => ['admitted', 'queued', 'submitting', 'running', 'collecting', 'outcome_unknown'].includes(run.state)
+    || run.monitoring?.state === 'recovery_pending');
   useEffect(() => {
     if (!following || loading || busy || readbackFailed) return;
     let stopped = false;
@@ -474,6 +476,26 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     } catch (readError) { if (request === generation.current) fail(readError); }
   }
 
+  async function recoverRun(run: DevOpsRun) {
+    if (busy || readbackFailed || !run.native_job_ref || run.origin !== 'adp_submitted'
+      || run.input?.capability !== 'investigation' || !['outcome_unknown', 'expired'].includes(run.state)) return;
+    const request = generation.current;
+    setBusy(true); setError('');
+    try {
+      // The same displayed revision reuses its receipt after a lost response.
+      const current = await reconcileDevOpsRun(productId, projectId, run.run_id, `devops-report-${run.run_id}-${run.revision}`);
+      if (request !== generation.current) return;
+      if (!matches(current.value) || current.value.run_id !== run.run_id
+        || !sameConsentScope(current.value.native_job_ref, run.native_job_ref)) throw { status: 403 };
+      setRuns(existing => existing.map(item => item.run_id === run.run_id && current.value.revision >= item.revision ? current.value : item));
+      setMessage('Checking the existing investigation and collecting its report. Progress updates automatically.');
+    } catch (recoveryError) {
+      if (request !== generation.current) return;
+      if (denied(recoveryError)) fail(recoveryError);
+      else setError('Report recovery was not confirmed. Refresh this run, then retry Collect existing report. Your original investigation is retained.');
+    } finally { if (request === generation.current) setBusy(false); }
+  }
+
   async function retryPublication() {
     if (!publication || !selectedResult || busy) return;
     const request = generation.current;
@@ -644,7 +666,15 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     <ul className="devops-history">{runs.map(item => <li key={item.run_id} aria-label={`Run ${item.run_id}: ${item.state}; origin ${item.origin ?? 'ADP submitted'}`}>
       <div className="devops-panel-heading"><strong>{devOpsCapability(item.input?.capability)}</strong><DevOpsBadge value={item.state} /></div>
       <p className="product-muted">{devOpsDate(item.admission?.admitted_at)} · {item.origin === 'native' ? 'Started in AWS' : 'Started in ADP'}</p>
+      {['outcome_unknown', 'expired', 'blocked', 'failed'].includes(item.state) && item.monitoring?.last_poll_error && <p role="status" className="devops-next-step">
+        {item.monitoring.last_poll_error.message ?? 'ADP could not finish reading this investigation.'}{' '}
+        {item.monitoring.last_poll_error.action ?? item.monitoring.last_poll_error.next_action}
+      </p>}
+      {item.monitoring?.state === 'recovery_pending' && <p role="status">Collecting the existing investigation report…</p>}
       <div className="devops-actions"><button type="button" onClick={() => void refreshRun(item)}>Refresh run</button>
+        {item.origin === 'adp_submitted' && item.input?.capability === 'investigation' && item.native_job_ref
+          && ['outcome_unknown', 'expired'].includes(item.state) && <button type="button"
+            disabled={busy || readbackFailed || item.monitoring?.state === 'recovery_pending'} onClick={() => void recoverRun(item)}>Collect existing report</button>}
         {results.some(result => result.run_id === item.run_id) && <a href="#l5-devops-results">Review results</a>}</div>
       <details><summary>Run details</summary><p className="devops-technical">{item.run_id}</p></details>
     </li>)}</ul>

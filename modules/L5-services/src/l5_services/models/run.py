@@ -82,7 +82,7 @@ def view_run(run):
         result["provider_readback_ref"] = run.provider_readback_ref
     if run.monitoring is not None:
         result["monitoring"] = {key: value for key, value in run.monitoring.items()
-                                if key not in {"attribution", "native_status", "security_recovery"}}
+                                if key not in {"attribution", "native_status", "security_recovery", "devops_recovery"}}
     if run.retry_of is not None:
         result["retry_of"] = run.retry_of
     return result

@@ -263,6 +263,53 @@ async def test_resource_worker_and_authentic_selection(test_client, db_session, 
             ),
         )
         assert "CreateBacklogTask" not in permit.session_policy and "UpdateBacklogTask" not in permit.session_policy
+        # Explicit late recovery reads the accepted task under current consent;
+        # it cannot renew that consent or gain submission/cancellation access.
+        from fastapi import HTTPException
+        from l5_services.devops.recovery import request_recovery
+
+        request = CredentialSessionRequest(
+            delegation_id=child.id,
+            delegation_revision=child.revision,
+            operation_id=stored.run_id,
+            attempt_id=work.work_id,
+            lease_owner="fixture-worker",
+            lease_fence=1,
+            connection_ref={**setup.fixture.reference, "record_type": "credential"},
+        )
+        old_deadline, old_monitoring, old_expiry = stored.deadline_at, stored.monitoring, child.expires_at
+        stored.state = "expired"
+        stored.deadline_at = datetime.now(UTC) - timedelta(hours=1)
+        stored.monitoring = request_recovery(stored, datetime.now(UTC))
+        await db_session.commit()
+        late = await get_l5_work_authorizer(db_session)(child, request)
+        assert "CreateBacklogTask" not in late.session_policy and "UpdateBacklogTask" not in late.session_policy
+        assert datetime.now(UTC) < late.expires_at <= work.lease_until.replace(tzinfo=UTC)
+        for fault in ("submit", "cancel", "cancelled", "expired_grant", "parent_revoked", "elapsed_window", "foreign_job", "stale_fence"):
+            if fault in {"submit", "cancel"}:
+                work.kind = fault
+            elif fault == "cancelled":
+                stored.state = "cancelled"
+            elif fault == "expired_grant":
+                child.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+            elif fault == "parent_revoked":
+                execution.revoked_at = datetime.now(UTC)
+            elif fault == "elapsed_window":
+                stored.monitoring = request_recovery(stored, datetime.now(UTC) - timedelta(minutes=16))
+            elif fault == "foreign_job":
+                stored.native_job_ref = {**native_job, "record_id": "another-execution"}
+            elif fault == "stale_fence":
+                work.fence = 2
+            await db_session.commit()
+            with pytest.raises(HTTPException):
+                await get_l5_work_authorizer(db_session)(child, request)
+            work.kind, work.fence = "poll", 1
+            stored.state, stored.native_job_ref = "expired", native_job
+            stored.monitoring = request_recovery(stored, datetime.now(UTC))
+            child.expires_at, execution.revoked_at = old_expiry, None
+            await db_session.commit()
+        stored.state, stored.deadline_at, stored.monitoring = "running", old_deadline, old_monitoring
+        await db_session.commit()
         for changed in (None, {**native_job, "record_id": "different-execution"}):
             stored.native_job_ref = changed
             await db_session.commit()

@@ -93,6 +93,32 @@ async def test_old_security_reconcile_for_existing_job_never_prepares_another_su
         assert (await session.scalars(select(WorkerAttempt))).all() == []
 
 
+async def test_old_devops_reconcile_queues_only_readback_for_accepted_job(work_db):
+    from unittest.mock import AsyncMock
+    from l5_services.models.attempt import WorkerAttempt
+    from l5_services.workers.execution import ExecutionService
+
+    native = {"record_id": "existing-execution", "record_revision": "existing-task"}
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        run.service_id, run.state, run.provider_state = "devops", "outcome_unknown", "running"
+        run.input, run.native_job_ref = {"capability": "investigation"}, native
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        work.kind = "reconcile"
+        await session.commit()
+    authorize = AsyncMock(side_effect=AssertionError("reconciliation cannot submit another task"))
+    publish = AsyncMock()
+    service = ExecutionService(work_db, None, None, publish, authorize, clock=lambda: NOW)
+    assert await service.execute({"schema_version": "1.0", "work_id": "work-one", "generation": 1})
+    authorize.assert_not_awaited()
+    async with work_db() as session:
+        pending = (await session.scalars(select(Work).where(Work.completed_at.is_(None)))).one()
+        assert pending.kind == "poll"
+        assert (await session.get(Run, ("tenant-one", "run-one"))).native_job_ref == native
+        assert (await session.scalars(select(WorkerAttempt))).all() == []
+    publish.assert_awaited_once()
+
+
 async def test_bounded_transition_publishes_only_after_commit(work_db):
     delivered = []
     seen = []
@@ -2031,11 +2057,14 @@ async def test_expired_security_collects_same_job_once(work_db, capability):
     assert [call.args[2] for call in authority.await_args_list] == ["observe", "collect"]
 
 
-async def test_expired_security_without_recovery_window_never_contacts_provider(work_db):
+@pytest.mark.parametrize("service_id", ["security", "devops"])
+async def test_expired_job_without_recovery_window_never_contacts_provider(work_db, service_id):
     from unittest.mock import AsyncMock
     from l5_services.workers.execution import ExecutionService
     async with work_db() as session:
         run = await session.get(Run, ("tenant-one", "run-one"))
+        run.service_id = service_id
+        run.input = {"capability": "investigation" if service_id == "devops" else "code_review"}
         run.state, run.native_job_ref = "expired", {"record_id": "original"}
         run.deadline_at = NOW - timedelta(hours=2)
         work = await session.get(Work, ("tenant-one", "work-one"))
@@ -2048,5 +2077,5 @@ async def test_expired_security_without_recovery_window_never_contacts_provider(
     async with work_db() as session:
         run = await session.get(Run, ("tenant-one", "run-one"))
         assert run.state == "expired"
-        assert run.monitoring["last_poll_error"]["code"] == "security_observation_window_expired"
+        assert run.monitoring["last_poll_error"]["code"] == service_id + "_observation_window_expired"
         assert "Reconcile" in run.monitoring["last_poll_error"]["action"]

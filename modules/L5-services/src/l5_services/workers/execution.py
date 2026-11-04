@@ -302,12 +302,14 @@ class ExecutionService:
                         self.transform_adapter._qualification(initial)
                 if initial.service_id == "well_architected" and self.well_architected_adapter is None:
                     return {"state": "blocked", "provider_state": initial.provider_state}
-                if (initial.service_id == "security" and initial.native_job_ref is not None
+                recoverable_native = (initial.service_id == "security" or initial.service_id == "devops"
+                                      and initial.input.get("capability") == "investigation")
+                if (recoverable_native and initial.native_job_ref is not None
                         and initial.state in {"running", "collecting", "outcome_unknown", "expired"}
-                        and (initial.state == "expired" or (initial.monitoring or {}).get("security_recovery"))
+                        and (initial.state == "expired" or (initial.monitoring or {}).get(initial.service_id + "_recovery"))
                         and claim.kind in {"poll", "collect"}
                         and initial.deadline_at.replace(tzinfo=initial.deadline_at.tzinfo or UTC) <= now):
-                    return await self._recover_security(initial, claim, now)
+                    return await self._recover_native_job(initial, claim, now)
                 if initial.service_id == "well_architected" and initial.state == "cancel_requested" and claim.kind == "cancel":
                     return await self._stop_remote(initial, claim, now, "cancelled")
                 if (initial.service_id == "well_architected" and (
@@ -349,7 +351,7 @@ class ExecutionService:
             created = False
             already_accepted = (claim.kind == "reconcile" and initial.native_job_ref is not None
                                 and (initial.service_id == "security" or initial.service_id == "devops"
-                                     and initial.input.get("capability") == "release_readiness"))
+                                     and initial.input.get("capability") in {"release_readiness", "investigation"}))
             if not guarded and not already_accepted and not finops_native_reconcile and claim.kind in {"submit", "reconcile"}:
                 attempt, created = await prepare_submit_attempt(
                     self.sessions, claim, now=self.clock() if initial.service_id == "transform" else now)
@@ -399,6 +401,9 @@ class ExecutionService:
                     return {"state": run.state, "provider_state": run.provider_state,
                             "poll_error": {"code": "poll_limit_reached"}}
                 if already_accepted:
+                    if run.service_id == "devops" and run.input.get("capability") == "investigation":
+                        return {"state": run.state, "provider_state": run.provider_state,
+                                "next_kind": "collect" if run.provider_state == "completed" else "poll", "due_at": now}
                     return {"state": run.state, "provider_state": run.provider_state}
                 if claim.kind == "submit" and run.state != "queued":
                     return {"state": "outcome_unknown", "provider_state": run.provider_state}
@@ -881,25 +886,31 @@ class ExecutionService:
             state = "expired" if expired else "outcome_unknown" if active_claim.native_job_ref else "blocked"
             provider = run.provider_state if active_claim.native_job_ref else "unknown"
             error_detail = authority_failure(error, active_claim.kind)
-            if expired and run.service_id == "security" and active_claim.native_job_ref:
-                from l5_services.security_recovery import recovery_error
+            if expired and run.service_id in {"security", "devops"} and active_claim.native_job_ref:
+                if run.service_id == "devops":
+                    from l5_services.devops.recovery import recovery_error
+                else:
+                    from l5_services.security_recovery import recovery_error
 
-                if (run.monitoring or {}).get("security_recovery"):
-                    error_detail = {**error_detail, "code": "security_recovery_authority_unavailable",
-                                    "message": "ADP could not authorize reading the existing AWS assessment.",
-                                    "action": "Check current service consent, connection verification and source access, then reconcile this assessment again."}
+                if (run.monitoring or {}).get(run.service_id + "_recovery"):
+                    error_detail = {**error_detail, "code": run.service_id + "_recovery_authority_unavailable",
+                                    "message": "ADP could not authorize reading the existing AWS job.",
+                                    "action": "Check current service consent, connection verification and source access, then reconcile this run again."}
                 else:
                     error_detail = {**error_detail, **recovery_error()}
             return await finish_work(self.sessions, active_claim, state=state,
                                      provider_state=provider, poll_error=error_detail, now=now) is not None
 
-    async def _recover_security(self, run, claim, now):
+    async def _recover_native_job(self, run, claim, now):
         from datetime import timedelta
 
         import httpx
         from botocore.exceptions import BotoCoreError, ClientError
 
-        from l5_services.security_recovery import recovery_deadline, recovery_error
+        if run.service_id == "devops":
+            from l5_services.devops.recovery import recovery_deadline, recovery_error
+        else:
+            from l5_services.security_recovery import recovery_deadline, recovery_error
         from l5_services.work_store import current_work_fence, record_poll_attempt
 
         until = recovery_deadline(run, claim.kind, now)
@@ -907,14 +918,14 @@ class ExecutionService:
             return {"state": "expired", "provider_state": run.provider_state,
                     "poll_error": recovery_error()}
         if claim.native_job_ref != run.native_job_ref:
-            raise ValueError("Security recovery identity changed")
+            raise ValueError("Native recovery identity changed")
         if not await record_poll_attempt(self.sessions, claim, now=now,
-                                         allow_exhausted=bool((run.monitoring or {}).get("security_recovery"))):
+                                         allow_exhausted=bool((run.monitoring or {}).get(run.service_id + "_recovery"))):
             return {"state": "expired", "provider_state": run.provider_state,
                     "poll_error": recovery_error("poll_limit_reached")}
         authority = await self._authorize(run, claim, "collect" if claim.kind == "collect" else "observe")
         if not await current_work_fence(self.sessions, claim, now=self.clock()):
-            raise AuthorityRevoked("Security recovery lease changed")
+            raise AuthorityRevoked("Native recovery lease changed")
         adapter = self._adapter_for(run)
         due = min(now + timedelta(seconds=max(15, run.admission["monitoring_policy"]["poll_interval_seconds"])), until)
         try:
@@ -922,22 +933,22 @@ class ExecutionService:
                 run, claim.native_job_ref, claim, authority)
         except (TimeoutError, ConnectionError, httpx.TransportError, BotoCoreError, ClientError):
             return {"state": "expired", "provider_state": run.provider_state,
-                    "poll_error": {"code": "security_recovery_read_failed",
-                                   "action": "ADP could not read the existing AWS assessment. It will retry within the recovery window; reconcile again if the read remains unavailable."},
+                    "poll_error": {"code": run.service_id + "_recovery_read_failed",
+                                   "action": "ADP could not read the existing AWS job. It will retry within the recovery window; reconcile again if the read remains unavailable."},
                     "next_kind": claim.kind if due < until else None, "due_at": due}
         observation = outcome.observation
         if (observation is not None and (not isinstance(observation, dict) or observation.get("native_job_ref") != claim.native_job_ref
                 or observation.get("outcome") != outcome.classification)):
-            raise ValueError("Security recovery observation differs from the pinned job")
+            raise ValueError("Native recovery observation differs from the pinned job")
         if claim.kind == "collect":
             if (outcome.classification != "completed" or not isinstance(outcome.result, dict)
                     or outcome.result.get("native_job_ref") != claim.native_job_ref):
-                raise ValueError("Security recovery result differs from the completed job")
+                raise ValueError("Native recovery result differs from the completed job")
             return {"state": "succeeded", "provider_state": "completed",
                     "observation": observation, "result": outcome.result}
         if outcome.classification == "completed":
             if observation is None:
-                raise ValueError("Security recovery requires a completed job observation")
+                raise ValueError("Native recovery requires a completed job observation")
             return {"state": "collecting", "provider_state": "completed",
                     "observation": observation, "next_kind": "collect", "due_at": now}
         if outcome.classification in {"failed", "stopped"}:

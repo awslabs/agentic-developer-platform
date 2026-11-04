@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { apiClient } from '@/services/api';
 import DevOpsOperations from '@/pages/products/services/DevOpsOperations';
+import { reconcileDevOpsRun } from '@/services/l5Services';
 import { checkInvestigationReadiness } from '@/services/devOpsReadiness';
 import { checkNativeEligibility } from '@/services/devOpsNativeAccess';
 import { readDevOpsInvestigationReport } from '@/services/devopsInvestigationReport';
@@ -17,7 +18,7 @@ vi.mock('@/services/l5Services', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/l5Services')>(),
   configureDevOpsPrevention: vi.fn(), getDevOpsBinding: vi.fn(), getDevOpsPrevention: vi.fn(), getDevOpsPublication: vi.fn(), getDevOpsRun: vi.fn(), retryDevOpsPublication: vi.fn(),
   launchDevOpsBrowser: vi.fn(), listDevOpsBindings: vi.fn(), listDevOpsEvents: vi.fn(), listDevOpsFindings: vi.fn(),
-  listDevOpsResults: vi.fn(), listDevOpsRuns: vi.fn(), startDevOpsBindingOperation: vi.fn(), submitDevOpsRun: vi.fn(),
+  listDevOpsResults: vi.fn(), listDevOpsRuns: vi.fn(), startDevOpsBindingOperation: vi.fn(), submitDevOpsRun: vi.fn(), reconcileDevOpsRun: vi.fn(),
 }));
 
 const scope = { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' };
@@ -59,6 +60,37 @@ describe('DevOps operations', () => {
   });
 
   afterEach(() => { vi.useRealTimers(); });
+
+  it('shows the recovery action and collects the existing expired investigation without a new run', async () => {
+    const expired = { ...run, state: 'expired', native_job_ref: reference, input: { capability: 'investigation' },
+      monitoring: { state: 'degraded', last_poll_error: { code: 'observation_expired', message: 'Report collection timed out.', action: 'Collect the existing report.' } } };
+    vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [expired] } as never);
+    vi.mocked(reconcileDevOpsRun).mockResolvedValue({ value: { ...expired, revision: 2, monitoring: { state: 'recovery_pending' } }, etag: '"2"' } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    expect(await screen.findByText(/Report collection timed out/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Collect existing report' }));
+    expect(reconcileDevOpsRun).toHaveBeenCalledWith('product-one', 'project-one', 'run-one', 'devops-report-run-one-1');
+    expect(await screen.findByText('Collecting the existing investigation report…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collect existing report' })).toBeDisabled();
+    expect(screen.getByText('Updating automatically')).toBeInTheDocument();
+    expect(submitDevOpsRun).not.toHaveBeenCalled();
+  });
+
+  it('reuses the recovery receipt after a lost response and rejects another run in the response', async () => {
+    const denied = vi.fn();
+    const expired = { ...run, state: 'outcome_unknown', native_job_ref: reference, input: { capability: 'investigation' } };
+    vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [expired] } as never);
+    vi.mocked(reconcileDevOpsRun).mockRejectedValueOnce({ status: 503 })
+      .mockResolvedValueOnce({ value: { ...expired, run_id: 'another-run', revision: 2 }, etag: '"2"' } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={denied} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Collect existing report' }));
+    expect(await screen.findByText(/Report recovery was not confirmed/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Collect existing report' }));
+    expect(reconcileDevOpsRun).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(reconcileDevOpsRun).mock.calls[0]).toEqual(vi.mocked(reconcileDevOpsRun).mock.calls[1]);
+    expect(denied).toHaveBeenCalledOnce();
+    expect(submitDevOpsRun).not.toHaveBeenCalled();
+  });
 
   it('refreshes a running investigation and shows its completed result without another submission', async () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);

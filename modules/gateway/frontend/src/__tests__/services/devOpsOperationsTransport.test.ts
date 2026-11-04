@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { reconcileDevOpsRun } from '@/services/l5Services';
 import { configureDevOpsPrevention, getDevOpsBinding, getDevOpsPrevention, getDevOpsPublication, launchDevOpsBrowser, listDevOpsBindings, listDevOpsEvents, listDevOpsFindings, listDevOpsResults, listDevOpsRuns, startDevOpsBindingOperation, submitDevOpsRun } from '@/services/l5Services';
 
 const fetchMock = vi.fn();
@@ -6,6 +7,15 @@ const base = '/products/product%2Fa/projects/project%2Fb/services/devops';
 
 describe('DevOps operation transport', () => {
   beforeEach(() => { vi.resetAllMocks(); globalThis.fetch = fetchMock; });
+
+  it('recovers the exact existing run with the retained receipt', async () => {
+    fetchMock.mockResolvedValue(new Response('{"run_id":"run/one","revision":2}', { headers: { ETag: '"2"' } }));
+    await reconcileDevOpsRun('product/a', 'project/b', 'run/one', 'retained-recovery-receipt');
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(`${base}/runs/run%2Fone/reconcile`), expect.objectContaining({
+      method: 'POST', headers: expect.objectContaining({ 'Idempotency-Key': 'retained-recovery-receipt' }),
+      body: JSON.stringify({ reason: 'Read the existing investigation and collect its report without starting another investigation.' }),
+    }));
+  });
 
   it('uses shared scoped readback paths and an authenticated browser-only POST', async () => {
     fetchMock.mockImplementation(async (_: string, request: RequestInit) => new Response('{}', {
