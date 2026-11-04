@@ -210,6 +210,22 @@ class RunStore:
         if previous is not None:
             return previous
         work_kind = "reconcile"
+        if (self.service_id == "security" and run.native_job_ref is not None
+                and run.state in {"running", "collecting", "outcome_unknown"}):
+            instant = now or datetime.now(UTC)
+            active = await self.session.scalar(select(Work.work_id).where(
+                Work.tenant_id == self.tenant_id, Work.run_id == run_id,
+                Work.completed_at.is_(None), Work.lease_until > instant).limit(1))
+            if active is not None:
+                raise HTTPException(409, detail={"code": "work_pending"})
+            # Take over undelivered observation work, never submit another job.
+            await self.session.execute(update(Work).where(
+                Work.tenant_id == self.tenant_id, Work.run_id == run_id,
+                Work.completed_at.is_(None), Work.kind.in_(("poll", "collect", "reconcile")),
+            ).values(completed_at=instant, fence=Work.fence + 1,
+                     lease_owner=None, lease_until=None, dispatch_owner=None, dispatch_until=None),
+                execution_options={"synchronize_session": False})
+            work_kind = "collect" if run.provider_state == "completed" else "poll"
         if self.service_id == "security" and run.state == "blocked" and run.native_job_ref is None:
             from l5_services.models.attempt import WorkerAttempt
 

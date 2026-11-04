@@ -342,7 +342,8 @@ class ExecutionService:
             attempt = None
             created = False
             already_accepted = (claim.kind == "reconcile" and initial.native_job_ref is not None
-                                and initial.service_id == "devops" and initial.input.get("capability") == "release_readiness")
+                                and (initial.service_id == "security" or initial.service_id == "devops"
+                                     and initial.input.get("capability") == "release_readiness"))
             if not guarded and not already_accepted and not finops_native_reconcile and claim.kind in {"submit", "reconcile"}:
                 attempt, created = await prepare_submit_attempt(
                     self.sessions, claim, now=self.clock() if initial.service_id == "transform" else now)

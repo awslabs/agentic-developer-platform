@@ -191,6 +191,14 @@ run "bounded_release_authority" {
   }
 
   assert {
+    condition = alltrue([
+      for s in local.deployment_grants :
+      !contains(s.Action, "lambda:PutFunctionRecursionConfig") || try(toset(s.Resource) == toset(local.polling_workers), false)
+    ]) && length(local.polling_workers) == 5
+    error_message = "Intentional recursion controls must be limited to the five durable queue workers."
+  }
+
+  assert {
     condition = contains(one([
       for s in local.worker_grants : s.Condition.ArnEquals["lambda:SourceFunctionArn"] if s.Effect == "Deny"
     ]), "arn:aws:lambda:us-east-1:000000000000:function:adp-dev-l5-finops-executor")

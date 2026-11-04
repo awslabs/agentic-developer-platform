@@ -53,7 +53,14 @@ def selected(monkeypatch):
         scope=scope,
         provider_state="completed",
         deadline_at=now + timedelta(hours=1),
-        admission={"native_space_ref": space, "native_model_ref": model, "connection_ref": connection, "provider_identity": identity, "scope": scope},
+        admission={
+            "native_space_ref": space,
+            "native_model_ref": model,
+            "connection_ref": connection,
+            "provider_identity": identity,
+            "scope": scope,
+            "admitted_at": now.isoformat(),
+        },
         input={"capability": "threat_model", "sources": []},
         native_job_ref=reference,
         provider_readback_ref=None,
@@ -136,8 +143,8 @@ def selected(monkeypatch):
             return await readback.read_submission_receipt(self, product_id, project_id, receipt_id)
 
     calls = []
-    monkeypatch.setattr(readback, "current_registration", lambda selected_binding: {"bucket": "example-staging"})
-    monkeypatch.setattr(readback, "current_model", lambda selected_binding: model)
+    monkeypatch.setattr(readback, "current_registration", lambda selected_binding, **kwargs: {"bucket": "example-staging"})
+    monkeypatch.setattr(readback, "current_model", lambda selected_binding, **kwargs: model)
     monkeypatch.setattr(readback, "verified_connection_evidence", lambda selected_credential: True)
     monkeypatch.setattr(
         readback,
@@ -245,6 +252,48 @@ async def test_product_native_readback_uses_gateway_read_only_session(selected, 
         assert inventory.json() == [run.native_job_ref]
         assert (await client.get(path.replace("/security/", "/finops/") + "job")).status_code == 404
     assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capability", ["threat_model", "code_review"])
+async def test_existing_job_readback_keeps_admission_verified_setup_after_freshness_expires(selected, monkeypatch, capability):
+    from l5_services.security_registration import current_model, current_registration
+
+    backend, run, binding, grant, credential, calls = selected
+    admitted = datetime.now(UTC) - timedelta(hours=1)
+    registration = {"service_role": "arn:aws:iam::123456789012:role/Selected", "bucket": "example-staging"}
+    run.admission["admitted_at"] = admitted.isoformat()
+    binding.readiness = [
+        {"kind": "code_review_source_registration", "registration": registration, "observed_at": admitted.isoformat()},
+        {"kind": "threat_model", "native_model_ref": run.admission["native_model_ref"], "observed_at": admitted.isoformat()},
+    ]
+    if capability == "code_review":
+        run.input["capability"] = capability
+        run.native_job_ref = {"record_type": "native_job", "record_id": "job-example", "record_revision": "review-example"}
+        run.admission["source_registration"] = registration
+        grant.capabilities.append(capability)
+    monkeypatch.setattr(readback, "current_registration", current_registration)
+    monkeypatch.setattr(readback, "current_model", current_model)
+    assert current_registration(binding) is None
+    result = await readback.read_native(backend, run.product_id, run.project_id, run.run_id, "job")
+    assert result["native_job_ref"] == run.native_job_ref
+    assert len(calls) == 1
+    binding.readiness[0]["observed_at"] = (admitted - timedelta(minutes=16)).isoformat()
+    with pytest.raises(HTTPException) as error:
+        await readback.read_native(backend, run.product_id, run.project_id, run.run_id, "job")
+    assert error.value.status_code == 404
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("admitted_at", [None, "bad-time", "2026-01-01T00:00:00", "2999-01-01T00:00:00Z"])
+async def test_existing_job_readback_requires_valid_admission_timestamp(selected, admitted_at):
+    backend, run, binding, grant, credential, calls = selected
+    run.admission["admitted_at"] = admitted_at
+    with pytest.raises(HTTPException) as error:
+        await readback.read_native(backend, run.product_id, run.project_id, run.run_id, "job")
+    assert error.value.status_code == 404
+    assert calls == []
 
 
 @pytest.mark.asyncio

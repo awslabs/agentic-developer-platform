@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import SecurityRuns from '@/pages/products/services/SecurityRuns';
 import { apiClient } from '@/services/api';
@@ -28,6 +28,7 @@ const observed: SecurityRun = { scope: { tenant_id: 'tenant-one', product_id: 'p
 function mount(current = configuration) { return render(<SecurityRuns productId="product-one" projectId="project-one" configuration={current} />); }
 
 describe('Security assessment lifecycle', () => {
+  afterEach(() => vi.useRealTimers());
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(apiClient.post).mockResolvedValue({ ready: true, gaps: [], provider_contacted: false });
@@ -285,6 +286,86 @@ describe('Security assessment lifecycle', () => {
     expect(screen.getByText('Failure details').closest('details')).not.toHaveAttribute('open');
     expect(screen.getByText(/threat_model_scope_rejected at update_threat_model: ValidationException/)).toBeInTheDocument();
     expect(submitSecurityRun).not.toHaveBeenCalled();
+  });
+
+  it('renders the provider task records and status fields returned by the live API', async () => {
+    const run: SecurityRun = { ...observed, monitoring: { ...observed.monitoring!, latest_observation: {
+      status: 'COMPLETED', outcome: 'completed', progress_coverage: 'complete',
+      phases: [{ name: 'PREFLIGHT', status: 'COMPLETED' }, { name: 'STATIC_ANALYSIS', status: 'IN_PROGRESS' }],
+      tasks: [
+        ...Array.from({ length: 7 }, (_, i) => ({ task_id: `completed-${i}`, status: 'COMPLETED' })),
+        { task_id: 'running-one', status: 'IN_PROGRESS' }, { task_id: 'running-two', status: 'IN_PROGRESS' },
+        { task_id: 'failed-one', status: 'FAILED' }, { task_id: 'stopped-one', status: 'STOPPED' },
+        { task_id: 'unknown-one', status: 'NEW_PROVIDER_STATUS' },
+      ],
+    } } };
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [run] });
+    vi.mocked(getSecurityRun).mockResolvedValue({ value: run, etag: '"native-progress"' });
+    mount();
+    await userEvent.selectOptions(await screen.findByLabelText('Visible assessments'), 'run-one');
+    expect(await screen.findByText('Native job status: COMPLETED. Progress coverage: complete.')).toBeInTheDocument();
+    expect(screen.getByText('Provider phases: PREFLIGHT: COMPLETED; STATIC_ANALYSIS: IN_PROGRESS')).toBeInTheDocument();
+    expect(screen.getByText('Native tasks: running 2, completed 7, failed 1, stopped 1, unknown 1')).toBeInTheDocument();
+    expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
+  });
+
+  async function followRunningAssessment(onAccessDenied?: () => void) {
+    vi.useFakeTimers();
+    const running: SecurityRun = { ...observed, state: 'running', provider_state: 'running' };
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [running] });
+    vi.mocked(getSecurityRun).mockResolvedValue({ value: running, etag: '"running"' });
+    const view = render(<SecurityRuns productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
+    await act(async () => {});
+    await act(async () => { fireEvent.change(screen.getByLabelText('Visible assessments'), { target: { value: 'run-one' } }); });
+    expect(screen.getByText('Local run state: running')).toBeInTheDocument();
+    return view;
+  }
+
+  it('refreshes active progress automatically, preserves selection and stops after completion', async () => {
+    const view = await followRunningAssessment();
+    try {
+      vi.mocked(listSecurityRuns).mockResolvedValue({ items: [{ ...observed, state: 'succeeded' }] });
+      vi.mocked(getSecurityRun).mockResolvedValue({ value: { ...observed, state: 'succeeded' }, etag: '"complete"' });
+      const bindingReads = vi.mocked(listSecurityBindings).mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(screen.getByText('Local run state: succeeded')).toBeInTheDocument();
+      expect(screen.getByLabelText('Visible assessments')).toHaveValue('run-one');
+      const completedReads = vi.mocked(getSecurityRun).mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(getSecurityRun).toHaveBeenCalledTimes(completedReads);
+      expect(listSecurityBindings).toHaveBeenCalledTimes(bindingReads);
+      expect(apiClient.post).not.toHaveBeenCalled();
+      expect(submitSecurityRun).not.toHaveBeenCalled();
+      expect(mutateSecurityRun).not.toHaveBeenCalled();
+    } finally { view.unmount(); vi.useRealTimers(); }
+  });
+
+  it('retains the last confirmed progress on a transient error and recovers on the next automatic read', async () => {
+    const view = await followRunningAssessment();
+    try {
+      vi.mocked(getSecurityRun).mockRejectedValueOnce({ status: 503 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(screen.getByText('Local run state: running')).toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('Showing the last confirmed status');
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(screen.queryByText(/Progress could not be refreshed/)).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Visible assessments')).toHaveValue('run-one');
+    } finally { view.unmount(); vi.useRealTimers(); }
+  });
+
+  it.each(['revoked', 'foreign'])('clears progress and stops automatic reads when access is %s', async kind => {
+    const onAccessDenied = vi.fn();
+    const view = await followRunningAssessment(onAccessDenied);
+    try {
+      if (kind === 'revoked') vi.mocked(getSecurityRun).mockRejectedValue({ status: 403 });
+      else vi.mocked(getSecurityRun).mockResolvedValue({ value: { ...observed, scope: { ...observed.scope, product_id: 'other-product' } }, etag: '"foreign"' });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(onAccessDenied).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(/Local run state:/)).not.toBeInTheDocument();
+      const reads = vi.mocked(getSecurityRun).mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(getSecurityRun).toHaveBeenCalledTimes(reads);
+    } finally { view.unmount(); vi.useRealTimers(); }
   });
 
   it('keeps overdue monitoring and missing native progress separate from an unknown provider outcome', async () => {

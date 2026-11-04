@@ -72,6 +72,8 @@ class FakeAWS:
         self.fail_event = False
         self.rule = "ENABLED"
         self.mapping = "Enabled"
+        self.recursive_loop = "Terminate"
+        self.ignore_recursion_update = False
         self.archive = b"selected-worker-archive"
         self.source = SOURCE
         self.fail_repair = False
@@ -126,6 +128,15 @@ class FakeAWS:
             }
         if service == "lambda" and action == "get-event-source-mapping":
             return {"State": self.mapping}
+        if service == "lambda" and action == "get-function-recursion-config":
+            assert args[args.index("--function-name") + 1] == f"{self.prefix}-worker"
+            return {"RecursiveLoop": self.recursive_loop}
+        if service == "lambda" and action == "put-function-recursion-config":
+            assert args[args.index("--function-name") + 1] == f"{self.prefix}-worker"
+            assert self.mapping == "Disabled" and self.rule == "DISABLED"
+            if not self.ignore_recursion_update:
+                self.recursive_loop = args[args.index("--recursive-loop") + 1]
+            return {"RecursiveLoop": self.recursive_loop}
         if service == "lambda" and action == "update-event-source-mapping":
             self.mapping = "Disabled" if "--no-enabled" in args else "Enabled"
             return {}
@@ -481,6 +492,7 @@ def test_explicit_release_pauses_both_consumers_before_code_update_then_resumes(
     result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
     assert result == 0 and receipt["observed"]["mapping_state"] == "Enabled"
     assert receipt["observed"]["repair_state"] == "ENABLED"
+    assert receipt["observed"]["recursive_loop"] == "Allow"
     result, receipt = invoke(fake, monkeypatch, tmp_path, "teardown")
     assert (
         result == 0 and receipt["result"] == "retained" and fake.mapping == "Disabled"
@@ -507,6 +519,28 @@ def test_partial_publication_failure_stays_paused_and_compatible_rollback_repair
     assert result == 0 and receipt["observed"]["mapping_state"] == "Disabled"
     assert fake.code["adp-dev-l5-worker"] == fake.code["adp-dev-l5-repair"]
     assert invoke(fake, monkeypatch, tmp_path, "resume", source=fake.source)[0] == 0
+
+
+@pytest.mark.parametrize("service", ["security", "devops", "transform", "well_architected", "finops"])
+def test_resume_allows_only_the_selected_workers_bounded_queue_chain(monkeypatch, tmp_path, service):
+    fake = FakeAWS(service)
+    assert invoke(fake, monkeypatch, tmp_path, "rollout", service=service)[0] == 0
+    assert invoke(fake, monkeypatch, tmp_path, "resume", service=service)[0] == 0
+    updates = [call for call in fake.calls if call[:2] == ("lambda", "put-function-recursion-config")]
+    assert len(updates) == 1 and updates[0][updates[0].index("--function-name") + 1] == f"{fake.prefix}-worker"
+    assert fake.recursive_loop == "Allow"
+    assert invoke(fake, monkeypatch, tmp_path, "resume", service=service)[0] == 0
+    assert len([call for call in fake.calls if call[:2] == ("lambda", "put-function-recursion-config")]) == 1
+
+
+def test_resume_stays_paused_when_continuation_policy_readback_disagrees(monkeypatch, tmp_path):
+    fake = FakeAWS()
+    assert invoke(fake, monkeypatch, tmp_path, "rollout")[0] == 0
+    fake.ignore_recursion_update = True
+    result, receipt = invoke(fake, monkeypatch, tmp_path, "resume")
+    assert result == 1 and receipt["failure_stage"] == "bounded_queue_continuations"
+    assert fake.mapping == "Disabled" and fake.rule == "DISABLED"
+    assert receipt["observed"]["recursive_loop"] == "Terminate"
 
 
 @pytest.mark.parametrize("case", ["bad-role", "wrong-wheel", "tampered-archive"])

@@ -300,6 +300,9 @@ def test_real_observer_uses_only_read_apis_and_requires_paused_owned_runtime(rec
             return {"FunctionArn": f"arn:aws:lambda:us-east-1:{account}:function:{name}",
                     "Role": f"arn:aws:iam::{account}:role/" + ("foreign" if fault == "foreign_role" else name),
                     "State": "Failed" if fault == "unhealthy" else "Active", "LastUpdateStatus": "Successful"}
+        if (service, action) == ("lambda", "get-function-recursion-config"):
+            assert arguments == ("--function-name", worker)
+            return {"RecursiveLoop": "Allow"}
         if (service, action) == ("lambda", "get-event-source-mapping"):
             return {"UUID": "foreign" if fault == "changed_mapping" else "example-mapping",
                     "State": "Enabled" if fault == "enabled" else "Disabled"}

@@ -133,6 +133,7 @@ def state(environment, worker, repair, uuid):
         ),
         "mapping": aws("lambda", "get-event-source-mapping", "--uuid", uuid)["State"],
         "rule": aws("events", "describe-rule", "--name", repair)["State"],
+        "recursive_loop": aws("lambda", "get-function-recursion-config", "--function-name", worker)["RecursiveLoop"],
     }
 
 
@@ -435,6 +436,16 @@ def resume(repair, uuid, auxiliary=()):
         raise
 
 
+def allow_bounded_continuations(worker):
+    """Keep intentional, SQL-bounded poll chains alive beyond Lambda's cutoff."""
+    current = aws("lambda", "get-function-recursion-config", "--function-name", worker)
+    if current.get("RecursiveLoop") != "Allow":
+        aws("lambda", "put-function-recursion-config", "--function-name", worker,
+            "--recursive-loop", "Allow")
+    if aws("lambda", "get-function-recursion-config", "--function-name", worker).get("RecursiveLoop") != "Allow":
+        raise RuntimeError("Bounded queue continuation policy did not take effect; consumers remain paused")
+
+
 def rollout(worker, repair, uuid, bucket, key, version, digest, auxiliary=()):
     pause(repair, uuid, auxiliary)
     for name in (worker, repair, *auxiliary):
@@ -475,6 +486,7 @@ def receipt_state(observed):
         "repair_sha256": observed["repair"].get("CodeSha256"),
         "mapping_state": observed["mapping"],
         "repair_state": observed["rule"],
+        "recursive_loop": observed["recursive_loop"],
         "finops_admissions": {
             name: observed[name].get("Environment", {}).get("Variables", {}).get(
                 "L5_FINOPS_ADMISSION_ENABLED"
@@ -644,6 +656,8 @@ def main(argv=None):
             verify_runtime(worker, repair, args.service, auxiliary)
             stage = "worker_database_readiness"
             receipt["database_readiness"] = verify_database_runtime(worker, repair, args.service, auxiliary)
+            stage = "bounded_queue_continuations"
+            allow_bounded_continuations(worker)
             stage = "resume"
             resume(repair, uuid, auxiliary)
         elif args.action == "teardown":
