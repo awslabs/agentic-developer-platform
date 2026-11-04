@@ -94,6 +94,26 @@ def test_registration_region_is_checked_before_aws_authentication(requested, pro
     assert (result.returncode == 0) is accepted
 
 
+def test_registration_run_is_discoverable_and_publishes_context_before_apply():
+    document = yaml.load((WORKFLOWS / "gitlab-infra-apply.yml").read_text(), Loader=yaml.BaseLoader)
+    assert document["run-name"] == "ADP deployment ${{ inputs.adp_correlation }}"
+    assert document["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
+    assert document["env"]["ADP_DELIVERY_EVIDENCE_STORE"] == "s3-oidc-v1"
+    assert document["env"]["ADP_SOURCE_REVISION"] == "${{ inputs.adp_source_revision }}"
+    steps = document["jobs"]["apply"]["steps"]
+    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"]["ref"] == "${{ inputs.adp_source_revision }}"
+    assert checkout["with"]["fetch-depth"] == "0"
+    assert checkout["with"]["persist-credentials"] == "false"
+    source = next(step for step in steps if step.get("id") == "source")
+    assert 'git merge-base --is-ancestor "$ACCEPTED_REVISION" refs/remotes/origin/main' in source["run"]
+    context = next(step for step in steps if step.get("name") == "Publish authenticated deployment context")
+    assert "delivery_evidence.py --context" in context["run"]
+    assert "publish-deployment-evidence.py context gitlab-infra-apply.yml" in context["run"]
+    assert context["env"]["ADP_DELIVERY_INPUTS_JSON"] == "${{ toJSON(inputs) }}"
+    assert steps.index(context) < next(i for i, step in enumerate(steps) if step.get("id") == "apply")
+
+
 @pytest.mark.parametrize("name", ["apply", "destroy", "build", "ami"])
 def test_mutations_require_manual_reviewed_main_and_protected_environment(name):
     document, source = workflow(name)
@@ -420,7 +440,7 @@ def test_infra_provenance_gate_prevents_authentication_and_mutation(tmp_path, in
         field = {"source": "ACCEPTED_REVISION", "definition": "ACCEPTED_DEFINITION",
                  "digest": "ACCEPTED_DIGEST", "missing_digest": "PROTECTED_DIGEST"}[invalid]
         environment[field] = "" if invalid == "missing_digest" else "d" * len(environment[field])
-    script = 'git() { return 0; }\n' + gate["run"] + '\ntouch "$MUTATION"'
+    script = 'git() { if [[ \"$1\" == rev-parse ]]; then echo \"$GITHUB_SHA\"; fi; }\n' + gate["run"] + '\ntouch "$MUTATION"'
     result = subprocess.run(["bash", "-c", script], env=environment, capture_output=True, text=True, timeout=5)
     assert (result.returncode == 0) is (invalid is None)
     assert (tmp_path / "mutation").exists() is (invalid is None)

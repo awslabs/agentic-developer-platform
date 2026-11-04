@@ -63,7 +63,7 @@ def validate_config(config, env):
     require(isinstance(config, dict) and set(config) == required and config["schema_version"] == 1,
             "registration_config_schema_invalid")
     for key, variable in (("account_id", "ACCOUNT_ID"), ("region", "AWS_REGION"),
-                          ("environment", "ENVIRONMENT"), ("source_revision", "GITHUB_SHA"),
+                          ("environment", "ENVIRONMENT"), ("source_revision", "ADP_SOURCE_REVISION"),
                           ("correlation", "ADP_CORRELATION")):
         require(config[key] == env[variable], "registration_config_binding_mismatch")
     require(config["registrar_role_arn"] == env["ADP_DEPLOY_ROLE_ARN"]
@@ -259,6 +259,43 @@ async def token_verifier(client, token, runner_id, operation_id):
     return "rejected"
 
 
+async def verify_project_bindings(admin, config, *, configure=False):
+    registrar = registrar_module()
+    product = config["product"]
+    project = await registrar.verify_product_scope(admin, product["tenant_id"], product["group_id"],
+                                                   product["product_id"], product["product_group_id"], product["project_id"])
+    await registrar.verify_tenant_group(admin, config["qualification"]["tenant_id"], config["qualification"]["group_id"])
+    require(type(project.get("shared_runners_enabled")) is bool, "project_runner_setting_unverified")
+    if configure and project["shared_runners_enabled"]:
+        # The protected registrar changes only the verified product's runner
+        # isolation. CI activation and human membership remain separate steps.
+        await admin.request("PUT", f"projects/{product['project_id']}", json={"shared_runners_enabled": False})
+        project = await registrar.verify_product_scope(admin, product["tenant_id"], product["group_id"],
+                                                       product["product_id"], product["product_group_id"], product["project_id"])
+    if configure:
+        require(project.get("shared_runners_enabled") is False, "shared_project_runners_enabled")
+
+
+async def preflight(config, directory, session, exporter):
+    """Check live inputs before the reviewed stateful-instance stop/start."""
+    sys.path.insert(0, str(ROOT.parents[1] / "gateway"))
+    from src.gitlab.admin_client import GitlabAdmin
+
+    secrets = session.client("secretsmanager")
+    verify_secret_policies(secrets, config)
+    observe_ca_root(exporter.client("acm"), exporter.client("secretsmanager"), config["targets"],
+                    root_file=directory / "root.pem", **config["ca"])
+    ssm = session.client("ssm")
+    for name, expected in (("runner-url", config["ca"]["runner_url"]), ("url", config["instance_url"])):
+        actual = ssm.get_parameter(Name=f"/adp/{config['environment']}/gitlab/{name}")["Parameter"]["Value"]
+        require(actual == expected, "registration_discovery_mismatch")
+    token = secrets.get_secret_value(SecretId=config["admin_secret_arn"])["SecretString"]
+    require(isinstance(token, str) and token.startswith("glpat-"), "admin_credential_not_verified")
+    async with GitlabAdmin(config["ca"]["runner_url"], token, ca_file=directory / "root.pem") as admin:
+        require(admin.owner_id == config["admin_user_id"], "registration_admin_identity_mismatch")
+        await verify_project_bindings(admin, config)
+
+
 async def collect(config, directory, session, exporter):
     import httpx
     sys.path.insert(0, str(ROOT.parents[1] / "gateway"))
@@ -282,11 +319,7 @@ async def collect(config, directory, session, exporter):
     observed = {"ca-root-verified": ca, "instance-no-unreviewed-change": applied}
     async with GitlabAdmin(url, admin_token, ca_file=directory / "root.pem") as admin:
         require(admin.owner_id == config["admin_user_id"], "registration_admin_identity_mismatch")
-        product = config["product"]
-        project = await registrar.verify_product_scope(admin, product["tenant_id"], product["group_id"],
-                                                       product["product_id"], product["product_group_id"], product["project_id"])
-        require(project.get("shared_runners_enabled") is False, "shared_project_runners_enabled")
-        await registrar.verify_tenant_group(admin, config["qualification"]["tenant_id"], config["qualification"]["group_id"])
+        await verify_project_bindings(admin, config, configure=True)
         staged = {}
         for name in ("product", "qualification"):
             item = config[name]
@@ -361,6 +394,12 @@ def main():
             prepare(config, directory, session)
         elif args.phase == "guard":
             guard(config, directory)
+            credentials = session.client("sts").assume_role(RoleArn=config["exporter_role_arn"],
+                            RoleSessionName=f"gitlab-ca-{int(os.environ['GITHUB_RUN_ID'])}", DurationSeconds=900)["Credentials"]
+            exporter = boto3.Session(aws_access_key_id=credentials["AccessKeyId"], aws_secret_access_key=credentials["SecretAccessKey"],
+                                     aws_session_token=credentials["SessionToken"], region_name=config["region"])
+            identity(exporter, config["exporter_role_arn"])
+            asyncio.run(preflight(config, directory, session, exporter))
         elif args.phase == "apply":
             apply(config, directory)
         else:

@@ -45,7 +45,7 @@ def sample():
                "ca_secret_arn": f"{secret}/gitlab/ca-chain-abcdef"}, "secret_policy_sha256": {}, "instance_change_approval": None,
     }
     config["secret_policy_sha256"] = {arn: "f" * 64 for arn in (config["admin_secret_arn"], config["product"]["token_secret_arn"], config["qualification"]["token_secret_arn"])}
-    env = {"ACCOUNT_ID": account, "AWS_REGION": region, "ENVIRONMENT": environment, "GITHUB_SHA": "a" * 40,
+    env = {"ACCOUNT_ID": account, "AWS_REGION": region, "ENVIRONMENT": environment, "GITHUB_SHA": "b" * 40, "ADP_SOURCE_REVISION": "a" * 40,
            "ADP_CORRELATION": config["correlation"], "ADP_DEPLOY_ROLE_ARN": config["registrar_role_arn"],
            "GITHUB_RUN_ID": "987", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_REPOSITORY_ID": "123"}
     return config, env
@@ -255,7 +255,8 @@ def test_partial_observations_cannot_publish_success():
     assert not store.objects
 
 
-def test_collector_stages_both_groups_retries_without_duplicates_and_revokes_probe(tmp_path, monkeypatch):
+@pytest.mark.parametrize("shared_runners", [True, False])
+def test_collector_stages_both_groups_retries_without_duplicates_and_revokes_probe(tmp_path, monkeypatch, shared_runners):
     """Use the real registrar/store/admin adapter against stateful fake providers."""
     config, _ = sample()
     import hashlib
@@ -288,6 +289,7 @@ def test_collector_stages_both_groups_retries_without_duplicates_and_revokes_pro
         def put_parameter(self, Name, Value, Type, Overwrite): self.records[Name] = Value
 
     secrets, ssm, rows, deleted = Secrets(), Ssm(), {}, []
+    shared, project_writes = [shared_runners], []
     groups = {item["group_id"]: item for item in (config["product"], config["qualification"])}
     keys = {group: hashlib.sha256(item["tenant_id"].encode()).hexdigest()[:24] for group, item in groups.items()}
     def handle(request):
@@ -323,13 +325,21 @@ def test_collector_stages_both_groups_retries_without_duplicates_and_revokes_pro
             return httpx.Response(200, json={"id": group_id, "parent_id": None, "path": f"tenant-{keys[group_id]}",
                 "full_path": f"tenant-{keys[group_id]}", "description": f"ADP tenant {keys[group_id]}"})
         assert endpoint == "projects/7"
+        if method == "PUT":
+            assert data == {"shared_runners_enabled": False}
+            project_writes.append(data)
+            shared[0] = False
         return httpx.Response(200, json={"id": 7, "namespace": {"id": 24, "kind": "group"}, "path": "demo",
-            "path_with_namespace": f"tenant-{keys[12]}/product-product-a/demo", "visibility": "private", "shared_runners_enabled": False})
+            "path_with_namespace": f"tenant-{keys[12]}/product-product-a/demo", "visibility": "private", "shared_runners_enabled": shared[0]})
 
     real_client = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: real_client(**{**kwargs, "transport": httpx.MockTransport(handle)}))
     session = SimpleNamespace(client=lambda service: {"secretsmanager": secrets, "ssm": ssm}.get(service))
+    asyncio.run(workflow.preflight(config, tmp_path, session, session))
+    assert not rows and not secrets.versions and not project_writes
     observations, details = asyncio.run(workflow.collect(config, tmp_path, session, session))
+    assert len(project_writes) == int(shared_runners)
+    assert shared[0] is False
     assert observations == expected_observations(config["targets"])
     assert len(rows) == len(secrets.versions) == 2 and len(deleted) == 1
     assert all(row["paused"] is True for row in rows.values())
@@ -362,3 +372,21 @@ def test_workflow_wires_protected_config_saved_plan_live_collection_and_publishe
     assert commands[-1][0] < publisher
     assert steps[-1]["if"] == "always()" and "rm -rf" in steps[-1]["run"]
     assert "terraform apply" not in path.read_text()
+
+
+def test_project_isolation_requires_real_post_write_readback(monkeypatch):
+    config, _ = sample()
+    calls = []
+    async def project(*args):
+        return {"shared_runners_enabled": True}
+    async def tenant(*args):
+        return None
+    monkeypatch.setattr(workflow, 'registrar_module', lambda: SimpleNamespace(
+        verify_product_scope=project, verify_tenant_group=tenant))
+    class Admin:
+        async def request(self, method, endpoint, **kwargs):
+            calls.append((method, endpoint, kwargs))
+            return {"shared_runners_enabled": False}
+    with pytest.raises(ValueError, match='shared_project_runners_enabled'):
+        asyncio.run(workflow.verify_project_bindings(Admin(), config, configure=True))
+    assert calls == [('PUT', 'projects/7', {'json': {'shared_runners_enabled': False}})]

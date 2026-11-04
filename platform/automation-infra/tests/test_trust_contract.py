@@ -219,6 +219,19 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
             if name == "gateway-infra-apply.yml":
                 assert kind == "deployment"
                 assert_gateway_reviewed_source(workflow, job, matching[0])
+            elif name == "gitlab-infra-apply.yml":
+                before_auth = steps[:matching[0]]
+                checkout = [s for s in before_auth if s.get("uses", "").startswith("actions/checkout@")]
+                assert len(checkout) == 1
+                assert checkout[0]["with"] == {
+                    "ref": "${{ inputs.adp_source_revision }}", "fetch-depth": 0, "persist-credentials": False,
+                }
+                guard = next(s for s in before_auth if s.get("name") == "Verify source belongs to reviewed main history")
+                assert guard["env"]["ACCEPTED_REVISION"] == "${{ inputs.adp_source_revision }}"
+                assert 'test "$(git rev-parse HEAD)" = "$ACCEPTED_REVISION"' in guard["run"]
+                assert 'git merge-base --is-ancestor "$ACCEPTED_REVISION" refs/remotes/origin/main' in guard["run"]
+                assert 'test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"' in guard["run"]
+                assert 'test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"' in guard["run"]
             elif name == "tools-interceptor-deploy.yml":
                 assert any(s.get("name") == "Verify reviewed immutable source" and
                            'git merge-base --is-ancestor "$ADP_SOURCE" "refs/remotes/origin/$DEFAULT_BRANCH"' in s.get("run", "") and

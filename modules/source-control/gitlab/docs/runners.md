@@ -365,6 +365,11 @@ gh workflow run gitlab-runners-apply.yml --ref main \
 
 The protected infrastructure environment must also supply
 `GITLAB_INFRA_DELIVERY_CONTRACT_DIGEST`, matching its accepted contract input.
+The registration workflow checks out that approved source from main history,
+while retaining the actual dispatched workflow revision separately. It names
+the run using the accepted ADP correlation and publishes signed deployment
+context before applying infrastructure. Both context and delivery evidence
+use the workflow-level S3 transport declarations consumed by the controller.
 Source, workflow revision and contract digest mismatches fail before deployment
 authentication. Both runner workflows export the validated environment for the
 shared signed publisher; selecting a GitHub environment alone is not sufficient.

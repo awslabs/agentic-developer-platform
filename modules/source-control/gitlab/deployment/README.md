@@ -45,6 +45,7 @@ reviewed repository, live resource inventory and immutable input receipt:
 | `registration_state_access` | Read/write the original GitLab state, read its platform remote state, and use only the existing GitLab DynamoDB lock and checksum rows. |
 | `registration_input_versions` | Read exactly one saved plan, variables file and approved CA root, each restricted to its S3 version ID. |
 | `registration_refresh` | Read existing GitLab resources for an ordinary Terraform refresh. A separate managed policy avoids the role's cumulative inline-policy limit. |
+| `registration_context_repository_id` | Publish the registration workflow's signed, immutable deployment context so the controller can identify its run and target. |
 
 Registration evidence writes require literal `If-None-Match: *`; the six
 registration objects also require `AES256`. Input object keys are
@@ -80,3 +81,16 @@ protected environment; policy simulation and devbox reads are not runtime proof.
 These inputs do not grant instance changes or remove the saved-plan approval
 gate. Keep an unapproved instance plan marked as gated even when its input
 objects and IAM prerequisites are ready.
+
+The separate `reviewed_instance_update` input remains null until the owner
+approves the exact instance, source revision and saved-plan digest. Its policy
+permits stop/start of that instance and `ModifyInstanceAttribute` only when
+`ec2:Attribute` is `userData`. The protected registration configuration must
+carry the same approval before the workflow can apply. Updating user data may
+stop and start the instance; it does not rerun cloud-init automatically. Review
+service health, retained volumes and recent backups before enabling it.
+An explicit RFC3339 `expires_at` bounds every statement with `aws:CurrentTime`.
+After the operation is verified, set this input back to null and have the IAM
+coordinator remove only this temporary inline policy, then reconcile state.
+Retain the reviewed pre-change metadata and service-restoration handoff until
+the instance is running and its HTTPS health checks pass.
