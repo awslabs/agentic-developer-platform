@@ -18,6 +18,12 @@ from botocore.exceptions import BotoCoreError, ClientError
 from cryptography import x509
 
 
+# GitLab's routable-token generator appends version 01, a two-character
+# base36 payload length and a seven-character CRC. The private API below
+# still authenticates the opaque token and its exact runner identity.
+RUNNER_TOKEN_PATTERN = re.compile(r"glrt-[A-Za-z0-9_-]+(?:\.01\.[0-9a-z]{9})?")
+
+
 class BootstrapError(Exception):
     """Safe error code; AWS and HTTP response bodies must never be logged."""
 
@@ -54,7 +60,7 @@ def validate_token(response, group_id, tenant_id, runner_url, tags, access_level
             or type(secret.get("runner_id")) is not int or secret["runner_id"] <= 0
             or type(secret.get("generation")) is not int or secret["generation"] <= 0
             or not isinstance(secret.get("token"), str)
-            or not re.fullmatch(r"glrt-[A-Za-z0-9_-]+", secret["token"])
+            or not RUNNER_TOKEN_PATTERN.fullmatch(secret["token"])
             or not isinstance(secret.get("operation_id"), str)
             or response["VersionId"] != secret["operation_id"]
             or (expires is not None and (
