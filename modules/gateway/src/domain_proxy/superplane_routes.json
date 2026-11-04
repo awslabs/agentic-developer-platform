@@ -485,6 +485,10 @@
   ],
   [
     "POST",
+    "/workspaces/{workspace_id}/bootstrap-recovery/observe"
+  ],
+  [
+    "POST",
     "/workspaces/{workspace_id}/settled-bootstrap-recovery/review"
   ],
   [
