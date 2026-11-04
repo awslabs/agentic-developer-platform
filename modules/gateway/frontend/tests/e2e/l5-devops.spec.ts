@@ -1,5 +1,11 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 
+// All provider interactions in this suite are fictional fixtures. An unmatched
+// external request must never reach a real account during UI verification.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
+    ? route.continue() : route.abort());
+});
 
 async function openPanel(page: Page, title: string) {
   const summary = page.locator('summary').filter({ hasText: new RegExp(`^${title}`) }).first();
@@ -126,7 +132,6 @@ test('test_ui_configuration: two project drafts and late responses stay isolated
   const configuration = page.getByRole('region', { name: 'DevOps configuration' });
   await openPanel(page, 'Saved references and profile details');
   await expect(configuration.getByText(/^region override: Use project-river workload/)).toBeVisible();
-  await openPanel(page, 'Configuration status');
   await expect(configuration.getByText(/investigation.needs_space/)).toBeVisible();
   await openPanel(page, 'Edit DevOps setup');
   await configuration.getByLabel('AWS Region').fill('us-east-2');
@@ -238,6 +243,49 @@ async function installOperationFixture(page: Page) {
   return { ...fixture, prefix, bindingId, mutations, run, result, event, currentPrevention: () => prevention };
 }
 
+test('simple workspace keeps saved setup, run actions and results readable on desktop and mobile', async ({ page }, testInfo) => {
+  const fixture = await installOperationFixture(page);
+  await page.goto(`/products/${productId}/projects/${projects[0]}/services/devops`);
+  const workspace = page.getByRole('region', { name: 'DevOps configuration' });
+  const overview = workspace.getByRole('region', { name: 'DevOps setup overview' });
+  await expect(overview.getByRole('heading', { name: 'Saved setup' })).toBeVisible();
+  await expect(overview.getByText('From Product profile', { exact: true })).toBeVisible();
+  await expect(overview.getByText('Service override', { exact: true })).toBeVisible();
+  await expect(overview.getByText('configured', { exact: true })).toBeVisible();
+  await expect(overview.getByText('Connection', { exact: true })).not.toBeVisible();
+  await expect(workspace.getByLabel('Accounts and workload references (JSON array)')).not.toBeVisible();
+  const capture = async (name: string) => {
+    await expect(page.locator('body')).toHaveJSProperty('scrollWidth', await page.locator('body').evaluate(node => node.clientWidth));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: testInfo.outputPath(`${name}.png`), fullPage: true });
+  };
+  await capture('setup-desktop');
+  await section(page, 'Runs & schedules');
+  await workspace.getByLabel('Investigation connection').selectOption(fixture.bindingId);
+  await workspace.getByRole('button', { name: 'Use saved Investigation resources' }).click();
+  await workspace.getByLabel('Investigation question').fill('Why did the application error rate increase?');
+  await expect(workspace.getByLabel('Run capability')).toHaveCount(0);
+  await expect(workspace.getByLabel('Typed run input (JSON)')).not.toBeVisible();
+  await expect(workspace.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
+  await expect(workspace.getByRole('region', { name: 'New investigation' })).not.toContainText('prevention');
+  await capture('runs-desktop');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(workspace.getByText('Workload for this run', { exact: true })).toBeVisible();
+  await expect(workspace.getByRole('button', { name: 'Use saved Investigation resources' })).toBeVisible();
+  await workspace.locator('.devops-workload-selection').screenshot({ path: testInfo.outputPath('workload-mobile.png') });
+  await capture('runs-mobile');
+  await section(page, 'Setup');
+  await capture('setup-mobile');
+  await expect(workspace.getByRole('list', { name: 'DevOps capability availability' })).toBeVisible();
+  await section(page, 'Results');
+  await workspace.getByRole('button', { name: 'View result' }).click();
+  await expect(workspace.getByText(/Investigate the error trend: candidate/)).toBeVisible();
+  await capture('results-mobile');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await capture('results-desktop');
+  expect(fixture.mutations).toEqual([]);
+});
+
 test('test_ui_operation: scoped binding, run, prevention, native work and browser handoff', async ({ page }, testInfo) => {
   await page.clock.install({ time: new Date('2026-10-27T12:00:00Z') });
   const fixture = await installOperationFixture(page);
@@ -257,7 +305,7 @@ test('test_ui_operation: scoped binding, run, prevention, native work and browse
   await expect(operations.getByRole('status').filter({ hasText: /^Binding operation operation-example: accepted/ })).toBeVisible();
   await operations.getByRole('button', { name: 'Check operation' }).click();
   await expect(operations.getByText(/Binding operation operation-example: waiting/)).toBeVisible();
-  await operations.getByRole('button', { name: 'Refresh DevOps readback' }).click();
+  await operations.getByRole('button', { name: 'Refresh status' }).click();
   await selectWorkload(page, fixture.bindingId);
   await operations.getByRole('button', { name: 'Use saved Investigation resources' }).click();
   await operations.getByLabel('Investigation question').fill('Investigate selected resource');
@@ -290,7 +338,7 @@ test('test_ui_operation: scoped binding, run, prevention, native work and browse
     events: await (await fetch(`${path}/bindings/binding-example/events`)).json() }), fixture.prefix);
   expect(readback).toMatchObject({ run: { run_id: 'run-manual', scope: { project_id: projects[0] } },
     events: { items: [{ origin: 'native_event', result_ref: { record_id: 'result-native' } }] } });
-  await operations.getByRole('button', { name: 'Refresh DevOps readback' }).click();
+  await operations.getByRole('button', { name: 'Refresh status' }).click();
   await selectWorkload(page, fixture.bindingId);
   await expect(operations.getByRole('button', { name: 'Open native DevOps UI' })).toBeEnabled();
   await page.route('https://signin.aws.amazon.com/federation?**', route => route.fulfill({ status: 200,

@@ -95,9 +95,9 @@ describe('retained DevOps investigation report', () => {
     expect(screen.queryByRole('heading', { name: 'Earlier finding' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Internal diagnostic' })).not.toBeInTheDocument();
     expect(screen.getByText(/Provider execution detail/).closest('details')).not.toHaveAttribute('open');
-    fireEvent.click(screen.getByText('Investigation summary'));
+    expect(screen.getByText('Investigation summary').closest('details')).toHaveAttribute('open');
     expect(screen.getByRole('heading', { name: 'Confirmed findings' })).toBeVisible();
-    fireEvent.click(screen.getByText('Suggested next steps'));
+    expect(screen.getByText('Suggested next steps').closest('details')).toHaveAttribute('open');
     expect(screen.getByText('Validate the suspected cause before changing it.')).toBeVisible();
     expect(screen.getByText(/Duplicate summary/).closest('details')).not.toHaveAttribute('open');
   });

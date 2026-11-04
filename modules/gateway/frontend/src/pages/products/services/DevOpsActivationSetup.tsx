@@ -326,7 +326,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const changeSelection = () => { setPreview(null); setConsentReviewed(false); setBinding(null); setResources(null); setPolicy(null); setActivation(null); };
   const changeLimits = () => { setActivation(null); setActivationReviewed(false); };
   return <div className="space-y-3">
-    <ol><li>Read the saved setup and existing consent.</li><li>Grant resource consent and verify one Lambda and log group.</li><li>Read verified references, review limits, and activate manual Investigation.</li><li>Review execution consent for the new revision, then start a run separately.</li></ol>
+    <p>Verify the workload, activate investigations, then review execution consent in Owner consent.</p>
     {!setupEligible && <p>Resource setup requires a saved disabled Investigation draft, one account and environment, a created or adopted space matching that saved selection, and native automation disabled.</p>}
     {!owner?.trim() && <p>Reload the configuration with its owner identity before making setup requests.</p>}
     <button type="button" disabled={blocked} onClick={() => void readSetup()}>Read resource setup and recover receipts</button>
@@ -365,12 +365,14 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     {readBack && !accessDenied && <button type="button" disabled={blocked || pending || !setupEligible} onClick={() => void readResources()}>Read verified workload references</button>}
     {resources && policy && <div>
       <details><summary>Verified workload and access policy</summary><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify({ ...resources, policy_ref: policy.policy_ref, expires_at: policy.document.resource_observation.expires_at }, null, 2)}</pre></details>
-      <fieldset disabled={blocked || pending}><legend>Bounded manual Investigation</legend>
+      <fieldset disabled={blocked || pending}><legend>Investigation settings</legend>
         <label className="block">Investigation classification <input value={classification} onChange={event => { setClassification(event.target.value); changeLimits(); }} /></label>
+        <details><summary>Advanced run limits</summary>
         <label className="block">Cost estimate (USD) <input inputMode="decimal" value={maxCost} onChange={event => { setMaxCost(event.target.value); changeLimits(); }} /></label>
         <label className="block">Deadline in seconds (60–3600) <input inputMode="numeric" value={deadline} onChange={event => { setDeadline(event.target.value); changeLimits(); }} /></label>
         <label className="block">Maximum polls (1–60) <input inputMode="numeric" value={polls} onChange={event => { setPolls(event.target.value); changeLimits(); }} /></label>
         <p>One provider attempt and one concurrent run. No budget setup is required. The cost estimate is for planning, not a provider billing cap.</p>
+        </details>
       </fieldset>
       <button type="button" disabled={blocked || pending} onClick={reviewActivation}>Review Investigation activation</button>
     </div>}

@@ -230,8 +230,8 @@ describe('DevOps existing-space setup journey', () => {
     await screen.findByText(/Binding operation original-link: accepted. Refresh/);
     view.unmount(); render(journey());
     await screen.findByText(/Binding operation original-link: accepted./);
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh DevOps readback' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh DevOps readback' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh status' })).toBeEnabled());
     expect(screen.getByRole('button', { name: 'Link existing DevOps space' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Retry original receipt' })).not.toBeInTheDocument();
     expect(operationsApi.startDevOpsBindingOperation).toHaveBeenCalledTimes(1);
