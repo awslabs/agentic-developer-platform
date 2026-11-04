@@ -382,9 +382,7 @@ async def test_shared_jira_source_refuses_rotation_during_provider_observation(s
         ("service_account", None, False),
     ],
 )
-async def test_explicit_board_selection_requires_matching_project_location(
-    session, setup, monkeypatch, connection_method, location, accepted
-):
+async def test_explicit_board_selection_requires_matching_project_location(session, setup, monkeypatch, connection_method, location, accepted):
     _, connection = await admin.current_system(session, setup[2]["id"], "org-acme", "product-a")
     connection.connection_method = connection_method
     await session.commit()

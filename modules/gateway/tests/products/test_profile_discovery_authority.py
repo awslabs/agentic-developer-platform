@@ -489,7 +489,9 @@ async def test_selected_shared_jira_discovery_checkpoints_protected_page_and_app
             await db_session.commit()
         return {
             "data": {
-                "id": 12, "name": "Selected board", "type": "scrum",
+                "id": 12,
+                "name": "Selected board",
+                "type": "scrum",
                 "location": {"type": "project", "id": "100", "key": "APP"},
             }
         }
