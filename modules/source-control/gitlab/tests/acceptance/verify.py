@@ -33,6 +33,7 @@ def support_module(name):
 
 ipv6_metadata = support_module("ipv6_metadata")
 network_probe = support_module("probe")
+ec04_audit = support_module("ec04")
 NEGATIVE_TARGETS = {
     "gateway", "devbox", "rds", "redis", "other_tenant", "metadata_ipv4",
     "metadata_ipv6", "cluster_api", "sts", "secretsmanager", "internet",
@@ -646,7 +647,7 @@ def verify_ec04(fixtures, evidence, start, end, *, final):
     require(isinstance(runs, list) and {row.get("workflow") for row in runs} ==
             {"gitlab-infra-apply.yml", "gitlab-runners-apply.yml"}
             and all(type(row.get("run_id")) is int and row["run_id"] > 0
-                    and row.get("head_sha") == fixtures["source_revision"]
+                    and ec04_audit.workflow_run_matches(fixtures, row)
                     and row.get("conclusion") in {"success", "failure", "cancelled"}
                     and isinstance(row.get("job_ids"), list) and row["job_ids"]
                     and all(type(job) is int and job > 0 for job in row["job_ids"]) for row in runs)

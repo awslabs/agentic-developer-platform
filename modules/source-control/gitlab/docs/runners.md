@@ -973,3 +973,12 @@ policies only after the actual ASGs and launch templates exist. Qualification
 registration inventory is scoped to its own two groups; unrelated product
 registrations remain outside its ownership. Preserve product stack and GitLab
 instance readbacks before, during and after the owned fixture teardown.
+
+For native ADP deployment runs, record `workflow_sources` in the private
+qualification scope. Bind each instance/runner workflow to its exact run and
+attempt, repository ID, deployed source revision, workflow revision, correlation,
+contract digest, and signed context digest/version reference. The EC-04 collector
+authenticates that context using the shared GitHub OIDC evidence reader before
+reading complete job logs. This handles a moving `main` while preserving the
+approved checkout identity; a different source, workflow, signature, or context
+version fails the audit. Legacy scopes retain the single-revision check.

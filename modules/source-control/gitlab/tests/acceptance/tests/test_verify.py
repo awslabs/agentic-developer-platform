@@ -1318,3 +1318,21 @@ def test_ipv4_only_exception_cannot_hide_other_missing_controls(ipv4_only_sample
     next(row for row in scope['network_targets'] if row['name'] == name)['expected'] = 'disabled_by_provider'
     with pytest.raises(verifier.IncompleteEvidence, match='fixture_schema_invalid'):
         verifier.verify(scope, evidence, now=NOW)
+
+
+def test_ec04_native_workflow_revisions_require_exact_retained_context_bindings(sample):
+    scope, evidence = sample
+    sources = {}
+    for row in evidence['secret_scan']['workflow_runs']:
+        expected = {'run_id': row['run_id'], 'run_attempt': 1, 'repository_id': 456, 'source_revision': 'b' * 40,
+                    'workflow_revision': 'c' * 40, 'correlation': 'orch:reviewed', 'contract_digest': 'd' * 64,
+                    'context_sha256': 'e' * 64, 'context_reference': 's3://adp-dev-deployment-evidence-' + scope['account_id']
+                    + '/deployment-evidence/v1/456/' + str(row['run_id']) + '/1/context/' + row['workflow'] + '.json?versionId=version1',
+                    'region': 'us-east-1'}
+        sources[row['workflow']] = expected
+        row.update({k: v for k, v in expected.items() if k not in ('repository_id', 'region')}, head_sha=expected['workflow_revision'])
+    scope['workflow_sources'] = sources
+    assert verifier.verify(scope, evidence, now=NOW)['verdict'] == 'pass'
+    evidence['secret_scan']['workflow_runs'][0]['context_sha256'] = 'f' * 64
+    with pytest.raises(verifier.IncompleteEvidence, match='secret_scan_run_wrong'):
+        verifier.verify(scope, evidence, now=NOW)

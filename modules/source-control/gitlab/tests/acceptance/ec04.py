@@ -66,6 +66,50 @@ def plan(stage, fixtures, backend, variables, expected_role, approved_backend, a
             "output_sha256": hashlib.sha256(completed.stdout).hexdigest()}
 
 
+def workflow_run_matches(fixtures, row):
+    """A native dispatch binds app source independently from the main workflow SHA."""
+    bindings = fixtures.get("workflow_sources")
+    if bindings is None:
+        return row.get("head_sha") == fixtures["source_revision"]
+    expected = bindings.get(row.get("workflow"))
+    if not isinstance(expected, dict):
+        return False
+    return (row.get("head_sha") == expected["workflow_revision"]
+            and all(row.get(key) == expected[key] for key in (
+                "run_id", "run_attempt", "source_revision", "workflow_revision", "correlation",
+                "contract_digest", "context_sha256", "context_reference")))
+
+
+def authenticated_context(fixtures, workflow, details, store):
+    expected = fixtures["workflow_sources"][workflow]
+    require(details.get("id") == expected["run_id"]
+            and details.get("run_attempt") == expected["run_attempt"]
+            and details.get("repository", {}).get("id") == expected["repository_id"]
+            and details.get("head_sha") == expected["workflow_revision"], "github_qualification_run_wrong")
+    if store is None:
+        import sys
+        sys.path.insert(0, str(ROOT.parents[1] / "gateway"))
+        from deployment_evidence.store import EvidenceStore
+        store = EvidenceStore()
+    result = store.read(account=fixtures["account_id"], environment="dev", region=expected["region"],
+                        repository="aws-e/adp", repository_id=expected["repository_id"],
+                        run_id=expected["run_id"], attempt=expected["run_attempt"], kind="context", name=workflow,
+                        workflow_path=".github/workflows/" + workflow, workflow_revision=expected["workflow_revision"])
+    require(result is not None, "authenticated_workflow_context_missing")
+    payload, digest, reference = result
+    context = json.loads(payload)
+    require(digest == expected["context_sha256"] and reference == expected["context_reference"]
+            and context.get("repository_id") == expected["repository_id"]
+            and context.get("account_id") == fixtures["account_id"] and context.get("region") == expected["region"]
+            and context.get("workflow_path") == ".github/workflows/" + workflow
+            and all(context.get(key) == expected[key] for key in (
+                "run_id", "run_attempt", "source_revision", "workflow_revision", "correlation"))
+            and context.get("inputs", {}).get("adp_contract_digest") == expected["contract_digest"],
+            "authenticated_workflow_context_wrong")
+    return {key: expected[key] for key in ("run_attempt", "source_revision", "workflow_revision", "correlation",
+                                          "contract_digest", "context_sha256", "context_reference")}
+
+
 def scan(fixtures, runs, job_logs, state_files, artifacts, canaries):
     """Scan complete provider job logs and private state/artifacts, without returning matches."""
     require(isinstance(runs, list) and runs and isinstance(job_logs, dict)
@@ -75,7 +119,7 @@ def scan(fixtures, runs, job_logs, state_files, artifacts, canaries):
             and all(isinstance(value, str) and value for value in canaries), "secret_scan_coverage_missing")
     jobs = []
     for row in runs:
-        require(row.get("workflow") in WORKFLOWS and row.get("head_sha") == fixtures["source_revision"]
+        require(row.get("workflow") in WORKFLOWS and workflow_run_matches(fixtures, row)
                 and type(row.get("run_id")) is int and row["run_id"] > 0
                 and row.get("conclusion") in {"success", "failure", "cancelled"}
                 and isinstance(row.get("job_ids"), list) and row["job_ids"]
@@ -103,7 +147,7 @@ def scan(fixtures, runs, job_logs, state_files, artifacts, canaries):
             "artifact_count": len(artifacts), "sha256s": digests}
 
 
-def github_logs(fixtures, run_ids, directory, *, gh=subprocess.run):
+def github_logs(fixtures, run_ids, directory, *, gh=subprocess.run, evidence_store=None):
     """Read each reviewed run's complete provider job inventory and private logs."""
     directory = Path(directory)
     info = directory.lstat()
@@ -126,10 +170,12 @@ def github_logs(fixtures, run_ids, directory, *, gh=subprocess.run):
                              details.get("path", ""))
         require(details.get("id") == run_id and match and match[1] in WORKFLOWS
                 and details.get("head_branch") == "main"
-                and details.get("head_sha") == fixtures["source_revision"]
+                and (fixtures.get("workflow_sources") is not None or details.get("head_sha") == fixtures["source_revision"])
                 and details.get("event") == "workflow_dispatch"
                 and details.get("conclusion") in {"success", "failure", "cancelled"},
                 "github_qualification_run_wrong")
+        provenance = (authenticated_context(fixtures, match[1], details, evidence_store)
+                      if fixtures.get("workflow_sources") is not None else {})
         job_ids = []
         for page in range(1, 21):
             payload = json.loads(request(f"runs/{run_id}/jobs?per_page=100&page={page}"))
@@ -151,7 +197,7 @@ def github_logs(fixtures, run_ids, directory, *, gh=subprocess.run):
                 stream.write(output)
             logs[(run_id, job_id)] = target
         runs.append({"run_id": run_id, "workflow": match[1], "head_sha": details["head_sha"],
-                     "conclusion": details["conclusion"], "job_ids": job_ids})
+                     "conclusion": details["conclusion"], "job_ids": job_ids, **provenance})
     return runs, logs
 
 
