@@ -237,7 +237,7 @@ async def recover(
 
 
 async def recovered_delivery(binding, envelope, store):
-    """Recognize only an expired delivery covered by the immutable retry proof.
+    """Recognize only an expired delivery covered by the immutable retry chain.
 
     Queue acknowledgement retires a duplicate delivery, not its execution,
     approval or provider intent. A fresh retry, unrelated task or changed grant
@@ -254,23 +254,38 @@ async def recovered_delivery(binding, envelope, store):
     if not isinstance(operation_id, str) or not isinstance(invocation, str):
         return False
     async with operation_connect(binding) as connection:
-        receipt = await harness("provider_retry").receipt_for(connection, operation_id)
-        if receipt is None:
+        receipts = await harness("provider_retry").receipts_for(connection, operation_id)
+        if not receipts:
             return False
         operation = await paid_operation(binding, operation_id, connection=connection)
         expected = {key: operation[key] for key in ("operation_id", "job_id", "attempt_id", "org_id", "workspace_id")}
         expected.update(domain=binding.domain, domain_org_id=binding.org_id, adp_org_id=binding.adp_org_id, mode=identity["mode"])
-        if (
-            identity != expected
-            or receipt["original_approval_id"] != operation["approval_id"]
-            or any(receipt[key] != operation[key] for key in ("org_id", "workspace_id", "plan_digest"))
-        ):
+        if identity != expected:
             return False
         lease = await connection.fetchrow("SELECT * FROM harness_operation_leases WHERE operation_id=$1", operation_id)
-        if lease is None or lease["fence_token"] <= receipt["source_fence"] or lease["holder"] == invocation + "#1":
+        if lease is None or lease["holder"] == invocation + "#1":
             return False
+        # A newer retry must not hide an older delivery's qualifying receipt.
+        # Validate every original intent and link before selecting any ancestor;
+        # never infer obsolescence merely from age or a smaller fence number.
         await harness("provider_retry").active_call_rows(connection, operation_id, [])
-        proof = json.loads(receipt["proof"])
+        if any(
+            receipt["original_approval_id"] != operation["approval_id"]
+            or any(receipt[key] != operation[key] for key in ("org_id", "workspace_id", "plan_digest"))
+            or lease["fence_token"] <= receipt["source_fence"]
+            for receipt in receipts
+        ):
+            return False
+    for receipt in receipts:
+        if await _recovered_receipt_delivery(binding, envelope, store, expected, receipt, lease["fence_token"]):
+            return True
+    return False
+
+
+async def _recovered_receipt_delivery(binding, envelope, store, expected, receipt, current_fence):
+    """Exact delivery checks after the caller verifies the complete receipt chain."""
+    identity, invocation = envelope["domain_operation"], envelope["message_id"]
+    proof = json.loads(receipt["proof"])
     if (
         not (
             proof.get("evidence_kind") == "credential-delivery-barrier-v1"
@@ -306,15 +321,30 @@ async def recovered_delivery(binding, envelope, store):
         # execute once the receipt has superseded their exact source fence and
         # their grant has expired. Retire only the old queue delivery; preserve
         # its execution, grant, pod binding and all operation/attempt history.
-        # Never scan or include the current/successor recovery generation.
+        # A settled bootstrap also records the intervening recovery claims. Its
+        # validated closure proves the complete, stopped fence chain; include
+        # only those exact generations, never an inferred range or a successor.
+        generations = [receipt["source_fence"]]
+        if "settled_bootstrap" in proof:
+            closure = harness("settled_bootstrap").validate(proof["settled_bootstrap"])
+            if (
+                receipt["recovery_scope"] != "unstarted-bootstrap"
+                or closure["call"]["fence_token"] != receipt["source_fence"]
+                or closure["call"]["idempotency_key"] != receipt["original_key"]
+                or any(closure["operation"][key] != expected[key] for key in ("operation_id", "org_id", "workspace_id"))
+                or current_fence <= closure["lease"]["fence_token"]
+            ):
+                return False
+            generations.extend(claim["fence_token"] for claim in closure["claims"])
         matches = []
-        for retry in range(5):
-            digest = hashlib.sha256(canonical({**expected, "generation": receipt["source_fence"], "bootstrap_retry": retry}).encode()).hexdigest()
-            raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + digest)
-            if raw is not None:
-                mapping = json.loads(raw["mapping"]["S"])
-                if mapping.get("envelope") == envelope:
-                    matches.append({"mapping_digest": digest, "expired_at": mapping["not_after"]})
+        for generation in generations:
+            for retry in range(5):
+                digest = hashlib.sha256(canonical({**expected, "generation": generation, "bootstrap_retry": retry}).encode()).hexdigest()
+                raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + digest)
+                if raw is not None:
+                    mapping = json.loads(raw["mapping"]["S"])
+                    if mapping.get("envelope") == envelope:
+                        matches.append({"mapping_digest": digest, "expired_at": mapping["not_after"]})
     if len(matches) != 1:
         return False
     evidence = matches[0]

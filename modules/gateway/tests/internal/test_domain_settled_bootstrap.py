@@ -393,6 +393,59 @@ async def test_settled_boundary_is_approved_and_dispatched_for_three_hours(settl
         assert dict(await connection.fetchrow("SELECT * FROM harness_approval_consumption")) == original
 
 
+@pytest.mark.parametrize("fault", [None, "live-grant", "successor-fence"])
+async def test_settled_observer_delivery_uses_only_recorded_closed_claims(settled_bootstrap, fault):
+    from src.internal import domain_provider_recovery as owner
+    from src.internal.domain_operation_dispatch import paid_operation, provision
+    from src.internal.domain_operation_runtime import tasks
+    from src.internal.domain_operation_store import binding_for
+
+    paid, body, evidence = settled_bootstrap
+    binding = binding_for("superplane", body["org_id"])
+    operation = await paid_operation(binding, body["operation_id"])
+    identity = {key: operation[key] for key in ("operation_id", "job_id", "attempt_id", "org_id", "workspace_id")}
+    identity.update(domain=binding.domain, domain_org_id=binding.org_id, adp_org_id=binding.adp_org_id, mode="recovery")
+    closure = evidence["settled_bootstrap"]
+    generation = closure["claims"][0]["fence_token"]
+    if fault == "successor-fence":
+        generation = closure["lease"]["fence_token"] + 1
+    # Isolated historical task fixture using the real protected map/grant writer.
+    pending = provision(paid.store, binding, identity, operation, generation)
+    envelope = pending["envelope"]
+    invocation = envelope["message_id"]
+    expired = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for item in paid.store.client.scan(TableName=paid.store.table)["Items"]:
+        if item["sk"]["S"].startswith("DOMAIN_OPERATION#"):
+            mapping = json.loads(item["mapping"]["S"])
+            if mapping["envelope"]["message_id"] == invocation:
+                mapping["not_after"] = expired
+                item["mapping"]["S"] = json.dumps(mapping)
+                paid.store.client.put_item(TableName=paid.store.table, Item=item)
+    grant = paid.store._read("TENANT#tenant", "GRANT#" + invocation + "#1")
+    if fault != "live-grant":
+        grant["expires_at"] = {"S": expired}
+        paid.store.client.put_item(TableName=paid.store.table, Item=grant)
+    assert await owner.recovered_delivery(binding, envelope, paid.store) is False
+    response = await paid.post("/recover-settled-bootstrap", body, role="producer")
+    assert response.status_code == 200, response.text
+    if fault:
+        assert await owner.recovered_delivery(binding, envelope, paid.store) is False
+        return
+    before = paid.store._read("TENANT#tenant", "EXEC#" + invocation)
+    async with paid.connect() as connection:
+        lease = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+    paid.sqs.send_message(QueueUrl=paid.queue, MessageBody=json.dumps(envelope))
+    paid.kubernetes[1].update(uid="pod-closed-observer-drain", token_uid="pod-closed-observer-drain")
+    response = await paid.post("/task/acquire")
+    assert response.status_code == 200 and response.json() == {"body": None}, response.text
+    journal = tasks(paid.runtime, binding).read("pod-closed-observer-drain")
+    assert len(journal["discarded_acknowledgements"]) == 1
+    assert paid.store._read("TENANT#tenant", "EXEC#" + invocation) == before
+    assert paid.store._read("TENANT#tenant", "GRANT#" + invocation + "#1") == grant
+    async with paid.connect() as connection:
+        assert dict(await connection.fetchrow("SELECT * FROM harness_operation_leases")) == lease
+
+
 @pytest.mark.parametrize("race", [None, "changed-child", "appended-child"])
 async def test_settled_recovery_consumes_successor_once_and_rereads_full_chain(settled_bootstrap, monkeypatch, race):
     from src.internal import domain_bootstrap_recovery as bootstrap

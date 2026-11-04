@@ -324,6 +324,129 @@ async def obsolete_recovery_delivery(paid, *, bound):
     return envelope, item
 
 
+async def another_native_recovery(paid, body, evidence):
+    """Advance the same paid admission through a second real expired execution."""
+    from harness_jobs.execution import OperationExecutor
+    from harness_jobs.execution_plan import admitted_steps
+    from harness_jobs.leases import _lease
+    from harness_jobs.provider_retry import effective_step_key
+    from harness_jobs.store import _record
+
+    from src.shared.domain_planning_recovery import record_id
+
+    paid.kubernetes[1].update(uid="pod-second-execution", token_uid="pod-second-execution")
+    _, credential = await start(paid)
+    assert (await paid.post("/lease", {"operation_id": body["operation_id"]}, credential=credential)).status_code == 200
+    async with paid.connect() as connection:
+        record = _record(await connection.fetchrow("SELECT * FROM harness_operations"))
+        lease_row = await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        lease = _lease(lease_row)
+        step = admitted_steps(record)[0]
+        key = await effective_step_key(connection, record, step)
+    await OperationExecutor(lease, connect=paid.connect).record_intent(
+        idempotency_key=key, provider=step.provider, operation_kind=step.operation_kind, target=step.target
+    )
+    raw = paid.store._read("TENANT#tenant", "EXEC#" + lease.holder.rsplit("#", 1)[0])
+    execution = paid.store.authority.load_execution(invocation_id=lease.holder.rsplit("#", 1)[0], tenant_id="tenant")
+    evidence.update(
+        source_key=key,
+        source_fence=lease.fence_token,
+        source_principal=lease.holder,
+        workload_binding=execution.workload_binding,
+        source_pod_name=raw["pod_name"]["S"],
+        source_acquired_at=lease_row["acquired_at"].isoformat(),
+    )
+    evidence["record_id"] = record_id(evidence)
+    # Passage of time in isolated Moto/SQL, preserving each prior receipt.
+    expired = (datetime.now(UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for item in paid.store.client.scan(TableName=paid.store.table)["Items"]:
+        if item["sk"]["S"].startswith("DOMAIN_OPERATION#"):
+            mapping = json.loads(item["mapping"]["S"])
+            mapping["not_after"] = expired
+            item["mapping"]["S"] = json.dumps(mapping)
+            paid.store.client.put_item(TableName=paid.store.table, Item=item)
+        elif item["sk"]["S"].startswith(("GRANT#", "AUTHORITY#")):
+            item["expires_at"] = {"S": expired}
+            paid.store.client.put_item(TableName=paid.store.table, Item=item)
+    async with paid.connect() as connection:
+        await connection.execute(
+            "UPDATE harness_operation_leases SET expires_at=clock_timestamp()-interval '1 hour',runtime_deadline=clock_timestamp()-interval '1 hour'"
+        )
+        await connection.execute(
+            "INSERT INTO operation_reauthorizations SELECT 'second-credential-renewal',"
+            "original_approval_id,operation_id,org_id,workspace_id,requester,approved_by,plan_digest,"
+            "$1,'allowed-once',clock_timestamp()+interval '1 hour',clock_timestamp(),false,scope "
+            "FROM operation_reauthorizations WHERE reauthorization_id=$2",
+            record.version,
+            body["reauthorization_id"],
+        )
+    response = await paid.post(
+        "/recover-unstarted-planning",
+        {**body, "reauthorization_id": "second-credential-renewal", "expected_version": record.version},
+        role="producer",
+    )
+    assert response.status_code == 200, response.text
+    async with paid.connect() as connection:
+        assert await connection.fetchval("SELECT count(*) FROM harness_provider_retries") == 2
+
+
+@pytest.mark.parametrize("fault", [None, "broken-chain", "live-grant", "successor-mapping"])
+async def test_ancestor_recovery_delivery_requires_complete_native_receipt_chain(unstarted, fault):
+    import hashlib
+
+    from harness_jobs.identity import OperationRefused
+
+    from src.internal.domain_operation_dispatch import canonical
+    from src.internal.domain_operation_runtime import tasks
+    from src.internal.domain_operation_store import binding_for
+
+    paid, body, evidence, _, _ = unstarted
+    envelope, item = await obsolete_recovery_delivery(paid, bound=False)
+    assert (await paid.post("/recover-unstarted-planning", body, role="producer")).status_code == 200
+    await another_native_recovery(paid, body, evidence)
+    invocation = envelope["message_id"]
+    if fault == "broken-chain":
+        async with paid.connect() as connection:
+            await connection.execute(
+                "UPDATE harness_provider_call_intent SET provider_ref='changed-provider' "
+                "WHERE idempotency_key=(SELECT original_key FROM harness_provider_retries ORDER BY source_fence DESC LIMIT 1)"
+            )
+    elif fault == "live-grant":
+        grant = paid.store._read("TENANT#tenant", "GRANT#" + invocation + "#1")
+        grant["expires_at"] = {"S": (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        paid.store.client.put_item(TableName=paid.store.table, Item=grant)
+    elif fault == "successor-mapping":
+        paid.store.client.delete_item(TableName=paid.store.table, Key={key: item[key] for key in ("pk", "sk")})
+        async with paid.connect() as connection:
+            generation = await connection.fetchval("SELECT fence_token FROM harness_operation_leases")
+        mapping = json.loads(item["mapping"]["S"])
+        digest = hashlib.sha256(canonical({**mapping["identity"], "generation": generation, "bootstrap_retry": 0}).encode()).hexdigest()
+        item["sk"] = {"S": "DOMAIN_OPERATION#" + digest}
+        paid.store.client.put_item(TableName=paid.store.table, Item=item)
+    binding = binding_for("superplane", ORG)
+    if fault == "broken-chain":
+        with pytest.raises(OperationRefused):
+            await owner.recovered_delivery(binding, envelope, paid.store)
+        return
+    if fault:
+        assert await owner.recovered_delivery(binding, envelope, paid.store) is False
+        return
+    before = {kind: paid.store._read("TENANT#tenant", kind + invocation + ("#1" if kind == "GRANT#" else "")) for kind in ("EXEC#", "GRANT#")}
+    async with paid.connect() as connection:
+        lease_before = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+        receipts_before = [dict(r) for r in await connection.fetch("SELECT * FROM harness_provider_retries ORDER BY source_fence")]
+    paid.sqs.send_message(QueueUrl=paid.queue, MessageBody=json.dumps(envelope))
+    paid.kubernetes[1].update(uid="pod-ancestor-drain", token_uid="pod-ancestor-drain")
+    response = await paid.post("/task/acquire")
+    assert response.status_code == 200 and response.json() == {"body": None}, response.text
+    journal = tasks(paid.runtime, binding).read("pod-ancestor-drain")
+    assert len(journal["discarded_acknowledgements"]) == 1
+    assert {kind: paid.store._read("TENANT#tenant", kind + invocation + ("#1" if kind == "GRANT#" else "")) for kind in before} == before
+    async with paid.connect() as connection:
+        assert dict(await connection.fetchrow("SELECT * FROM harness_operation_leases")) == lease_before
+        assert [dict(r) for r in await connection.fetch("SELECT * FROM harness_provider_retries ORDER BY source_fence")] == receipts_before
+
+
 @pytest.mark.parametrize("bound", [True, False])
 async def test_superseded_expired_recovery_delivery_drains_without_rewriting_history(interrupted, bound):
     from src.internal.domain_operation_runtime import tasks
