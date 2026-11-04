@@ -366,6 +366,30 @@ def test_occupied_home_of_unknown_provenance_is_refused_by_name(host, change, tm
     assert (home / "memory.db").exists()  # nothing of the occupant was touched
 
 
+def test_a_home_provisioned_by_a_supported_previous_release_resumes_and_is_remarked(host):
+    """Upgrade path (dev 2026-11-04): the retained home of a 0.8.0 box must resume under 0.11.2 and
+    carry the current version afterwards; an unsupported version stays unknown provenance."""
+    root, home, scope, grant, opener = host
+    RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                         opener=opener, run=lambda *_a, **_k: None, now=1_700_000_000)
+    marker_file = home / RESTORE.MARKER_DIRECTORY / "provision.json"
+    marker = json.loads(marker_file.read_text())
+    marker["crew_version"] = RESTORE.SUPPORTED_PREVIOUS_CREW_VERSIONS[0]
+    marker_file.write_text(json.dumps(marker))
+    (home / "sessions").mkdir()
+    (home / "sessions" / "turn.jsonl").write_text("the owner's work")
+    resumed = _resume_receipts(host)
+    assert RESTORE.probe_home(resumed, root=root, home=home, uid=os.getuid()) == "resumable"
+    commands = []
+    remarked = RESTORE.resume_host(resumed, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),
+                                   run=lambda command, *, check: commands.append(command), configure=lambda _home: None,
+                                   now=1_700_009_000)
+    assert remarked["crew_version"] == RESTORE.CREW_VERSION and remarked["resume_count"] == 1
+    assert json.loads(marker_file.read_text())["crew_version"] == RESTORE.CREW_VERSION
+    assert (home / "sessions" / "turn.jsonl").read_text() == "the owner's work"
+    assert commands[0] == ["systemctl", "start", "adp-crew.service"]
+
+
 def test_resume_never_fetches_and_requires_fresh_receipts_for_its_run(host):
     root, home, scope, grant, opener = host
     RESTORE.restore_host(scope, grant, root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(), agent_gid=os.getgid(),

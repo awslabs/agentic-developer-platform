@@ -58,6 +58,13 @@ class CrewHomeUnknownProvenance(InvalidCheckpoint):
 
 
 CREW_VERSION = "0.11.2"
+# Homes provisioned by these earlier releases resume under the current one: the marker proves
+# tenant/user/box ownership, not a Crew version, and Kiro Crew migrates its own home data. The
+# first upgrade (0.8.0 -> 0.11.2, dev 2026-11-04) refused every retained owner home as
+# CrewHomeUnknownProvenance because the marker was compared against the exact version; a Replace
+# onto the retained disk then never activated the host run. A resume rewrites the marker with the
+# current version, so the list only has to name releases a box can still be running.
+SUPPORTED_PREVIOUS_CREW_VERSIONS = ("0.8.0",)
 MARKER_DIRECTORY = ".adp-host"   # excluded from checkpoints (crew_checkpoint.EXCLUDED_ROOTS)
 MARKER_FILE = "provision.json"
 MARKER_BOUND_FIELDS = ("tenant_id", "user_id", "box_id")
@@ -230,7 +237,7 @@ def read_marker(home: Path, uid: int):
 
 
 def _marker_matches(marker: dict, scope: dict) -> bool:
-    return (marker.get("crew_version") == CREW_VERSION
+    return (marker.get("crew_version") in (CREW_VERSION, *SUPPORTED_PREVIOUS_CREW_VERSIONS)
             and all(marker.get(field) == scope[field] for field in MARKER_BOUND_FIELDS))
 
 
