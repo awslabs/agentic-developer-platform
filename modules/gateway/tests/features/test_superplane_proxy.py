@@ -387,6 +387,7 @@ def test_governed_onboarding_routes_forward_exact_body_and_preserve_denial(clien
 @pytest.mark.parametrize(
     "action,body",
     [
+        ("observe", {"expected_version": 6, "expected_fence": 11}),
         ("review", {"expected_version": 3, "idempotency_key": "11111111-1111-1111-1111-111111111111", "max_runtime_seconds": 10800}),
         ("decision", {"reauthorization_id": "22222222-2222-2222-2222-222222222222", "result": "allowed-once"}),
         ("resume", {"reauthorization_id": "22222222-2222-2222-2222-222222222222"}),
@@ -395,7 +396,8 @@ def test_governed_onboarding_routes_forward_exact_body_and_preserve_denial(clien
 @pytest.mark.parametrize("upstream_status", [200, 403, 409])
 def test_settled_bootstrap_recovery_preserves_bearer_body_and_domain_result(client, monkeypatch, action, body, upstream_status):
     calls = []
-    path = f"/workspaces/33333333-3333-3333-3333-333333333333/settled-bootstrap-recovery/{action}"
+    recovery = "bootstrap-recovery" if action == "observe" else "settled-bootstrap-recovery"
+    path = f"/workspaces/33333333-3333-3333-3333-333333333333/{recovery}/{action}"
     public_path = "/superplane/v1" + path
     content = json.dumps(body, indent=2).encode()
     payload = {"result": "domain-result"}
