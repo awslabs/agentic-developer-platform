@@ -56,6 +56,7 @@ locals {
       serviceAccount               = { create = false, name = "gitlab-runner" }
       automountServiceAccountToken = true
       extraEnv = {
+        HOME                  = "/home/gitlab-runner"
         CI_SERVER_TLS_CA_FILE = "/secrets/ca.pem"
         PATH                  = "/runner-plugin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
       }
