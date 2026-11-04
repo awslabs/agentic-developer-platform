@@ -712,6 +712,8 @@ async def test_registered_identity_to_domain_grant_and_protected_worker(paid, db
         monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / dependency))
     monkeypatch.setenv("DATABASE_URL", to_async_url(pg_url))
     monkeypatch.setenv("SUPERPLANE_DATABASE_ALLOW_UNVERIFIED_LOCAL_TLS", "true")
+    from superplane_auth.policy import DomainPrincipal, Permission
+
     from app.adapters.operation_authority_source import (
         ActingPrincipal,
         GrantBackedAuthority,
@@ -728,7 +730,6 @@ async def test_registered_identity_to_domain_grant_and_protected_worker(paid, db
     from app.models.organization import Organization as DomainOrganization
     from app.models.workspace import Workspace
     from app.models.workspace_grant import WorkspaceGrantRecord
-    from superplane_auth.policy import DomainPrincipal, Permission
 
     db_session.add(Organization(id="tenant", name="ADP selected organization"))
     await db_session.flush()
