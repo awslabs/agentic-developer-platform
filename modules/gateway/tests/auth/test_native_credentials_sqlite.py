@@ -243,3 +243,31 @@ async def test_native_missing_or_revoked_consent_denies_before_provider(native, 
     assert denied.json() == {"detail": {"error": expected_error}}
     assert native.providers.effects == before
     assert SECRET not in denied.content
+
+
+@pytest.mark.parametrize("missing", ["allowed_tools", "consented_tools", "entitlement", "credential_consent"])
+async def test_catalogue_registration_never_grants_native_authority(native, monkeypatch, missing):
+    from src.internal.tools_catalogue import tool_catalogue
+
+    monkeypatch.setenv("ADP_NATIVE_CREDENTIALS_ENABLED", "true")
+    monkeypatch.delenv("ADP_TOOLS_GATEWAY_ROLE_ARN", raising=False)
+    monkeypatch.setattr(authority.NativeConfig, "configured", lambda: CONFIG)
+    assert "credentials.assume_role" in {tool["name"] for tool in tool_catalogue()["tools"]}
+    value = await aws(native)
+    expected = "native_tool_not_consented"
+    if missing in {"allowed_tools", "consented_tools"}:
+        native.providers.policy_value[missing].remove("credentials.assume_role")
+    else:
+        async with native.factory() as db, db.begin():
+            if missing == "entitlement":
+                await db.execute(update(ToolEntitlement).where(ToolEntitlement.tool_name == "credentials.assume_role").values(enabled=False))
+                expected = "native_tool_not_entitled"
+            else:
+                await db.execute(update(UserCredential).where(UserCredential.id == "credential").values(agent_consent=False))
+                expected = "native_selected_credential_not_consented"
+    before = list(native.providers.effects)
+    denied = await native.call("POST", "/requests", value)
+    assert denied.status_code == 403 and denied.json() == {"detail": {"error": expected}}
+    assert native.providers.effects == before
+    recovered = await native.call("GET", f"/requests/by-request/{value['request_id']}")
+    assert recovered.status_code == 404

@@ -1,7 +1,7 @@
 """Isolated two-Product execution API scenarios with independent SQL readback."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -190,6 +190,50 @@ def run_request(fixture):
 
 def run_path(fixture):
     return f"/v1/products/{fixture['product_id']}/projects/{fixture['project_id']}/services/security/runs"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "provider_attempt", "expired", "pending"])
+async def test_reconcile_pre_submission_block_preserves_run_and_authority(execution_scenario, failure):
+    from l5_services.models.attempt import WorkerAttempt
+
+    scenario = execution_scenario
+    fixture = scenario["products"]["tenant-a"]
+    path = run_path(fixture)
+    original = (await scenario["client"].post(path, json=run_request(fixture),
+                headers={"Idempotency-Key": "pre-submit-blocked-run-01"})).json()
+    run_id = original["run_id"]
+    async with scenario["sessions"]() as session:
+        run = await session.get(Run, (fixture["tenant_id"], run_id))
+        run.state, run.provider_state = "blocked", "unknown"
+        work = await session.scalar(select(Work).where(Work.run_id == run_id))
+        if failure != "pending":
+            work.completed_at = FIXED_TIME
+        if failure == "expired":
+            run.deadline_at = FIXED_TIME - timedelta(seconds=1)
+        if failure == "provider_attempt":
+            session.add(WorkerAttempt(
+                tenant_id=run.tenant_id, attempt_id=str(uuid4()), run_id=run_id,
+                operation="submit", first_work_id=work.work_id, first_fence=1,
+                idempotency_token="a" * 64, input_hash="b" * 64,
+                started_at=FIXED_TIME, status="outcome_unknown",
+            ))
+        await session.commit()
+    body, headers = {"reason": "Recover corrected source authorization"}, {"Idempotency-Key": "recover-before-provider-01"}
+    response = await scenario["client"].post(f"{path}/{run_id}/reconcile", json=body, headers=headers)
+    assert response.status_code == (409 if failure == "pending" else 202), response.text
+    if failure == "pending":
+        return
+    replay = await scenario["client"].post(f"{path}/{run_id}/reconcile", json=body, headers=headers)
+    assert replay.json() == response.json()
+    assert response.json()["input"] == original["input"]
+    assert response.json()["admission"] == original["admission"]
+    async with scenario["sessions"]() as session:
+        assert len((await session.scalars(select(Run))).all()) == 1
+        owed = await session.scalar(select(Work).where(Work.run_id == run_id, Work.completed_at.is_(None)))
+        assert owed.kind == ("execute" if failure is None else "reconcile")
+        assert response.json()["state"] == ("admitted" if failure is None else "blocked")
+        assert scenario["delivered"][-1][0]["work_id"] == owed.work_id
 
 
 @pytest.mark.asyncio

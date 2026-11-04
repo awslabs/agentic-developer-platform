@@ -172,7 +172,7 @@ def test_native_threat_probe_reads_job_and_claims_without_cached_product_claims(
     run = {"native_job_ref": ref, "input": {"capability": "threat_model"},
            "admission": {"native_space_ref": {"record_id": "space-example"}}}
     job = {"agentSpaceId": "space-example", "threatModelId": "model-example", "threatModelJobId": "job-example",
-           "documents": [{"artifactId": "artifact-example"}], "status": "COMPLETED"}
+           "scopeDocs": [{"artifactId": "artifact-example"}], "status": "COMPLETED"}
     client = SimpleNamespace(
         batch_get_threat_model_jobs=lambda **kwargs: {"threatModelJobs": [job]},
         list_threats=lambda **kwargs: {"threats": [{"threatId": "claim-example", "threatJobId": "job-example"}]},
@@ -188,7 +188,7 @@ def test_native_threat_probe_reads_job_and_claims_without_cached_product_claims(
         {"agentSpaceId": "space-example", "threatModelId": "model-example", "threatModelJobId": "other-job"}]}
     client.batch_get_threat_model_jobs = lambda **kwargs: {"threatModelJobs": [{
         **job, "threatModelJobId": kwargs["threatModelJobIds"][0],
-        "documents": [{"artifactId": ("artifact-example" if kwargs["threatModelJobIds"][0] == "job-example"
+        "scopeDocs": [{"artifactId": ("artifact-example" if kwargs["threatModelJobIds"][0] == "job-example"
                                        else "other-artifact")}]}]}
     jobs = native_jobs(client, run)
     assert len(jobs) == 2 and jobs[0]["artifact_id"] != jobs[1]["artifact_id"]
@@ -224,7 +224,66 @@ def test_native_code_review_reads_phase_task_and_independent_claim():
     client.list_code_review_jobs_for_code_review = lambda **kwargs: {"codeReviewJobSummaries": [{
         "agentSpaceId": "space-example", "codeReviewId": kwargs["codeReviewId"],
         "codeReviewJobId": "job-example" if kwargs["codeReviewId"] == "review-example" else "orphan-job"}]}
+    client.batch_get_code_review_jobs = lambda **kwargs: {"codeReviewJobs": [{
+        "agentSpaceId": "space-example", "codeReviewJobId": kwargs["codeReviewJobIds"][0],
+        "codeReviewId": "review-example" if kwargs["codeReviewJobIds"][0] == "job-example" else "orphan-review"}]}
     assert len(native_jobs(client, run)) == 2
+
+
+@pytest.mark.parametrize("capability", ["threat_model", "code_review"])
+@pytest.mark.parametrize("fault", [None, "foreign_space", "foreign_parent", "foreign_job", "missing_detail"])
+def test_native_inventory_accepts_aws_summaries_but_requires_scoped_details(capability, fault):
+    from types import SimpleNamespace
+
+    threat = capability == "threat_model"
+    parent_key = "threatModelId" if threat else "codeReviewId"
+    job_key = "threatModelJobId" if threat else "codeReviewJobId"
+    detail_key = "threatModelJobs" if threat else "codeReviewJobs"
+    summary = {parent_key: "parent-example", job_key: "job-example"}
+    detail = {**summary, "agentSpaceId": "space-example", "scopeDocs": [{"artifactId": "artifact-example"}]}
+    if not threat:
+        detail.pop("agentSpaceId")  # AWS CodeReviewJob omits this field too.
+    ref = ({"threat_model_id": "parent-example", "threat_model_job_id": "job-example", "artifact_id": "artifact-example"}
+           if threat else {"record_id": "job-example", "record_revision": "parent-example"})
+    run = {"native_job_ref": ref, "input": {"capability": capability},
+           "admission": {"native_space_ref": {"record_id": "space-example"}}}
+    if fault == "foreign_space":
+        detail["agentSpaceId"] = "foreign-space"
+    elif fault == "foreign_parent":
+        detail[parent_key] = "foreign-parent"
+    elif fault == "foreign_job":
+        detail[job_key] = "foreign-job"
+
+    def read_detail(**kwargs):
+        assert kwargs["agentSpaceId"] == "space-example"
+        return {detail_key: [] if fault == "missing_detail" else [detail]}
+
+    client = SimpleNamespace(
+        list_threat_model_jobs=lambda **kwargs: {"threatModelJobSummaries": [summary]},
+        batch_get_threat_model_jobs=read_detail,
+        list_code_reviews=lambda **kwargs: {"codeReviewSummaries": [{"codeReviewId": "parent-example"}]},
+        list_code_review_jobs_for_code_review=lambda **kwargs: {"codeReviewJobSummaries": [summary]},
+        batch_get_code_review_jobs=read_detail,
+    )
+    if fault:
+        with pytest.raises(ValueError, match="inventory is incomplete"):
+            native_jobs(client, run)
+    else:
+        assert native_jobs(client, run) == [ref]
+
+
+@pytest.mark.parametrize("scope_docs", [[], [{"artifactId": "foreign"}], [{"artifactId": "artifact-example"}] * 2])
+def test_threat_readback_never_substitutes_legacy_documents_for_scope(scope_docs):
+    from types import SimpleNamespace
+
+    ref = {"threat_model_id": "model-example", "threat_model_job_id": "job-example", "artifact_id": "artifact-example"}
+    run = {"native_job_ref": ref, "input": {"capability": "threat_model"},
+           "admission": {"native_space_ref": {"record_id": "space-example"}}}
+    client = SimpleNamespace(batch_get_threat_model_jobs=lambda **kwargs: {"threatModelJobs": [{
+        "agentSpaceId": "space-example", "threatModelId": "model-example", "threatModelJobId": "job-example",
+        "documents": [{"artifactId": "artifact-example"}], "scopeDocs": scope_docs}]})
+    with pytest.raises(ValueError, match="differs from scoped run"):
+        native_job(client, run)
 
 
 def test_assessment_fixture_guards_private_journal_and_exact_source(tmp_path, monkeypatch):

@@ -805,6 +805,8 @@ jobs:
           # Delegated chat sandbox transport: the CA ConfigMap name is published by
           # platform/scripts/apply-chat-tls.sh; empty leaves both values empty.
           ADP_CHAT_DATA_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/chat-data-enabled" "false")
+          PRODUCT_SOURCE_SNAPSHOT_BUCKET=$(get_ssm "/adp/${ENVIRONMENT}/gateway/product-source-snapshot-bucket" "")
+          [[ "$PRODUCT_SOURCE_SNAPSHOT_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || PRODUCT_SOURCE_SNAPSHOT_BUCKET=""
           [ "$ADP_CHAT_DATA_ENABLED" = true ] || ADP_CHAT_DATA_ENABLED=false
           ADP_CHAT_SANDBOX_CA_CONFIGMAP=$(get_ssm "/adp/${ENVIRONMENT}/gateway/chat-sandbox-ca-configmap" "")
           [ "$ADP_CHAT_SANDBOX_CA_CONFIGMAP" != "None" ] || ADP_CHAT_SANDBOX_CA_CONFIGMAP=""
@@ -943,6 +945,7 @@ jobs:
               -e "s|__MEMORY_TABLE__|${MEMORY_TABLE}|g" \
               -e "s|__ARTIFACTS_TABLE__|${ARTIFACTS_TABLE}|g" \
               -e "s|__ARTIFACTS_BUCKET__|${ARTIFACTS_BUCKET}|g" \
+              -e "s|__PRODUCT_SOURCE_SNAPSHOT_BUCKET__|${PRODUCT_SOURCE_SNAPSHOT_BUCKET}|g" \
               -e "s|__ADP_TASK_API_QUEUE_URL__|${ADP_TASK_API_QUEUE_URL}|g" \
               -e "s|__ADP_TASK_ADMISSION_PRODUCER_ROLES__|${ADP_TASK_ADMISSION_PRODUCER_ROLES}|g" \
               -e "s|__ADP_TASK_DISPATCH_PRODUCER_ROLES__|${ADP_TASK_DISPATCH_PRODUCER_ROLES}|g" \

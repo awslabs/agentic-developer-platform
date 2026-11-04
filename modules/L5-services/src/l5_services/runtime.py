@@ -72,7 +72,38 @@ def factory():
     async def authorize_setup(intent, claim):
         verified, identity, client = await setup_provider_session(
             intent, claim, transport, sessions, _provider_session, service_id="security", client_name="securityagent")
-        return verified, SecurityBindingAdapter(client, identity)
+
+        async def scope_document():
+            import base64
+            from hashlib import sha256
+            from l5_services.models.configuration import ConfigurationVersion
+
+            async with sessions() as session:
+                version = await session.get(ConfigurationVersion, (
+                    intent.tenant_id, intent.configuration_id, intent.request["configuration_revision"]))
+            if version and "threat_model" not in version.settings.get("capabilities", []):
+                return None
+            documents = [item for item in version.settings.get("source_refs", []) if item.get("record_type") == "document"] if version else []
+            if len(documents) != 1:
+                raise ValueError("security_architecture_document_required")
+            authority = verified["authorization"]
+            request = {"delegation_id": authority["delegation_id"],
+                       "delegation_revision": authority["delegation_revision"],
+                       "operation_id": intent.operation_id, "attempt_id": claim.work_id,
+                       "lease_owner": claim.owner, "lease_fence": claim.fence,
+                       "connection_ref": {**verified["connection_ref"], "record_type": "credential"}}
+            response = await transport.post("/internal/v1/l5/security/setup-document", json=request)
+            response.raise_for_status()
+            result = response.json()
+            snapshot = result["snapshot"]
+            content = base64.b64decode(result["content_base64"], validate=True)
+            if (snapshot["source_ref"] != documents[0] or snapshot["file_count"] != 1 or snapshot["exclusions"]
+                    or len(content) > 6 * 1024 * 1024 or len(content) != snapshot["content"]["bytes"]
+                    or sha256(content).hexdigest() != snapshot["content"]["sha256"]):
+                raise AuthorityRevoked("setup architecture document changed")
+            return {"snapshot": snapshot, "content": content}
+
+        return verified, SecurityBindingAdapter(client, identity, scope_document=scope_document)
 
     async def authorize(run, claim, operation):
         if run.service_id != "security" or run.input.get("capability") not in {"code_review", "threat_model"}:

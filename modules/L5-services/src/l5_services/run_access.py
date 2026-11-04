@@ -209,6 +209,23 @@ class RunStore:
         previous = await self.replay("reconcile", idempotency_key, request_hash)
         if previous is not None:
             return previous
+        work_kind = "reconcile"
+        if self.service_id == "security" and run.state == "blocked" and run.native_job_ref is None:
+            from l5_services.models.attempt import WorkerAttempt
+
+            # Native effects require a durable provider attempt first. Only a
+            # run that never reached that boundary can repeat materialization.
+            attempted = await self.session.scalar(select(WorkerAttempt.attempt_id).where(
+                WorkerAttempt.tenant_id == self.tenant_id, WorkerAttempt.run_id == run_id).limit(1))
+            pending = await self.session.scalar(select(Work.work_id).where(
+                Work.tenant_id == self.tenant_id, Work.run_id == run_id,
+                Work.completed_at.is_(None), Work.blocked_at.is_(None)).limit(1))
+            if pending is not None:
+                raise HTTPException(409, detail={"code": "work_pending"})
+            instant = now or datetime.now(UTC)
+            if attempted is None and run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC) > instant:
+                run.state, run.provider_state = "admitted", "not_started"
+                work_kind = "execute"
         if self.service_id == "well_architected":
             recoverable_state = (run.state in {"cancelled", "expired"}
                                  or run.state == "collecting" and run.provider_state == "completed")
@@ -230,7 +247,7 @@ class RunStore:
         run.revision += 1
         self.session.add(Work(
             tenant_id=self.tenant_id, work_id=str(uuid4()), run_id=run_id,
-            kind="reconcile", generation=1, step=run.revision, due_at=now or datetime.now(UTC),
+            kind=work_kind, generation=1, step=run.revision, due_at=now or datetime.now(UTC),
         ))
         return await self._commit_mutation("reconcile", idempotency_key, request, request_hash, run)
 

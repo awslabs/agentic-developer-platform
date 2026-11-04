@@ -136,6 +136,7 @@ async def fenced_run(test_engine, db_session):
         binding_generation=2,
         input={"capability": "threat_model"},
         admission={
+            "admitted_at": now.isoformat(),
             "scope": scope,
             "connection_ref": connection_ref,
             "delegation_id": "grant",

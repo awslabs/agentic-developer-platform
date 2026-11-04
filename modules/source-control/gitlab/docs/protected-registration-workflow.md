@@ -97,3 +97,10 @@ delegation. Terraform additionally needs the original state/lock permissions and
 read access for its managed resources. Any approved instance mutation requires
 separately reviewed permissions. Prepare those policies from actual bindings;
 do not grant broad service access or relax resource policies to pass a probe.
+
+The guard also checks live CA, discovery, secret-policy and product/group
+bindings before the reviewed instance stop/start. During collection the
+protected registrar disables shared runners only on the verified product
+project, then independently reads the setting back. It leaves CI activation
+and user membership to their dedicated steps. A live project with shared
+runners enabled therefore needs no manual Maintainer grant to its human user.

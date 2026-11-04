@@ -130,10 +130,10 @@ def test_review_selection_does_not_substitute_repository_or_revision():
 
 
 @pytest.mark.parametrize("denied,tampered,event_case,override", [
-    (False, False, None, None), (True, False, None, None), (False, True, None, None),
+    (False, False, None, None), (True, False, None, None), ("version_read", False, None, None), (False, True, None, None),
     (False, False, "forged", None), (False, False, "valid", None),
     (False, False, None, "validationMode"), (False, False, None, "codeRemediationStrategy")],
-    ids=["authorized", "denied_registration", "tampered_after_preparation", "forged_event", "valid_event",
+    ids=["authorized", "denied_registration", "denied_version_read", "tampered_after_preparation", "forged_event", "valid_event",
          "endpoint_override", "remediation_override"])
 @pytest.mark.parametrize("native_buckets", [[], ["fictional-archive"], ["arn:aws:s3:::fictional-archive"]])
 async def test_native_job_scoped_findings_and_zero_finding_coverage(denied, tampered, event_case, override, native_buckets):
@@ -185,6 +185,8 @@ async def test_native_job_scoped_findings_and_zero_finding_coverage(denied, tamp
             return {"ContentLength": len(content), "ETag": "fixture-etag", "Metadata": {"sha256": sha256(content).hexdigest()}}
 
         def get_object(self, **kwargs):
+            if denied == "version_read":
+                raise ClientError({"Error": {"Code": "AccessDenied", "Message": "private bucket details"}}, "GetObject")
             return {"ContentLength": len(content), "Body": io.BytesIO(content)}
 
     class Provider:
@@ -202,7 +204,7 @@ async def test_native_job_scoped_findings_and_zero_finding_coverage(denied, tamp
 
         def update_agent_space(self, **kwargs):
             self.requests.append(("register", kwargs))
-            if denied:
+            if denied is True:
                 raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "denied"}},
                                   "UpdateAgentSpace")
             return {"agentSpaceId": "space"}
@@ -267,6 +269,13 @@ async def test_native_job_scoped_findings_and_zero_finding_coverage(denied, tamp
         assert [action for action, _ in provider.requests] == ["register"] and not s3.objects
         return
     submitted = await adapter.submit(run, run.manifest, attempt, Session())
+    if denied == "version_read":
+        assert submitted.classification == "definitive_failure" and submitted.native_job_ref is None
+        assert [action for action, _ in provider.requests] == ["register"] and len(s3.objects) == 1
+        assert submitted.observation["stage"] == "verify_source_archive"
+        assert "s3:GetObjectVersion" in submitted.observation["next_action"]
+        assert "private bucket" not in json.dumps(submitted.observation)
+        return
     if denied:
         assert submitted.classification == "definitive_failure" and submitted.native_job_ref is None
         assert [action for action, _ in provider.requests] == ["register"] and not s3.objects

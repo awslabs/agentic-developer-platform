@@ -23,6 +23,10 @@ data:
   # Environment (dev, test, prod)
   BG_ENVIRONMENT: "__ENVIRONMENT__"
 
+  # Versioned Product inputs retained by L5 admission and read by its workers.
+  # Provisioned independently by modules/L5-services/infra/source-snapshots.
+  PRODUCT_SOURCE_SNAPSHOT_BUCKET: "__PRODUCT_SOURCE_SNAPSHOT_BUCKET__"
+
   # RDS Database Configuration - IAM authentication (passwordless)
   BG_RDS_IAM_AUTH: "true"
   BG_RDS_HOST: "__DB_HOST__"

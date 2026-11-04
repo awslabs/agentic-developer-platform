@@ -120,7 +120,14 @@ def _security_space_arn(identity: dict, reference: dict) -> str:
 
 
 def _security_setup_policy(
-    account_id: str, region: str, expires_at: datetime, intent: SetupIntent, operation: BindingOperation, reference: dict | None, owned: bool
+    account_id: str,
+    region: str,
+    expires_at: datetime,
+    intent: SetupIntent,
+    operation: BindingOperation,
+    reference: dict | None,
+    owned: bool,
+    registration: dict | None = None,
 ) -> str:
     condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
     statements = []
@@ -147,10 +154,38 @@ def _security_setup_policy(
         scoped_condition = condition
         actions = ["securityagent:BatchGetAgentSpaces"]
         if owned and operation.action in {"check", "update", "resume"}:
-            actions.extend(["securityagent:CreateThreatModel", "securityagent:ListThreatModels", "securityagent:BatchGetThreatModels"])
+            actions.extend(
+                [
+                    "securityagent:AddArtifact",
+                    "securityagent:CreateThreatModel",
+                    "securityagent:ListThreatModels",
+                    "securityagent:BatchGetThreatModels",
+                ]
+            )
         if owned and operation.action == "cleanup":
             actions.append("securityagent:DeleteAgentSpace")
     statements.append({"Effect": "Allow", "Action": actions, "Resource": resource, "Condition": scoped_condition})
+    if owned and operation.action in {"check", "update", "resume"}:
+        if registration is not None:
+            if (
+                observed_registration({"iamRoles": [registration.get("service_role")], "s3Buckets": [registration.get("bucket")]}, account_id)
+                != registration
+            ):
+                raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+            source_role = registration["service_role"]
+        else:
+            # Same deterministic identity as infra/security-sources; no wildcard
+            # PassRole when native registration has not yet been persisted.
+            scope = [intent.tenant_id, intent.product_id, intent.project_id, intent.configuration_id]
+            source_role = f"arn:aws:iam::{account_id}:role/adp/security/ADP-Security-{_digest(scope)[:16]}"
+        statements.append(
+            {
+                "Effect": "Allow",
+                "Action": ["iam:PassRole"],
+                "Resource": source_role,
+                "Condition": {**condition, "StringEquals": {"iam:PassedToService": "securityagent.amazonaws.com"}},
+            }
+        )
     if operation.action == "create" and reference is None:
         # CreateAgentSpace's tag-on-create authorization also checks TagResource.
         # The provider ID is not known yet; constrain the tag to this setup intent.
@@ -218,9 +253,12 @@ def _security_session_policy(binding: Binding, registration: dict, expires_at: d
     return json.dumps(policy, separators=(",", ":"))
 
 
-def _threat_model_session_policy(binding: Binding, expires_at: datetime) -> str:
+def _threat_model_session_policy(binding: Binding, registration: dict, expires_at: datetime) -> str:
     identity = binding.provider_identity or {}
     resource = _security_space_arn(identity, binding.native_resource_ref)
+    # Reuse the validated exact-role restriction; document updates require a
+    # serviceRole even when the persistent model already records that role.
+    pass_role = json.loads(_security_session_policy(binding, registration, expires_at))["Statement"][-1]
     return json.dumps(
         {
             "Version": "2012-10-17",
@@ -243,7 +281,8 @@ def _threat_model_session_policy(binding: Binding, expires_at: datetime) -> str:
                     ],
                     "Resource": resource,
                     "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
-                }
+                },
+                pass_role,
             ],
         },
         separators=(",", ":"),
@@ -585,7 +624,12 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
             and (not owned or intent.owned_resource_receipt != binding.creation_receipt)
         ):
             raise denied
-        policy = _security_setup_policy(account_id, region, expires_at, intent, operation, reference, bool(owned))
+        registration = (
+            next((item.get("registration") for item in (binding.readiness or []) if item.get("kind") == "code_review_source_registration"), None)
+            if binding
+            else None
+        )
+        policy = _security_setup_policy(account_id, region, expires_at, intent, operation, reference, bool(owned), registration)
     verified = {
         "configuration_id": config.configuration_id,
         "configuration_revision": revision,
@@ -806,8 +850,17 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         ):
             raise denied
     if run.service_id == "security":
-        registration = current_registration(binding)
-        model = current_model(binding) if run.input.get("capability") == "threat_model" else None
+        # Freshness gates admission. Continuations retain those verified pins
+        # for the run's finite deadline, while the checks above still require
+        # current consent, configuration, binding generation and a live lease.
+        try:
+            admitted_at = datetime.fromisoformat(run.admission["admitted_at"].replace("Z", "+00:00"))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise denied from None
+        if admitted_at.tzinfo is None or admitted_at > now:
+            raise denied
+        registration = current_registration(binding, now=admitted_at)
+        model = current_model(binding, now=admitted_at) if run.input.get("capability") == "threat_model" else None
         if (
             registration is None
             or run.admission.get("native_space_ref") != binding.native_resource_ref
@@ -874,6 +927,8 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     snapshots = run.admission.get("source_snapshots") or []
     admitted_ids = frozenset(snapshot["snapshot_id"] for snapshot in snapshots if snapshot.get("source_ref") == selected)
     if grant.operation_id is None:
+        if not body.lease_owner or body.lease_owner != work.lease_owner or body.lease_fence != work.fence:
+            raise denied
         bound = await db.execute(
             update(CredentialServiceDelegation)
             .where(
@@ -948,7 +1003,7 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     policy = (
         _security_session_policy(binding, registration, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "code_review"
-        else _threat_model_session_policy(binding, expires_at)
+        else _threat_model_session_policy(binding, registration, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "threat_model"
         else _wa_session_policy(binding, run, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "well_architected"
@@ -1076,6 +1131,19 @@ async def credential_session(
     work_authorizer: WorkAuthorizer = Depends(get_l5_work_authorizer),
 ):
     return await issue_credential_session(body, request, response, db, secrets_manager, work_authorizer)
+
+
+@router.post("/security/setup-document", operation_id="getSecuritySetupDocument")
+async def security_setup_document(
+    body: CredentialSessionRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    work_authorizer: WorkAuthorizer = Depends(get_l5_work_authorizer),
+):
+    from src.internal.l5_security_setup_source import setup_document
+
+    return await setup_document(body, request, response, db, work_authorizer)
 
 
 async def issue_credential_session(body, request, response, db, secrets_manager, work_authorizer, *, knowledge=False):

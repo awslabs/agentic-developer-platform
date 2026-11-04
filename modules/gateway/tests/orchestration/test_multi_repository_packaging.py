@@ -59,6 +59,9 @@ def test_gateway_staging_copies_shared_validator_and_fixture(tmp_path):
         qualification = Path("modules/domain-apps/superplane/installation/evidence") / name
         (repo / qualification).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / qualification, repo / qualification)
+    for package in ("workspace_bootstrap/superplane_bootstrap", "contracts/superplane_contracts"):
+        relative = Path("modules/domain-apps/superplane") / package
+        shutil.copytree(ROOT / relative, repo / relative, ignore=shutil.ignore_patterns("__pycache__"))
     script = scripts / "stage-contracts.sh"
     subprocess.run(["bash", str(script)], check=True, capture_output=True, text=True)
     for name in ("models.py", "evaluation-receipt.golden.json"):

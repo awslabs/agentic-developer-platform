@@ -1594,6 +1594,8 @@ print(json.dumps(v, separators=(",", ":")))')
   ADP_TASK_API_WORKER_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-worker-enabled" "false")
   ADP_TASK_API_RECOVERY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-recovery-enabled" "false")
   TASK_ARTIFACT_BUCKET_NAME=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-artifact-bucket-name" "")
+  PRODUCT_SOURCE_SNAPSHOT_BUCKET=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/product-source-snapshot-bucket" "")
+  [[ "$PRODUCT_SOURCE_SNAPSHOT_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || PRODUCT_SOURCE_SNAPSHOT_BUCKET=""
   # Delegated chat memory/artifact stores (#8028): agent-factory publishes the table
   # names (chat-agent-infra.tf); the bucket is the task-api artifact bucket read above.
   # Validated as names, with the deterministic defaults so a fresh environment is
@@ -1739,6 +1741,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__ADP_TASK_API_WORKER_ENABLED__|${ADP_TASK_API_WORKER_ENABLED}|g" \
       -e "s|__ADP_TASK_API_RECOVERY_ENABLED__|${ADP_TASK_API_RECOVERY_ENABLED}|g" \
       -e "s|__TASK_ARTIFACT_BUCKET_NAME__|${TASK_ARTIFACT_BUCKET_NAME}|g" \
+      -e "s|__PRODUCT_SOURCE_SNAPSHOT_BUCKET__|${PRODUCT_SOURCE_SNAPSHOT_BUCKET}|g" \
       -e "s|__MEMORY_TABLE__|${MEMORY_TABLE}|g" \
       -e "s|__ARTIFACTS_TABLE__|${ARTIFACTS_TABLE}|g" \
       -e "s|__ARTIFACTS_BUCKET__|${ARTIFACTS_BUCKET}|g" \
