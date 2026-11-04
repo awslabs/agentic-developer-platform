@@ -129,4 +129,16 @@ describe('Security scheduled assessments in the configuration page', () => {
     }), '"configuration-four"', undefined, undefined));
     expect(await screen.findByText(/saved at revision 5/)).toBeInTheDocument();
   });
+  it('saves an edited daily time from the run settings action without changing pinned sources', async () => {
+    mount();
+    const input = await screen.findByLabelText('Daily UTC time for code_review');
+    await userEvent.clear(input);
+    await userEvent.type(input, '04:45');
+    await userEvent.click(screen.getByRole('button', { name: 'Save run settings' }));
+    await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(saveSecurityConfiguration).mock.calls[0][2].triggers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ trigger_id: 'trigger-code', schedule: '45 4 * * *', binding_id: 'binding-code', source_refs: [commitSource] }),
+    ]));
+  });
+
 });

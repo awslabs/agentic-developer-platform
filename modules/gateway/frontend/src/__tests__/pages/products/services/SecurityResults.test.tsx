@@ -15,7 +15,7 @@ const publication = { publication_id: 'publication-one', result_id: 'result-one'
 const mount = (onAccessDenied?: () => void) => render(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
 const selectResult = async () => {
   const select = await screen.findByLabelText('Visible results');
-  await within(select).findByRole('option', { name: /^result-one — run / });
+  await within(select).findByRole('option', { name: /result-one$/ });
   await userEvent.selectOptions(select, 'result-one');
 };
 
@@ -308,6 +308,34 @@ describe('Security results', () => {
     expect(screen.queryByText(/previous-receipt/)).not.toBeInTheDocument();
     expect(screen.getByText(/Publication state: not requested/)).toBeInTheDocument();
     expect(retrySecurityPublication).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders the native threat-model response and opens findings by their claim', async () => {
+    const nativeResult: SecurityResult = { ...partial, coverage: 'complete', provider_outcome: undefined, publication_id: undefined,
+      native_job_ref: { tenant_id: 'tenant-one', project_id: 'project-one', agent_space_id: 'space-one',
+        artifact_id: 'artifact-one', threat_model_id: 'model-one', threat_model_job_id: 'threat-job-one' } };
+    vi.mocked(listSecurityResults).mockResolvedValue({ items: [nativeResult] });
+    vi.mocked(getSecurityResult).mockResolvedValue(nativeResult);
+    mount(); await selectResult();
+    expect(await screen.findByRole('heading', { name: 'Threat modeling' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Result summary')).toHaveTextContent('Source coverage');
+    expect(screen.getByLabelText('Result summary')).not.toHaveTextContent(/unknown|not requested|Result delivery/);
+    expect(screen.getByText(/Result result-one, revision/)).not.toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: /Review access to source.*Candidate threat.*high/ }));
+    const detail = await screen.findByLabelText('Finding detail');
+    expect(within(detail).getByRole('heading', { name: 'Recommended mitigation' })).toBeVisible();
+    expect(within(detail).getByText('Review access')).toBeVisible();
+    expect(within(detail).getByText(/native native-one/)).not.toBeVisible();
+    expect(listSecurityTriage).toHaveBeenCalledWith('product-one', 'project-one', 'result-one', 'finding-one');
+    expect(retrySecurityPublication).not.toHaveBeenCalled();
+  });
+
+  it('labels full snapshot results as code scanning without calling incomplete coverage successful', async () => {
+    vi.mocked(listSecurityResults).mockResolvedValue({ items: [{ ...partial, coverage_mode: 'full_snapshot' }] });
+    vi.mocked(getSecurityResult).mockResolvedValue({ ...partial, coverage_mode: 'full_snapshot' });
+    mount(); await selectResult();
+    expect(await screen.findByRole('heading', { name: 'Code scanning' })).toBeVisible();
+    expect(screen.getByText('Coverage is incomplete or unknown. Review the findings, but do not treat unchecked sources as clean.')).toBeVisible();
   });
 
 });

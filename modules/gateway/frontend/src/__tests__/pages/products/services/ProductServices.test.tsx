@@ -86,14 +86,13 @@ describe('Security configuration', () => {
   it('keeps advanced controls collapsed and mounted without losing edits when reopened', async () => {
     render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
     await screen.findByText('Secure collaboration tools');
-    const monitoring = screen.getByText('Advanced monitoring settings');
+    const monitoring = screen.getByText('Monitoring preferences');
     const verification = screen.getByText('Advanced release verification');
     const interval = screen.getByLabelText('Poll interval (seconds)');
     const request = screen.getByLabelText('Request ID');
     expect(interval).not.toBeVisible();
     expect(request).not.toBeVisible();
     await userEvent.click(screen.getByRole('link', { name: 'Runs & schedules' }));
-    await userEvent.click(screen.getByText('Manual trigger and daily schedules'));
     await userEvent.click(monitoring);
     expect(interval).toBeVisible();
     await userEvent.clear(interval);
@@ -228,12 +227,13 @@ describe('Security configuration', () => {
       state: 'ready', ownership: 'adp_created', connection_ref: reference, gaps: [], readiness: [] }] });
     vi.mocked(saveSecurityConfiguration).mockResolvedValue({ value: { ...ready, revision: 3 }, etag: '"five"' } as never);
     render(<SecurityConfiguration productId="product-one" projectId="project-one" />);
-    await within(await screen.findByLabelText('Trigger binding')).findByRole('option', { name: 'binding-one' });
+    await within(await screen.findByLabelText('Trigger binding')).findByRole('option', { name: /Security connection/ });
+    await userEvent.click(screen.getByText('Manual assessment access'));
     await userEvent.click(screen.getByLabelText('Allow manual assessments'));
     await userEvent.selectOptions(screen.getByLabelText('Trigger capability'), 'threat_model');
     await userEvent.selectOptions(screen.getByLabelText('Trigger binding'), 'binding-one');
     await userEvent.click(within(screen.getByRole('group', { name: 'Trigger source revisions' })).getByRole('checkbox', { name: /strategy/ }));
-    await userEvent.click(screen.getByText('Advanced monitoring settings'));
+    await userEvent.click(screen.getByText('Monitoring preferences'));
     await userEvent.clear(screen.getByLabelText('Poll interval (seconds)'));
     await userEvent.type(screen.getByLabelText('Poll interval (seconds)'), '120');
     await userEvent.clear(screen.getByLabelText('Poll grace (seconds)'));

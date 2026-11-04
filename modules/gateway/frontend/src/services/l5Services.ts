@@ -240,7 +240,7 @@ export type DevOpsBinding = Omit<SecurityBinding, 'readiness'> & {
 };
 export type DevOpsRun = Omit<SecurityRun, 'input'> & { origin?: 'adp_submitted' | 'native' };
 export interface DevOpsReportArtifact { artifact_id: string; version: string; sha256: string; media_type: 'application/json'; bytes: number }
-export type DevOpsResult = Omit<SecurityResult, 'provider_outcome'> & { origin?: 'adp_submitted' | 'native'; service_id?: string; native_event_ref?: RecordReference; native_task_id?: string; evidence_ref?: DevOpsReportArtifact; provider_outcome?: 'completed' | 'failed' | 'stopped' | 'outcome_unknown' };
+export type DevOpsResult = Omit<SecurityResult, 'provider_outcome' | 'native_job_ref'> & { native_job_ref: RecordReference; origin?: 'adp_submitted' | 'native'; service_id?: string; native_event_ref?: RecordReference; native_task_id?: string; evidence_ref?: DevOpsReportArtifact; provider_outcome?: 'completed' | 'failed' | 'stopped' | 'outcome_unknown' };
 export interface DevOpsEvent { event_id: string; scope: SecurityScope; binding_id: string; origin: 'native_event'; state: string; received_at: string; result_ref?: RecordReference }
 export interface DevOpsPrevention { binding_id: string; configuration_revision: number; status: 'ready' | 'blocked'; reason: string | null; desired: { enabled: boolean }; observed: unknown }
 
@@ -511,6 +511,15 @@ export const mutateSecurityRun = (
   method: 'POST', headers: { 'Idempotency-Key': receipt }, body: { reason }, ...(signal ? { signal } : {}),
 });
 
+export interface SecurityNativeJobReference {
+  tenant_id: string;
+  project_id: string;
+  agent_space_id: string;
+  artifact_id: string;
+  threat_model_id: string;
+  threat_model_job_id: string;
+}
+
 export interface SecurityResult {
   scope: SecurityScope;
   result_id: string;
@@ -521,7 +530,7 @@ export interface SecurityResult {
   coverage_mode: string;
   finding_count?: number;
   provider_outcome?: 'completed' | 'failed' | 'outcome_unknown';
-  native_job_ref: RecordReference;
+  native_job_ref: RecordReference | SecurityNativeJobReference;
   admission?: { adapter_revision: string; binding_generation: number; source_snapshots: { source_ref: RecordReference; snapshot_id: string }[] };
   publication_id?: string;
 }

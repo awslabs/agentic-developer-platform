@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { compareSecurityResults, getSecurityPublication, getSecurityResult, listSecurityFindings, listSecurityResults, listSecurityTriage, retrySecurityPublication, setSecurityTriage, matchesSecurityScope, type SecurityComparison, type SecurityConfiguration, type SecurityFinding, type SecurityPublication, type SecurityResult, type SecurityTriage, type SecurityTriageInput, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
-import { ProviderIcon } from '@/components/ui/ProviderIcon';
+import { SecurityBadge, securityDate, securityResultName, securitySeverityRank } from './SecurityPresentation';
+import { ServiceDisclosure } from './L5ServiceJourney';
 
 interface Props { productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void }
 const denied = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error && (error.status === 403 || error.status === 404);
@@ -204,35 +205,47 @@ export default function SecurityResults({ productId, projectId, configuration, o
 
   const finding = findings.find(item => item.finding_id === findingId);
   const latestTriage = triage?.value.items.reduce<SecurityTriage | null>((latest, item) => !latest || item.revision > latest.revision ? item : latest, null);
-  return <section id="security-results" aria-label="Security results" className="blueprint-card product-card space-y-4">
-    <h3 className="flex items-center gap-2"><ProviderIcon provider="aws" />Security results</h3>
-    <p>Empty or partial coverage is not a passed assessment; provider claims require independent validation.</p>
+  return <section id="security-results" aria-label="Security results" className="security-workspace security-panel">
+    <div className="security-panel-heading"><div><h3>Assessment results</h3><p>Review findings, understand the evidence, and record your decision.</p></div>
+      {configuration && <button type="button" onClick={() => void refresh()} disabled={busy}>Refresh Security results</button>}
+    </div>
     {error && <p role="alert">{error}</p>}
     {!configuration ? <p>Security configuration is unavailable for this workspace.</p> : <>
-      <button type="button" onClick={() => void refresh()} disabled={busy}>Refresh Security results</button>
       <label className="block">Visible results <select value={selectedId} onChange={event => void inspect(event.target.value)}>
-        <option value="">Select a result</option>{results.map(item => <option key={item.result_id} value={item.result_id}>{item.result_id} — run {item.run_id}</option>)}
+        <option value="">Select a result</option>{results.map(item => <option key={item.result_id} value={item.result_id}>{securityResultName(item)} · {securityDate(item.observed_at)} · {item.finding_count ?? "Unknown"} findings · {item.result_id.length > 16 ? item.result_id.slice(0, 8) : item.result_id}</option>)}
       </select></label>
-      {!results.length && <p>No Security results are visible. This does not establish a completed or passed scan.</p>}
+      {!results.length && <p className="security-empty">No Security results are visible. This does not establish a completed or passed scan.</p>}
       {resultCursor && <button type="button" disabled={busy || loadingResults} onClick={() => void loadMoreResults()}>Load more results</button>}
-      {result && <div aria-label="Security result detail" className="space-y-3">
-        <p>Result {result.result_id}, revision {result.revision}; run {result.run_id}; native job {label(result.native_job_ref)}</p>
+      {result && <div aria-label="Security result detail" className="space-y-4">
+        <div className="security-panel-heading"><div><h3>{securityResultName(result)}</h3><p>{securityDate(result.observed_at)}</p></div>{result.provider_outcome && <SecurityBadge value={result.provider_outcome} />}</div>
+        <div className="security-metrics" aria-label="Result summary">
+          <div className="security-metric"><strong>{result.finding_count ?? '—'}</strong><span>Reported findings</span></div>
+          <div className="security-metric"><SecurityBadge value={result.coverage} /><span>Source coverage</span></div>
+          {result.publication_id && <div className="security-metric"><SecurityBadge value={publication?.state ?? 'unavailable'} /><span>Result delivery</span></div>}
+        </div>
+        <p className="security-note">{result.coverage === 'complete' ? 'Assessment coverage is complete. Findings are provider claims that need review; this is not a guarantee of security.' : 'Coverage is incomplete or unknown. Review the findings, but do not treat unchecked sources as clean.'}</p>
+        <ServiceDisclosure title="Assessment evidence and references" hint="Source revisions, run identifiers and publication receipt">
+        <div className="security-technical">
+        <p>Result {result.result_id}, revision {result.revision}; run {result.run_id}; native job {'record_type' in result.native_job_ref ? label(result.native_job_ref) : result.native_job_ref.threat_model_job_id}</p>
         <p>Observed {result.observed_at}; coverage {result.coverage} ({result.coverage_mode}); provider outcome {result.provider_outcome ?? 'unknown'}.</p>
         <p>Reported finding count: {result.finding_count ?? 'unavailable'}. {result.coverage === 'complete' ? 'Completed coverage is not proof that all threats were found.' : 'Coverage is incomplete or unknown; unchecked sources cannot be treated as clean.'}</p>
         <p>Adapter revision: {result.admission?.adapter_revision ?? 'unavailable'}; binding generation: {result.admission?.binding_generation ?? 'unavailable'}.</p>
         <p>Source snapshots: {result.admission?.source_snapshots.map(snapshot => `${label(snapshot.source_ref)} — ${snapshot.snapshot_id}`).join('; ') || 'Unavailable'}</p>
         <p>Publication state: {publication?.state ?? (result.publication_id ? 'unavailable' : 'not requested')}. {publication?.state === 'published' && publication.receipt_id && publication.consumer_revision
           ? `Receipt ${publication.receipt_id}; consumer revision ${publication.consumer_revision}.` : 'Result publication is not confirmed.'}</p>
-        {publication && ['retry_wait', 'unavailable'].includes(publication.state) && <div>
+        </div></ServiceDisclosure>
+        {publication && ['retry_wait', 'unavailable'].includes(publication.state) && <div className="security-note">
+          <h4>Result publication needs attention</h4><p>The findings are retained. Retry delivery to the Product without restarting the assessment.</p>
           <label className="block">Publication retry reason <input value={publicationReason} onChange={event => setPublicationReason(event.target.value)} /></label>
           <button type="button" disabled={busy || (!pending && !publicationReason.trim())} onClick={() => {
             const attempt = pending ?? { reason: publicationReason.trim(), receipt: productReceipt() };
             void retry(attempt.reason, attempt.receipt);
           }}>{pending ? 'Retry original publication receipt' : 'Retry publication only'}</button>
         </div>}
+        <ServiceDisclosure title="Compare with a previous result" hint="Check new, unchanged and resolved findings">
         <label className="block">Baseline result <select value={baselineId} onChange={event => { comparisonGeneration.current++; setBaselineId(event.target.value); setComparison(null); }}>
           <option value="">Select a previous result</option>{results.filter(item => item.result_id !== result.result_id).map(item =>
-            <option key={item.result_id} value={item.result_id}>{item.result_id}</option>)}
+            <option key={item.result_id} value={item.result_id}>{securityResultName(item)} · {securityDate(item.observed_at)} · {item.result_id.slice(0, 8)}</option>)}
         </select></label>
         <button type="button" disabled={!baselineId || busy} onClick={() => void compare()}>Compare results</button>
         {comparison && <div aria-label="Result comparison">
@@ -243,23 +256,39 @@ export default function SecurityResults({ productId, projectId, configuration, o
             ? `Reported resolved finding IDs: ${comparison.resolved_findings?.join(', ') || 'None reported'}. Validate independently.`
             : 'Resolved findings cannot be inferred from partial or incomparable coverage.'}</p>
         </div>}
+        </ServiceDisclosure>
+        <div className="security-panel-heading"><div><h3>Findings to review</h3><p>{findings.length} loaded{findingCursor ? ' · more findings available' : ''}. Candidate threats need independent validation.</p></div></div>
+        <div className="security-list security-finding-list" aria-label="Finding list">
+          {[...findings].sort((a, b) => securitySeverityRank(a.provider_severity) - securitySeverityRank(b.provider_severity)).map(item => <button type="button" className="security-list-row" key={item.finding_id} aria-pressed={findingId === item.finding_id} onClick={() => void inspectFinding(item.finding_id)}>
+            <span><strong>{item.claim}</strong><small>{item.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} · {item.locations[0] || 'See source evidence'}</small></span><SecurityBadge value={item.provider_severity} />
+          </button>)}
+        </div>
+        <ServiceDisclosure title="Select finding by reference">
         <label className="block">Visible findings <select value={findingId} onChange={event => void inspectFinding(event.target.value)}>
           <option value="">Select a finding</option>{findings.map(item => <option key={item.finding_id} value={item.finding_id}>{item.finding_id} — {item.provider_severity}</option>)}
         </select></label>
-        {!findings.length && <p>No findings returned in this page. Zero findings does not prove a passed scan.</p>}
+        </ServiceDisclosure>
+        {!findings.length && <p className="security-empty">No findings returned in this page. Zero findings does not prove a passed scan.</p>}
         {findingCursor && <button type="button" disabled={busy || loadingFindings} onClick={() => void loadMoreFindings()}>Load more findings</button>}
-        {finding && <div aria-label="Finding detail" className="space-y-2">
-          <p>{finding.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} {finding.finding_id} (native {finding.native_id}): {finding.claim}</p>
+        {finding && <div aria-label="Finding detail" className="security-panel">
+          <div className="security-panel-heading"><h3>{finding.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'}</h3><SecurityBadge value={finding.provider_severity} /></div>
+          <p className="security-claim">{finding.claim}</p>
+          <div className="security-mitigations"><h4>Recommended mitigation</h4>{finding.mitigations.length ? <ul>{finding.mitigations.map((item, index) => <li key={index}>{item}</li>)}</ul> : <p>No mitigation was supplied. Review the evidence before deciding the next action.</p>}</div>
+          {finding.assumptions.length > 0 && <div><h4>Assumptions to verify</h4><ul>{finding.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
           <p>Provider severity: {finding.provider_severity}; validation: {finding.validation}; human triage: {latestTriage?.decision.decision ?? 'not recorded'}.</p>
+          <ServiceDisclosure title="Finding evidence" hint="Locations, source references and provider identifiers"><div className="security-technical">
+          <p>{finding.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} {finding.finding_id} (native {finding.native_id}): {finding.claim}</p>
           <p>Source revisions: {finding.source_refs.map(label).join('; ') || 'Unavailable'}</p>
           <p>Locations: {finding.locations.join('; ') || 'Unavailable'}; evidence: {finding.evidence.map(item => `${item.artifact_id} (revision ${item.version})`).join('; ') || 'Unavailable'}</p>
           <p>Assumptions: {finding.assumptions.join('; ') || 'None recorded'}; mitigations: {finding.mitigations.join('; ') || 'None recorded'}</p>
+          </div></ServiceDisclosure>
+          <h4>Review decision</h4>
           <button type="button" disabled={busy} onClick={() => void inspectFinding(finding.finding_id)}>Refresh finding triage</button>
           {triage && <div>
             <label className="block">Triage decision <select value={decision} onChange={event => setDecision(event.target.value as SecurityTriageInput['decision'])}>
               {(['open', 'accepted_risk', 'false_positive', 'resolved'] as const).map(item => <option key={item} value={item}>{item.replace(/_/g, ' ')}</option>)}
             </select></label>
-            <label className="block">Triage reason <input value={triageReason} onChange={event => setTriageReason(event.target.value)} /></label>
+            <label className="block">Triage reason <textarea value={triageReason} onChange={event => setTriageReason(event.target.value)} /></label>
             <button type="button" disabled={busy || !triageReason.trim()} onClick={() => void saveTriage()}>Save triage decision</button>
           </div>}
         </div>}

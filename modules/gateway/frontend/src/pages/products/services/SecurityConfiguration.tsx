@@ -1,3 +1,4 @@
+import { SecurityBadge, securityCapabilityName } from './SecurityPresentation';
 import L5OwnerConsent from './L5OwnerConsent';
 import { useCallback, useEffect, useRef, useState, useId, type FormEvent, type ReactNode } from 'react';
 import SecurityEvidencePanel from './SecurityEvidencePanel';
@@ -294,12 +295,12 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
     if (!(event.target instanceof HTMLInputElement && event.target.name === 'override-reason')) setEditedSinceRefresh(true);
   };
   const editingLocked = busy || conflicted || evidenceUncertain;
-  return <section aria-label="Security configuration" className="space-y-5">
+  return <section aria-label="Security configuration" className="security-workspace space-y-5">
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       {needFreshEdit && !conflicted && !editedSinceRefresh && <p role="status">Latest configuration loaded. Review it and make a new edit before saving; the stale changes were not replayed.</p>}
 
-    <ServiceSection service="security" step="setup" description="Review what came from the Product profile, then add the service settings below.">
+    <ServiceSection service="security" step="setup" description="Review the saved Product information and complete the settings needed for Security.">
       <ProfileSetupSummary configuration={configuration?.value ?? null} productId={productId} projectId={projectId} />
 
       <button type="button" className="product-text-button" onClick={() => void load()} disabled={busy}>Refresh Security configuration</button>
@@ -318,12 +319,12 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
           {!options.sources.length && <p>No authorized source revisions are available.</p>}
         </fieldset>
         </ServiceDisclosure>
-        <h3>Service settings</h3>
-        <p className="product-muted">Choose these for Security. They are not filled from the Product profile automatically.</p>
-        <label className="block">AWS connection
+        <h3>Security settings</h3>
+        <p className="product-muted">Review the connection and region used for assessments. Changes here apply to Security.</p>
+        <div className="security-form-grid"><label className="block">AWS connection
           <select className="mt-1 block rounded border p-2" value={connection} onChange={event => setConnection(event.target.value)}>
             <option value="">Select an authorized connection</option>
-            {options.connections.map((item, index) => <option key={`${item.record_id}:${item.record_revision}`} value={index}>{item.record_id} (revision {item.record_revision})</option>)}
+            {options.connections.map((item, index) => <option key={`${item.record_id}:${item.record_revision}`} value={index}>AWS connection · {item.record_id.slice(0, 8)} (revision {item.record_revision})</option>)}
           </select>
         </label>
         <label className="block">AWS region
@@ -334,13 +335,14 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         <label className="block">Visibility <select value={visibility} onChange={event => setVisibility(event.target.value as typeof visibility)}>
           <option value="only_me">Only me</option><option value="product_team">Product team</option>
         </select></label>
+        </div>
         <label className="block">Reason for explicit Security choices <input name="override-reason" className="mt-1 block rounded border p-2" value={overrideReason} onChange={event => setOverrideReason(event.target.value)} placeholder="Explain the AWS choices or overrides of Product sources" /></label>
         <label className="block"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Enable configuration</label>
         <ServiceDisclosure title="Run limits and budget" hint={configuration?.value.settings.limits ? "Review saved limits" : "Required before running"}>
         <SecurityLimits value={limits} onChange={value => { setLimits(value); setLimitsTouched(true); }} />
         </ServiceDisclosure>
         </fieldset>
-        <p>Save setup, selected capabilities, manual triggers and daily schedules together before reviewing owner consent or starting provider setup.</p>
+        <p className="product-muted">Saves your setup, capability and schedule edits. Review owner consent after changing the saved setup.</p>
         <button form={formId} className="product-primary" type="submit" disabled={busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save Security configuration</button>
         </form>
         </ServiceDisclosure>
@@ -388,39 +390,13 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       </div> : <p>Load the Product choices to select Security capabilities.</p>}
       </ServiceDisclosure>
     </ServiceSection>
-    <ServiceSection service="security" step="runs" description="Save manual or daily schedules, then start and monitor assessments.">
-      <ServiceDisclosure title="Manual trigger and daily schedules" hint="Review or change when assessments run">
+    <ServiceSection service="security" step="runs" description="Start an assessment, follow progress, or manage daily schedules.">
+      {assessmentsPanel ?? <p className="security-empty">Save configuration and prepare a binding before starting assessments. Run history will appear here.</p>}
+      <div className="security-panel">
+      <div className="security-panel-heading"><div><h3>Daily schedules</h3><p>Run assessments at a fixed time using the saved source revisions.</p></div></div>
       {options && <fieldset disabled={editingLocked} onChangeCapture={markEdited} className="space-y-4">
-        <details className="border rounded p-3">
-        <summary>Advanced monitoring settings</summary>
-        <fieldset className="space-y-2"><legend>Assessment monitoring policy</legend>
-          <label className="block">Poll interval (seconds) <input form={formId} type="number" min={60} max={900} value={pollInterval} onChange={event => setPollInterval(Number(event.target.value))} /></label>
-          <label className="block">Poll grace (seconds) <input form={formId} type="number" min={60} max={900} value={pollGrace} onChange={event => setPollGrace(Number(event.target.value))} /></label>
-          <label className="block">Suspected stall after (seconds, optional) <input form={formId} type="number" min={Math.max(600, 2 * pollInterval)} max={86400} value={stallAfter} onChange={event => setStallAfter(event.target.value)} /></label>
-          <p>A suspected stall is advisory and never starts another assessment.</p>
-        </fieldset>
-        </details>
-        <fieldset className="space-y-2"><legend>Manual assessment trigger</legend>
-          <label className="block"><input form={formId} type="checkbox" checked={manualEnabled} onChange={event => setManualEnabled(event.target.checked)} /> Allow manual assessments</label>
-          <label className="block">Trigger capability <select form={formId} value={manualCapability} onChange={event => { setManualCapability(event.target.value as Capability); setManualSources([]); }}>
-            <option value="">Select capability</option>{capabilities.map(item => <option key={item} value={item}>{item.replace(/_/g, ' ')}</option>)}
-          </select></label>
-          <label className="block">Trigger binding <select form={formId} value={manualBinding} onChange={event => setManualBinding(event.target.value)}>
-            <option value="">Select a ready binding</option>{bindings.filter(item => item.state === 'ready' && item.configuration_id === configuration?.value.configuration_id).map(item =>
-              <option key={item.binding_id} value={item.binding_id}>{item.binding_id}</option>)}
-          </select></label>
-          <fieldset><legend>Trigger source revisions</legend>
-            {options.sources.map((item, index) => ({ item, index })).filter(({ item }) =>
-              item.record_type === (manualCapability === 'threat_model' ? 'document' : 'repository_commit')
-              && (configuration?.value.settings.source_refs ?? []).some(source => referenceKey(source) === referenceKey(item)))
-              .map(({ item, index }) => <label className="block" key={`${item.record_id}:${item.record_revision}`}>
-                <input form={formId} type="checkbox" checked={manualSources.includes(String(index))} onChange={event => setManualSources(current => event.target.checked ? [...current, String(index)] : current.filter(source => source !== String(index)))} /> {item.record_id} (revision {item.record_revision})
-              </label>)}
-          </fieldset>
-        </fieldset>
         <fieldset className="space-y-2"><legend>Scheduled assessments (daily UTC)</legend>
-          <p>Choose a daily UTC time and pinned sources. Owner authorization expires within 24 hours; the owner must review and explicitly grant fresh consent in Setup before it expires.</p>
-          <p>Inspect assessment history below to check scheduled work.</p>
+          <p className="security-note">Schedules require current owner consent, which expires within 24 hours. Renew it in Setup before it expires.</p>
           <details className="border rounded p-3">
             <summary>Schedule details and authorization</summary>
             <p>Each capability keeps one schedule with a stable identity. Manual assessments remain available separately. Disabling a schedule keeps its identity and retained receipts.</p>
@@ -428,21 +404,23 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
             <p>Review execution consent in Setup for the selected binding and sources. Each new grant requires an explicit owner action. Advanced release verification only permits evidence sharing.</p>
             <p>Next-run and last-tick status are not available in this editor.</p>
           </details>
-          {scheduleCapabilities.map(capability => {
+          <div className="security-form-grid">{scheduleCapabilities.map(capability => {
             const row = schedules[capability] ?? emptySchedule();
             const bound = bindings.find(item => item.binding_id === row.binding);
-            return <div key={capability} aria-label={`Scheduled ${capability}`} className="space-y-1 border-t pt-2">
-              <p>{capability.replace(/_/g, ' ')} · trigger {row.triggerId || 'assigned on first save'}</p>
+            return <div key={capability} aria-label={`Scheduled ${capability}`} className="security-panel">
+              <div className="security-panel-heading"><h4>{securityCapabilityName(capability)}</h4><SecurityBadge value={row.enabled ? 'enabled' : 'disabled'} /></div>
+              <p className="product-muted">{row.enabled && row.time ? `Daily at ${row.time} UTC` : 'Daily schedule off'}</p>
               {!capabilities.includes(capability) && <p>Select this capability above before enabling its schedule.</p>}
               <label className="block"><input form={formId} type="checkbox" aria-label={`Enable scheduled ${capability}`} checked={row.enabled}
                 onChange={event => setSchedules(current => ({ ...current, [capability]: { ...row, enabled: event.target.checked } }))} /> Assess on a daily UTC schedule</label>
+              <ServiceDisclosure title="Schedule settings" hint="Time, connection and source revisions" open={row.enabled}>
               <label className="block">Daily UTC time <input form={formId} type="time" aria-label={`Daily UTC time for ${capability}`} value={row.time}
                 onChange={event => setSchedules(current => ({ ...current, [capability]: { ...row, time: event.target.value } }))} /></label>
               <label className="block">Schedule binding <select form={formId} aria-label={`Schedule binding for ${capability}`} value={row.binding}
                 onChange={event => setSchedules(current => ({ ...current, [capability]: { ...row, binding: event.target.value } }))}>
                 <option value="">Select a ready binding</option>
                 {bindings.filter(item => item.state === 'ready' && item.configuration_id === configuration?.value.configuration_id).map(item =>
-                  <option key={item.binding_id} value={item.binding_id}>{item.binding_id}</option>)}
+                  <option key={item.binding_id} value={item.binding_id}>Security connection · {item.binding_id.slice(0, 8)}</option>)}
               </select></label>
               <fieldset><legend>Pinned schedule sources</legend>
                 {options.sources.map((item, index) => ({ item, index })).filter(({ item }) =>
@@ -454,16 +432,44 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
                         sources: event.target.checked ? [...row.sources, String(index)] : row.sources.filter(source => source !== String(index)) } }))} /> {item.record_id} (revision {item.record_revision})
                   </label>)}
               </fieldset>
-              <p>Binding readiness: {bound ? (securityReadinessSummary(bound.readiness) || 'not yet verified') : 'select a ready binding'}</p>
+              <details><summary>Connection verification details</summary><p className="security-technical">Binding readiness: {bound ? (securityReadinessSummary(bound.readiness) || 'not yet verified') : 'select a ready binding'}</p><p className="security-technical">Schedule reference: {row.triggerId || 'assigned on first save'}</p></details>
+              </ServiceDisclosure>
             </div>;
-          })}
+          })}</div>
         </fieldset>
-        <p>Use Save Security configuration in Setup to save all choices together, then start an assessment separately.</p>
+        <ServiceDisclosure title="Manual assessment access" hint="Choose which saved sources can be run on demand">
+        <fieldset className="space-y-2"><legend>Manual assessment trigger</legend>
+          <label className="block"><input form={formId} type="checkbox" checked={manualEnabled} onChange={event => setManualEnabled(event.target.checked)} /> Allow manual assessments</label>
+          <label className="block">Trigger capability <select form={formId} value={manualCapability} onChange={event => { setManualCapability(event.target.value as Capability); setManualSources([]); }}>
+            <option value="">Select capability</option>{capabilities.map(item => <option key={item} value={item}>{securityCapabilityName(item)}</option>)}
+          </select></label>
+          <label className="block">Trigger binding <select form={formId} value={manualBinding} onChange={event => setManualBinding(event.target.value)}>
+            <option value="">Select a ready binding</option>{bindings.filter(item => item.state === 'ready' && item.configuration_id === configuration?.value.configuration_id).map(item =>
+              <option key={item.binding_id} value={item.binding_id}>Security connection · {item.binding_id.slice(0, 8)}</option>)}
+          </select></label>
+          <fieldset><legend>Trigger source revisions</legend>
+            {options.sources.map((item, index) => ({ item, index })).filter(({ item }) =>
+              item.record_type === (manualCapability === 'threat_model' ? 'document' : 'repository_commit')
+              && (configuration?.value.settings.source_refs ?? []).some(source => referenceKey(source) === referenceKey(item)))
+              .map(({ item, index }) => <label className="block" key={`${item.record_id}:${item.record_revision}`}>
+                <input form={formId} type="checkbox" checked={manualSources.includes(String(index))} onChange={event => setManualSources(current => event.target.checked ? [...current, String(index)] : current.filter(source => source !== String(index)))} /> {item.record_id} (revision {item.record_revision})
+              </label>)}
+          </fieldset>
+        </fieldset>
+        </ServiceDisclosure>
+        <ServiceDisclosure title="Monitoring preferences" hint="Advanced polling and stall detection">
+        <fieldset className="space-y-2"><legend>Assessment monitoring policy</legend>
+          <label className="block">Poll interval (seconds) <input form={formId} type="number" min={60} max={900} value={pollInterval} onChange={event => setPollInterval(Number(event.target.value))} /></label>
+          <label className="block">Poll grace (seconds) <input form={formId} type="number" min={60} max={900} value={pollGrace} onChange={event => setPollGrace(Number(event.target.value))} /></label>
+          <label className="block">Suspected stall after (seconds, optional) <input form={formId} type="number" min={Math.max(600, 2 * pollInterval)} max={86400} value={stallAfter} onChange={event => setStallAfter(event.target.value)} /></label>
+          <p>A suspected stall is advisory and never starts another assessment.</p>
+        </fieldset>
+        </ServiceDisclosure>
+        <div className="security-actions"><button form={formId} className="product-primary" type="submit" disabled={busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save run settings</button><span className="product-muted">Saves setup and schedule edits together.</span></div>
       </fieldset>}
-      </ServiceDisclosure>
-      {assessmentsPanel ?? <p>Save configuration and prepare a binding before starting assessments. Run history will appear here.</p>}
+      </div>
     </ServiceSection>
-    <ServiceSection service="security" step="results" description="Inspect assessment coverage, findings, triage and publication.">
+    <ServiceSection service="security" step="results" description="Review findings and mitigations from completed or partial assessments.">
       {resultsPanel ?? <p>Results appear here after an assessment produces output.</p>}
     </ServiceSection>
   </section>;
