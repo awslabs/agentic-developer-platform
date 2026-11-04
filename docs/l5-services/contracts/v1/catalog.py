@@ -711,6 +711,15 @@ def schemas():
     definitions["LegacyAdmission"] = definitions.pop("Admission")
     definitions["LegacyAdmission"]["allOf"].append(
         {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "finops"}}}})
+    definitions["DevopsLimits"] = obj(dict(definitions["Limits"]["properties"]), optional=("policy_ref",))
+    definitions["DevopsLimits"]["description"] = "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+    for name in ("LegacyConfigurationInput", "LegacyAdmission"):
+        definitions[name]["properties"]["limits"] = ref("DevopsLimits")
+        definitions[name]["allOf"].append({
+            "if": {"required": ["service_id"], "properties": {"service_id": {"const": "devops"}}},
+            "then": {"properties": {"limits": ref("DevopsLimits")}},
+            "else": {"properties": {"limits": ref("Limits")}},
+        })
     definitions["Admission"] = {"oneOf": [ref("LegacyAdmission"), ref("FinopsAdmission")]}
     definitions["Run"]["allOf"].append({
         "if": {"required": ["input"], "properties": {

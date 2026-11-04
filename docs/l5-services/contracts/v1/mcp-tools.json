@@ -1173,7 +1173,7 @@
               "maxItems": 20
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "purpose": {
               "type": "string",
@@ -1357,8 +1357,82 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
           "type": "string",
@@ -3359,7 +3433,7 @@
               "maxItems": 20
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "purpose": {
               "type": "string",
@@ -3543,8 +3617,82 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
           "type": "string",
@@ -5521,7 +5669,7 @@
               "maxItems": 20
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "purpose": {
               "type": "string",
@@ -5705,8 +5853,82 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
           "type": "string",
@@ -7588,7 +7810,7 @@
               "maxItems": 20
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "purpose": {
               "type": "string",
@@ -7772,8 +7994,82 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
           "type": "string",
@@ -9686,7 +9982,7 @@
               "maxItems": 20
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "purpose": {
               "type": "string",
@@ -9870,8 +10166,82 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
           "type": "string",
@@ -12420,7 +12790,7 @@
               "maxItems": 20
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "purpose": {
               "type": "string",
@@ -12604,8 +12974,82 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "Capability": {
           "type": "string",
@@ -18302,7 +18746,7 @@
               "$ref": "#/$defs/Revision"
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "visibility": {
               "$ref": "#/$defs/Visibility"
@@ -18420,8 +18864,179 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "Limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency",
+            "policy_ref"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "VerificationObservation": {
           "type": "object",
@@ -18527,55 +19142,6 @@
             "negative_expected",
             "cleanup_ref"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "ArtifactRef": {
           "type": "object",
@@ -18737,54 +19303,6 @@
           "enum": [
             "only_me",
             "product_team"
-          ]
-        },
-        "Limits": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "deadline_seconds": {
-              "type": "integer",
-              "minimum": 60,
-              "maximum": 86400
-            },
-            "max_provider_attempts": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_polls": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 2880
-            },
-            "concurrency": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_cost": {
-              "type": "string",
-              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
-            },
-            "currency": {
-              "type": "string",
-              "enum": [
-                "USD"
-              ]
-            },
-            "policy_ref": {
-              "$ref": "#/$defs/RecordRef"
-            }
-          },
-          "required": [
-            "deadline_seconds",
-            "max_provider_attempts",
-            "max_polls",
-            "concurrency",
-            "max_cost",
-            "currency",
-            "policy_ref"
           ]
         },
         "Scope": {
@@ -20774,7 +21292,7 @@
               "$ref": "#/$defs/Revision"
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "visibility": {
               "$ref": "#/$defs/Visibility"
@@ -20892,8 +21410,179 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "Limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency",
+            "policy_ref"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "VerificationObservation": {
           "type": "object",
@@ -20999,55 +21688,6 @@
             "negative_expected",
             "cleanup_ref"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "ArtifactRef": {
           "type": "object",
@@ -21209,54 +21849,6 @@
           "enum": [
             "only_me",
             "product_team"
-          ]
-        },
-        "Limits": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "deadline_seconds": {
-              "type": "integer",
-              "minimum": 60,
-              "maximum": 86400
-            },
-            "max_provider_attempts": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_polls": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 2880
-            },
-            "concurrency": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_cost": {
-              "type": "string",
-              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
-            },
-            "currency": {
-              "type": "string",
-              "enum": [
-                "USD"
-              ]
-            },
-            "policy_ref": {
-              "$ref": "#/$defs/RecordRef"
-            }
-          },
-          "required": [
-            "deadline_seconds",
-            "max_provider_attempts",
-            "max_polls",
-            "concurrency",
-            "max_cost",
-            "currency",
-            "policy_ref"
           ]
         },
         "Scope": {
@@ -23221,7 +23813,7 @@
               "$ref": "#/$defs/Revision"
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "visibility": {
               "$ref": "#/$defs/Visibility"
@@ -23339,8 +23931,179 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "Limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency",
+            "policy_ref"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "VerificationObservation": {
           "type": "object",
@@ -23446,55 +24209,6 @@
             "negative_expected",
             "cleanup_ref"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "ArtifactRef": {
           "type": "object",
@@ -23656,54 +24370,6 @@
           "enum": [
             "only_me",
             "product_team"
-          ]
-        },
-        "Limits": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "deadline_seconds": {
-              "type": "integer",
-              "minimum": 60,
-              "maximum": 86400
-            },
-            "max_provider_attempts": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_polls": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 2880
-            },
-            "concurrency": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_cost": {
-              "type": "string",
-              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
-            },
-            "currency": {
-              "type": "string",
-              "enum": [
-                "USD"
-              ]
-            },
-            "policy_ref": {
-              "$ref": "#/$defs/RecordRef"
-            }
-          },
-          "required": [
-            "deadline_seconds",
-            "max_provider_attempts",
-            "max_polls",
-            "concurrency",
-            "max_cost",
-            "currency",
-            "policy_ref"
           ]
         },
         "Scope": {
@@ -25694,7 +26360,7 @@
               "$ref": "#/$defs/Revision"
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "visibility": {
               "$ref": "#/$defs/Visibility"
@@ -25812,8 +26478,179 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "Limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency",
+            "policy_ref"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "VerificationObservation": {
           "type": "object",
@@ -25919,55 +26756,6 @@
             "negative_expected",
             "cleanup_ref"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "ArtifactRef": {
           "type": "object",
@@ -26129,54 +26917,6 @@
           "enum": [
             "only_me",
             "product_team"
-          ]
-        },
-        "Limits": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "deadline_seconds": {
-              "type": "integer",
-              "minimum": 60,
-              "maximum": 86400
-            },
-            "max_provider_attempts": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_polls": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 2880
-            },
-            "concurrency": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_cost": {
-              "type": "string",
-              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
-            },
-            "currency": {
-              "type": "string",
-              "enum": [
-                "USD"
-              ]
-            },
-            "policy_ref": {
-              "$ref": "#/$defs/RecordRef"
-            }
-          },
-          "required": [
-            "deadline_seconds",
-            "max_provider_attempts",
-            "max_polls",
-            "concurrency",
-            "max_cost",
-            "currency",
-            "policy_ref"
           ]
         },
         "Scope": {
@@ -28167,7 +28907,7 @@
               "$ref": "#/$defs/Revision"
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "visibility": {
               "$ref": "#/$defs/Visibility"
@@ -28285,8 +29025,179 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "Limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency",
+            "policy_ref"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "VerificationObservation": {
           "type": "object",
@@ -28392,55 +29303,6 @@
             "negative_expected",
             "cleanup_ref"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "ArtifactRef": {
           "type": "object",
@@ -28602,54 +29464,6 @@
           "enum": [
             "only_me",
             "product_team"
-          ]
-        },
-        "Limits": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "deadline_seconds": {
-              "type": "integer",
-              "minimum": 60,
-              "maximum": 86400
-            },
-            "max_provider_attempts": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_polls": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 2880
-            },
-            "concurrency": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_cost": {
-              "type": "string",
-              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
-            },
-            "currency": {
-              "type": "string",
-              "enum": [
-                "USD"
-              ]
-            },
-            "policy_ref": {
-              "$ref": "#/$defs/RecordRef"
-            }
-          },
-          "required": [
-            "deadline_seconds",
-            "max_provider_attempts",
-            "max_polls",
-            "concurrency",
-            "max_cost",
-            "currency",
-            "policy_ref"
           ]
         },
         "Scope": {
@@ -30640,7 +31454,7 @@
               "$ref": "#/$defs/Revision"
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "visibility": {
               "$ref": "#/$defs/Visibility"
@@ -30758,8 +31572,179 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "Limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency",
+            "policy_ref"
+          ]
+        },
+        "RecordRef": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tenant_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "project_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "source_connection_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_type": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "record_revision": {
+              "$ref": "#/$defs/Revision"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "project_id",
+            "source_connection_id",
+            "record_type",
+            "record_id",
+            "record_revision"
+          ]
+        },
+        "Revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "not": {
+            "enum": [
+              "latest",
+              "null",
+              "HEAD"
+            ]
+          }
+        },
+        "Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "VerificationObservation": {
           "type": "object",
@@ -30865,55 +31850,6 @@
             "negative_expected",
             "cleanup_ref"
           ]
-        },
-        "RecordRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "tenant_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "project_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "source_connection_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_type": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_id": {
-              "$ref": "#/$defs/Id"
-            },
-            "record_revision": {
-              "$ref": "#/$defs/Revision"
-            }
-          },
-          "required": [
-            "tenant_id",
-            "project_id",
-            "source_connection_id",
-            "record_type",
-            "record_id",
-            "record_revision"
-          ]
-        },
-        "Revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "not": {
-            "enum": [
-              "latest",
-              "null",
-              "HEAD"
-            ]
-          }
-        },
-        "Id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 255
         },
         "ArtifactRef": {
           "type": "object",
@@ -31075,54 +32011,6 @@
           "enum": [
             "only_me",
             "product_team"
-          ]
-        },
-        "Limits": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "deadline_seconds": {
-              "type": "integer",
-              "minimum": 60,
-              "maximum": 86400
-            },
-            "max_provider_attempts": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_polls": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 2880
-            },
-            "concurrency": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10
-            },
-            "max_cost": {
-              "type": "string",
-              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
-            },
-            "currency": {
-              "type": "string",
-              "enum": [
-                "USD"
-              ]
-            },
-            "policy_ref": {
-              "$ref": "#/$defs/RecordRef"
-            }
-          },
-          "required": [
-            "deadline_seconds",
-            "max_provider_attempts",
-            "max_polls",
-            "concurrency",
-            "max_cost",
-            "currency",
-            "policy_ref"
           ]
         },
         "Scope": {
@@ -34328,7 +35216,7 @@
               "$ref": "#/$defs/Revision"
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "visibility": {
               "$ref": "#/$defs/Visibility"
@@ -34446,8 +35334,82 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "VerificationObservation": {
           "type": "object",
@@ -36276,7 +37238,7 @@
               "$ref": "#/$defs/Revision"
             },
             "limits": {
-              "$ref": "#/$defs/Limits"
+              "$ref": "#/$defs/DevopsLimits"
             },
             "visibility": {
               "$ref": "#/$defs/Visibility"
@@ -36394,8 +37356,82 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "required": [
+                  "service_id"
+                ],
+                "properties": {
+                  "service_id": {
+                    "const": "devops"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/DevopsLimits"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "limits": {
+                    "$ref": "#/$defs/Limits"
+                  }
+                }
+              }
             }
           ]
+        },
+        "DevopsLimits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deadline_seconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400
+            },
+            "max_provider_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_polls": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2880
+            },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "max_cost": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+            },
+            "currency": {
+              "type": "string",
+              "enum": [
+                "USD"
+              ]
+            },
+            "policy_ref": {
+              "$ref": "#/$defs/RecordRef"
+            }
+          },
+          "required": [
+            "deadline_seconds",
+            "max_provider_attempts",
+            "max_polls",
+            "concurrency",
+            "max_cost",
+            "currency"
+          ],
+          "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
         },
         "VerificationObservation": {
           "type": "object",

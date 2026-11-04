@@ -56,11 +56,10 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const [resources, setResources] = useState<ResourceReadback | null>(null);
   const [policy, setPolicy] = useState<AccessPolicyReadback | null>(null);
   const saved = config.settings as Partial<ActivationSettings>;
-  const [classification, setClassification] = useState(saved.classification ?? '');
-  const [maxCost, setMaxCost] = useState(saved.limits?.max_cost ?? '');
-  const [deadline, setDeadline] = useState(String(saved.limits?.deadline_seconds ?? ''));
-  const [polls, setPolls] = useState(String(saved.limits?.max_polls ?? ''));
-  const [budget, setBudget] = useState(JSON.stringify(saved.limits?.policy_ref ?? {}, null, 2));
+  const [classification, setClassification] = useState(saved.classification ?? 'internal');
+  const [maxCost, setMaxCost] = useState(saved.limits?.max_cost ?? '300');
+  const [deadline, setDeadline] = useState(String(saved.limits?.deadline_seconds ?? 3600));
+  const [polls, setPolls] = useState(String(saved.limits?.max_polls ?? 60));
   const [activation, setActivation] = useState<ActivationSettings | null>(null);
   const [activationReviewed, setActivationReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -296,7 +295,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   function reviewActivation() {
     if (blocked || !binding || !resources || !policy || pending) return;
     try {
-      setActivation(buildActivation(config, binding.value, resources, policy, { classification, maxCost, deadline: Number(deadline), polls: Number(polls), budgetPolicy: JSON.parse(budget) }));
+      setActivation(buildActivation(config, binding.value, resources, policy, { classification, maxCost, deadline: Number(deadline), polls: Number(polls) }));
       setActivationReviewed(false); setError('');
     } catch (caught) { setActivation(null); setError(explanation(caught)); }
   }
@@ -366,18 +365,17 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
       <details><summary>Verified workload and access policy</summary><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify({ ...resources, policy_ref: policy.policy_ref, expires_at: policy.document.resource_observation.expires_at }, null, 2)}</pre></details>
       <fieldset disabled={blocked || pending}><legend>Bounded manual Investigation</legend>
         <label className="block">Investigation classification <input value={classification} onChange={event => { setClassification(event.target.value); changeLimits(); }} /></label>
-        <label className="block">Maximum cost (USD) <input inputMode="decimal" value={maxCost} onChange={event => { setMaxCost(event.target.value); changeLimits(); }} /></label>
+        <label className="block">Cost estimate (USD) <input inputMode="decimal" value={maxCost} onChange={event => { setMaxCost(event.target.value); changeLimits(); }} /></label>
         <label className="block">Deadline in seconds (60–3600) <input inputMode="numeric" value={deadline} onChange={event => { setDeadline(event.target.value); changeLimits(); }} /></label>
         <label className="block">Maximum polls (1–60) <input inputMode="numeric" value={polls} onChange={event => { setPolls(event.target.value); changeLimits(); }} /></label>
-        <p>One provider attempt and one concurrent run. Supply an existing revisioned policy reference for a hard organization budget covering the cost limit. The server verifies that budget; a budget-policy picker is not available yet.</p>
-        <label className="block">Existing hard organization budget policy reference (JSON) <textarea value={budget} onChange={event => { setBudget(event.target.value); changeLimits(); }} /></label>
+        <p>One provider attempt and one concurrent run. No budget setup is required. The cost estimate is for planning, not a provider billing cap.</p>
       </fieldset>
       <button type="button" disabled={blocked || pending} onClick={reviewActivation}>Review Investigation activation</button>
     </div>}
     {(activation || pendingActivation) && !accessDenied && <div>
       <p>Activation saves one manual Investigation trigger for the verified workload. It starts no paid run and enables no native schedule. Fresh goal evidence must confirm every native goal is disabled.</p>
-      <details open><summary>Complete activation settings</summary><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(pendingActivation?.body ?? activation, null, 2)}</pre></details>
-      <label className="block"><input type="checkbox" checked={activationReviewed} disabled={blocked || !readBack} onChange={event => setActivationReviewed(event.target.checked)} /> I reviewed these saved resources, budget and limits.</label>
+      <details><summary>Complete activation settings</summary><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(pendingActivation?.body ?? activation, null, 2)}</pre></details>
+      <label className="block"><input type="checkbox" checked={activationReviewed} disabled={blocked || !readBack} onChange={event => setActivationReviewed(event.target.checked)} /> I reviewed these saved resources and run limits.</label>
       <button type="button" disabled={blocked || !readBack || !activationReviewed} onClick={() => void activate()}>{pendingActivation ? 'Retry original Investigation activation' : 'Activate manual Investigation'}</button>
     </div>}
     {pending && <p>An outcome is uncertain. Its original request and revision are retained in this owner’s session. Read setup before retrying; a retry keeps the exact body, expiry, request key and revision.</p>}

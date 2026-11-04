@@ -84,6 +84,17 @@ def valid(name, value):
 
 
 class DevopsContractChecks(unittest.TestCase):
+    def test_manual_investigation_limits_need_no_budget_reference(self):
+        limits = {"deadline_seconds": 3600, "max_provider_attempts": 1,
+                  "max_polls": 60, "concurrency": 1, "max_cost": "300", "currency": "USD"}
+        self.assertTrue(valid("DevopsLimits", limits))
+        self.assertFalse(valid("Limits", limits))
+        settings = configuration() | {"limits": limits}
+        self.assertTrue(valid("ConfigurationInput", settings))
+        self.assertFalse(valid("ConfigurationInput", configuration(service="security") | {"limits": limits}))
+        self.assertFalse(valid("DevopsLimits", limits | {"policy_ref": {}}))
+        self.assertFalse(valid("DevopsLimits", limits | {"deadline_seconds": 0}))
+
     def test_enabled_service_triggers(self):
         capabilities = {"security": ["threat_model", "code_review"],
                         "devops": ["investigation", "release_readiness", "release_verification", "prevention"]}

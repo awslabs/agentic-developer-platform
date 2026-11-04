@@ -450,7 +450,11 @@ async def admit_run(
         raise HTTPException(409, detail={"code": "idempotency_conflict"})
     if preparation.verified != verified:
         raise HTTPException(409, detail={"code": "stale_revision"})
-    if service_id in {"devops", "finops", "transform", "well_architected"}:
+    # Explicit human investigations need no organization-budget setup. Identity,
+    # workload consent, trigger, deadline and replay checks above remain required.
+    manual_investigation = (service_id == "devops" and run_input.get("capability") == "investigation"
+                            and verified["trigger"].get("kind") == "manual")
+    if service_id in {"devops", "finops", "transform", "well_architected"} and not manual_investigation:
         if budget_guard is None:
             raise HTTPException(503, detail={"code": "budget_authority_unavailable"})
         previous = await budget_guard(session, verified["limits"], scope, now, replay)

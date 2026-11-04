@@ -86,15 +86,10 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False, f
                 "causal_origin": "manual", "exclusions": [], "max_bytes": 1024, "max_files": 10,
                 "monitoring_policy": {"poll_interval_seconds": 600, "poll_grace_seconds": 300},
                 "limits": {"deadline_seconds": 3600, "max_provider_attempts": 1, "max_polls": 10,
-                           "concurrency": 1, "max_cost": "1.00", "currency": "USD",
-                           "policy_ref": {**resource, "record_type": "policy", "record_id": "budget-one"}}}
-    async with sessions() as session:
-        with pytest.raises(HTTPException) as failure:
-            await admit_run(session, None, request, verified, "no-budget-authority-00001", now=NOW)
-        assert failure.value.status_code == 503
-        assert failure.value.detail == {"code": "budget_authority_unavailable"}
-    async with sessions() as independent:
-        assert (await independent.scalars(select(Run))).all() == []
+                           "concurrency": 1, "max_cost": "1.00", "currency": "USD"}}
+
+    async def no_manual_budget(*args):
+        raise AssertionError("A manual investigation must not require or reserve an organization budget")
     messages = []
     fail_next = {"value": False}
 
@@ -109,7 +104,7 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False, f
             assert (product_id, project_id, service_id) == ("product-one", "project-one", "devops")
             async with sessions() as session:
                 return await submit_and_dispatch(session, sessions, None, publish, run_input, verified, key,
-                                                 now=NOW, budget_guard=scoped_test_budget)
+                                                 now=NOW, budget_guard=no_manual_budget)
 
     app = FastAPI()
     app.include_router(create_router(lambda: Backend()))
@@ -154,7 +149,14 @@ async def _investigation_scenario(tmp_path, lost_ack, unresolved, crash=False, f
         def get_agent_space(self, *, agentSpaceId):
             return {"agentSpace": {"agentSpaceId": agentSpaceId}}
 
-        def create_backlog_task(self, *, agentSpaceId, taskType, title, description, clientToken):
+        def create_backlog_task(self, **request):
+            from botocore.session import Session
+            from botocore.validate import validate_parameters
+
+            validate_parameters(request, Session().get_service_model("devops-agent").operation_model("CreateBacklogTask").input_shape)
+            agentSpaceId, taskType, title, description, clientToken = (
+                request[field] for field in ("agentSpaceId", "taskType", "title", "description", "clientToken"))
+            assert request["priority"] == "MEDIUM"
             assert agentSpaceId == "space-one" and taskType == "INVESTIGATION"
             assert title == "What changed?" and len(clientToken) == 64
             self.calls += 1

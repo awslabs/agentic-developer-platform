@@ -209,7 +209,7 @@ export interface DevOpsSettings {
     existing_space_id?: string;
     accounts: unknown[];
     integrations: unknown[];
-    access_policy_ref: RecordReference;
+    access_policy_ref?: RecordReference;
     authentication_mode: 'scoped_iam_federation';
     permitted_native_actions: string[];
     knowledge_policy: { source_refs: RecordReference[]; visibility: 'only_me' | 'product_team'; publish_results: boolean; refresh: 'manual' | 'on_change' };
@@ -238,7 +238,7 @@ export type DevOpsBinding = Omit<SecurityBinding, 'readiness'> & {
   assets?: { kind: string; status: string; reason?: string }[];
   readiness: (SecurityReadinessEntry & { configuration_revision?: number; binding_generation?: number; valid_until?: string })[];
 };
-export type DevOpsRun = Omit<SecurityRun, 'input'> & { origin?: 'adp_submitted' | 'native' };
+export type DevOpsRun = Omit<SecurityRun, 'input'> & { input?: DevOpsRunInput; origin?: 'adp_submitted' | 'native'; admission?: SecurityRun['admission'] & { admitted_at?: string } };
 export interface DevOpsReportArtifact { artifact_id: string; version: string; sha256: string; media_type: 'application/json'; bytes: number }
 export type DevOpsResult = Omit<SecurityResult, 'provider_outcome' | 'native_job_ref'> & { native_job_ref: RecordReference; origin?: 'adp_submitted' | 'native'; service_id?: string; native_event_ref?: RecordReference; native_task_id?: string; evidence_ref?: DevOpsReportArtifact; provider_outcome?: 'completed' | 'failed' | 'stopped' | 'outcome_unknown' };
 export interface DevOpsEvent { event_id: string; scope: SecurityScope; binding_id: string; origin: 'native_event'; state: string; received_at: string; result_ref?: RecordReference }

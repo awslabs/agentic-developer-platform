@@ -11,10 +11,10 @@ const base = '/v1/products/product/projects/project/services/devops';
 const fetchMock = vi.fn();
 const onAccessDenied = vi.fn();
 
-function fixture(origin: 'adp_submitted' | 'native' = 'adp_submitted') {
+function fixture(origin: 'adp_submitted' | 'native' = 'adp_submitted', description = 'Investigate the timeout change') {
   const native = { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'connection', record_type: 'devops_execution',
     record_id: 'execution', record_revision: origin === 'native' ? 'execution' : 'task' };
-  const task = { agentSpaceId: 'space', executionId: 'execution', taskId: 'task', status: 'COMPLETED', description: 'Investigate the timeout change' };
+  const task = { agentSpaceId: 'space', executionId: 'execution', taskId: 'task', status: 'COMPLETED', description };
   const evidence = origin === 'native' ? task : { kind: 'devops_investigation', native_job_ref: native, task,
     execution: { agentSpaceId: 'space', executionId: 'execution', executionStatus: 'STOPPED' },
     journal_records: [{ agentSpaceId: 'space', executionId: 'execution', recordId: 'record', content: { summary: 'Configuration changed' } }],
@@ -75,14 +75,24 @@ describe('retained DevOps investigation report', () => {
     expect(screen.getByText('No operational recommendations were retained in this report.')).toBeInTheDocument();
   });
 
+  it('shows the question from the real ADP request envelope and keeps request metadata in collapsed evidence', async () => {
+    const value = fixture('adp_submitted', JSON.stringify({ question: 'Why did requests time out?', run_id: 'run', idempotency_token: 'request-token' }));
+    queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />); await read();
+    expect(await screen.findByText('Why did requests time out?')).toBeVisible();
+    expect(screen.getByText(/request-token/).closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByText('Restore the previous timeout')).toBeVisible();
+  });
+
   it('renders report strings as text without executing provider HTML or turning URLs into links', async () => {
     const value = fixture('native');
-    value.evidence.description = '<img src=x onerror=alert(1)> https://untrusted.invalid';
+    value.evidence.description = '## Findings\n\n<img src=x onerror=alert(1)> https://untrusted.invalid\n\n[Unsafe link](https://untrusted.invalid) ![External image](https://untrusted.invalid/image.png)';
     value.bytes = JSON.stringify(value.evidence);
     value.artifact.sha256 = createHash('sha256').update(value.bytes).digest('hex');
     value.artifact.bytes = Buffer.byteLength(value.bytes);
     queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />); await read();
-    expect(await screen.findByText(value.evidence.description)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Findings' })).toBeInTheDocument();
+    expect(screen.getByText('Unsafe link')).toBeInTheDocument();
+    expect(screen.getByText('External image')).toBeInTheDocument();
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });

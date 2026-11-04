@@ -1,3 +1,4 @@
+import { DevOpsBadge, devOpsDate, devOpsCapability } from './DevOpsPresentation';
 import { ServiceDisclosure } from './L5ServiceJourney';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { devOpsSetupDraft, devOpsSetupTarget, sameConsentScope } from '@/services/l5OwnerConsent';
@@ -78,6 +79,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   const [runInput, setRunInput] = useState('{"kind":"investigation","question":"","resource_refs":[],"telemetry_refs":[]}');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [progressError, setProgressError] = useState('');
   const [loading, setLoading] = useState(true);
   const [readbackFailed, setReadbackFailed] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -180,6 +182,32 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   }, [productId, projectId, matches, fail, invalidateInvestigation, invalidateNative, invalidatePages]);
 
   useEffect(() => { void refresh(); return () => { generation.current += 1; }; }, [refresh]);
+
+  const following = runs.some(run => ['admitted', 'queued', 'submitting', 'running', 'collecting', 'outcome_unknown'].includes(run.state));
+  useEffect(() => {
+    if (!following || loading || busy || readbackFailed) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      const request = generation.current;
+      try {
+        const [runPage, resultPage] = await Promise.all([listDevOpsRuns(productId, projectId), listDevOpsResults(productId, projectId)]);
+        if (stopped || request !== generation.current) return;
+        if ([...runPage.items, ...resultPage.items].some(item => !matches(item))) throw { status: 403 };
+        setRuns(previous => [...runPage.items.map(item => previous.find(old => old.run_id === item.run_id && old.revision > item.revision) ?? item), ...previous.filter(item => !runPage.items.some(next => next.run_id === item.run_id))]);
+        setResults(previous => [...resultPage.items.map(item => previous.find(old => old.result_id === item.result_id && old.revision > item.revision) ?? item), ...previous.filter(item => !resultPage.items.some(next => next.result_id === item.result_id))]);
+        setProgressError('');
+      } catch (failure) {
+        if (stopped || request !== generation.current) return;
+        if (denied(failure) || (failure as { status?: number })?.status === 401) fail({ status: 403 });
+        else setProgressError('Progress could not be refreshed. Showing the last confirmed status; checking again automatically.');
+      } finally {
+        if (!stopped) timer = setTimeout(() => void poll(), 15_000);
+      }
+    }
+    timer = setTimeout(() => void poll(), 15_000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [following, loading, busy, readbackFailed, productId, projectId, matches, fail]);
 
   async function inspectBinding(id: string) {
     selection.current = id;
@@ -535,7 +563,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     <details><summary>Owner setup and activation steps</summary>
       <ol><li>Use Owner consent above to review the saved creation or adoption scope and grant it with an explicit expiry.</li>
       <li>Request the selected setup here, then inspect the retained operation until it succeeds. If the response is lost, keep the original receipt and request; do not start another setup.</li>
-      <li>Use Verify resources and activate Investigation in Setup to verify the selected Lambda and log group, then activate the space with bounded limits and a hard budget. Activation requires fresh native evidence that its goals are disabled.</li>
+      <li>Use Verify resources and activate Investigation in Setup to verify the selected Lambda and log group, then activate the space with bounded run limits. Activation requires fresh native evidence that its goals are disabled.</li>
       <li>Grant execution consent for the new configuration revision, then refresh configuration and binding readback here.</li></ol>
       <p>Use Owner consent above for setup and execution grants, and Verify resources and activate Investigation below for resource consent and activation. Setup consent does not authorize investigations or native UI access.</p>
     </details>
@@ -576,15 +604,11 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       : <p>Select a provider binding in Setup to check which capabilities are ready.</p>}
   </>;
   const runControls = <>
-    <p>Run a selected capability with current binding readback. Native actions can incur provider costs.</p>
-    <p>Manual runs require an active configuration and an enabled manual trigger for the selected binding and exact inputs. Complete Investigation activation and owner execution consent in Setup, then refresh here. Saving a draft does not activate a trigger.</p>
+    <div className="devops-panel-heading"><div><h3>Start an investigation</h3><p>Ask about the workload and logs selected in Setup.</p></div></div>
+    {!settings.enabled && <p className="devops-next-step">Finish workload setup and execution consent in <a href="#l5-devops-setup">Setup</a> to enable investigations.</p>}
     {retryReceipt('run')}
     {detail ? <div className="space-y-4">
-      <button type="button" disabled={busy || checkingNative || readbackFailed || Boolean(uncertain)} onClick={() => void checkNative()}>Check native UI access</button>
-      <button type="button" disabled={!ready('native_ui') || busy} onClick={() => void launch()}>Open native DevOps UI</button>
-      <p>{ready('native_ui') ? 'Current ADP consent permits requesting a native UI launch. Opening rechecks the session, consent and provider app before issuing SSO.'
-        : 'Review native UI owner consent and check access before opening the selected space. Investigation consent does not grant native UI access.'} Checking access never opens a browser or records a native arrival.</p>
-      {issuedLaunchUrl && <button type="button" onClick={() => { if (evidence && Date.parse(evidence.expires_at) > Date.now() && Date.parse(issuedLaunchUrl.expiresAt) > Date.now()) window.open(issuedLaunchUrl.url, '_blank', 'noopener,noreferrer'); else setError('The issued SSO launch expired. Read its original receipt before further action.'); }}>Continue with issued SSO launch</button>}
+
       <label>Run capability <select value={capability} onChange={event => setCapability(event.target.value as DevOpsRunInput['capability'])}>{(['investigation', 'release_readiness', 'release_verification'] as const).map(item => <option key={item} value={item} disabled={item !== 'investigation'}>{item}{item !== 'investigation' ? ' — Not available yet' : ''}</option>)}</select></label>
       {capability === 'investigation' && <DevOpsInvestigationInput configuration={configuration.value} bindingId={detail.value.binding_id}
         value={runInput} onChange={setRunInput} disabled={busy || readbackFailed || Boolean(uncertain)} />}
@@ -596,10 +620,16 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
         <label>Typed run input (JSON) <textarea value={runInput} onChange={event => setRunInput(event.target.value)} /></label>
       </details>
       <button type="button" disabled={!detail || busy || checkingInvestigation || readbackFailed || !settings.enabled || !settings.capabilities.includes('investigation')} onClick={() => void checkInvestigation()}>Check Investigation readiness</button>
-      {currentInvestigation && <div role="status"><p>Investigation: {ready('investigation') ? 'ready to request admission' : 'not ready; check again after resolving the reported gaps'}. Submission still rechecks consent, resources and budget.</p>
+      {currentInvestigation && <div role="status"><p>Investigation: {ready('investigation') ? 'ready to request admission' : 'not ready; check again after resolving the reported gaps'}. Submission rechecks consent, resources and run limits.</p>
         {currentInvestigation.gaps.map(code => <p key={code}>{investigationGapAction(code)} <small>({code})</small></p>)}
       </div>}
-      <button type="button" disabled={!settings.enabled || !settings.capabilities.includes(capability) || capability !== 'investigation' || !ready(capability) || busy || Boolean(uncertain)} onClick={() => void submitRun()}>Submit DevOps run</button>
+      <button className="product-primary" type="button" disabled={!settings.enabled || !settings.capabilities.includes(capability) || capability !== 'investigation' || !ready(capability) || busy || Boolean(uncertain)} onClick={() => void submitRun()}>Start investigation</button>
+      <ServiceDisclosure title="Open AWS DevOps Agent" hint="Inspect this space through ADP single sign-on"><button type="button" disabled={busy || checkingNative || readbackFailed || Boolean(uncertain)} onClick={() => void checkNative()}>Check native UI access</button>
+      <button type="button" disabled={!ready('native_ui') || busy} onClick={() => void launch()}>Open native DevOps UI</button>
+      <p>{ready('native_ui') ? 'Current ADP consent permits requesting a native UI launch. Opening rechecks the session, consent and provider app before issuing SSO.'
+        : 'Review native UI owner consent and check access before opening the selected space. Investigation consent does not grant native UI access.'} Checking access never opens a browser or records a native arrival.</p>
+      {issuedLaunchUrl && <button type="button" onClick={() => { if (evidence && Date.parse(evidence.expires_at) > Date.now() && Date.parse(issuedLaunchUrl.expiresAt) > Date.now()) window.open(issuedLaunchUrl.url, '_blank', 'noopener,noreferrer'); else setError('The issued SSO launch expired. Read its original receipt before further action.'); }}>Continue with issued SSO launch</button>}
+      </ServiceDisclosure>
       <ServiceDisclosure title="Prevention schedule" hint="New schedules are not available yet">
       <p>New prevention schedules: Not available yet. Native goal controls exist, but activation of a prevention configuration is not supported yet. Existing schedule status remains visible; an authorized owner can request a pause.</p>
       {preventionError && <p role="status">{preventionError}</p>}
@@ -608,18 +638,29 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       </div>}
       </ServiceDisclosure>
     </div> : <p>Select a ready provider binding in Setup before starting a run or changing prevention.</p>}
-    <h3>Run history</h3>
+    <div className="devops-panel-heading"><h3>Run history</h3>{following && <span className="devops-badge devops-badge--active">Updating automatically</span>}</div>
+    {progressError && <p role="status">{progressError}</p>}
     {!runs.length && <p>No DevOps runs are available in the current readback.</p>}
-    <ul>{runs.map(item => <li key={item.run_id}>Run {item.run_id}: {item.state}; origin {item.origin ?? 'ADP submitted'}{' '}
-      <button type="button" onClick={() => void refreshRun(item)}>Refresh run</button></li>)}</ul>
+    <ul className="devops-history">{runs.map(item => <li key={item.run_id} aria-label={`Run ${item.run_id}: ${item.state}; origin ${item.origin ?? 'ADP submitted'}`}>
+      <div className="devops-panel-heading"><strong>{devOpsCapability(item.input?.capability)}</strong><DevOpsBadge value={item.state} /></div>
+      <p className="product-muted">{devOpsDate(item.admission?.admitted_at)} · {item.origin === 'native' ? 'Started in AWS' : 'Started in ADP'}</p>
+      <div className="devops-actions"><button type="button" onClick={() => void refreshRun(item)}>Refresh run</button>
+        {results.some(result => result.run_id === item.run_id) && <a href="#l5-devops-results">Review results</a>}</div>
+      <details><summary>Run details</summary><p className="devops-technical">{item.run_id}</p></details>
+    </li>)}</ul>
     {runCursor && <button type="button" disabled={paging.runs || loading} onClick={() => void loadMore('runs')}>Load more DevOps runs</button>}
   </>;
   const resultReadback = <>
     {!results.length && <p>No DevOps results are available in the current readback.</p>}
-    <ul>{results.map(item => <li key={item.result_id}>Result {item.result_id}: {item.coverage} coverage; origin {item.origin ?? 'ADP submitted'}; outcome {item.provider_outcome ?? 'unknown'}; publication {item.publication_id ?? 'none'}{' '}
-      <button type="button" onClick={() => void inspectResult(item)}>View result</button></li>)}</ul>
+    <div className="devops-panel-heading"><h3>Investigation results</h3><span className="product-muted">{results.length} report{results.length === 1 ? '' : 's'}</span></div>
+    <ul className="devops-history">{results.map(item => <li key={item.result_id} aria-label={`Result ${item.result_id}: ${item.coverage} coverage; origin ${item.origin ?? 'ADP submitted'}`}>
+      <div className="devops-panel-heading"><strong>Investigation report</strong><DevOpsBadge value={item.provider_outcome ?? 'unknown'} /></div>
+      <p className="product-muted">{item.coverage} coverage · {item.origin === 'native' ? 'Started in AWS' : 'Started in ADP'}</p>
+      <div className="devops-actions"><button type="button" className="product-primary" aria-pressed={selectedResult === item.result_id} onClick={() => void inspectResult(item)}>View result</button></div>
+      <details><summary>Result details</summary><p className="devops-technical">{item.result_id}</p></details>
+    </li>)}</ul>
     {resultCursor && <button type="button" disabled={paging.results || loading} onClick={() => void loadMore('results')}>Load more DevOps results</button>}
-    {selectedResult && <div><p>Result {selectedResult}: {findings.length} findings read back.</p>
+    {selectedResult && <section className="devops-panel" aria-label={`Result ${selectedResult}: ${findings.length} findings`}><h3>Findings and recommendations</h3><p className="product-muted">{findings.length} findings in the selected report.</p>
       {results.filter(item => item.result_id === selectedResult && item.evidence_ref).map(item =>
         <DevOpsInvestigationReport key={`${scope.tenant_id}:${productId}:${projectId}:${item.result_id}:${item.revision}`}
           productId={productId} projectId={projectId} scope={scope} result={item} onAccessDenied={reportAccessDenied} />)}
@@ -628,7 +669,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       {publication && <p>Context publication {publication.publication_id}: {publication.state}.{' '}
         {['retry_wait', 'unavailable'].includes(publication.state) && <button type="button" disabled={busy} onClick={() => void retryPublication()}>Retry publication</button>}
       </p>}
-    </div>}
+    </section>}
     {detail && <ServiceDisclosure title="Native events and evidence" hint="Inspect event records and advanced verification">
       <p>Native-origin events: {events.length || 'none observed'}.</p>
       <ul>{events.map(item => <li key={item.event_id}>{item.event_id}: {item.state} (native event){item.result_ref ? `; result ${item.result_ref.record_id}` : ''}</li>)}</ul>
@@ -638,7 +679,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   </>;
   const sections = { status, setup, capabilities, runs: runControls, results: resultReadback };
   if (children) return children(sections);
-  return <section aria-label="DevOps operations" className="blueprint-card product-card space-y-4">
+  return <section aria-label="DevOps operations" className="devops-workspace devops-panel space-y-4">
     <h2>DevOps operations</h2>
     {status}
     <section aria-label="DevOps setup">{setup}</section>

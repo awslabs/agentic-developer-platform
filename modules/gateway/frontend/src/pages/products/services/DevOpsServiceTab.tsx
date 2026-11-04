@@ -1,3 +1,4 @@
+import { DevOpsBadge } from './DevOpsPresentation';
 import L5OwnerConsent from './L5OwnerConsent';
 import DevOpsActivationSetup from './DevOpsActivationSetup';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -96,15 +97,15 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
     event.preventDefault();
     if (!options || saving || loading || revoked || stale) return;
     const host = options.connections[Number(hosting)];
-    let policy: RecordReference;
+    let policy: RecordReference | undefined;
     try {
-      policy = JSON.parse(accessPolicy) as RecordReference;
-      if (!policy || !scoped(policy, tenantId, projectId) || !['record_type', 'record_id', 'record_revision', 'source_connection_id'].every(field =>
-        typeof policy[field as keyof RecordReference] === 'string' && policy[field as keyof RecordReference])) throw new Error();
+      policy = accessPolicy.trim() && accessPolicy.trim() !== '{}' ? JSON.parse(accessPolicy) as RecordReference : undefined;
+      if (policy && ( !scoped(policy, tenantId, projectId) || !['record_type', 'record_id', 'record_revision', 'source_connection_id'].every(field =>
+        typeof policy![field as keyof RecordReference] === 'string' && policy![field as keyof RecordReference]))) throw new Error();
     } catch {
       setError('Choose a revisioned access policy reference from this project.'); return;
     }
-    if (!host || !policy || !region.trim() || !capabilities.length || (spaceMode === 'adopt' && !existingSpace.trim())) {
+    if (!host || configuration?.value.settings.enabled && !policy || !region.trim() || !capabilities.length || (spaceMode === 'adopt' && !existingSpace.trim())) {
       setError('Choose capabilities, hosting connection, access policy, Region and space before saving.'); return;
     }
     const selectedSources = options.sources.filter((_, index) => sources.includes(String(index)));
@@ -124,7 +125,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       setError('Accounts and integrations must each be JSON arrays of explicit, scoped selections.'); return;
     }
     const devops: DevOpsSettings['devops'] = {
-      ...(configuration?.value.settings.devops ?? {}), hosting_connection_ref: host, access_policy_ref: policy,
+      ...(configuration?.value.settings.devops ?? {}), hosting_connection_ref: host, ...(policy ? { access_policy_ref: policy } : {}),
       region: region.trim(), space_mode: spaceMode, ...(spaceMode === 'adopt' ? { existing_space_id: existingSpace.trim() } : { existing_space_id: undefined }),
       accounts: selectedAccounts, integrations: selectedIntegrations, authentication_mode: 'scoped_iam_federation',
       permitted_native_actions: configuration?.value.settings.devops.permitted_native_actions ?? [],
@@ -168,6 +169,12 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
 
         <button type="button" onClick={() => { if (!stale || window.confirm("Refreshing discards local DevOps edits. Review the current revision before saving again.")) void load(); }} disabled={loading || saving}>Refresh DevOps configuration</button>
         {configuration && <>
+          <section className="devops-panel" aria-label="DevOps setup overview">
+            <div className="devops-panel-heading"><div><h3>Investigate your application</h3><p>Connect the saved environment, choose a workload, then ask the agent a question.</p></div><DevOpsBadge value={configuration.value.settings.enabled ? 'enabled' : 'setup required'} /></div>
+            <dl className="devops-summary"><div><dt>Region</dt><dd>{configuration.value.settings.devops.region || 'Choose a region'}</dd></div>
+              <div><dt>Environment</dt><dd>{configuration.value.settings.source_refs.length ? `${configuration.value.settings.source_refs.length} saved environment${configuration.value.settings.source_refs.length === 1 ? '' : 's'}` : 'Choose an environment'}</dd></div>
+              <div><dt>Investigation</dt><dd>{configuration.value.settings.enabled ? 'Manual runs enabled' : 'Finish workload setup'}</dd></div></dl>
+          </section>
           <ProfileSetupSummary configuration={configuration.value} productId={productId} projectId={projectId} />
           <ServiceDisclosure title="Configuration status" hint="Saved state, overrides and setup diagnostics">
           <p>Configuration: {configuration.value.state}; handoff: {configuration.value.handoff_state}. Binding checks determine actual readiness.</p>
@@ -178,11 +185,11 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
         </>}
         {options && !revoked && <>
           <ServiceDisclosure title="Edit DevOps setup" hint="Hosting, region, space and access policy" open={!configuration || Boolean(error)}>
-          <h3>Service settings</h3>
+          <h3>Connection and environment</h3>
           <p className="product-muted">Select the hosting and space for DevOps. The saved Product environments are reused unless you change them below.</p>
-          <label className="block">Hosting AWS connection <select value={hosting} onChange={event => setHosting(event.target.value)}><option value="-1">Choose connection</option>{options.connections.map((ref, index) => <option key={index} value={index}>{label(ref)}</option>)}</select></label>
+          <div className="devops-form-grid"><label className="block">Hosting AWS connection <select value={hosting} onChange={event => setHosting(event.target.value)}><option value="-1">Choose connection</option>{options.connections.map((ref, index) => <option key={index} value={index}>{label(ref)}</option>)}</select></label>
           <label className="block">AWS Region <input value={region} onChange={event => setRegion(event.target.value)} placeholder="Select a project Region" list="devops-regions" /></label>
-          <datalist id="devops-regions">{options.regions.map(value => <option key={value} value={value} />)}</datalist>
+          <datalist id="devops-regions">{options.regions.map(value => <option key={value} value={value} />)}</datalist></div>
           <label className="block">Space mode <select value={spaceMode} onChange={event => setSpaceMode(event.target.value as 'create' | 'adopt')}><option value="create">Create a scoped space later</option><option value="adopt">Adopt an existing scoped space</option></select></label>
           {spaceMode === 'adopt' && <label className="block">Existing space ID <input value={existingSpace} onChange={event => setExistingSpace(event.target.value)} /></label>}
           <ServiceDisclosure title="Change Product environments" hint="Overrides the saved environment selection">
@@ -190,8 +197,8 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
           </ServiceDisclosure>
           <label className="block">Reason for explicit Region or environment override <input value={reason} onChange={event => setReason(event.target.value)} /></label>
           <details>
-            <summary>Access policy and accounts — required for setup</summary>
-            <p>Use revisioned references from this project for its access policy, accounts and workloads. Investigation requires an account, selected environment, authorized resources and telemetry.</p>
+            <summary>Advanced account and access settings</summary>
+            <p>Workload verification provides the access policy before activation. You can save a disabled connection draft first. Inspect or edit exact references here when needed.</p>
             <label className="block">Project access policy reference (revisioned JSON) <textarea value={accessPolicy} onChange={event => setAccessPolicy(event.target.value)} /></label>
             <label className="block">Accounts and workload references (JSON array) <textarea value={accounts} onChange={event => setAccounts(event.target.value)} /></label>
           </details>
@@ -201,7 +208,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
         </>}
         <L5OwnerConsent service="devops" productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={loading || saving || stale || revoked} />
         <ServiceDisclosure title="Provider connection" hint="Create or connect a DevOps space">{operations?.setup}</ServiceDisclosure>
-        <ServiceDisclosure title="Investigation resources and limits" hint="Verify access, set a budget and activate Investigation">
+        <ServiceDisclosure title="Investigation resources and limits" hint="Select a workload and its logs, then enable manual runs">
         {configuration && <DevOpsActivationSetup productId={productId} projectId={projectId} configuration={configuration}
           disabled={loading || saving || stale || revoked} onActivated={(current, confirmedRevision) => {
             setConfiguration(current); setStale(true);
@@ -228,16 +235,16 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
         {operations?.capabilities}
       </ServiceSection>
     </form>
-    <ServiceSection service="devops" step="runs" description="Start work, review run history, and check prevention scheduling.">
+    <ServiceSection service="devops" step="runs" description="Ask a question about the saved workload and follow the investigation.">
       {operations?.runs ?? <p>Save the DevOps configuration and check a provider binding before starting work.</p>}
       <ScheduleAvailability service="devops" />
     </ServiceSection>
-    <ServiceSection service="devops" step="results" description="Review observed outcomes, findings, publications and supporting evidence.">
+    <ServiceSection service="devops" step="results" description="Read the investigation summary, evidence and recommended next steps.">
       {operations?.results ?? <p>Results and evidence will appear here when an accessible configuration has observed work.</p>}
     </ServiceSection>
   </ServiceJourney>;
 
-  return <section aria-label="DevOps configuration" className="space-y-4">
+  return <section aria-label="DevOps configuration" className="devops-workspace space-y-4">
     <span className="sr-only">Product {productId} · Project {projectId}.</span>
     {configuration && !revoked
       ? <DevOpsOperations productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied}>{journey}</DevOpsOperations>

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { apiClient } from '@/services/api';
@@ -58,6 +58,41 @@ describe('DevOps operations', () => {
     vi.mocked(launchDevOpsBrowser).mockRejectedValue({ status: 403 });
   });
 
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('refreshes a running investigation and shows its completed result without another submission', async () => {
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    await screen.findByRole('listitem', { name: /Run run-one: admitted/ });
+    vi.useFakeTimers();
+    vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [{ ...run, state: 'running', revision: 2 }] } as never);
+    // The initial timer uses the real clock; refresh rebuilds the polling lifecycle on the fake clock.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh DevOps readback' })); });
+    vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [{ ...run, state: 'succeeded', revision: 3 }] } as never);
+    vi.mocked(listDevOpsResults).mockResolvedValue({ items: [{ ...result, provider_outcome: 'completed' }] } as never);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(screen.getByRole('listitem', { name: /Run run-one: succeeded/ })).toHaveTextContent('succeeded');
+    expect(screen.getByRole('listitem', { name: /Result result-one:/ })).toHaveTextContent('completed');
+    expect(screen.queryByText('Updating automatically')).not.toBeInTheDocument();
+    expect(submitDevOpsRun).not.toHaveBeenCalled();
+  });
+
+  it('keeps confirmed progress after a transient failure and clears it on revoked access', async () => {
+    const denied = vi.fn();
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={denied} />);
+    await screen.findByRole('listitem', { name: /Run run-one: admitted/ });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh DevOps readback' })); });
+    vi.mocked(listDevOpsRuns).mockRejectedValueOnce({ status: 503 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(screen.getByRole('listitem', { name: /Run run-one: admitted/ })).toBeInTheDocument();
+    expect(screen.getByText(/Showing the last confirmed status/)).toBeInTheDocument();
+    vi.mocked(listDevOpsRuns).mockRejectedValueOnce({ status: 403 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(screen.queryByRole('listitem', { name: /Run run-one:|Result result-one:/ })).not.toBeInTheDocument();
+    expect(denied).toHaveBeenCalledOnce();
+    expect(submitDevOpsRun).not.toHaveBeenCalled();
+  });
+
   async function selectBinding(check = true) {
     const option = await screen.findByRole('option', { name: 'binding-one (ready)' });
     await userEvent.selectOptions(screen.getByLabelText('Existing DevOps bindings'), option);
@@ -77,7 +112,7 @@ describe('DevOps operations', () => {
     expect(screen.getByText(/resource_access; observation only/)).toBeInTheDocument();
     expect(screen.getByText(/native_prevention; observation only/)).toBeInTheDocument();
     expect(screen.getByText(/investigation: blocked; stale or unverified/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
   });
 
@@ -122,13 +157,13 @@ describe('DevOps operations', () => {
     await selectBinding(false);
     expect(checkInvestigationReadiness).not.toHaveBeenCalled();
     expect(getDevOpsPrevention).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Check Investigation readiness' }));
     expect(checkInvestigationReadiness).toHaveBeenCalledWith('product-one', 'project-one');
-    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
     resolveReadiness(investigation());
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeEnabled());
-    expect(screen.getByText(/Submission still rechecks consent, resources and budget/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start investigation' })).toBeEnabled());
+    expect(screen.getByText(/Submission rechecks consent, resources and run limits/)).toBeInTheDocument();
     expect(onAccessDenied).not.toHaveBeenCalled();
   });
 
@@ -138,7 +173,7 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={preventionConfiguration} onAccessDenied={onAccessDenied} />);
     await selectBinding();
     expect(screen.getByText(/Prevention status is unavailable/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'pause prevention' })).not.toBeInTheDocument();
     expect(onAccessDenied).not.toHaveBeenCalled();
   });
@@ -156,7 +191,7 @@ describe('DevOps operations', () => {
     expect(screen.getByLabelText('Selected Investigation resources')).toHaveTextContent('verified-lambda');
     expect(screen.getByLabelText('Selected Investigation resources')).toHaveTextContent('verified-log-group');
     expect(submitDevOpsRun).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', { name: 'Submit DevOps run' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Start investigation' }));
     expect(submitDevOpsRun).toHaveBeenCalledWith('product-one', 'project-one', {
       service_id: 'devops', configuration_revision: 4, binding_id: 'binding-one', capability: 'investigation',
       devops_input: { kind: 'investigation', question: 'Why did this Lambda fail?', resource_refs: [resource], telemetry_refs: [telemetry] },
@@ -178,7 +213,7 @@ describe('DevOps operations', () => {
   it.each([
     ['delegation_denied', 'The Product owner must review and grant execution consent'],
     ['resource_readback_expired', 'Read the verified workload references in Setup'],
-    ['execution_policy_unavailable', 'Review the saved Investigation limits'],
+    ['execution_policy_unavailable', 'Review the saved investigation time limits'],
     ['work_queue_unavailable', 'Ask the platform administrator to restore the DevOps worker'],
     ['integration_not_ready', 'Review the selected integration and its current provider access in Setup'],
   ])('shows an action for readiness gap %s', async (code, action) => {
@@ -186,7 +221,7 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding();
     expect(screen.getByText(new RegExp(action))).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
     expect(submitDevOpsRun).not.toHaveBeenCalled();
   });
 
@@ -200,17 +235,17 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding();
     expect(screen.getByRole('alert')).toHaveTextContent('readiness could not be confirmed');
-    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
   });
 
   it('invalidates a successful readiness check when its next check fails', async () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding();
-    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeEnabled();
     vi.mocked(checkInvestigationReadiness).mockRejectedValueOnce({ status: 409, detail: { code: 'resource_readback_expired' } });
     await userEvent.click(screen.getByRole('button', { name: 'Check Investigation readiness' }));
     expect(screen.getByRole('alert')).toHaveTextContent('Read the verified workload references in Setup');
-    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
   });
 
   it('preserves an investigation draft and explains consent revoked after readiness', async () => {
@@ -220,10 +255,10 @@ describe('DevOps operations', () => {
     await selectBinding();
     const value = JSON.stringify({ kind: 'investigation', question: 'Keep this question', resource_refs: [reference], telemetry_refs: [] });
     fireEvent.change(screen.getByLabelText('Typed run input (JSON)'), { target: { value } });
-    await userEvent.click(screen.getByRole('button', { name: 'Submit DevOps run' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Start investigation' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The Product owner must review and grant execution consent');
     expect(screen.getByLabelText('Typed run input (JSON)')).toHaveValue(value);
-    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
     expect(onAccessDenied).not.toHaveBeenCalled();
   });
 
@@ -242,7 +277,7 @@ describe('DevOps operations', () => {
     }, '"binding-two"', expect.any(String)));
     await selectBinding();
     fireEvent.change(screen.getByLabelText('Typed run input (JSON)'), { target: { value: JSON.stringify({ kind: 'investigation', question: 'Check this workload', resource_refs: [reference], telemetry_refs: [] }) } });
-    await userEvent.click(screen.getByRole('button', { name: 'Submit DevOps run' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Start investigation' }));
     await waitFor(() => expect(submitDevOpsRun).toHaveBeenCalledWith('product-one', 'project-one', {
       service_id: 'devops', configuration_revision: 4, binding_id: 'binding-one', capability: 'investigation',
       devops_input: { kind: 'investigation', question: 'Check this workload', resource_refs: [reference], telemetry_refs: [] },
@@ -257,14 +292,14 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding(false);
     expect(screen.getByRole('button', { name: 'Open native DevOps UI' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
     expect(launchDevOpsBrowser).not.toHaveBeenCalled();
     expect(screen.queryByText(/SigninToken/)).not.toBeInTheDocument();
   });
 
   it('shows results, native origin, finding and publication readback without claiming completion', async () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
-    await screen.findByText(/Result result-one: partial coverage; origin native/);
+    await screen.findByRole('listitem', { name: /Result result-one: partial coverage; origin native/ });
     await userEvent.click(screen.getByRole('button', { name: 'View result' }));
     expect(await screen.findByText(/Needs review: candidate/)).toBeInTheDocument();
     expect(screen.getByText(/Context publication publication-one: retry_wait/)).toBeInTheDocument();
@@ -311,14 +346,14 @@ describe('DevOps operations', () => {
     vi.mocked(listDevOpsResults).mockResolvedValue({ items: [] } as never);
     vi.mocked(listDevOpsRuns).mockResolvedValue({ items: [{ ...run, scope: next.value.scope, state: 'running' }] } as never);
     rerender(<DevOpsOperations productId="product-one" projectId="project-two" configuration={next} onAccessDenied={onAccessDenied} />);
-    await screen.findByText(/Run run-one: running/);
+    await screen.findByRole('listitem', { name: /Run run-one: running/ });
     await act(async () => {
       if (outcome === 'success') resolve({ value: { ...run, state: 'succeeded', revision: 2 }, etag: '"2"' } as never);
       else reject({ status: 403 });
       await pending.catch(() => undefined);
     });
-    expect(screen.getByText(/Run run-one: running/)).toBeInTheDocument();
-    expect(screen.queryByText(/Run run-one: succeeded/)).not.toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: /Run run-one: running/ })).toBeInTheDocument();
+    expect(screen.queryByRole('listitem', { name: /Run run-one: succeeded/ })).not.toBeInTheDocument();
     expect(onAccessDenied).not.toHaveBeenCalled();
   });
 
@@ -351,10 +386,10 @@ describe('DevOps operations', () => {
     const results = within(screen.getByRole('region', { name: 'DevOps results' }));
     expect(setup.getByRole('button', { name: 'Check binding' })).toBeInTheDocument();
     expect(capabilities.getByText(/investigation: ready/)).toBeInTheDocument();
-    expect(runs.getByText(/Run run-one: admitted/)).toBeInTheDocument();
-    expect(results.getByText(/Result result-one: partial coverage/)).toBeInTheDocument();
+    expect(runs.getByRole('listitem', { name: /Run run-one: admitted/ })).toBeInTheDocument();
+    expect(results.getByRole('listitem', { name: /Result result-one: partial coverage/ })).toBeInTheDocument();
     expect(results.getByText(/event-one: reconciled/)).toBeInTheDocument();
-    expect(setup.queryByRole('button', { name: 'Submit DevOps run' })).not.toBeInTheDocument();
+    expect(setup.queryByRole('button', { name: 'Start investigation' })).not.toBeInTheDocument();
     await userEvent.click(runs.getByText('Advanced run settings'));
     const input = runs.getByLabelText('Typed run input (JSON)');
     fireEvent.change(input, { target: { value: '{"kind":"investigation","question":"Preserve this draft"}' } });
@@ -375,11 +410,11 @@ describe('DevOps operations', () => {
     expect(screen.getByRole('button', { name: 'enable prevention' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'resume prevention' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Run capability'), { target: { value: 'release_verification' } });
-    const submit = screen.getByRole('button', { name: 'Submit DevOps run' });
+    const submit = screen.getByRole('button', { name: 'Start investigation' });
     expect(submit).toBeDisabled();
     await userEvent.click(submit);
     expect(submitDevOpsRun).not.toHaveBeenCalled();
-    expect(screen.getByText(/Result result-one: partial coverage/)).toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: /Result result-one: partial coverage/ })).toBeInTheDocument();
   });
 
 
@@ -393,7 +428,7 @@ describe('DevOps operations', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('current owner authorization for this exact saved configuration');
     expect(onAccessDenied).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Retry original receipt' })).not.toBeInTheDocument();
-    expect(screen.getByText(/Result result-one: partial coverage/)).toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: /Result result-one: partial coverage/ })).toBeInTheDocument();
   });
 
   it('does not request new-space setup for an active configuration or a draft with enabled integrations', async () => {
@@ -424,7 +459,7 @@ describe('DevOps operations', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Refresh DevOps readback' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('readback is unavailable');
     expect(screen.getByRole('button', { name: 'Create provider binding' })).toBeDisabled();
-    expect(screen.queryByText(/Result result-one: partial/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('listitem', { name: /Result result-one: partial/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Binding binding-one: ready/)).not.toBeInTheDocument();
     expect(submitDevOpsRun).not.toHaveBeenCalled();
   });
@@ -468,11 +503,11 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding(); await attachEvidence('run_submission');
     fireEvent.change(screen.getByLabelText('Typed run input (JSON)'), { target: { value: JSON.stringify({ kind: 'investigation', question: 'Check this workload', resource_refs: [reference], telemetry_refs: [] }) } });
-    await userEvent.click(screen.getByRole('button', { name: 'Submit DevOps run' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Start investigation' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Do not repeat an uncertain UI submission');
     expect(submitDevOpsRun).toHaveBeenCalledWith('product-one', 'project-one', expect.any(Object), 'original-ui-receipt-0001', 'challenge-original');
     expect(screen.queryByRole('button', { name: 'Retry original receipt' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Submit DevOps run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
     expect(submitDevOpsRun).toHaveBeenCalledTimes(1);
   });
 
@@ -515,18 +550,18 @@ describe('DevOps operations', () => {
     vi.mocked(getDevOpsRun).mockResolvedValue({ value: { ...run, revision: 3, state: 'running' } } as never);
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Refresh run' }));
-    await screen.findByText(/Run run-one: running/);
+    await screen.findByRole('listitem', { name: /Run run-one: running/ });
     await userEvent.click(screen.getByRole('button', { name: 'View result' }));
-    await screen.findByText(/Result result-one: 1 findings/);
+    await screen.findByRole('region', { name: /Result result-one: 1 findings/ });
     await userEvent.click(screen.getByRole('button', { name: 'Load more DevOps runs' }));
     await userEvent.click(screen.getByRole('button', { name: 'Load more DevOps results' }));
-    await screen.findByText(/Run run-two:/);
-    await screen.findByText(/Result result-two:/);
+    await screen.findByRole('listitem', { name: /Run run-two:/ });
+    await screen.findByRole('listitem', { name: /Result result-two:/ });
     expect(listDevOpsRuns).toHaveBeenLastCalledWith('product-one', 'project-one', 'run-page');
     expect(listDevOpsResults).toHaveBeenLastCalledWith('product-one', 'project-one', 'result-page');
-    expect(screen.getAllByText(/Run run-one:/)).toHaveLength(1);
-    expect(screen.getByText(/Run run-one: running/)).toBeInTheDocument();
-    expect(screen.getByText(/Result result-one: 1 findings/)).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem', { name: /Run run-one:/ })).toHaveLength(1);
+    expect(screen.getByRole('listitem', { name: /Run run-one: running/ })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /Result result-one: 1 findings/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Load more DevOps/ })).not.toBeInTheDocument();
   });
 
@@ -537,7 +572,7 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Load more DevOps findings' }));
-    await screen.findByText(/Result result-one: 2 findings/);
+    await screen.findByRole('region', { name: /Result result-one: 2 findings/ });
     expect(listDevOpsFindings).toHaveBeenLastCalledWith('product-one', 'project-one', 'result-one', 'finding-page');
     expect(screen.getAllByText('First finding: candidate')).toHaveLength(1);
     expect(screen.getByText(/Context publication publication-one: retry_wait/)).toBeInTheDocument();
@@ -551,13 +586,13 @@ describe('DevOps operations', () => {
     vi.mocked(listDevOpsFindings).mockResolvedValue({ items: [], next_cursor: 'finding-page' } as never);
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
     await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
-    await screen.findByText(/Result result-one: 0 findings/);
+    await screen.findByRole('region', { name: /Result result-one: 0 findings/ });
     const list = kind === 'runs' ? listDevOpsRuns : kind === 'results' ? listDevOpsResults : listDevOpsFindings;
     vi.mocked(list).mockRejectedValueOnce({ status: 404 });
     await userEvent.click(screen.getByRole('button', { name: `Load more DevOps ${kind}` }));
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText(/Run run-one:/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Result result-one:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('listitem', { name: /Run run-one:/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('listitem', { name: /Result result-one:/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Load more DevOps/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Refresh DevOps readback' })).toBeEnabled();
   });
@@ -572,7 +607,7 @@ describe('DevOps operations', () => {
       .mockResolvedValueOnce({ items: [{ finding_id: 'foreign', claim: 'Foreign finding', source_refs: [{ ...reference, project_id: 'other' }] }] } as never);
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
     await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
-    await screen.findByText(/Result result-one: 0 findings/);
+    await screen.findByRole('region', { name: /Result result-one: 0 findings/ });
     await userEvent.click(screen.getByRole('button', { name: `Load more DevOps ${kind}` }));
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(/Foreign finding/)).not.toBeInTheDocument();
@@ -592,14 +627,14 @@ describe('DevOps operations', () => {
     await userEvent.click(screen.getAllByRole('button', { name: 'View result' })[0]);
     await userEvent.click(await screen.findByRole('button', { name: 'Load more DevOps findings' }));
     await userEvent.click(screen.getAllByRole('button', { name: 'View result' })[1]);
-    await screen.findByText(/Result result-two: 0 findings/);
+    await screen.findByRole('region', { name: /Result result-two: 0 findings/ });
     await act(async () => {
       if (outcome === 'denied') reject({ status: 403 });
       else finish({ items: [{ finding_id: 'stale', claim: 'Stale finding', source_refs: [] }] } as never);
     });
     expect(onAccessDenied).not.toHaveBeenCalled();
     expect(screen.queryByText(/Stale finding/)).not.toBeInTheDocument();
-    expect(screen.getByText(/Result result-two: 0 findings/)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /Result result-two: 0 findings/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Load more DevOps findings' })).toBeEnabled();
   });
 
@@ -613,14 +648,14 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Load more DevOps runs' }));
     await userEvent.click(screen.getByRole('button', { name: 'Refresh DevOps readback' }));
-    await screen.findByText(/Run current-run:/);
+    await screen.findByRole('listitem', { name: /Run current-run:/ });
     await act(async () => {
       if (outcome === 'denied') reject({ status: 403 });
       else finish({ items: [{ ...run, run_id: 'stale-run' }], next_cursor: 'stale-next' } as never);
     });
     expect(onAccessDenied).not.toHaveBeenCalled();
-    expect(screen.queryByText(/Run stale-run:/)).not.toBeInTheDocument();
-    expect(screen.getByText(/Run current-run:/)).toBeInTheDocument();
+    expect(screen.queryByRole('listitem', { name: /Run stale-run:/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: /Run current-run:/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Load more DevOps runs' })).not.toBeInTheDocument();
   });
 
@@ -633,7 +668,7 @@ describe('DevOps operations', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Retained findings and report access remain below');
     expect(screen.getByRole('button', { name: 'Read investigation report' })).toBeEnabled();
     expect(readDevOpsInvestigationReport).not.toHaveBeenCalled();
-    expect(screen.getByText(/Result result-one: 0 findings/)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /Result result-one: 0 findings/ })).toBeInTheDocument();
   });
 
   it('clears all private DevOps readbacks when the report loses authority', async () => {
@@ -644,7 +679,7 @@ describe('DevOps operations', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Read investigation report' }));
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText(/Run run-one:|Result result-one:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('listitem', { name: /Run run-one:|Result result-one:/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Read investigation report' })).not.toBeInTheDocument();
   });
 

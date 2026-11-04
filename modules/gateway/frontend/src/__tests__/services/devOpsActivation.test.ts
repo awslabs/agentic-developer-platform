@@ -90,7 +90,7 @@ describe('resource verification and activation contracts', () => {
     expect(() => buildActivation(configuration, binding, resources, policy, limits, Date.parse(policy.document.resource_observation.expires_at))).toThrow(/fresh verified resources/);
     expect(() => buildActivation(configuration, { ...binding, generation: 3 }, resources, policy, limits, now)).toThrow();
     expect(() => buildActivation(configuration, binding, { ...resources, resource_refs: [{ ...resources.resource_refs[0], project_id: 'other' }] }, policy, limits, now)).toThrow();
-    for (const changes of [{ maxCost: 'Infinity' }, { maxCost: '0' }, { deadline: 3601 }, { polls: 61 }, { budgetPolicy: {} }]) {
+    for (const changes of [{ maxCost: 'Infinity' }, { maxCost: '0' }, { deadline: 3601 }, { polls: 61 }]) {
       expect(() => buildActivation(configuration, binding, resources, policy, { ...limits, ...changes }, now)).toThrow(/Set a classification/);
     }
   });

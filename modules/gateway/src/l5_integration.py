@@ -1801,7 +1801,7 @@ class GatewayConfigurationBackend:
             not cost.is_finite()
             or cost <= 0
             or limits.get("currency") != "USD"
-            or not limits.get("policy_ref")
+            or (not limits.get("policy_ref") and not (trigger.get("kind") == "manual" and trigger.get("capability") == "investigation"))
             or not isinstance(limits.get("deadline_seconds"), int)
             or not 60 <= limits["deadline_seconds"] <= 86400
         ):
@@ -1919,6 +1919,14 @@ class GatewayConfigurationBackend:
         reserved = Decimal(0)
         for run in existing:
             admission = run.admission
+            # Manual investigations carry a planning estimate, not a budget reservation.
+            if (
+                run.service_id == "devops"
+                and (run.input or {}).get("capability") == "investigation"
+                and isinstance(admission, dict)
+                and admission.get("causal_origin") == "manual"
+            ):
+                continue
             try:
                 admitted_at = datetime.fromisoformat(admission["admitted_at"].replace("Z", "+00:00"))
                 if admission["limits"]["policy_ref"]["record_id"] == budget.id and admitted_at.date() >= start:

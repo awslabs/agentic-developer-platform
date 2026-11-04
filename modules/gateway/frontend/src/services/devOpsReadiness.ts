@@ -26,7 +26,7 @@ export function investigationGapAction(code: string) {
   if (code === 'delegation_scope_changed') return 'The saved configuration, binding or verified resources changed. Refresh the resource readback in Setup, then ask the Product owner to review and renew execution consent.';
   if (/delegation|execution_scope|consent/.test(code)) return 'The Product owner must review and grant execution consent for this saved revision and binding in Setup.';
   if (/resource|access_policy|source/.test(code)) return 'Read the verified workload references in Setup. If their evidence expired or changed, verify the selected resource access again.';
-  if (/policy|budget|limit/.test(code)) return 'Review the saved Investigation limits and existing hard organization budget policy before checking again.';
+  if (/policy|budget|limit/.test(code)) return 'Review the saved investigation time limits and workload access policy before checking again.';
   if (/queue|provider|runtime/.test(code)) return 'Ask the platform administrator to restore the DevOps worker and its required runtime configuration, then check again.';
   if (/connection|credential/.test(code)) return 'Verify the selected AWS connection and its current revision, then refresh the binding.';
   if (/trigger/.test(code)) return 'Review the enabled manual Investigation trigger for this binding and its exact resources in Setup.';

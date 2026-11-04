@@ -328,7 +328,8 @@ async def activation_settings(db, setup, operation):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("api_setup", ["create", "adopt"], indirect=True)
-async def test_real_api_draft_setup_activation_and_new_owner_consent(test_client, db_session, api_setup):
+@pytest.mark.parametrize("budget_mode", ["missing", "exhausted", "soft"])
+async def test_real_api_draft_setup_activation_and_new_owner_consent(test_client, db_session, api_setup, budget_mode):
     setup = api_setup
     grant_view, operation = await complete_setup(test_client, setup)
     grant = await db_session.get(CredentialServiceDelegation, grant_view["delegation_id"], populate_existing=True)
@@ -338,6 +339,15 @@ async def test_real_api_draft_setup_activation_and_new_owner_consent(test_client
         assert "setup_action" not in grant.execution_scope and "native_resource_ref" not in grant.execution_scope
     assert not await current_execution_scope(db_session, grant)
     settings = await activation_settings(db_session, setup, operation)
+    budget = await db_session.get(BudgetConfig, settings["limits"]["policy_ref"]["record_id"])
+    if budget_mode == "missing":
+        await db_session.delete(budget)
+        settings["limits"].pop("policy_ref")
+    elif budget_mode == "exhausted":
+        budget.budget_amount_usd = Decimal("0")
+    else:
+        budget.enforcement_mode = "soft"
+    await db_session.commit()
     setup.native.reset_mock()
     activated = await test_client.put(
         setup.path + "/configuration",
@@ -387,7 +397,7 @@ async def test_real_api_draft_setup_activation_and_new_owner_consent(test_client
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "change",
-    ["stale_goal", "enabled_goal", "setup_failed", "foreign_environment", "unlimited", "integration", "native_ui", "soft_budget", "empty_resources"],
+    ["stale_goal", "enabled_goal", "setup_failed", "foreign_environment", "unlimited", "integration", "native_ui", "empty_resources"],
 )
 async def test_activation_fails_closed_without_provider_effects(test_client, db_session, api_setup, change):
     setup = api_setup
@@ -411,9 +421,6 @@ async def test_activation_fails_closed_without_provider_effects(test_client, db_
     elif change == "empty_resources":
         settings["devops"]["trigger_policies"][0]["resource_refs"] = []
         settings["devops"]["accounts"][0]["environments"][0]["resource_refs"] = []
-    elif change == "soft_budget":
-        budget = await db_session.get(BudgetConfig, settings["limits"]["policy_ref"]["record_id"])
-        budget.enforcement_mode = "soft"
     await db_session.commit()
     setup.native.reset_mock()
     response = await test_client.put(
