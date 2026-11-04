@@ -586,7 +586,7 @@ describe('DevOps operations', () => {
     vi.mocked(listDevOpsFindings).mockResolvedValue({ items: [], next_cursor: 'finding-page' } as never);
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
     await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
-    await screen.findByRole('region', { name: /Result result-one: 0 findings/ });
+    await screen.findByRole('region', { name: /^Result result-one$/ });
     const list = kind === 'runs' ? listDevOpsRuns : kind === 'results' ? listDevOpsResults : listDevOpsFindings;
     vi.mocked(list).mockRejectedValueOnce({ status: 404 });
     await userEvent.click(screen.getByRole('button', { name: `Load more DevOps ${kind}` }));
@@ -607,7 +607,7 @@ describe('DevOps operations', () => {
       .mockResolvedValueOnce({ items: [{ finding_id: 'foreign', claim: 'Foreign finding', source_refs: [{ ...reference, project_id: 'other' }] }] } as never);
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
     await userEvent.click(await screen.findByRole('button', { name: 'View result' }));
-    await screen.findByRole('region', { name: /Result result-one: 0 findings/ });
+    await screen.findByRole('region', { name: /^Result result-one$/ });
     await userEvent.click(screen.getByRole('button', { name: `Load more DevOps ${kind}` }));
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(/Foreign finding/)).not.toBeInTheDocument();
@@ -627,14 +627,14 @@ describe('DevOps operations', () => {
     await userEvent.click(screen.getAllByRole('button', { name: 'View result' })[0]);
     await userEvent.click(await screen.findByRole('button', { name: 'Load more DevOps findings' }));
     await userEvent.click(screen.getAllByRole('button', { name: 'View result' })[1]);
-    await screen.findByRole('region', { name: /Result result-two: 0 findings/ });
+    await screen.findByRole('region', { name: /^Result result-two$/ });
     await act(async () => {
       if (outcome === 'denied') reject({ status: 403 });
       else finish({ items: [{ finding_id: 'stale', claim: 'Stale finding', source_refs: [] }] } as never);
     });
     expect(onAccessDenied).not.toHaveBeenCalled();
     expect(screen.queryByText(/Stale finding/)).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: /Result result-two: 0 findings/ })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /^Result result-two$/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Load more DevOps findings' })).toBeEnabled();
   });
 
@@ -668,7 +668,7 @@ describe('DevOps operations', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Retained findings and report access remain below');
     expect(screen.getByRole('button', { name: 'Read investigation report' })).toBeEnabled();
     expect(readDevOpsInvestigationReport).not.toHaveBeenCalled();
-    expect(screen.getByRole('region', { name: /Result result-one: 0 findings/ })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /^Result result-one$/ })).toBeInTheDocument();
   });
 
   it('clears all private DevOps readbacks when the report loses authority', async () => {

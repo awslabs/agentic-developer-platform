@@ -1047,7 +1047,7 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "threat_model"
         else _wa_session_policy(binding, run, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "well_architected"
-        else devops_run_policy(binding, run, expires_at)
+        else devops_run_policy(binding, run, expires_at, work_kind=work.kind)
         if selected["record_type"] == "credential" and run.service_id == "devops"
         else _finops_session_policy(version.settings.get("finops") or {}, binding.provider_identity["account_id"], expires_at)
         if selected["record_type"] == "credential" and run.service_id == "finops"

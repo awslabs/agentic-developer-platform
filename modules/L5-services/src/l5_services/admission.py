@@ -548,7 +548,12 @@ async def admit_run(
     run = Run(
         tenant_id=tenant_id, run_id=run_id, product_id=product_id, project_id=project_id, service_id=service_id,
         configuration_id=verified["configuration_id"], configuration_revision=verified["configuration_revision"],
-        binding_id=verified["binding_id"], trigger_id=verified["trigger"]["trigger_id"],
+        # Activation permits one manual investigation trigger without requiring
+        # callers to manufacture an internal identifier. Keep this default local
+        # to persistence so existing admission preparations remain replayable.
+        binding_id=verified["binding_id"],
+        trigger_id=(verified["trigger"].get("trigger_id") or "manual-investigation")
+        if manual_investigation else verified["trigger"]["trigger_id"],
         binding_generation=verified["binding_generation"],
         input=run_input, admission=admission, deadline_at=deadline, retry_of=retry_of,
         capture_limits={"max_bytes": verified["max_bytes"], "max_files": verified["max_files"]},

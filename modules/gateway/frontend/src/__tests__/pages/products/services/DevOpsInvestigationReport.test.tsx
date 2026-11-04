@@ -11,13 +11,13 @@ const base = '/v1/products/product/projects/project/services/devops';
 const fetchMock = vi.fn();
 const onAccessDenied = vi.fn();
 
-function fixture(origin: 'adp_submitted' | 'native' = 'adp_submitted', description = 'Investigate the timeout change') {
+function fixture(origin: 'adp_submitted' | 'native' = 'adp_submitted', description = 'Investigate the timeout change', journal?: Record<string, unknown>[]) {
   const native = { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'connection', record_type: 'devops_execution',
     record_id: 'execution', record_revision: origin === 'native' ? 'execution' : 'task' };
   const task = { agentSpaceId: 'space', executionId: 'execution', taskId: 'task', status: 'COMPLETED', description };
   const evidence = origin === 'native' ? task : { kind: 'devops_investigation', native_job_ref: native, task,
     execution: { agentSpaceId: 'space', executionId: 'execution', executionStatus: 'STOPPED' },
-    journal_records: [{ agentSpaceId: 'space', executionId: 'execution', recordId: 'record', content: { summary: 'Configuration changed' } }],
+    journal_records: journal ?? [{ agentSpaceId: 'space', executionId: 'execution', recordId: 'record', content: { summary: 'Configuration changed' } }],
     operational_recommendations: [{ recommendationId: 'recommendation', taskId: 'task', version: 1, title: 'Restore configuration',
       content: { summary: 'Restore the previous timeout' }, priority: 'HIGH', status: 'OPEN' }],
     usage_coverage: { status: 'unavailable', reason: 'Native task API does not expose measured task cost' } };
@@ -73,6 +73,33 @@ describe('retained DevOps investigation report', () => {
     expect(await screen.findByText('Investigate the timeout change')).toBeInTheDocument();
     expect(screen.getByText('No journal observations were retained in this report.')).toBeInTheDocument();
     expect(screen.getByText('No operational recommendations were retained in this report.')).toBeInTheDocument();
+  });
+
+  it('reads native JSON findings, uses the latest observation and leaves execution internals in collapsed evidence', async () => {
+    const value = fixture('adp_submitted', 'Investigate the timeout change', [
+      { recordType: 'observation', createdAt: '2026-11-01T00:00:00Z', content: JSON.stringify({
+        type: 'observation', id: 'observation', title: 'Earlier finding', analysis: 'Earlier analysis' }) },
+      { recordType: 'observation', createdAt: '2026-11-01T00:01:00Z', content: JSON.stringify({
+        type: 'observation', id: 'observation', title: 'Recurring timeout', analysis: 'Requests still time out.', signals: [], plan_id: null }) },
+      ...['message', 'utilization', 'ui_investigation_summary'].map(recordType => ({ recordType,
+        content: JSON.stringify({ title: 'Internal diagnostic', summary: 'Provider execution detail' }) })),
+      { recordType: 'investigation_summary_md', content: '## Confirmed findings\n\nTimeouts recur.' },
+      { recordType: 'investigation_summary', content: JSON.stringify({ symptoms: ['Duplicate summary'] }) },
+      { recordType: 'mitigation_summary_md', content: '## Review the configuration\n\nValidate the suspected cause before changing it.' },
+    ]);
+    queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />); await read();
+    const summary = await screen.findByText('Investigation observations (1)');
+    fireEvent.click(summary);
+    expect(screen.getByRole('heading', { name: 'Recurring timeout' })).toBeVisible();
+    expect(screen.getByText('Requests still time out.')).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Earlier finding' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Internal diagnostic' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Provider execution detail/).closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(screen.getByText('Investigation summary'));
+    expect(screen.getByRole('heading', { name: 'Confirmed findings' })).toBeVisible();
+    fireEvent.click(screen.getByText('Suggested next steps'));
+    expect(screen.getByText('Validate the suspected cause before changing it.')).toBeVisible();
+    expect(screen.getByText(/Duplicate summary/).closest('details')).not.toHaveAttribute('open');
   });
 
   it('shows the question from the real ADP request envelope and keeps request metadata in collapsed evidence', async () => {

@@ -343,6 +343,8 @@ async def test_real_api_draft_setup_activation_and_new_owner_consent(test_client
     if budget_mode == "missing":
         await db_session.delete(budget)
         settings["limits"].pop("policy_ref")
+        # Match the UI activation payload: no internal trigger identifier.
+        settings["devops"]["trigger_policies"][0].pop("trigger_id")
     elif budget_mode == "exhausted":
         budget.budget_amount_usd = Decimal("0")
     else:
@@ -391,6 +393,15 @@ async def test_real_api_draft_setup_activation_and_new_owner_consent(test_client
         headers={"Idempotency-Key": "devops_api_manual_run_01"},
     )
     assert run.status_code == 202, run.text
+    assert len(setup.messages) == 1 and setup.native.mock_calls == []
+    from l5_services.models.run import Run
+
+    stored = await db_session.get(Run, (setup.tenant, run.json()["run_id"]))
+    assert stored.trigger_id == "manual-investigation"
+    replay = await test_client.post(
+        setup.path + "/runs", json=json.loads(run.request.content), headers={"Idempotency-Key": "devops_api_manual_run_01"}
+    )
+    assert replay.status_code == 202 and replay.json()["run_id"] == run.json()["run_id"]
     assert len(setup.messages) == 1 and setup.native.mock_calls == []
 
 

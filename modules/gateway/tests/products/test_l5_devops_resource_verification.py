@@ -125,7 +125,7 @@ async def begin_verification(client, db, fixture):
 
 
 @pytest.mark.parametrize("api_setup", ["create", "adopt"], indirect=True)
-async def test_resource_worker_and_authentic_selection(test_client, db_session, resource_setup):
+async def test_resource_worker_and_authentic_selection(test_client, db_session, resource_setup, monkeypatch):
     item, setup = resource_setup, resource_setup.setup
     before = await db_session.get(DevopsSpaceIntent, (setup.tenant, item.operation["operation_id"]), populate_existing=True)
     old_goal = before.prevention_observation["observed_at"]
@@ -204,11 +204,83 @@ async def test_resource_worker_and_authentic_selection(test_client, db_session, 
 
     execution = await db_session.get(CredentialServiceDelegation, normal.json()["delegation_id"])
     assert await current_execution_scope(db_session, execution)
+    # Simulate the durable native acceptance while preserving the original proof
+    # bytes. Moving the clock must stop new work, but not lose this known job.
+    from l5_services.models.attempt import WorkerAttempt
+    from l5_services.models.run import Run
+
+    stored = await db_session.get(Run, (setup.tenant, run.json()["run_id"]))
+    child = await db_session.get(CredentialServiceDelegation, stored.admission["delegation_id"])
+    native_job = {**setup.fixture.reference, "record_type": "native_job", "record_id": "execution-one", "record_revision": "task-one"}
+    stored.native_job_ref, stored.state = native_job, "running"
+    child.operation_id = stored.run_id
+    attempt = WorkerAttempt(
+        tenant_id=setup.tenant,
+        attempt_id="accepted-attempt",
+        run_id=stored.run_id,
+        operation="submit",
+        first_work_id="first-work",
+        first_fence=1,
+        idempotency_token="a" * 64,
+        input_hash="b" * 64,
+        started_at=datetime.now(UTC),
+        status="accepted",
+        native_job_ref=native_job,
+    )
+    db_session.add(attempt)
+    await db_session.commit()
+    future = datetime.now(UTC) + timedelta(minutes=20)
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return future
+
+    with monkeypatch.context() as clock:
+        clock.setattr("src.l5_devops_resources.datetime", Later)
+        assert not await current_execution_scope(db_session, execution)
+        assert await current_execution_scope(db_session, child)
+        from l5_services.models.work import Work
+        from sqlalchemy import select
+
+        from src.internal.l5_credential_routes import CredentialSessionRequest, get_l5_work_authorizer
+
+        work = await db_session.scalar(select(Work).where(Work.tenant_id == setup.tenant, Work.run_id == stored.run_id))
+        work.kind, work.lease_owner, work.fence = "poll", "fixture-worker", 1
+        work.lease_until = datetime.now(UTC) + timedelta(minutes=5)
+        child.attempt_id, child.lease_fence = work.work_id, 1
+        await db_session.commit()
+        permit = await get_l5_work_authorizer(db_session)(
+            child,
+            CredentialSessionRequest(
+                delegation_id=child.id,
+                delegation_revision=child.revision,
+                operation_id=stored.run_id,
+                attempt_id=work.work_id,
+                lease_owner="fixture-worker",
+                lease_fence=1,
+                connection_ref={**setup.fixture.reference, "record_type": "credential"},
+            ),
+        )
+        assert "CreateBacklogTask" not in permit.session_policy and "UpdateBacklogTask" not in permit.session_policy
+        for changed in (None, {**native_job, "record_id": "different-execution"}):
+            stored.native_job_ref = changed
+            await db_session.commit()
+            assert not await current_execution_scope(db_session, child)
+        stored.native_job_ref = native_job
+        admitted = stored.admission["admitted_at"]
+        stored.admission = {**stored.admission, "admitted_at": future.isoformat()}
+        await db_session.commit()
+        assert not await current_execution_scope(db_session, child)
+        stored.admission = {**stored.admission, "admitted_at": admitted}
+        await db_session.commit()
+        assert await current_execution_scope(db_session, child)
     observed = deepcopy(refreshed.resource_observation)
     observed["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
     refreshed.resource_observation = observed
     await db_session.commit()
     assert not await current_execution_scope(db_session, execution)
+    assert not await current_execution_scope(db_session, child)  # Changed proof is not the admitted proof.
     # Expired readbacks do not trap the owner in an unrecoverable configuration.
     settings["enabled"] = False
     settings["devops"]["accounts"][0]["environments"][0]["resource_refs"] = []

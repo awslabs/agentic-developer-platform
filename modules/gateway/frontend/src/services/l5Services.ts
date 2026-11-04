@@ -192,6 +192,7 @@ export interface DevOpsOptions {
   unavailable_reasons: string[];
 }
 export interface DevOpsSettings {
+  classification?: string | null;
   profile_ref: RecordReference;
   source_refs: RecordReference[];
   region?: string;

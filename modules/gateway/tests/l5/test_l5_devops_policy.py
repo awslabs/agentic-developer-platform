@@ -62,6 +62,17 @@ def test_run_policy_is_native_space_and_deadline_bounded(selected_work, capabili
     assert all("*" not in action and action.startswith("aidevops:") for action in policy["Statement"][0]["Action"])
 
 
+@pytest.mark.parametrize("kind", ["submit", "reconcile", "poll", "collect", "cancel"])
+def test_known_native_job_cannot_start_another_investigation(selected_work, kind):
+    binding, run = selected_work
+    run.native_job_ref = {"record_id": "execution-one", "record_revision": "task-one"}
+    policy = json.loads(run_policy(binding, run, datetime.now(UTC) + timedelta(seconds=30), work_kind=kind))
+    actions = policy["Statement"][0]["Action"]
+    assert "aidevops:CreateBacklogTask" not in actions
+    assert ("aidevops:UpdateBacklogTask" in actions) == (kind == "cancel")
+    assert {"aidevops:GetBacklogTask", "aidevops:ListJournalRecords", "aidevops:GetRecommendation"}.issubset(actions)
+
+
 @pytest.mark.parametrize(
     ("target", "field", "value"),
     [

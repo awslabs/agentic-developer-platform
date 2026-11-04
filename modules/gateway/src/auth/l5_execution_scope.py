@@ -68,7 +68,7 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
     ):
         return False
     if service == "devops":
-        from src.l5_devops_resources import require_workload_refs
+        from src.l5_devops_resources import require_workload_refs, retained_investigation_admission
 
         try:
             await require_workload_refs(
@@ -78,6 +78,7 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
                 owner_id=grant.created_by,
                 settings=settings,
                 binding_id=binding_id if check_binding else scope.get("binding_id"),
+                admitted_at=await retained_investigation_admission(db, grant),
             )
         except HTTPException:
             return False

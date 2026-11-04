@@ -660,7 +660,8 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       <details><summary>Result details</summary><p className="devops-technical">{item.result_id}</p></details>
     </li>)}</ul>
     {resultCursor && <button type="button" disabled={paging.results || loading} onClick={() => void loadMore('results')}>Load more DevOps results</button>}
-    {selectedResult && <section className="devops-panel" aria-label={`Result ${selectedResult}: ${findings.length} findings`}><h3>Findings and recommendations</h3><p className="product-muted">{findings.length} findings in the selected report.</p>
+    {selectedResult && <section className="devops-panel" aria-label={`Result ${selectedResult}${findings.length ? `: ${findings.length} findings` : ''}`}><h3>Investigation output</h3>
+      {findings.length > 0 && <p className="product-muted">{findings.length} findings in the selected report.</p>}
       {results.filter(item => item.result_id === selectedResult && item.evidence_ref).map(item =>
         <DevOpsInvestigationReport key={`${scope.tenant_id}:${productId}:${projectId}:${item.result_id}:${item.revision}`}
           productId={productId} projectId={projectId} scope={scope} result={item} onAccessDenied={reportAccessDenied} />)}

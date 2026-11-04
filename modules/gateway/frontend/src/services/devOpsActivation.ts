@@ -159,7 +159,12 @@ export function buildActivation(config: SetupConfiguration, binding: ResourceBin
     || !Number.isInteger(input.polls) || input.polls < 1 || input.polls > 60) {
     throw new Error('Set a classification, positive USD planning estimate, deadline of 60–3600 seconds and 1–60 polls.');
   }
-  return { ...settings, enabled: true, capabilities: ['investigation'], classification: input.classification.trim(),
+  const classification = input.classification.trim();
+  const overrides = classification === settings.classification ? settings.overrides : [
+    ...settings.overrides.filter(override => override.field !== 'classification'),
+    { field: 'classification', value: classification, reason: 'Classification selected for this manual investigation during activation.' },
+  ];
+  return { ...settings, enabled: true, capabilities: ['investigation'], classification, overrides,
     limits: { max_cost: input.maxCost, currency: 'USD', deadline_seconds: input.deadline, max_provider_attempts: 1, max_polls: input.polls,
       concurrency: 1 },
     devops: { ...settings.devops, access_policy_ref: policy.policy_ref,

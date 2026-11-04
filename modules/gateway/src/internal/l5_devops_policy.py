@@ -42,7 +42,7 @@ def space_arn(binding):
     return f"arn:aws:aidevops:{region}:{account}:agentspace/{space}"
 
 
-def run_policy(binding, run, expires_at):
+def run_policy(binding, run, expires_at, *, work_kind=None):
     if (
         run.service_id != "devops"
         or run.input.get("capability") not in {"investigation", "release_readiness", "release_verification"}
@@ -50,13 +50,18 @@ def run_policy(binding, run, expires_at):
         or run.admission.get("provider_identity") != binding.provider_identity
     ):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+    mutations = ("CreateBacklogTask", "UpdateBacklogTask")
+    if getattr(run, "native_job_ref", None):
+        # A known native job can be observed/collected without authorizing a
+        # replacement investigation, including after setup proof expires.
+        mutations = ("UpdateBacklogTask",) if work_kind == "cancel" else ()
     return json.dumps(
         {
             "Version": "2012-10-17",
             "Statement": [
                 {
                     "Effect": "Allow",
-                    "Action": ["aidevops:" + action for action in (*READ_ACTIONS, "CreateBacklogTask", "UpdateBacklogTask")],
+                    "Action": ["aidevops:" + action for action in (*READ_ACTIONS, *mutations)],
                     "Resource": space_arn(binding),
                     "Condition": {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}},
                 },

@@ -32,7 +32,7 @@ def workload_refs(document):
     }
 
 
-async def resource_options(db, *, tenant_id, project_id, owner_id, settings, binding_id=None):
+async def resource_options(db, *, tenant_id, project_id, owner_id, settings, binding_id=None, admitted_at=None):
     """Only exact readbacks under this owner's unchanged Product environment."""
     from src.auth.l5_devops_resource_scope import current_resource_environment
 
@@ -80,7 +80,7 @@ async def resource_options(db, *, tenant_id, project_id, owner_id, settings, bin
         if environments(settings) != environments(original.settings):
             continue
         try:
-            policy = access_policy_document(binding, receipt, now=datetime.now(UTC))
+            policy = access_policy_document(binding, receipt, now=datetime.now(UTC), admitted_at=admitted_at)
             refs = workload_refs(policy["document"])
         except PolicyUnavailable:
             continue
@@ -95,14 +95,16 @@ async def resource_options(db, *, tenant_id, project_id, owner_id, settings, bin
     return result
 
 
-async def require_workload_refs(db, *, tenant_id, project_id, owner_id, settings, binding_id=None):
+async def require_workload_refs(db, *, tenant_id, project_id, owner_id, settings, binding_id=None, admitted_at=None):
     selected = settings.get("devops") or {}
     from l5_services.devops_configuration import _references
 
     requested = [ref for ref in _references(selected) if ref.get("record_type") in {"resource", "telemetry"}]
     if not requested:
         return []
-    options = await resource_options(db, tenant_id=tenant_id, project_id=project_id, owner_id=owner_id, settings=settings, binding_id=binding_id)
+    options = await resource_options(
+        db, tenant_id=tenant_id, project_id=project_id, owner_id=owner_id, settings=settings, binding_id=binding_id, admitted_at=admitted_at
+    )
     allowed = [ref for option in options for ref in option["resource_refs"] + option["telemetry_refs"]]
     if any(ref not in allowed for ref in requested):
         raise HTTPException(
@@ -113,3 +115,57 @@ async def require_workload_refs(db, *, tenant_id, project_id, owner_id, settings
             },
         )
     return allowed
+
+
+async def retained_investigation_admission(db, grant):
+    """Only a bound child for an accepted, unchanged native job retains its pins.
+
+    New work and owner templates still require fresh resource verification.
+    Broker leases/deadlines and current consent remain independently enforced.
+    """
+    from l5_services.models.attempt import WorkerAttempt
+    from l5_services.models.run import Run
+
+    if not grant.parent_delegation_id or not grant.operation_id:
+        return None
+    run = await db.get(Run, (grant.tenant_id, grant.operation_id), populate_existing=True)
+    scope = grant.execution_scope or {}
+    if (
+        run is None
+        or run.service_id != "devops"
+        or run.origin != "adp_submitted"
+        or run.input.get("capability") != "investigation"
+        or not run.native_job_ref
+        or run.configuration_id != scope.get("configuration_id")
+        or run.configuration_revision != scope.get("configuration_revision")
+        or (run.product_id, run.project_id, run.binding_generation) != (grant.product_id, grant.project_id, grant.binding_generation)
+        or run.admission.get("delegation_id") != grant.id
+        or run.admission.get("delegation_version") != grant.revision
+        or run.admission.get("actor_id") != grant.created_by
+        or (scope.get("binding_id") is not None and scope["binding_id"] != run.binding_id)
+    ):
+        return None
+    binding = await db.get(Binding, (grant.tenant_id, run.binding_id), populate_existing=True)
+    if (
+        binding is None
+        or binding.state != "ready"
+        or binding.gaps
+        or binding.generation != run.binding_generation
+        or binding.scope != run.admission.get("scope")
+        or binding.native_resource_ref != run.admission.get("native_space_ref")
+        or binding.provider_identity != run.admission.get("provider_identity")
+        or binding.connection_ref != run.admission.get("connection_ref")
+    ):
+        return None
+    attempt = await db.scalar(
+        select(WorkerAttempt)
+        .where(WorkerAttempt.tenant_id == grant.tenant_id, WorkerAttempt.run_id == run.run_id, WorkerAttempt.operation == "submit")
+        .execution_options(populate_existing=True)
+    )
+    if attempt is None or attempt.status != "accepted" or attempt.native_job_ref != run.native_job_ref:
+        return None
+    try:
+        admitted = datetime.fromisoformat(run.admission["admitted_at"].replace("Z", "+00:00"))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    return admitted if admitted.tzinfo is not None and admitted <= datetime.now(UTC) else None
