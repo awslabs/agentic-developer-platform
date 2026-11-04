@@ -923,3 +923,18 @@ the same resource and exact `source`, `inputs`, `identity`, `bundle`, `final`
 checks with `cleanup_required=true`. The OIDC deployment role needs narrowly
 scoped private bundle read, live provider and GitLab secret readback, and
 evidence-store publication permissions; the runner needs private GitLab/EKS
+
+Registration applies start from the approved running instance. If Terraform
+fails after stopping it, the protected workflow starts that same instance again
+and preserves the failure outcome. It does not change user data during recovery.
+The original failed plan must be replaced with a fresh reviewed plan before a
+retry, even when the intended user-data bytes remain the same.
+
+Configure `registration_diagnostics_repository_id` in the separate deployment
+identity root before registration. Complete Terraform stdout/stderr failures
+are retained as base64 fields in an encrypted, immutable private S3 object under
+`gitlab-registration-diagnostics/repos/<repository>/runs/<run>/attempts/<attempt>/terraform-failure.json`.
+These diagnostics may contain secrets; they are never printed in Actions logs
+or attached to the public delivery report. The instance mutation policy uses
+AWS's case-sensitive authorization context value `UserData`; the EC2 API's
+`userData` parameter spelling is different.
