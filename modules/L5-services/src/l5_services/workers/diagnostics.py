@@ -5,7 +5,6 @@ import re
 from pathlib import Path
 
 import httpx
-from botocore.exceptions import ClientError
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from starlette.exceptions import HTTPException
 
@@ -61,6 +60,10 @@ _SOURCE_PATHS = {
 
 
 def _error_metadata(error):
+    # Gateway imports the worker entrypoint without loading provider SDKs.
+    # AWS exception classification is needed only when a worker logs a failure.
+    from botocore.exceptions import ClientError
+
     if isinstance(error, ClientError):
         result = {"error_code": "provider_error"}
         code = error.response.get("Error", {}).get("Code")
