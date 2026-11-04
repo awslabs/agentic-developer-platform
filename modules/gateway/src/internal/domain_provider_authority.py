@@ -82,8 +82,17 @@ async def human(db, record, subject):
     require(user is not None and user.id == record["user_id"] and user.user_kind == "human" and not user.is_shadow)
 
 
-async def resolve(db, sm, credential_id, *, subject, adp_org_id=None, org_id=None, workspace_id=None, service=None, label=None):
-    record = await asyncio.to_thread(read, credential_id)
+async def resolve(db, sm, credential_id, **kwargs):
+    return await _resolve(db, sm, credential_id, read_authority=read, **kwargs)
+
+
+async def _resolve(db, sm, credential_id, *, read_authority, subject, adp_org_id=None, org_id=None, workspace_id=None, service=None, label=None):
+    """Internal identity checks shared with the sealed service cleanup command.
+
+    The normal credential API always uses read(), including its expiry check.
+    A closed cleanup supplies a protected permit reader, never a request flag.
+    """
+    record = await asyncio.to_thread(read_authority, credential_id)
     for key, expected in (("adp_org_id", adp_org_id), ("org_id", org_id), ("workspace_id", workspace_id), ("service", service), ("label", label)):
         require(expected is None or record[key] == expected)
     require(record["account_id"] == os.environ.get("ADP_DOMAIN_PROVIDER_ACCOUNT_ID"))
@@ -118,7 +127,7 @@ async def resolve(db, sm, credential_id, *, subject, adp_org_id=None, org_id=Non
     except Exception:
         raise HTTPException(503, "domain provider identity unavailable") from None
     # All preceding I/O is untrusted time: a revoke must not survive it.
-    require(await asyncio.to_thread(read, credential_id) == record)
+    require(await asyncio.to_thread(read_authority, credential_id) == record)
     return record
 
 

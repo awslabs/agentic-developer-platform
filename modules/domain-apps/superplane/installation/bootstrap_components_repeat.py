@@ -1,6 +1,5 @@
 """Source-qualified native cleanup and evidence for one reader successor."""
 
-import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -104,77 +103,12 @@ def qualify_cleanup(
     }
 
 
-def cleanup_revalidator(qualification, descriptor, *, read_snapshot, read_expiry):
-    """Keep the qualified starting point immutable while proving forward cleanup.
+def cleanup_revalidator(*args, **kwargs):
+    from superplane_bootstrap.closed_cleanup_boundary import (
+        cleanup_revalidator as native,
+    )
 
-    The snapshot reader retains the native registration reservation until cleanup
-    succeeds and accepts only this current generation's revocation progress.
-    Every callback reads expiry, both journals and expiry again; no result cache
-    supplies current authority. Native cleanup independently locks/checks progress.
-    """
-    from harness_jobs import settled_bootstrap_repeat as repeat
-
-    expected = copy.deepcopy(qualification)
-    closure = repeat.validate(expected["settled_bootstrap"])
-    plan, initial = expected["retained_plan"], expected["retained_progress"]
-    keys = {g["key"] for g in plan["grants"]}
-    markers = {
-        k: v for k, v in initial.items() if k not in keys | {"phase", "complete"}
-    }
-
-    def revalidate():
-        first = read_expiry()
-        expired(descriptor, first)
-        snapshot = read_snapshot()
-        row = repeat.journals_bound(closure, snapshot["journals"])
-        require(
-            all(
-                row[k] == expected[k]
-                for k in (
-                    "generation",
-                    "claim",
-                    "operation_id",
-                    "org_id",
-                    "workspace_id",
-                    "cluster_arn",
-                )
-            )
-        )
-        require(json.loads(row["plan_json"]) == plan)
-        progress = json.loads(row["progress_json"])
-        require(progress["phase"] in {"revoking", "revoked"})
-        complete = progress["phase"] == "revoked"
-        require(
-            row["revoked"] is complete
-            and (not complete or progress.get("complete") is True)
-        )
-        require(
-            set(progress)
-            == keys | set(markers) | {"phase"} | ({"complete"} if complete else set())
-        )
-        require(all(progress[k] == v for k, v in markers.items()))
-        for key in keys:
-            before, after = initial[key], progress[key]
-            require(
-                set(after) == set(before)
-                and after.get("identity") == before.get("identity")
-            )
-            allowed = (
-                {before["phase"]}
-                if before["phase"] in {"adopted", "revoked"}
-                else {before["phase"], "revoke_intent", "revoked"}
-            )
-            require(after["phase"] in allowed)
-            require(
-                not complete
-                or key == "workspace-namespace"
-                or after["phase"] == "revoked"
-            )
-        require(first == read_expiry())
-        return copy.deepcopy(expected)
-
-    revalidate()
-    return revalidate
+    return native(*args, **kwargs)
 
 
 def collect_components(
@@ -185,6 +119,7 @@ def collect_components(
     *,
     read_snapshot,
     read_expiry,
+    cleanup_permit=None,
     **source_options,
 ):
     from harness_jobs import settled_bootstrap_repeat as repeat
@@ -211,11 +146,24 @@ def collect_components(
         == identity
     )
     eks = session.client("eks", region_name=enrollment["authority"]["region"])
-    verify_absence(
+    entries = verify_absence(
         eks,
         json.loads(row["plan_json"]),
         cluster_name=row["cluster_arn"].split("/")[-1],
     )
+    # A service verifier must not survive owner proof publication. This is an
+    # independent owner observation, not the service's self-reported result.
+    require(
+        all(
+            entry["principalArn"] != enrollment["authority"]["role_arn"]
+            and "superplane-cleanup-permit" not in entry.get("tags", {})
+            for entry in entries
+        )
+    )
     verify_cleanup_absence(session, row)
+    if cleanup_permit is not None:
+        from .closed_cleanup import verify_teardown
+
+        verify_teardown(enrollment, cleanup_permit, session)
     require(before == read_snapshot() and expiry == read_expiry())
     return evidence

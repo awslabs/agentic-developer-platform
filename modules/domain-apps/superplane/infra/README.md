@@ -172,3 +172,9 @@ selects exact regions; omission creates no role. The role trusts only the existi
 API producer and grants exact regional read actions plus reads of workspace IAM
 identities. The API combines this with a finite session policy, authenticated
 recovery claims and fresh resource census; no worker receives these credentials.
+
+Closed-operation cleanup has a separate, temporary policy-only root in
+`closed-cleanup-access/`. It attaches to the original registrar and preserves
+provider enrollment and role trust. Its service-held reader has broad underlying
+read permission requiring explicit scope review; see
+[closed bootstrap cleanup](../docs/closed-bootstrap-cleanup.md).

@@ -256,24 +256,25 @@ async def test_mounted_security_code_review_admission(
                 "description": kwargs["description"],
                 "agentSpaceId": kwargs["agentSpaceId"],
                 "serviceRole": kwargs["serviceRole"],
+                "scopeDocs": kwargs["scopeDocs"],
                 "threatModelId": "model-one",
                 "createdAt": now,
             }
             return {"threatModelId": "model-one"}
 
         def batch_get_threat_models(self, **kwargs):
-            return {
-                "threatModels": [{**self.models[model_id], "assets": {"documents": self.documents.copy()}} for model_id in kwargs["threatModelIds"]]
-            }
+            return {"threatModels": [self.models[model_id].copy() for model_id in kwargs["threatModelIds"]]}
 
         def add_artifact(self, **kwargs):
             assert kwargs["agentSpaceId"] == "space-one" and kwargs["artifactType"] == "MD"
+            self.artifact_adds += 1
             self.document_bytes = kwargs["artifactContent"]
             return {"artifactId": "artifact-one"}
 
         def update_threat_model(self, **kwargs):
             assert kwargs["threatModelId"] == "model-one"
-            self.documents = kwargs["assets"]["documents"]
+            assert kwargs["serviceRole"] == "arn:aws:iam::123456789012:role/SourceReader"
+            self.models["model-one"]["scopeDocs"] = kwargs["scopeDocs"]
 
         def start_threat_model_job(self, **kwargs):
             assert kwargs == {"agentSpaceId": "space-one", "threatModelId": "model-one"}
@@ -288,7 +289,7 @@ async def test_mounted_security_code_review_admission(
                         "agentSpaceId": "space-one",
                         "threatModelId": "model-one",
                         "threatModelJobId": "job-one",
-                        "documents": self.documents,
+                        "scopeDocs": self.models["model-one"]["scopeDocs"],
                         "status": "COMPLETED",
                         "createdAt": now,
                     }
@@ -329,7 +330,7 @@ async def test_mounted_security_code_review_admission(
 
     native = Native()
     native.models = {}
-    native.documents = []
+    native.artifact_adds = 0
     native.starts = 0
     readback = await SecurityBindingAdapter(native, identity).read(native_ref, identity)
     binding = Binding(
@@ -356,7 +357,15 @@ async def test_mounted_security_code_review_admission(
         gaps=readback["gaps"],
     )
     if is_threat:
-        readback = await SecurityBindingAdapter(native, identity).read(native_ref, identity, binding=binding)
+        scope_document = AsyncMock(
+            return_value={
+                "snapshot": {"source_ref": source, "content": {"media_type": "text/markdown"}},
+                "content": b"# Architecture\n\nPrivate system overview.\n",
+            }
+        )
+        readback = await SecurityBindingAdapter(native, identity, scope_document=scope_document).read(native_ref, identity, binding=binding)
+        scope_document.assert_awaited_once()
+        assert native.models["model-one"]["scopeDocs"] == [{"artifactId": "artifact-one"}]
         binding.readiness = readback["readiness"]
         assert current_model(binding)["record_id"] == "model-one"
     template = CredentialServiceDelegation(
@@ -511,6 +520,8 @@ async def test_mounted_security_code_review_admission(
         operation_id=run.run_id,
         attempt_id=work.work_id,
         connection_ref=ConnectionRef.model_validate(source),
+        lease_owner=work.lease_owner,
+        lease_fence=work.fence,
     )
     permit = await get_l5_work_authorizer(db_session)(child, request)
     assert permit.admitted_source_snapshot_ids == frozenset({snapshot.id})
@@ -589,7 +600,10 @@ async def test_mounted_security_code_review_admission(
     assert assumed.call_args.kwargs["session_duration_seconds"] == 900
     policy = json.loads(assumed.call_args.kwargs["session_policy"])
     if is_threat:
-        assert len(policy["Statement"]) == 1
+        assert len(policy["Statement"]) == 2
+        assert policy["Statement"][1]["Action"] == ["iam:PassRole"]
+        assert policy["Statement"][1]["Resource"] == "arn:aws:iam::123456789012:role/SourceReader"
+        assert policy["Statement"][1]["Condition"]["StringEquals"] == {"iam:PassedToService": "securityagent.amazonaws.com"}
         assert "securityagent:StartThreatModelJob" in policy["Statement"][0]["Action"]
         assert "securityagent:CreateCodeReview" not in policy["Statement"][0]["Action"]
         assert "securityagent:CreateThreatModel" not in policy["Statement"][0]["Action"]
@@ -662,7 +676,7 @@ async def test_mounted_security_code_review_admission(
                 attempts = (await independent.scalars(select(WorkerAttempt).where(WorkerAttempt.run_id == run.run_id))).all()
             assert retained.state == "blocked" and retained.native_job_ref is None
             assert len(attempts) == 1 and attempts[0].status == "prepared"
-            assert not results and not hasattr(native, "document_bytes") and native.starts == 0
+            assert not results and native.artifact_adds == 1 and native.starts == 0
             assert not await worker.execute(delivery[1])
             return
         for step in range(4):
@@ -672,7 +686,7 @@ async def test_mounted_security_code_review_admission(
         async with backend.sessions() as independent:
             completed = await independent.get(Run, (tenant_id, run.run_id))
             results = (await independent.scalars(select(AssessmentResult).where(AssessmentResult.run_id == run.run_id))).all()
-        assert completed.state == "succeeded" and native.starts == 1
+        assert completed.state == "succeeded" and native.starts == 1 and native.artifact_adds == 2
         assert native.document_bytes == source_bytes
         assert results[0].payload["findings"][0]["source_refs"] == [source]
         assert not await worker.execute(delivery[1]) and native.starts == 1
@@ -737,7 +751,10 @@ async def test_mounted_security_code_review_admission(
         model_session = await test_client.post("/internal/v1/l5/credential-session", json=model_request.model_dump())
         assert model_session.status_code == 200, model_session.text
         model_policy = json.loads(assumed.call_args.kwargs["session_policy"])["Statement"]
-        assert len(model_policy) == 1
+        assert len(model_policy) == 2
+        assert model_policy[1]["Action"] == ["iam:PassRole"]
+        assert model_policy[1]["Resource"] == "arn:aws:iam::123456789012:role/SourceReader"
+        assert model_policy[1]["Condition"]["StringEquals"] == {"iam:PassedToService": "securityagent.amazonaws.com"}
         assert model_policy[0]["Resource"] == "arn:aws:securityagent:us-east-1:123456789012:agent-space/space-one"
         assert {"securityagent:CreateThreatModel", "securityagent:ListThreatModels", "securityagent:BatchGetThreatModels"} <= set(
             model_policy[0]["Action"]
