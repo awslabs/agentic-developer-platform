@@ -191,18 +191,10 @@ def selected(monkeypatch):
             return {"threatModelJobTaskSummaries": []}
 
         def list_threat_model_jobs(self, **kwargs):
-            return {
-                "threatModelJobSummaries": [
-                    {"threatModelId": model["record_id"], "threatModelJobId": reference["threat_model_job_id"]}
-                ]
-            }
+            return {"threatModelJobSummaries": [{"threatModelId": model["record_id"], "threatModelJobId": reference["threat_model_job_id"]}]}
 
         def batch_get_code_review_jobs(self, **kwargs):
-            return {
-                "codeReviewJobs": [
-                    {"codeReviewId": "review-example", "codeReviewJobId": "job-example", "status": "COMPLETED"}
-                ]
-            }
+            return {"codeReviewJobs": [{"codeReviewId": "review-example", "codeReviewJobId": "job-example", "status": "COMPLETED"}]}
 
         def list_findings(self, **kwargs):
             return {"findingsSummaries": []}
@@ -214,9 +206,7 @@ def selected(monkeypatch):
             return {"codeReviewSummaries": [{"codeReviewId": "review-example"}]}
 
         def list_code_review_jobs_for_code_review(self, **kwargs):
-            return {
-                "codeReviewJobSummaries": [{"codeReviewId": "review-example", "codeReviewJobId": "job-example"}]
-            }
+            return {"codeReviewJobSummaries": [{"codeReviewId": "review-example", "codeReviewJobId": "job-example"}]}
 
     monkeypatch.setattr(readback, "assume_role", assume)
     monkeypatch.setattr(readback, "require_assumed_identity", lambda assumed, role: None)
