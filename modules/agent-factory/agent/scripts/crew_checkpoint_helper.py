@@ -119,7 +119,7 @@ def run_restore(env, *, opener=urlopen, home=None):
     if not isinstance(pin, str) or len(pin) < 32:
         raise InvalidCheckpoint("invalid restore pin")
     try:
-        if grant.get("id") != checkpoint_id or grant.get("crew_version") != "0.8.0" or grant.get("schema_version") != 1:
+        if grant.get("id") != checkpoint_id or grant.get("crew_version") != "0.11.2" or grant.get("schema_version") != 1:
             raise InvalidCheckpoint("incompatible restore grant")
         objects = grant.get("objects", {})
         if set(objects) != {"archive", "manifest"}:

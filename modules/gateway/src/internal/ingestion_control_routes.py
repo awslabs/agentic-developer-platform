@@ -130,6 +130,10 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
         from src.knowledge.product_sources import current_grant
 
         await current_grant(gateway_db, authority.tenant_id, authority.product_id, authority.product_source)
+    from src.knowledge import product_storage
+
+    if authority.product_id and product_storage.configured() and body.operation != "ack":
+        await product_storage.require_service_product(gateway_db, authority.tenant_id, authority.product_id)
     if len(json.dumps(body.arguments)) > 8 * 1024 * 1024:
         raise HTTPException(413, "Ingestion command is too large")
     op, args = body.operation, body.arguments
@@ -163,7 +167,11 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
                     {"asset": authority.asset_id, "attempt": authority.attempt_id, "run": authority.run_id},
                 )
         elif op.startswith("object."):
-            result = await asyncio.to_thread(object_command, authority, op.removeprefix("object."), args)
+            if authority.product_id and product_storage.configured():
+                storage = await product_storage.load_storage(db, authority.tenant_id, authority.product_id)
+                result = await asyncio.to_thread(object_command, authority, op.removeprefix("object."), args, storage=storage)
+            else:
+                result = await asyncio.to_thread(object_command, authority, op.removeprefix("object."), args)
         elif op.startswith("vectors."):
             result = await asyncio.to_thread(vector_command, authority, op.removeprefix("vectors."), args)
         elif op in {"state", "history"}:

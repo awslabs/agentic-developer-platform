@@ -70,6 +70,29 @@ async def test_stale_fence_and_one_transition_per_invocation(work_db):
         assert (await session.get(Run, ("tenant-one", "run-one"))).state == "running"
 
 
+async def test_old_security_reconcile_for_existing_job_never_prepares_another_submission(work_db):
+    from l5_services.models.attempt import WorkerAttempt
+    from l5_services.workers.execution import ExecutionService
+
+    native = {"record_id": "existing-job", "record_revision": "existing-review"}
+    async with work_db() as session:
+        run = await session.get(Run, ("tenant-one", "run-one"))
+        run.state, run.provider_state, run.native_job_ref = "running", "running", native
+        work = await session.get(Work, ("tenant-one", "work-one"))
+        work.kind = "reconcile"
+        await session.commit()
+
+    async def forbidden(*args):
+        raise AssertionError("Accepted-job reconciliation must not call or requeue the provider")
+
+    service = ExecutionService(work_db, None, None, forbidden, forbidden, clock=lambda: NOW)
+    assert await service.execute({"schema_version": "1.0", "work_id": "work-one", "generation": 1})
+    async with work_db() as session:
+        assert (await session.get(Work, ("tenant-one", "work-one"))).completed_at is not None
+        assert (await session.get(Run, ("tenant-one", "run-one"))).native_job_ref == native
+        assert (await session.scalars(select(WorkerAttempt))).all() == []
+
+
 async def test_bounded_transition_publishes_only_after_commit(work_db):
     delivered = []
     seen = []

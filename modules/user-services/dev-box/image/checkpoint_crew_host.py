@@ -59,7 +59,7 @@ class CheckpointRefused(InvalidCheckpoint):
     """The host could not prove or complete a capture; the class names why."""
 
 
-CREW_VERSION = "0.8.0"
+CREW_VERSION = "0.11.2"
 HOME = Path("/mnt/crew")
 RUN_ROOT = Path("/run/adp")
 STATE_DIRECTORY = ".adp-host"      # root-only marker directory (restore_crew_host.py); excluded from archives

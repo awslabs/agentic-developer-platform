@@ -656,6 +656,7 @@ export interface KnowledgeAsset {
   projectId: string | null;
   productId: string | null;
   canManage: boolean;
+  canDownload?: boolean;
   status: AssetStatus;
   lastError: string | null;
   retryCount: number;

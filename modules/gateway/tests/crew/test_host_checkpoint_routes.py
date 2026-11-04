@@ -122,7 +122,7 @@ def application(store, s3, monkeypatch, *, caller=CALLER, context=None):
 def begin_body(archive, manifest, key="host:1:" + "c" * 40):
     return {
         "idempotency_key": key,
-        "crew_version": "0.8.0",
+        "crew_version": "0.11.2",
         "archive_sha256": hashlib.sha256(archive).hexdigest(),
         "archive_size": len(archive),
         "manifest_sha256": hashlib.sha256(manifest).hexdigest(),

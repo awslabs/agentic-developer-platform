@@ -426,7 +426,7 @@ async def test_incompatible_checkpoint_metadata_cannot_pin_restore(context):
     with pytest.raises(CheckpointConflictError, match="cannot be restored"):
         await store.start_restore(owner, candidate.id, owner_key="a" * 52)
     async with factory.begin() as session:
-        await session.execute(update(CrewCheckpoint).where(CrewCheckpoint.id == candidate.id).values(crew_version="0.8.0", schema_version=2))
+        await session.execute(update(CrewCheckpoint).where(CrewCheckpoint.id == candidate.id).values(crew_version="0.11.2", schema_version=2))
     with pytest.raises(CheckpointConflictError, match="cannot be restored"):
         await store.start_restore(owner, candidate.id, owner_key="a" * 52)
     async with factory() as session:
@@ -453,7 +453,7 @@ async def test_restore_pin_survives_pointer_advance_and_fences_retention(context
             .where(CrewCheckpoint.id == first.id)
             .values(
                 status="verified",
-                crew_version="0.8.0",
+                crew_version="0.11.2",
                 schema_version=1,
                 retention_until=datetime.now(UTC) - timedelta(days=1),
                 archive_bucket="fixture-bucket",
@@ -503,7 +503,7 @@ async def test_only_confirmed_dead_restore_pod_can_recover_a_lost_pin(context):
             .where(CrewCheckpoint.id == candidate.id)
             .values(
                 status="verified",
-                crew_version="0.8.0",
+                crew_version="0.11.2",
                 schema_version=1,
                 archive_bucket="fixture-bucket",
                 archive_key="archive",

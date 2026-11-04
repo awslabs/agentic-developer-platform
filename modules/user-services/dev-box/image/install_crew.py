@@ -138,7 +138,7 @@ def _digest(path: Path) -> str:
 def _profile(manifest: dict) -> tuple[str, str]:
     if set(manifest) != {"schema_version", "revision", "source_revision", "crew_version", "bundle_sha256"}:
         raise ValueError("unexpected Crew profile fields")
-    if manifest["schema_version"] != 1 or manifest["crew_version"] != "0.8.0":
+    if manifest["schema_version"] != 1 or manifest["crew_version"] != "0.11.2":
         raise ValueError("unsupported Crew profile or runtime")
     revision = manifest["revision"]
     checksum = manifest["bundle_sha256"]

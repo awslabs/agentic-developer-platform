@@ -16,6 +16,14 @@
     {
       "path": "0002-injected-discovery.patch",
       "sha256": "41dad7a77043276489e5e0abc77fb4d66a37626a04e35ebbc54161d4715c5d99"
+    },
+    {
+      "path": "0003-provider-expansion.patch",
+      "sha256": "6f288b8b9f6be159084e45270d2e165c2d8f03233de68973afee791ae5c663d4"
+    },
+    {
+      "path": "0004-workflow-providers.patch",
+      "sha256": "8b2041a2d934e9108a8bccc43c63cd5d855ea6d6c807fb2eba04800bf7dfe2df"
     }
   ],
   "images": {

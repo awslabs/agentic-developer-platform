@@ -311,6 +311,7 @@ interface RawAsset {
   project_id: string | null;
   product_id?: string | null;
   can_manage?: boolean;
+  can_download?: boolean;
   status: string;
   last_error: string | null;
   retry_count: number;
@@ -332,6 +333,7 @@ function transformAsset(raw: RawAsset): KnowledgeAsset {
     projectId: raw.project_id,
     productId: raw.product_id ?? null,
     canManage: raw.can_manage === true,
+    canDownload: raw.can_download === true,
     status: raw.status as KnowledgeAsset['status'],
     lastError: raw.last_error,
     retryCount: raw.retry_count ?? 0,

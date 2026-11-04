@@ -20,6 +20,8 @@ variable "reviewed_instance_update" {
   }
 }
 
+# AWS authorization context spells this attribute UserData, even when the
+# API Attribute parameter uses userData. Keep this exact case-sensitive bound.
 # IAM limits mutation to userData on this one instance. The protected workflow
 # additionally checks the immutable plan/source and approval before Terraform.
 # This does not authorize replacement, volume deletion, IAM edits or PassRole.
@@ -39,7 +41,7 @@ resource "aws_iam_role_policy" "reviewed_instance_update" {
         Effect   = "Allow", Action = "ec2:ModifyInstanceAttribute"
         Resource = "arn:aws:ec2:${var.aws_region}:${var.account_id}:instance/${var.reviewed_instance_update.instance_id}"
         Condition = {
-          StringEquals = { "ec2:Attribute" = "userData" }
+          StringEquals = { "ec2:Attribute" = "UserData" }
           DateLessThan = { "aws:CurrentTime" = var.reviewed_instance_update.expires_at }
         }
       },

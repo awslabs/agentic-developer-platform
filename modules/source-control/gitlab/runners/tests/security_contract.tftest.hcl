@@ -46,6 +46,9 @@ override_resource {
   values          = { arn = "arn:aws:autoscaling:us-east-1:123456789012:autoScalingGroup:synthetic" }
 }
 mock_provider "aws" {
+  mock_data "aws_ami" {
+    defaults = { root_device_name = "/dev/xvda", block_device_mappings = [{ device_name = "/dev/xvda", ebs = { volume_size = "40" } }] }
+  }
   mock_data "aws_subnet" {
     defaults = { vpc_id = "vpc-0123456789abcdef0", map_public_ip_on_launch = false }
   }
@@ -616,4 +619,29 @@ run "qualification_cannot_own_shared_eks_entry" {
     deployment_role_arn  = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
   }
   expect_failures = [terraform_data.qualification_scope]
+}
+
+run "root_volume_inherits_the_reviewed_ami_snapshot_size" {
+  command = plan
+  assert {
+    condition     = one(one(aws_launch_template.job["42"].block_device_mappings).ebs).volume_size == 40
+    error_message = "Do not shrink the approved AMI snapshot with a fixed launch-template root size."
+  }
+}
+
+run "larger_reviewed_ami_sets_its_own_root_device_and_size" {
+  command = plan
+  override_data {
+    target = data.aws_ami.job
+    values = { root_device_name = "/dev/sda1", block_device_mappings = [{ device_name = "/dev/sda1", ebs = { volume_size = "80" } }] }
+  }
+  assert {
+    condition = (
+      one(aws_launch_template.job["42"].block_device_mappings).device_name == "/dev/sda1" &&
+      one(one(aws_launch_template.job["42"].block_device_mappings).ebs).volume_size == 80 &&
+      one(data.aws_ami.job.filter).name == "image-id" &&
+      one(one(data.aws_ami.job.filter).values) == var.host_ami_id
+    )
+    error_message = "Read root metadata from the exact reviewed AMI; never select an image or shrink its snapshot."
+  }
 }

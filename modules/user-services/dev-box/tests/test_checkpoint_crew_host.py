@@ -144,11 +144,11 @@ def test_periodic_capture_uploads_the_allowlisted_home_and_records_the_verified_
     assert result["quiesced"] is False and units == []
     manifest = json.loads(world.uploads["manifest"])
     assert set(manifest["files"]) == {"lessons.jsonl", "memory.db", "workspace/memory/preferences.md"}
-    assert manifest["quiesced"] is False and manifest["crew_version"] == "0.8.0"
+    assert manifest["quiesced"] is False and manifest["crew_version"] == "0.11.2"
     assert "config.json" in manifest["excluded"] and ".adp-host" in manifest["excluded"] and ".kiro/agents" in manifest["excluded"]
     assert hashlib.sha256(world.uploads["archive"]).hexdigest() == manifest["archive_sha256"] == world.begin_body["archive_sha256"]
     assert world.begin_body["manifest_sha256"] == hashlib.sha256(world.uploads["manifest"]).hexdigest()
-    assert world.begin_body["idempotency_key"].startswith("host:3:") and world.begin_body["crew_version"] == "0.8.0"
+    assert world.begin_body["idempotency_key"].startswith("host:3:") and world.begin_body["crew_version"] == "0.11.2"
     methods = [(method, url.split("?")[0].rsplit("/", 2)[-2:]) for method, url, _h, _d in world.calls]
     assert [m for m, _ in methods] == ["PUT", "GET", "GET", "POST", "PUT", "PUT", "POST"]
     state = json.loads((home / ".adp-host" / "checkpoint.json").read_text())

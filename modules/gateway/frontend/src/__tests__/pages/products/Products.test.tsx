@@ -154,8 +154,10 @@ describe('Product screens', () => {
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Existing Project' }), 'project-2');
     await user.click(screen.getByRole('button', { name: 'Link Project' }));
     await waitFor(() => expect(linkScope).toHaveBeenCalledWith('product-1', 1, 'project-2', expect.any(String)));
-    await user.click(await screen.findByText('Link an existing project'));
-    await user.click(screen.getByText('Link an existing project'));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Project' })).toHaveValue('project-2'));
+    const settings = await screen.findByText('Current project settings', { selector: 'summary' });
+    if (!(settings.closest('details') as HTMLDetailsElement).open) await user.click(settings);
+    expect(await screen.findByRole('textbox', { name: 'Project name' })).toHaveValue('Existing');
     await user.click(await screen.findByRole('button', { name: 'Unlink this Project' }));
     await waitFor(() => expect(unlinkScope).toHaveBeenCalledWith('product-1', 2, 'project-2', expect.any(String)));
   });

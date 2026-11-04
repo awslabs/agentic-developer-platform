@@ -1,4 +1,4 @@
-"""Mounted-home checkpoint contract using a pinned Crew 0.8.0-shaped fixture."""
+"""Mounted-home checkpoint contract using a pinned Crew 0.11.2-shaped fixture."""
 
 import ast
 import hashlib

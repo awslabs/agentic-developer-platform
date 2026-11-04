@@ -12,6 +12,8 @@ import { AddAssetDialog } from '@/components/knowledge/AddAssetDialog';
 import { AssetStatusChips } from '@/components/knowledge/AssetStatusChips';
 import { AssetTypeIcon } from '@/components/knowledge/AssetTypeIcon';
 import { ProductSourcesPanel } from '@/components/knowledge/ProductSourcesPanel';
+import { ProductStoragePanel } from '@/components/knowledge/ProductStoragePanel';
+import { contextDocumentDownload } from '@/services/contextStorage';
 import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
 import { useToast } from '@/contexts/ToastContext';
 import type { KnowledgeAsset } from '@/types';
@@ -241,6 +243,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       </div>
 
       {productId && <ProductSourcesPanel key={productId} productId={productId} onChanged={() => void loadAssets()} />}
+      {productId && <ProductStoragePanel key={productId} productId={productId} onChanged={() => void loadAssets()} />}
 
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section aria-label="Information" className={`min-w-0 ${selectedAssetId ? 'hidden xl:block' : ''}`}>
@@ -448,6 +451,12 @@ function KnowledgeContent({ productId }: { productId?: string }) {
                 )}
 
                 {/* Actions */}
+                {productId && selectedAsset.canDownload && <Button variant="secondary" size="sm" onClick={async () => {
+                  try {
+                    const url = await contextDocumentDownload(productId, selectedAsset.id);
+                    if (active.current && selectedId.current === selectedAsset.id) window.location.assign(url);
+                  } catch { if (active.current) toastRef.current.error('Could not download the original document'); }
+                }}>Download original</Button>}
                 {selectedAsset.canManage && <div className="flex flex-wrap gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">
                   <Button
                     variant="secondary"

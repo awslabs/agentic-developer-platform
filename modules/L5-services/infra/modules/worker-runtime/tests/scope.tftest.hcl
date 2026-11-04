@@ -188,6 +188,8 @@ run "security_full_repository_resource_bounds" {
       aws_lambda_function.worker.timeout == 900 &&
       aws_lambda_function.worker.memory_size == 1536 &&
       aws_lambda_function.worker.ephemeral_storage[0].size == 4096 &&
+      aws_lambda_function_recursion_config.worker.function_name == aws_lambda_function.worker.function_name &&
+      aws_lambda_function_recursion_config.worker.recursive_loop == "Allow" &&
       aws_sqs_queue.work.visibility_timeout_seconds >= 6 * aws_lambda_function.worker.timeout &&
       aws_lambda_function.repair.timeout == 25 &&
       aws_lambda_event_source_mapping.work.enabled == false
@@ -204,6 +206,7 @@ run "sibling_worker_resource_bounds_unchanged" {
       aws_lambda_function.worker.timeout == 25 &&
       aws_lambda_function.worker.memory_size == 512 &&
       aws_lambda_function.worker.ephemeral_storage[0].size == 512 &&
+      aws_lambda_function_recursion_config.worker.recursive_loop == "Allow" &&
       aws_sqs_queue.work.visibility_timeout_seconds == 180
     )
     error_message = "Security full repository settings must not alter other service workers."

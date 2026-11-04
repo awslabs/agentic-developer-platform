@@ -166,13 +166,13 @@ test('a corrupt baked embedding model is rejected before launch, with no downloa
 test('the image pins the stable unmodified wheel, native defaults and locked ACP clients', () => {
   const dockerfile = readFileSync(join(__dirname, '..', '..', 'Dockerfile.sandbox'), 'utf8');
   const clients = JSON.parse(readFileSync(join(__dirname, '..', '..', 'kirocrew-clients', 'package-lock.json'), 'utf8'));
-  expect(dockerfile).toContain('0a11b9ba3cb1d47508865bd116c4631d7899a39c770d590a53f358a871fc0ee8');
-  expect(dockerfile).toContain('https://download.crew.kiro.dev/cli/stable/0.8.0/kirocrew-0.8.0-py3-none-any.whl');
+  expect(dockerfile).toContain('76f280e1716e0eb9b4b6b590d60f3cee4bed364b19ac636af1ceee5dd2fbe750');
+  expect(dockerfile).toContain('https://download.crew.kiro.dev/cli/stable/0.11.2/kirocrew-0.11.2-py3-none-any.whl');
   expect(dockerfile).toContain('python:3.12-slim-trixie');
   expect(dockerfile).toContain('defaults.json');
   expect(dockerfile).toContain('COPY --from=wheel /opt/kirocrew/default-agent.json /opt/kirocrew/default-agent.json');
-  for (const [name, version] of [['@agentclientprotocol/claude-agent-acp', '0.89.1'],
-    ['@anthropic-ai/claude-code', '2.1.296']]) {
+  for (const [name, version] of [['@agentclientprotocol/claude-agent-acp', '0.100.0'],
+    ['@anthropic-ai/claude-code', '2.1.318']]) {
     expect(clients.packages['node_modules/' + name].version).toBe(version);
     expect(clients.packages['node_modules/' + name].integrity).toMatch(/^sha512-/);
   }

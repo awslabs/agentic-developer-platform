@@ -47,6 +47,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
   const [reason, setReason] = useState('');
   const [actionBusy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [progressError, setProgressError] = useState('');
   const revoked = useRef(false);
   const admission = useSecurityAdmission({ productId, projectId, configuration,
     selection: JSON.stringify([capability, bindingId, sourceKeys, prBase, prHead]),
@@ -86,6 +87,7 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
       setBindings(choices.items);
       setBindingsReadAt(configuration);
       setError('');
+      setProgressError('');
     } catch (readError) {
       if (revoked.current || request !== loadGeneration.current) return;
       setRuns([]); setBindings([]); setDetail(null); setNextCursor(null); setSelectedRunId('');
@@ -95,6 +97,47 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
   }, [productId, projectId, configuration, selectedRunId, onAccessDenied, invalidateCheck]);
 
   useEffect(() => { void refresh(); return () => { loadGeneration.current += 1; checkGeneration.current += 1; }; }, [refresh]);
+  const followingProgress = Boolean(configuration && !revoked.current && (runs.some(run => activeStates.has(run.state))
+    || detail && activeStates.has(detail.value.state)));
+  useEffect(() => {
+    if (!followingProgress || !configuration || busy || pending) return;
+    let stopped = false;
+    let timer: number;
+    async function updateProgress() {
+      const generation = loadGeneration.current;
+      try {
+        // Read progress only. Background updates must not renew a binding,
+        // invalidate a readiness check, or submit another assessment.
+        const [page, current] = await Promise.all([
+          listSecurityRuns(productId, projectId),
+          selectedRunId ? getSecurityRun(productId, projectId, selectedRunId) : Promise.resolve(null),
+        ]);
+        if (stopped || revoked.current || generation !== loadGeneration.current) return;
+        if (page.items.some(run => !matchesSecurityScope(run.scope, configuration!.value.scope, productId, projectId))
+          || current && (current.value.run_id !== selectedRunId || !matchesSecurityScope(current.value.scope, configuration!.value.scope, productId, projectId))) throw { status: 403 };
+        if (current) setDetail(current);
+        setRuns(previous => {
+          const updated = current ? [current.value, ...page.items.filter(run => run.run_id !== current.value.run_id)] : page.items;
+          return [...updated, ...previous.filter(run => !updated.some(next => next.run_id === run.run_id))];
+        });
+        setProgressError('');
+      } catch (failure) {
+        if (stopped || revoked.current || generation !== loadGeneration.current) return;
+        if (typeof failure === 'object' && failure !== null && 'status' in failure && (failure.status === 403 || failure.status === 404)) {
+          revoked.current = true; loadGeneration.current += 1; invalidateCheck(); admission.clear();
+          setRuns([]); setBindings([]); setDetail(null); setNextCursor(null); setSelectedRunId('');
+          setProgressError(''); setError('Assessment access is unavailable. Refresh the workspace to check your access.');
+          onAccessDenied?.();
+        } else {
+          setProgressError('Progress could not be refreshed. Showing the last confirmed status; checking again automatically.');
+        }
+      } finally {
+        if (!stopped && !revoked.current) timer = window.setTimeout(() => void updateProgress(), 15_000);
+      }
+    }
+    timer = window.setTimeout(() => void updateProgress(), 15_000);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [followingProgress, configuration, productId, projectId, selectedRunId, busy, pending, onAccessDenied, invalidateCheck]);
   useEffect(() => { invalidateCheck(); }, [configuration, bindingId, capability, invalidateCheck]);
   useEffect(() => {
     if (!check?.result.ready) return;
@@ -188,6 +231,15 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
 
   const monitoring = detail?.value.monitoring;
   const observation = monitoring?.latest_observation;
+  const taskCounts = Array.isArray(observation?.tasks) ? observation.tasks.reduce((counts, task) => {
+    const state = task.status.toUpperCase();
+    if (state === 'IN_PROGRESS' || state === 'RUNNING') counts.running++;
+    else if (state === 'COMPLETED' || state === 'SUCCEEDED') counts.completed++;
+    else if (state === 'FAILED') counts.failed++;
+    else if (state === 'STOPPED' || state === 'CANCELLED' || state === 'CANCELED') counts.stopped++;
+    else counts.unknown++;
+    return counts;
+  }, { running: 0, completed: 0, failed: 0, stopped: 0, unknown: 0 }) : observation?.tasks;
   return <section aria-label="Security assessments" className="blueprint-card product-card space-y-4">
     <h3 className="flex items-center gap-2"><ProviderIcon provider="aws" />Security assessments</h3>
     <p>Choose an enabled manual trigger, its binding, capability and pinned sources before starting a new assessment. The server checks scope and readiness again.</p>
@@ -204,6 +256,8 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
       <button type="button" disabled={busy || !configuration} onClick={() => { invalidateCheck(); setError(''); void admission.submit(pending); }}>Retry original assessment receipt</button>
     </div>}
     <button type="button" disabled={busy || !configuration} onClick={() => void refresh()}>Refresh assessment status</button>
+    {followingProgress && <p className="product-muted">Progress updates automatically every 15 seconds while an assessment is active.</p>}
+    {progressError && <p role="status">{progressError}</p>}
     {configuration && <>
       <label className="block">Assessment capability <select value={capability} onChange={event => { setCapability(event.target.value as Capability); setSourceKeys([]); setBindingId(''); }}>
         <option value="">Select capability</option>{settings?.capabilities.filter(isSecurityCapability).map(item => <option key={item} value={item}>{item.replace(/_/g, ' ')}</option>)}
@@ -266,9 +320,9 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
         <p>Deadline: {detail.value.deadline_at}</p>
         <p>Monitoring freshness: {monitoring?.state ?? 'not started'}; poll attempts: {monitoring?.poll_attempts ?? 0}; consecutive read errors: {monitoring?.consecutive_poll_errors ?? 0}</p>
         <p>Progress evidence: {monitoring?.progress_state ?? 'unknown'}{monitoring?.progress_state === 'suspected_stalled' ? ' (advisory only; no automatic restart)' : ''}</p>
-        <p>Native job status: {observation?.native_status ?? 'Unavailable'}. Progress coverage: {observation?.progress_coverage ?? 'unavailable'}.</p>
-        <p>Provider phases: {observation?.phases?.map(phase => `${phase.name}: ${phase.native_status ?? 'unavailable'}`).join('; ') || 'Unavailable'}</p>
-        <p>Native tasks: {observation?.tasks ? `running ${observation.tasks.running}, completed ${observation.tasks.completed}, failed ${observation.tasks.failed}, stopped ${observation.tasks.stopped}, unknown ${observation.tasks.unknown}` : 'Unavailable'}</p>
+        <p>Native job status: {observation?.status ?? observation?.native_status ?? 'Unavailable'}. Progress coverage: {observation?.progress_coverage ?? 'unavailable'}.</p>
+        <p>Provider phases: {observation?.phases?.map(phase => `${phase.name}: ${phase.status ?? phase.native_status ?? 'unavailable'}`).join('; ') || 'Unavailable'}</p>
+        <p>Native tasks: {taskCounts ? `running ${taskCounts.running}, completed ${taskCounts.completed}, failed ${taskCounts.failed}, stopped ${taskCounts.stopped}, unknown ${taskCounts.unknown}` : 'Unavailable'}</p>
         <p>Last check attempted: {monitoring?.last_poll_attempt_at ?? 'Not yet checked'}; last successful check: {monitoring?.last_successful_poll_at ?? 'None'}; next check: {monitoring?.next_poll_at ?? 'Not scheduled'}</p>
         <p>Last observed progress: {monitoring?.last_progress_at ?? 'Unavailable'}</p>
         <p>Monitoring policy: poll every {detail.value.admission?.monitoring_policy.poll_interval_seconds ?? 'unavailable'} seconds, grace {detail.value.admission?.monitoring_policy.poll_grace_seconds ?? 'unavailable'} seconds; stall advisory after {detail.value.admission?.monitoring_policy.stall_after_seconds ?? 'disabled'} seconds.</p>

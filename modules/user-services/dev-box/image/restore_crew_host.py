@@ -57,7 +57,7 @@ class CrewHomeUnknownProvenance(InvalidCheckpoint):
     """The mounted home holds data this box did not provision: refuse rather than adopt it."""
 
 
-CREW_VERSION = "0.8.0"
+CREW_VERSION = "0.11.2"
 MARKER_DIRECTORY = ".adp-host"   # excluded from checkpoints (crew_checkpoint.EXCLUDED_ROOTS)
 MARKER_FILE = "provision.json"
 MARKER_BOUND_FIELDS = ("tenant_id", "user_id", "box_id")

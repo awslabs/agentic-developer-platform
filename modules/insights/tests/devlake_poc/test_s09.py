@@ -176,7 +176,7 @@ class CleanWorkspaceBuildTest(unittest.TestCase):
                     self.assertIn("go1.26", metadata)
                     self.assertIn("GOARCH=amd64", metadata)
                     symbols = subprocess.check_output(["go", "tool", "nm", str(binary)], text=True)
-                    required = (("plugins/github/api.RemoteScopes", "plugins/jira/api.RemoteScopes")
+                    required = (("plugins/github/api.RemoteScopes", "plugins/jira/api.RemoteScopes", "adp/providers.Discover")
                                 if component == "api" else
                                 ("plugins/github/tasks.ExtractApiIssues", "plugins/jira/tasks.ExtractIssues"))
                     for symbol in required:
@@ -239,7 +239,7 @@ class CleanWorkspaceBuildTest(unittest.TestCase):
                             else:
                                 self.fail("connector API did not start without DSN")
                             self.assertEqual(status["status"], "packaged")
-                            self.assertEqual(len(status["linked_provider_functions"]), 2)
+                            self.assertEqual(len(status["linked_provider_functions"]), 3)
                         finally:
                             process.terminate()
                             process.wait(timeout=3)

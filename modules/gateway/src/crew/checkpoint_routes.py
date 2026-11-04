@@ -31,7 +31,7 @@ from src.crew.checkpoint_identity import (
     CheckpointIdentityUnavailableError,
     RestoreHelperVerifier,
 )
-from src.crew.checkpoint_objects import InvalidCheckpointObjectsError, VersionedCheckpointObjects, checkpoint_s3_client
+from src.crew.checkpoint_objects import COMPATIBLE_CREW_VERSION, InvalidCheckpointObjectsError, VersionedCheckpointObjects, checkpoint_s3_client
 from src.crew.checkpoint_store import CheckpointConflictError, CheckpointMissingError, CrewCheckpointStore
 from src.crew.host_client_identity import gateway_client_identity
 from src.crew.host_routes import host_run_route
@@ -107,6 +107,9 @@ async def _verify_helper(request, verifier):
         raise HTTPException(503, detail={"error": "checkpoint_identity_unavailable"}, headers=NO_CACHE) from None
 
 
+COMPATIBLE_CREW_VERSION_PATTERN = rf"^{re.escape(COMPATIBLE_CREW_VERSION)}$"
+
+
 class Admission(BaseModel):
     model_config = ConfigDict(extra="forbid")
     idempotency_key: str = Field(min_length=1, max_length=128)
@@ -120,7 +123,7 @@ class UploadGrant(BaseModel):
     manifest_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     archive_size: int = Field(strict=True, gt=0)
     manifest_size: int = Field(strict=True, gt=0)
-    crew_version: str = Field(pattern=r"^0\.8\.0$")
+    crew_version: str = Field(pattern=COMPATIBLE_CREW_VERSION_PATTERN)
 
 
 class ObjectReceipt(BaseModel):
@@ -483,7 +486,7 @@ class HostCheckpointBegin(BaseModel):
     manifest_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     archive_size: int = Field(strict=True, gt=0)
     manifest_size: int = Field(strict=True, gt=0)
-    crew_version: str = Field(pattern=r"^0\.8\.0$")
+    crew_version: str = Field(pattern=COMPATIBLE_CREW_VERSION_PATTERN)
 
 
 class HostCheckpointComplete(BaseModel):

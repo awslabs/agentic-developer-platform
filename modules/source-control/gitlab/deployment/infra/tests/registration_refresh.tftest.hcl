@@ -19,15 +19,17 @@ run "no_implicit_refresh" {
   }
 }
 
-run "refresh_reads_without_optional_resources_or_mutations" {
+run "refresh_reads_without_mutations" {
   command = plan
   variables {
     registration_refresh = {
-      role_arns            = ["arn:aws:iam::123456789012:role/adp-test-gitlab-instance"]
-      instance_profile_arn = "arn:aws:iam::123456789012:instance-profile/adp-test-gitlab-instance"
-      instance_arn         = "arn:aws:ec2:us-west-2:123456789012:instance/i-0123456789abcdef0"
-      secret_arns          = ["arn:aws:secretsmanager:us-west-2:123456789012:secret:adp/test/gitlab/ca-chain-abc123"]
-      parameter_arns       = ["arn:aws:ssm:us-west-2:123456789012:parameter/adp/test/gitlab/url"]
+      role_arns                   = ["arn:aws:iam::123456789012:role/adp-test-gitlab-instance"]
+      instance_profile_arn        = "arn:aws:iam::123456789012:instance-profile/adp-test-gitlab-instance"
+      instance_arn                = "arn:aws:ec2:us-west-2:123456789012:instance/i-0123456789abcdef0"
+      secret_arns                 = ["arn:aws:secretsmanager:us-west-2:123456789012:secret:adp/test/gitlab/ca-chain-abc123"]
+      parameter_arns              = ["arn:aws:ssm:us-west-2:123456789012:parameter/adp/test/gitlab/url"]
+      maintenance_window_arn      = "arn:aws:ssm:us-west-2:123456789012:maintenancewindow/mw-0123456789abcdef0"
+      maintenance_window_task_arn = "arn:aws:ssm:us-west-2:123456789012:windowtask/40b1a9b2-727b-4ede-ad40-acbdd2e76866"
     }
   }
   assert {
@@ -42,6 +44,30 @@ run "refresh_reads_without_optional_resources_or_mutations" {
     ])
     error_message = "No optional null resources; unscoped regional APIs must retain a region constraint."
   }
+  assert {
+    condition = toset([for statement in jsondecode(aws_iam_policy.registration_refresh[0].policy).Statement : statement.Resource
+      if contains(flatten([statement.Action]), "ssm:GetMaintenanceWindowTask")
+      ]) == toset([
+      "arn:aws:ssm:us-west-2:123456789012:maintenancewindow/mw-0123456789abcdef0",
+      "arn:aws:ssm:us-west-2:123456789012:windowtask/40b1a9b2-727b-4ede-ad40-acbdd2e76866",
+    ])
+    error_message = "GetMaintenanceWindowTask must retain the documented window allow and add only the exact task ARN observed in live authorization."
+  }
+}
+
+run "reject_foreign_maintenance_task" {
+  command = plan
+  variables {
+    registration_refresh = {
+      role_arns                   = ["arn:aws:iam::123456789012:role/adp-test-gitlab-instance"]
+      instance_profile_arn        = "arn:aws:iam::123456789012:instance-profile/adp-test-gitlab-instance"
+      instance_arn                = "arn:aws:ec2:us-west-2:123456789012:instance/i-0123456789abcdef0"
+      secret_arns                 = ["arn:aws:secretsmanager:us-west-2:123456789012:secret:adp/test/gitlab/ca-chain-abc123"]
+      parameter_arns              = ["arn:aws:ssm:us-west-2:123456789012:parameter/adp/test/gitlab/url"]
+      maintenance_window_task_arn = "arn:aws:ssm:us-west-2:999999999999:windowtask/40b1a9b2-727b-4ede-ad40-acbdd2e76866"
+    }
+  }
+  expect_failures = [var.registration_refresh]
 }
 
 run "reject_wildcard_role" {

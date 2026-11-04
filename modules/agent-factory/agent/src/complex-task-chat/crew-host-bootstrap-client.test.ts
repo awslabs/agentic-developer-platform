@@ -54,7 +54,7 @@ test('the on-box caller gets its own scope and pins the returned gateway client 
 
 test('grant and release are signed for the discovered run even if restore fails', async () => {
   const calls: Array<{ url: string; body: string; headers: Record<string, string> }> = [];
-  const grant = { id: 'checkpoint', restore_token: 'a'.repeat(32), crew_version: '0.8.0', schema_version: 1,
+  const grant = { id: 'checkpoint', restore_token: 'a'.repeat(32), crew_version: '0.11.2', schema_version: 1,
     manifest_version: 7, objects: { archive: {}, manifest: {} } };
   const send = jest.fn(async (url, init) => {
     calls.push({ url: String(url), body: String(init?.body), headers: init?.headers as Record<string, string> });
@@ -74,7 +74,7 @@ test('changed checkpoint pin never invokes restore but still releases the reserv
     const operation = String(url).split('/').pop() ?? '';
     operations.push(operation);
     return new Response(JSON.stringify(operation === 'grant' ? {
-      id: 'other-checkpoint', restore_token: 'a'.repeat(32), crew_version: '0.8.0', schema_version: 1,
+      id: 'other-checkpoint', restore_token: 'a'.repeat(32), crew_version: '0.11.2', schema_version: 1,
       manifest_version: 7, objects: { archive: {}, manifest: {} },
     } : { id: 'other-checkpoint', status: 'released' }));
   }) as unknown as typeof fetch;

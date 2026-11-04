@@ -177,6 +177,7 @@ class TestCliScriptDownload:
             "adp-usage.py",
             "adp-agent.py",
             "adp-knowledge.py",
+            "adp_context_storage.py",
             "adp-product.py",
             "adp-onboard.py",
             "adp-insights.py",

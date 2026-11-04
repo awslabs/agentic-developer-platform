@@ -1,0 +1,44 @@
+name: DevLake provider foundation
+
+on:
+  pull_request:
+    paths:
+      - 'modules/connectors/devlake/providers/**'
+      - 'modules/connectors/devlake/cmd/connector-api/**'
+      - 'modules/connectors/devlake/patches/**'
+      - 'modules/connectors/devlake/source-lock.json'
+      - 'modules/connectors/devlake/scripts/build.py'
+      - 'modules/connectors/devlake/scripts/build.sh'
+      - 'modules/connectors/devlake/scripts/test-providers.sh'
+      - 'modules/connectors/devlake/scripts/test-discovery.sh'
+      - '.github/workflows/devlake-provider-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devlake-provider-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  isolated-providers:
+    name: DevLake providers / isolated tests
+    runs-on: arc-runner-org
+    timeout-minutes: 20
+    env:
+      GOMAXPROCS: '2'
+      GOFLAGS: '-p=2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exercise extracted providers through isolated HTTP fixtures
+        run: modules/connectors/devlake/scripts/test-providers.sh

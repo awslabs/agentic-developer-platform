@@ -369,6 +369,41 @@ async def test_invalid_input_has_no_capture_or_storage(execution_scenario, inval
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("provider_state,kind", [("running", "poll"), ("completed", "collect")])
+@pytest.mark.parametrize("leased", [False, True])
+async def test_security_reconcile_recovers_existing_job_without_resubmission(execution_scenario, provider_state, kind, leased):
+    scenario = execution_scenario
+    fixture = scenario["products"]["tenant-a"]
+    client, path = scenario["client"], run_path(fixture)
+    original = (await client.post(path, json=run_request(fixture),
+                                 headers={"Idempotency-Key": "native-recovery-fixture-01"})).json()
+    run_id = original["run_id"]
+    native = {"record_id": "existing-job", "record_revision": "existing-review"}
+    async with scenario["sessions"]() as session:
+        run = await session.get(Run, (fixture["tenant_id"], run_id))
+        run.state = "collecting" if provider_state == "completed" else "running"
+        run.provider_state, run.native_job_ref = provider_state, native
+        await session.execute(update(Work).where(Work.run_id == run_id).values(
+            kind=kind, lease_owner="active-worker" if leased else None,
+            lease_until=FIXED_TIME + timedelta(minutes=1) if leased else None))
+        await session.commit()
+    headers = {"Idempotency-Key": "native-recovery-operation-01"}
+    response = await client.post(f"{path}/{run_id}/reconcile", json={"reason": "recover dropped observation"}, headers=headers)
+    assert response.status_code == (409 if leased else 202)
+    async with scenario["sessions"]() as session:
+        pending = (await session.scalars(select(Work).where(Work.run_id == run_id, Work.completed_at.is_(None)))).all()
+        assert len(pending) == 1 and pending[0].kind == kind
+        assert pending[0].lease_owner == ("active-worker" if leased else None)
+        run = await session.get(Run, (fixture["tenant_id"], run_id))
+        assert run.native_job_ref == native and run.input == original["input"]
+        assert {**run.admission, "configuration_id": run.configuration_id,
+                "configuration_revision": run.configuration_revision} == original["admission"]
+    if not leased:
+        replay = await client.post(f"{path}/{run_id}/reconcile", json={"reason": "recover dropped observation"}, headers=headers)
+        assert replay.json() == response.json()
+
+
+@pytest.mark.asyncio
 async def test_reconcile_preserves_pins_and_recovers_publication(execution_scenario):
     from l5_services.dispatcher import repair_owed_work
 

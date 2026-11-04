@@ -1,18 +1,19 @@
 variable "registration_refresh" {
   description = "Verified resource inventory for an ordinary GitLab Terraform refresh; null adds no access."
   type = object({
-    role_arns              = set(string)
-    instance_profile_arn   = string
-    instance_arn           = string
-    secret_arns            = set(string)
-    parameter_arns         = set(string)
-    backup_bucket_arn      = optional(string)
-    cognito_user_pool_arn  = optional(string)
-    hosted_zone_arn        = optional(string)
-    sns_topic_arn          = optional(string)
-    alarm_arn              = optional(string)
-    document_arn           = optional(string)
-    maintenance_window_arn = optional(string)
+    role_arns                   = set(string)
+    instance_profile_arn        = string
+    instance_arn                = string
+    secret_arns                 = set(string)
+    parameter_arns              = set(string)
+    backup_bucket_arn           = optional(string)
+    cognito_user_pool_arn       = optional(string)
+    hosted_zone_arn             = optional(string)
+    sns_topic_arn               = optional(string)
+    alarm_arn                   = optional(string)
+    document_arn                = optional(string)
+    maintenance_window_arn      = optional(string)
+    maintenance_window_task_arn = optional(string)
   })
   default = null
   validation {
@@ -31,7 +32,8 @@ variable "registration_refresh" {
       (var.registration_refresh.sns_topic_arn == null || var.registration_refresh.sns_topic_arn == "arn:aws:sns:${var.aws_region}:${var.account_id}:adp-${var.environment}-gitlab-backup-alerts") &&
       (var.registration_refresh.alarm_arn == null || var.registration_refresh.alarm_arn == "arn:aws:cloudwatch:${var.aws_region}:${var.account_id}:alarm:adp-${var.environment}-gitlab-backup-freshness") &&
       (var.registration_refresh.document_arn == null || var.registration_refresh.document_arn == "arn:aws:ssm:${var.aws_region}:${var.account_id}:document/adp-${var.environment}-gitlab-backup") &&
-      (var.registration_refresh.maintenance_window_arn == null || can(regex("^arn:aws:ssm:${var.aws_region}:${var.account_id}:maintenancewindow/mw-[0-9a-f]+$", var.registration_refresh.maintenance_window_arn)))
+      (var.registration_refresh.maintenance_window_arn == null || can(regex("^arn:aws:ssm:${var.aws_region}:${var.account_id}:maintenancewindow/mw-[0-9a-f]+$", var.registration_refresh.maintenance_window_arn))) &&
+      (var.registration_refresh.maintenance_window_task_arn == null || can(regex("^arn:aws:ssm:${var.aws_region}:${var.account_id}:windowtask/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.registration_refresh.maintenance_window_task_arn)))
     )
     error_message = "Refresh must bind existing resources in this account/environment without wildcard ARNs."
   }
@@ -102,6 +104,13 @@ resource "aws_iam_policy" "registration_refresh" {
         Sid      = "ReadBoundMaintenanceWindow", Effect = "Allow"
         Action   = ["ssm:GetMaintenanceWindow", "ssm:DescribeMaintenanceWindowTargets", "ssm:GetMaintenanceWindowTask", "ssm:ListTagsForResource"]
         Resource = var.registration_refresh.maintenance_window_arn
+      },
+      {
+        # Live SSM authorization also checks windowtask/<task UUID>. Retain the
+        # window allow above because AWS service metadata lists maintenancewindow.
+        Sid      = "ReadBoundMaintenanceWindowTask", Effect = "Allow"
+        Action   = "ssm:GetMaintenanceWindowTask"
+        Resource = var.registration_refresh.maintenance_window_task_arn
       },
       {
         Sid = "ReadBoundBackupBucketControls", Effect = "Allow"

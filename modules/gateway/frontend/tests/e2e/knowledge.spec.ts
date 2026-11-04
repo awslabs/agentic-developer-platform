@@ -598,3 +598,58 @@ test.describe('Product Context', () => {
     await expect(dialog.locator('input[type=file]')).toHaveCount(1);
   });
 });
+
+test('Product storage uploads privately and retries completion on desktop and mobile', async ({ page }, testInfo) => {
+  await injectAuth(page);
+  await mockProductWorkspace(page);
+  const base = '**/agent-context/products/product-one/storage';
+  await page.route(base, route => route.fulfill({ json: {
+    product_id: 'product-one', bucket: 'example-context', prefix: 'tenants/example/products/product-one/',
+    location: 's3://example-context/tenants/example/products/product-one/', revision: 0, encryption: 'shared',
+    kms_key_arn: 'arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000',
+    can_configure: true, can_upload: true, max_upload_bytes: 52428800, extensions: ['.md'],
+  } }));
+  let uploads = 0;
+  let completions = 0;
+  await page.route(base + '/uploads', route => {
+    const body = route.request().postDataJSON();
+    expect(body.filename).toBe('guide.md');
+    expect(body.sha256).toMatch(/^[a-f0-9]{64}$/);
+    return route.fulfill({ status: 201, json: { product_id: 'product-one', upload_id: 'receipt',
+      source_ref: 's3://example-context/tenants/example/products/product-one/uploads/receipt/guide.md',
+      url: 'https://storage.example.test/upload', headers: { 'Content-Type': 'text/markdown' }, expires_in: 300 } });
+  });
+  await page.route('https://storage.example.test/upload', route => {
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().headers().authorization).toBeUndefined();
+    expect(route.request().headers().cookie).toBeUndefined();
+    uploads += 1;
+    return route.fulfill({ status: 200, body: '' });
+  });
+  await page.route(base + '/uploads/receipt/complete', route => {
+    completions += 1;
+    return completions === 1
+      ? route.fulfill({ status: 503, json: { detail: 'Please retry completion.' } })
+      : route.fulfill({ json: { id: 'uploaded-doc', product_id: 'product-one', status: 'queued' } });
+  });
+  await page.goto(`${BASE_URL}/products/product-one/projects/project-a`);
+  await page.getByRole('button', { name: 'Context', exact: true }).click();
+  await page.getByRole('button', { name: 'Open storage' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Product Context storage' });
+  await expect(dialog.getByText('Product location', { exact: true })).toBeVisible();
+  await dialog.getByRole('combobox').selectOption('customer');
+  await expect(dialog.getByLabel('Product KMS key ARN')).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('product-storage-desktop.png'), fullPage: true });
+  await dialog.getByLabel('Document', { exact: true }).setInputFiles({ name: 'guide.md', mimeType: 'text/markdown', buffer: Buffer.from('# Architecture') });
+  await dialog.getByRole('button', { name: 'Upload document' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Please retry completion.');
+  await dialog.getByRole('button', { name: 'Finish import' }).click();
+  await expect(dialog.getByText(/Document added to Product Context/)).toBeVisible();
+  expect(uploads).toBe(1);
+  expect(completions).toBe(2);
+  await page.setViewportSize({ width: 390, height: 900 });
+  const bounds = (await dialog.boundingBox())!;
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: testInfo.outputPath('product-storage-mobile.png'), fullPage: true });
+});

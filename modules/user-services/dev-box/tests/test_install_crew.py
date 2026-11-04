@@ -35,7 +35,7 @@ def bundle(tmp_path, paths=REQUIRED):
             member.mode = 0o755 if "/bin/" in path or "/.bin/" in path else 0o644
             archive.addfile(member, io.BytesIO(data))
     manifest = {"schema_version": 1, "revision": "crew-r1", "source_revision": "a" * 40,
-                "crew_version": "0.8.0", "bundle_sha256": hashlib.sha256(output.read_bytes()).hexdigest()}
+                "crew_version": "0.11.2", "bundle_sha256": hashlib.sha256(output.read_bytes()).hexdigest()}
     return output, manifest
 
 
@@ -54,7 +54,7 @@ def test_installs_owner_service_once_and_reruns_without_touching_workspace(tmp_p
     (workspace / "memory.db").write_text("retained")
     calls = []
     first = INSTALLER.install(manifest, archive, prefix=prefix, unit_dir=units, run=runner(calls))
-    assert first == {"profile_revision": "crew-r1", "crew_version": "0.8.0",
+    assert first == {"profile_revision": "crew-r1", "crew_version": "0.11.2",
                      "bundle_sha256": manifest["bundle_sha256"], "service": "adp-crew.service",
                      "host_service": "adp-crew-host.service", "checkpoint_timer": "adp-crew-checkpoint.timer"}
     assert (prefix / "current").readlink() == Path("crew-r1")

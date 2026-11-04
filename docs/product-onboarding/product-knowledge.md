@@ -10,7 +10,7 @@ Context is the user-facing name of the existing Knowledge capability. Existing `
 - The Product row, workspace and Context are visible only to current members of the assigned ADP team or current platform administrators. Product ownership alone does not grant visibility. Contributors and Product owners can reindex or remove information when they have access. Archived Products remain readable but are read-only.
 - Personal imports retain the canonical user's ownership, including public repositories and repositories reached through an organization connection. Source permission does not silently promote an import to shared or tenant ownership.
 - Existing records keep their ownership. Previously promoted shared/tenant registrations are not silently migrated into personal or Product ownership. An owner can explicitly import a source into the desired scope; duplicate detection distinguishes personal, each Product, and legacy tenant/shared registrations.
-- Product membership authorizes access to imported information. Repository and S3 source authorization still apply to the person importing it and do not grant members provider action privileges.
+- Product membership authorizes access to imported information. Connected GitHub sources and managed Product S3 storage use the configured ADP service identity after Product authorization. External source admission still applies and does not grant members provider action privileges.
 - Organization administrator status alone does not grant Product access. Platform administrator authority is verified from current server state, and all Product queries retain the selected tenant boundary. Personal Knowledge remains private to its owner. Existing explicit tenant imports keep their existing authorization policy.
 
 New Products use the creator's current primary team, or their sole team if there is no primary. If team selection is ambiguous or the creator has no team, creation returns an actionable error. Existing Products without an assigned team are visible only to platform administrators until assigned; existing ownership is not silently converted into team membership. Removing actual team membership revokes access even if a cached primary-team field still names the old team.
@@ -74,6 +74,10 @@ This configures service-authorized ingestion and refresh; ordinary agent/MCP
 query authorization retains its existing human-delegation rules.
 
 ## Storage and retrieval
+
+[Product Context storage](product-context-storage.md) defines the optional S3
+service-role boundary, per-Product encryption selection, original uploads and
+CLI configuration.
 
 Migration `015_product_knowledge` adds nullable Product ownership to the agent-context registry and extends its active-source unique index. Products live in the Gateway database, so current membership is checked there rather than by a cross-database foreign key. A constraint rejects contradictory Product/personal/legacy-project ownership.
 

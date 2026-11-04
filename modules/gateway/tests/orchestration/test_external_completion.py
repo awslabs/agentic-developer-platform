@@ -122,7 +122,19 @@ async def arrange(session, monkeypatch, *, successor=False, criterion_ids=("AC-1
     return fixture, execution, claim, report, request, actor, provider, run, jobs
 
 
-@pytest.mark.parametrize("criterion_ids", [("AC-1", "AC-2"), ()])
+@pytest.mark.parametrize(
+    "criterion_ids",
+    [
+        ("AC-1", "AC-2"),
+        (),
+        (
+            "Use the merged workflow definition and the exact reviewed saved registration plan in the accepted AWS account and region. "
+            "Do not replay coordinator-applied prerequisite creates.",
+            "Verify the product group and project membership, isolated qualification groups, least-scope tokens, revocation and trusted CA. "
+            "Attach genuine workflow evidence before concluding the story.",
+        ),
+    ],
+)
 async def test_external_acceptance_retains_failed_attempt_and_provides_lineage(session, monkeypatch, governed_work_ownership, criterion_ids):
     fixture, execution, claim, report, request, actor, provider, _, _ = await arrange(session, monkeypatch, criterion_ids=criterion_ids)
     old_terminal = copy.deepcopy(report.terminal_receipt)

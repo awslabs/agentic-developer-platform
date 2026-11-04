@@ -109,8 +109,17 @@ async def read_native(backend, product_id, project_id, run_id, action, *, owned_
         connection = authority["connection_ref"]
         credential = await backend.db.get(UserCredential, connection["record_id"], populate_existing=True)
         capability = run.input.get("capability")
-        registration = current_registration(binding)
-        model = current_model(binding) if capability == "threat_model" else None
+        # Setup freshness gates a new assessment. Reading its existing job
+        # retains the admission pins; current consent and generation are still
+        # required below, including on the post-read authority check.
+        try:
+            admitted_at = datetime.fromisoformat(run.admission["admitted_at"].replace("Z", "+00:00"))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise denied() from None
+        if admitted_at.tzinfo is None or admitted_at > datetime.now(UTC):
+            raise denied()
+        registration = current_registration(binding, now=admitted_at)
+        model = current_model(binding, now=admitted_at) if capability == "threat_model" else None
         if (
             run.tenant_id != backend.actor.org_id
             or run.state not in {"running", "collecting", "succeeded", "partial", "failed", "expired", "outcome_unknown"}

@@ -67,7 +67,7 @@ def fixture(archive_name="lessons.jsonl"):
     manifest = json.dumps(
         {
             "format": 1,
-            "crew_version": "0.8.0",
+            "crew_version": "0.11.2",
             "archive_sha256": hashlib.sha256(archive).hexdigest(),
             "files": {archive_name: {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}},
         }
@@ -361,7 +361,7 @@ def test_matching_codex_history_metadata_and_rollout_inventory_refuses_only_roll
         manifest = json.dumps(
             {
                 "format": 1,
-                "crew_version": "0.8.0",
+                "crew_version": "0.11.2",
                 "archive_sha256": hashlib.sha256(archive).hexdigest(),
                 "files": {name: {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)} for name, content in members.items()},
             }

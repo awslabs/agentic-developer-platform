@@ -92,7 +92,7 @@ resource "kubernetes_config_map_v1" "ingestion_control" {
     name      = "adp-ingestion-control"
     namespace = "adp-gateway"
   }
-  data = {
+  data = merge({
     INGESTION_ISOLATION_VERSION  = "1"
     AGENT_CONTEXT_S3_BUCKET      = local.bucket_name
     AGENT_CONTEXT_VECTORS_BUCKET = module.s3_vectors.vector_bucket_name
@@ -102,7 +102,11 @@ resource "kubernetes_config_map_v1" "ingestion_control" {
     INGESTION_REFRESH_ISSUER     = "https://${trimprefix(local.oidc_issuer, "https://")}"
     INGESTION_REFRESH_SUBJECT    = "system:serviceaccount:${var.namespace}:ingestion-refresh"
     INGESTION_NEPTUNE_ENDPOINT   = var.neptune_enabled ? module.neptune_serverless[0].cluster_endpoint : ""
-  }
+    }, var.product_context_storage_enabled ? {
+    PRODUCT_CONTEXT_STORAGE_ROLE_ARN    = module.product_context_storage[0].session_role_arn
+    PRODUCT_CONTEXT_DEFAULT_KMS_KEY_ARN = module.product_context_storage[0].shared_key_arn
+    PRODUCT_CONTEXT_KMS_ALIAS_PREFIX    = "adp-context-${var.environment}"
+  } : {})
 }
 
 output "ingestion_receiver_role_arn" {

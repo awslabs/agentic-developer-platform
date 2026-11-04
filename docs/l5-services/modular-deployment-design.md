@@ -210,6 +210,21 @@ waiting hours for provider results. The latter remain tracked by durable L5 runs
 Gateway/frontend may continue normal automatic code deployments. Plan file lists
 are explanatory, not a restriction on necessary implementation files.
 
+The shared queue worker intentionally publishes its next durable polling step
+back to its own SQS queue. Its Lambda recursion setting must be `Allow`; the
+default `Terminate` setting drops a healthy chain after about sixteen invocations.
+Each service root manages this setting for its queue worker, and the resume path
+sets and verifies it before enabling consumers. Run deadlines, poll limits,
+dispatch limits and fenced SQL work claims continue to bound execution. The
+deployment role can change this setting only on the five named queue workers.
+
+If native jobs continue while ADP polling stops, check the worker's
+`RecursiveInvocationsDropped` metric and recursion setting. After correcting the
+setting through the maintained lifecycle, reconcile the existing Security run
+through ADP. Reconciliation replaces undelivered observation work with a poll or
+collection of the same native job; an active lease must finish before takeover.
+Do not submit a replacement assessment merely to recover its monitoring.
+
 ### Reconcile an existing Well-Architected schedule scope
 
 An older Well-Architected installation can lack the repair role's schedule-admission

@@ -470,11 +470,13 @@ export interface SecurityRunMonitoring {
   last_progress_at?: string;
   progress_baseline_at?: string;
   latest_observation?: {
+    status?: string;
     native_status?: string;
     outcome: string;
     progress_coverage: 'complete' | 'partial' | 'unavailable';
-    phases?: { name: string; native_status?: string }[];
-    tasks?: { running: number; completed: number; failed: number; stopped: number; unknown: number };
+    phases?: { name: string; status?: string; native_status?: string }[];
+    tasks?: { task_id: string; status: string; created_at?: string; updated_at?: string }[]
+      | { running: number; completed: number; failed: number; stopped: number; unknown: number };
   };
 }
 
