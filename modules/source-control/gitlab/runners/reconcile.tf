@@ -25,7 +25,7 @@ data "aws_iam_openid_connect_provider" "github" {
 }
 
 resource "aws_iam_role" "reconciler" {
-  name = "adp-${var.environment}-gitlab-runners-reconciler"
+  name = "adp-${var.environment}-gitlab-runners-reconciler${local.qualification_suffix}"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{

@@ -965,3 +965,35 @@ These diagnostics may contain secrets; they are never printed in Actions logs
 or attached to the public delivery report. The instance mutation policy uses
 AWS's case-sensitive authorization context value `UserData`; the EC2 API's
 `userData` parameter spelling is different.
+
+
+### Independent qualification infrastructure
+
+Use the same `runners` root with a retained `qualification_run_id`, newly
+created runner-owning child groups below the approved fixture parent, and a
+separate backend `dev/gitlab-runners/qualification/<run UUID>/terraform.tfstate`.
+Its cache bucket, cache endpoint security group and reconciler role receive a
+run suffix. Group-specific managers, roles and ASGs use the new GitLab group
+IDs. The normal product input omits this option and keeps its resource names.
+Never enable it on the product backend, import product resources into the
+fixture backend, or use product group 37 or parent 106 as fixture groups.
+Keep `deployment_role_arn=null` so this stack cannot own the existing EKS
+access entry. Any namespace access must be reviewed in its existing owner.
+
+Plan the full fixture stack before applying and retain the separate backend,
+run UUID, actual GitLab parent/child readbacks and complete resource inventory.
+Create the role-only prerequisites through the coordinator, import them, then
+regenerate the plan before infrastructure apply. Bind manager/reconciler
+policies only after the actual ASGs and launch templates exist. Qualification
+registration inventory is scoped to its own two groups; unrelated product
+registrations remain outside its ownership. Preserve product stack and GitLab
+instance readbacks before, during and after the owned fixture teardown.
+
+For native ADP deployment runs, record `workflow_sources` in the private
+qualification scope. Bind each instance/runner workflow to its exact run and
+attempt, repository ID, deployed source revision, workflow revision, correlation,
+contract digest, and signed context digest/version reference. The EC-04 collector
+authenticates that context using the shared GitHub OIDC evidence reader before
+reading complete job logs. This handles a moving `main` while preserving the
+approved checkout identity; a different source, workflow, signature, or context
+version fails the audit. Legacy scopes retain the single-revision check.

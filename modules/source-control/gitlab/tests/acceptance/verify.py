@@ -33,6 +33,7 @@ def support_module(name):
 
 ipv6_metadata = support_module("ipv6_metadata")
 network_probe = support_module("probe")
+ec04_audit = support_module("ec04")
 NEGATIVE_TARGETS = {
     "gateway", "devbox", "rds", "redis", "other_tenant", "metadata_ipv4",
     "metadata_ipv6", "cluster_api", "sts", "secretsmanager", "internet",
@@ -646,7 +647,7 @@ def verify_ec04(fixtures, evidence, start, end, *, final):
     require(isinstance(runs, list) and {row.get("workflow") for row in runs} ==
             {"gitlab-infra-apply.yml", "gitlab-runners-apply.yml"}
             and all(type(row.get("run_id")) is int and row["run_id"] > 0
-                    and row.get("head_sha") == fixtures["source_revision"]
+                    and ec04_audit.workflow_run_matches(fixtures, row)
                     and row.get("conclusion") in {"success", "failure", "cancelled"}
                     and isinstance(row.get("job_ids"), list) and row["job_ids"]
                     and all(type(job) is int and job > 0 for job in row["job_ids"]) for row in runs)
@@ -820,7 +821,12 @@ def live_ec01_readback(fixtures, evidence, *, aws, gitlab):
     registrations = evidence["ec01"]["registrations"]
     secrets = aws.client("secretsmanager").get_paginator("list_secrets").paginate(
         Filters=[{"Key": "name", "Values": ["adp/dev/gitlab-runner/"]}])
-    names = [secret["Name"] for page in secrets for secret in page["SecretList"]]
+    # The independent fixture stack must coexist with production registrations.
+    # Still inspect the complete provider inventory and reject an unexpected
+    # token in either owned fixture group; unrelated groups are outside teardown.
+    owned_names = {f"adp/dev/gitlab-runner/{fixtures[key]}" for key in ("group_a", "group_b")}
+    names = [secret["Name"] for page in secrets for secret in page["SecretList"]
+             if secret["Name"] in owned_names]
     require(len(names) == len(registrations)
             and set(names) == {row["token_secret_name"] for row in registrations}, "live_token_inventory_wrong")
     for row in registrations:

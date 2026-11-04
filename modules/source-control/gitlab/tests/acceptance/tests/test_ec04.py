@@ -190,3 +190,53 @@ def test_operator_cli_masks_provider_errors_and_writes_no_false_receipt(tmp_path
         assert audit.main() == 1
     assert "synthetic-private-canary" not in capsys.readouterr().out
     assert not output.exists()
+
+
+def native_scope():
+    workflow = 'gitlab-infra-apply.yml'
+    reference = 's3://adp-dev-deployment-evidence-123456789012/deployment-evidence/v1/456/30/1/context/' + workflow + '.json?versionId=version1'
+    expected = {'run_id': 30, 'run_attempt': 1, 'repository_id': 456, 'source_revision': 'b' * 40,
+                'workflow_revision': 'c' * 40, 'correlation': 'orch:approved', 'contract_digest': 'd' * 64,
+                'context_sha256': 'e' * 64, 'context_reference': reference, 'region': 'us-east-1'}
+    fixtures = {**FIXTURES, 'workflow_sources': {workflow: expected}}
+    context = {k: expected[k] for k in ('repository_id', 'run_id', 'run_attempt', 'source_revision', 'workflow_revision', 'correlation', 'region')}
+    context.update(account_id=FIXTURES['account_id'], workflow_path='.github/workflows/' + workflow,
+                   inputs={'adp_contract_digest': expected['contract_digest']})
+    details = {'id': 30, 'run_attempt': 1, 'repository': {'id': 456}, 'path': '.github/workflows/' + workflow,
+               'head_sha': expected['workflow_revision'], 'head_branch': 'main', 'event': 'workflow_dispatch', 'conclusion': 'success'}
+    return workflow, fixtures, expected, context, details
+
+
+def test_native_audit_authenticates_app_source_separately_from_workflow_revision(tmp_path):
+    tmp_path.chmod(0o700)
+    workflow, fixtures, expected, context, details = native_scope()
+    store = Mock();store.read.return_value = (json.dumps(context).encode(), expected['context_sha256'], expected['context_reference'])
+    def gh(command, **kwargs):
+        endpoint = command[-1]
+        if endpoint.endswith('runs/30'):payload = details
+        elif '/jobs?' in endpoint:payload = {'total_count': 1, 'jobs': [{'id': 100}]}
+        else:return CompletedProcess([], 0, b'complete private log', b'')
+        return CompletedProcess([], 0, json.dumps(payload).encode(), b'')
+    rows, logs = audit.github_logs(fixtures, [30], tmp_path, gh=gh, evidence_store=store)
+    assert rows[0]['head_sha'] != rows[0]['source_revision'] != fixtures['source_revision']
+    assert audit.workflow_run_matches(fixtures, rows[0]) and set(logs) == {(30, 100)}
+    assert store.read.call_args.kwargs['workflow_revision'] == details['head_sha']
+    assert store.read.call_args.kwargs['run_id'] == 30 and store.read.call_args.kwargs['attempt'] == 1
+    changed = {**rows[0], 'source_revision': 'f' * 40}
+    assert not audit.workflow_run_matches(fixtures, changed)
+
+
+@pytest.mark.parametrize('mutation', ['source', 'correlation', 'contract', 'digest', 'reference', 'run_attempt', 'missing', 'signature'])
+def test_native_audit_rejects_changed_or_unauthenticated_context(mutation):
+    workflow, fixtures, expected, context, details = native_scope()
+    digest, reference = expected['context_sha256'], expected['context_reference']
+    if mutation == 'source':context['source_revision'] = 'f' * 40
+    if mutation == 'correlation':context['correlation'] = 'orch:other'
+    if mutation == 'contract':context['inputs']['adp_contract_digest'] = 'f' * 64
+    if mutation == 'digest':digest = 'f' * 64
+    if mutation == 'reference':reference += 'changed'
+    if mutation == 'run_attempt':details['run_attempt'] = 2
+    store = Mock();store.read.return_value = (json.dumps(context).encode(), digest, reference)
+    if mutation == 'missing':store.read.return_value = None
+    if mutation == 'signature':store.read.side_effect = ValueError('signature_invalid')
+    with pytest.raises(ValueError):audit.authenticated_context(fixtures, workflow, details, store)
