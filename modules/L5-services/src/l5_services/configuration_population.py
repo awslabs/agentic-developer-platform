@@ -91,7 +91,7 @@ def configuration_options(profile: dict, available_sources: dict, service_id: st
     if complete:
         for item in available_sources.get("items", []):
             for reference in item.get("resources", []):
-                if service_id == "well_architected":
+                if service_id in {"security", "well_architected"}:
                     reference = canonical_source(reference)
                 if (_scoped_ref(reference, tenant_id, project_id)
                     and reference["record_type"] in source_types and reference not in sources):
@@ -146,7 +146,7 @@ def populate_settings(
     *, refreshing: bool = False,
 ) -> tuple[dict, list[str]]:
     """Inherit only currently authorized Profile references; never guess a connection."""
-    if service_id == "well_architected":
+    if service_id in {"security", "well_architected"}:
         choices = canonical_choices(choices)
     source_types = ({"environment"} if service_id == "devops" else
                     {"repository", "repository_commit"} if service_id == "transform" else SOURCE_TYPES)
@@ -246,7 +246,7 @@ def populate_settings(
     authorized = set()
     for item in available_sources.get("items", []):
         for reference in item.get("resources", []):
-            if service_id == "well_architected":
+            if service_id in {"security", "well_architected"}:
                 reference = canonical_source(reference)
             if _scoped_ref(reference, tenant_id, project_id) and reference["record_type"] in source_types:
                 authorized.add(_ref_key(reference))
@@ -256,7 +256,7 @@ def populate_settings(
     inherited_sources = []
     for field in (("environments",) if service_id == "devops" else () if service_id == "finops" else ("repositories", "documents")):
         for reference in section.get(field) or []:
-            if service_id == "well_architected":
+            if service_id in {"security", "well_architected"}:
                 reference = canonical_source(reference)
             if _scoped_ref(reference, tenant_id, project_id) and _ref_key(reference) in authorized and reference not in inherited_sources:
                 inherited_sources.append(deepcopy(reference))

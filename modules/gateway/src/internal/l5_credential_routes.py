@@ -806,8 +806,17 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         ):
             raise denied
     if run.service_id == "security":
-        registration = current_registration(binding)
-        model = current_model(binding) if run.input.get("capability") == "threat_model" else None
+        # Freshness gates admission. Continuations retain those verified pins
+        # for the run's finite deadline, while the checks above still require
+        # current consent, configuration, binding generation and a live lease.
+        try:
+            admitted_at = datetime.fromisoformat(run.admission["admitted_at"].replace("Z", "+00:00"))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise denied from None
+        if admitted_at.tzinfo is None or admitted_at > now:
+            raise denied
+        registration = current_registration(binding, now=admitted_at)
+        model = current_model(binding, now=admitted_at) if run.input.get("capability") == "threat_model" else None
         if (
             registration is None
             or run.admission.get("native_space_ref") != binding.native_resource_ref
@@ -874,6 +883,8 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     snapshots = run.admission.get("source_snapshots") or []
     admitted_ids = frozenset(snapshot["snapshot_id"] for snapshot in snapshots if snapshot.get("source_ref") == selected)
     if grant.operation_id is None:
+        if not body.lease_owner or body.lease_owner != work.lease_owner or body.lease_fence != work.fence:
+            raise denied
         bound = await db.execute(
             update(CredentialServiceDelegation)
             .where(

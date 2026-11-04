@@ -291,3 +291,79 @@ async def test_pinned_receipt_needs_current_admission_and_grant(test_client, db_
 
 async def authorize_with_membership(grant, selection, permit, snapshot_id):
     return replace(permit, admitted_source_snapshot_ids=frozenset({snapshot_id}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "missing_owner", "wrong_work", "unadmitted_snapshot"])
+async def test_first_snapshot_read_binds_only_verified_admission(
+    test_client,
+    db_session,
+    app,
+    source_member,
+    monkeypatch,
+    failure,
+):
+    parent, request_body, capture, path, body, clock = await snapshot_fixture(test_client, db_session, app, source_member, monkeypatch)
+    child = CredentialServiceDelegation(
+        **{
+            name: getattr(parent, name)
+            for name in (
+                "tenant_id",
+                "credential_id",
+                "service_id",
+                "product_id",
+                "project_id",
+                "created_by",
+                "operations",
+                "sources",
+                "capabilities",
+                "visibility",
+                "revision",
+                "binding_generation",
+                "expires_at",
+            )
+        },
+        parent_delegation_id=parent.id,
+    )
+    db_session.add(child)
+    await db_session.flush()
+    request_body = request_body.model_copy(update={"delegation_id": child.id})
+    receipt, _ = await store_snapshot(db_session, child, request_body, capture, "first-read")
+    await db_session.commit()
+    calls = []
+
+    async def authorize(grant, selection):
+        calls.append(selection)
+        if failure == "wrong_work":
+            raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+        # The real verifier atomically binds the admission after checking the
+        # live Work lease and Run. Model that transition, not an always-bound grant.
+        grant.operation_id = selection.operation_id
+        grant.attempt_id = selection.attempt_id
+        grant.lease_fence = selection.lease_fence
+        await db_session.commit()
+        return L5WorkPermit(
+            tenant_id=grant.tenant_id,
+            product_id=grant.product_id,
+            project_id=grant.project_id,
+            source_connection_id=grant.credential_id,
+            operation_id=selection.operation_id,
+            attempt_id=selection.attempt_id,
+            lease_owner=selection.lease_owner,
+            lease_fence=selection.lease_fence,
+            binding_generation=grant.binding_generation,
+            expires_at=clock["now"] + timedelta(hours=1),
+            admitted_source_snapshot_ids=frozenset() if failure == "unadmitted_snapshot" else frozenset({receipt.snapshot_id}),
+        )
+
+    app.dependency_overrides[get_l5_work_authorizer] = lambda: authorize
+    body = {**body, "delegation_id": child.id, "lease_owner": "worker-owner"}
+    if failure == "missing_owner":
+        del body["lease_owner"]
+    response = await test_client.post(f"{path}/{receipt.snapshot_id}/read", json=body)
+    assert response.status_code == ({None: 200, "missing_owner": 409, "wrong_work": 409, "unadmitted_snapshot": 404}[failure]), response.text
+    if failure is None:
+        assert len(calls) == 2
+        assert response.json() == receipt.model_dump(mode="json")
+    elif failure == "missing_owner":
+        assert not calls
