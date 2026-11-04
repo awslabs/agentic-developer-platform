@@ -1,5 +1,8 @@
 import './devopsWorkspace.css';
 
+export const workloadName = (id: string) => id.includes(':function:') ? id.split(':function:')[1]
+  : id.includes(':log-group:') ? id.split(':log-group:')[1].replace(/:\*$/, '') : id;
+
 export const devOpsDate = (value?: string) => {
   if (!value) return 'Time not recorded';
   const date = new Date(value);

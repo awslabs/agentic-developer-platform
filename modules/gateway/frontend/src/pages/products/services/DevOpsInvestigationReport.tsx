@@ -103,8 +103,8 @@ export default function DevOpsInvestigationReport({ productId, projectId, scope,
     {current?.report && <>
       <div className="devops-panel-heading"><h4>Investigation question</h4><DevOpsBadge value={text(current.report.task.status) || 'unknown'} /></div>
       <Content value={investigationQuestion(current.report)} />
-      {summary !== null && <details><summary>Investigation summary</summary><Content value={summary} /></details>}
-      {nextSteps !== null && <details><summary>Suggested next steps</summary><Content value={nextSteps} /></details>}
+      {summary !== null && <details open><summary>Investigation summary</summary><Content value={summary} /></details>}
+      {nextSteps !== null && <details open><summary>Suggested next steps</summary><Content value={nextSteps} /></details>}
       <details><summary>Investigation observations ({findings.length})</summary>
       {!findings.length && <p>No journal observations were retained in this report.</p>}
       <ol className="list-decimal space-y-4 pl-5">{findings.map((entry, index) => <li key={index}>

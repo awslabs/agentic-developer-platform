@@ -1,11 +1,11 @@
-import { DevOpsBadge } from './DevOpsPresentation';
+import DevOpsSavedSetup from './DevOpsSavedSetup';
 import L5OwnerConsent from './L5OwnerConsent';
 import DevOpsActivationSetup from './DevOpsActivationSetup';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { getDevOpsConfiguration, getDevOpsOptions, matchesSecurityScope, saveDevOpsConfiguration, type DevOpsCapability, type DevOpsConfiguration, type DevOpsOptions, type DevOpsSettings, type Versioned } from '@/services/l5Services';
 import type { RecordReference } from '@/services/products';
 import DevOpsOperations, { type DevOpsOperationSections } from './DevOpsOperations';
-import { CapabilitySummary, ProfileSetupSummary, ScheduleAvailability, ServiceJourney, ServiceSection, ServiceDisclosure } from './L5ServiceJourney';
+import { serviceCapabilities, ServiceJourney, ServiceSection, ServiceDisclosure } from './L5ServiceJourney';
 
 interface Props { productId: string; projectId: string; tenantId: string }
 const label = (reference: RecordReference) => `${reference.record_type} ${reference.record_id} (revision ${reference.record_revision})`;
@@ -165,24 +165,10 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
     {operations?.status}
     {stale && <p>Refresh to review the current revision; stale edits will not be submitted automatically.</p>}
     <form onSubmit={event => void save(event)} className="space-y-4">
-      <ServiceSection service="devops" step="setup" description="Review what came from the Product profile, then add the service settings below.">
+      <ServiceSection service="devops" step="setup" description="Review the saved workload and complete any missing access.">
 
         <button type="button" onClick={() => { if (!stale || window.confirm("Refreshing discards local DevOps edits. Review the current revision before saving again.")) void load(); }} disabled={loading || saving}>Refresh DevOps configuration</button>
-        {configuration && <>
-          <section className="devops-panel" aria-label="DevOps setup overview">
-            <div className="devops-panel-heading"><div><h3>Investigate your application</h3><p>Connect the saved environment, choose a workload, then ask the agent a question.</p></div><DevOpsBadge value={configuration.value.settings.enabled ? 'enabled' : 'setup required'} /></div>
-            <dl className="devops-summary"><div><dt>Region</dt><dd>{configuration.value.settings.devops.region || 'Choose a region'}</dd></div>
-              <div><dt>Environment</dt><dd>{configuration.value.settings.source_refs.length ? `${configuration.value.settings.source_refs.length} saved environment${configuration.value.settings.source_refs.length === 1 ? '' : 's'}` : 'Choose an environment'}</dd></div>
-              <div><dt>Investigation</dt><dd>{configuration.value.settings.enabled ? 'Manual runs enabled' : 'Finish workload setup'}</dd></div></dl>
-          </section>
-          <ProfileSetupSummary configuration={configuration.value} productId={productId} projectId={projectId} />
-          <ServiceDisclosure title="Configuration status" hint="Saved state, overrides and setup diagnostics">
-          <p>Configuration: {configuration.value.state}; handoff: {configuration.value.handoff_state}. Binding checks determine actual readiness.</p>
-          <p>Inherited from Profile: {configuration.value.inherited_fields.join(', ') || 'none'}</p>
-          <p>Explicit overrides: {configuration.value.settings.overrides.map(item => `${item.field}: ${item.reason}`).join('; ') || 'none'}</p>
-          <p>Missing inputs: {configuration.value.gaps.join(', ') || 'none reported; native readiness still requires binding readback'}</p>
-          </ServiceDisclosure>
-        </>}
+        {configuration && <DevOpsSavedSetup configuration={configuration.value} productId={productId} projectId={projectId} />}
         {options && !revoked && <>
           <ServiceDisclosure title="Edit DevOps setup" hint="Hosting, region, space and access policy" open={!configuration || Boolean(error)}>
           <h3>Connection and environment</h3>
@@ -202,7 +188,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
             <label className="block">Project access policy reference (revisioned JSON) <textarea value={accessPolicy} onChange={event => setAccessPolicy(event.target.value)} /></label>
             <label className="block">Accounts and workload references (JSON array) <textarea value={accounts} onChange={event => setAccounts(event.target.value)} /></label>
           </details>
-          <p>Save setup and the selections in Capabilities together before reviewing owner consent or requesting provider setup.</p>
+          <p>Save your changes before reviewing access or setting up the workload.</p>
           <button className="product-primary" type="submit" disabled={loading || saving || stale || !capabilities.length}>Save DevOps configuration</button>
           </ServiceDisclosure>
         </>}
@@ -220,24 +206,28 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       </ServiceSection>
       <ServiceSection service="devops" step="capabilities" description="Choose the work this service should support, then review its current readiness.">
         {options && !revoked ? <>
-          <CapabilitySummary service="devops" capabilities={options.capabilities} selected={capabilities} />
-          <p>Available capabilities are scoped to this project; unsupported integrations remain visible in binding readiness.</p>
-          <p>Unavailable choices: {options.unavailable_reasons.join(', ') || 'none reported'}</p>
+          <ul className="devops-capability-list" aria-label="DevOps capability availability">{serviceCapabilities.devops.map(item => <li key={item.id}>
+            <div><strong>{item.title}</strong><p>{item.description}</p></div>
+            <span>{item.unavailable ? 'Not available yet' : !options.capabilities.includes(item.id as DevOpsCapability) ? 'Not enabled for this Product'
+              : capabilities.includes(item.id as DevOpsCapability) ? 'Selected' : 'Setup required'}</span>
+          </li>)}</ul>
+          <ServiceDisclosure title="Change capability selection" hint="Choose the work enabled for this setup">
           <fieldset><legend>DevOps capabilities</legend>{options.capabilities.map(capability => <label key={capability} className="block"><input type="checkbox" checked={capabilities.includes(capability)} disabled={capability !== 'investigation'} onChange={event => setCapabilities(current => event.target.checked ? [...current, capability] : current.filter(item => item !== capability))} /> {capability}{capability !== 'investigation' ? ' — Not available yet' : ''}</label>)}</fieldset>
           {capabilities.some(capability => capability !== 'investigation') && <button type="button" disabled={loading || saving} onClick={() => setCapabilities(current => current.filter(capability => capability === 'investigation'))}>Remove unavailable selections from draft</button>}
           <details>
             <summary>Advanced capability settings</summary>
+            <p>Setup diagnostics: {options.unavailable_reasons.join(', ') || 'none reported'}</p>
             <p>Supported integrations are GitHub repositories and CloudWatch telemetry. Keep selections explicit and scoped to this project; each requires current provider readback.</p>
             <label className="block">Integration choices (JSON array) <textarea value={integrations} onChange={event => setIntegrations(event.target.value)} /></label>
           </details>
           <p>Save these selections with Save DevOps configuration in Setup.</p>
+          </ServiceDisclosure>
         </> : <p>Load an accessible project configuration to review available capabilities.</p>}
-        {operations?.capabilities}
+        <ServiceDisclosure title="Provider readiness details" hint="Current checks for the selected connection">{operations?.capabilities}</ServiceDisclosure>
       </ServiceSection>
     </form>
     <ServiceSection service="devops" step="runs" description="Ask a question about the saved workload and follow the investigation.">
       {operations?.runs ?? <p>Save the DevOps configuration and check a provider binding before starting work.</p>}
-      <ScheduleAvailability service="devops" />
     </ServiceSection>
     <ServiceSection service="devops" step="results" description="Read the investigation summary, evidence and recommended next steps.">
       {operations?.results ?? <p>Results and evidence will appear here when an accessible configuration has observed work.</p>}

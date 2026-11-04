@@ -54,7 +54,7 @@ async function editSetup() {
 
 async function showStatus() {
   await navigateTo('Setup');
-  await openDisclosure('Configuration status');
+  await openDisclosure('Saved references and profile details');
 }
 
 describe('DevOps project configuration', () => {
@@ -74,6 +74,7 @@ describe('DevOps project configuration', () => {
     expect(await screen.findByText(/Inherited from Profile: purpose, source_refs/)).toBeInTheDocument();
     expect(screen.getByText(/investigation.needs_space/)).toBeInTheDocument();
     await navigateTo('Capabilities');
+    await openDisclosure('Change capability selection');
     expect(screen.getByText(/region_options_unavailable/)).toBeInTheDocument();
     await editSetup();
     await userEvent.clear(screen.getByLabelText('AWS Region'));
@@ -158,6 +159,7 @@ describe('DevOps project configuration', () => {
     await userEvent.clear(region);
     await userEvent.type(region, 'us-west-2');
     await navigateTo('Capabilities');
+    await openDisclosure('Change capability selection');
     const capabilities = screen.getByRole('group', { name: 'DevOps capabilities' }).closest('section')!;
     expect(setup).not.toBe(capabilities);
     expect(capabilities.id).not.toBe('');
@@ -172,6 +174,7 @@ describe('DevOps project configuration', () => {
     expect(screen.getByLabelText('AWS Region')).toBe(region);
     expect(region).toHaveValue('us-west-2');
     await navigateTo('Capabilities');
+    await openDisclosure('Change capability selection');
     expect(screen.getByRole('checkbox', { name: 'investigation' })).toBeChecked();
     expect(listDevOpsBindings).toHaveBeenCalledTimes(1);
     expect(saveDevOpsConfiguration).not.toHaveBeenCalled();
@@ -184,6 +187,7 @@ describe('DevOps project configuration', () => {
       settings: { ...current.value.settings, capabilities: ['investigation', 'release_verification'] } } } as never);
     render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
     await navigateTo('Capabilities');
+    await openDisclosure('Change capability selection');
     const unavailable = await screen.findByRole('checkbox', { name: 'release_verification — Not available yet' });
     expect(unavailable).toBeDisabled();
     expect(unavailable).toBeChecked();
