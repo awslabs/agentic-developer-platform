@@ -58,7 +58,7 @@ resource "aws_lambda_function" "worker" {
   runtime           = "python3.12"
   handler           = "l5_services.workers.execution.lambda_handler"
   role              = aws_iam_role.worker.arn
-  timeout           = var.service_id == "security" ? 900 : 25
+  timeout           = var.service_id == "security" ? 900 : (var.service_id == "devops" ? 120 : 25)
   memory_size       = var.service_id == "security" ? 1536 : 512
   s3_bucket         = var.worker_artifact_bucket
   s3_key            = var.worker_artifact_key

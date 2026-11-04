@@ -200,7 +200,7 @@ run "security_full_repository_resource_bounds" {
 
 run "sibling_worker_resource_bounds_unchanged" {
   command = plan
-  variables { service_id = "devops" }
+  variables { service_id = "finops" }
   assert {
     condition = (
       aws_lambda_function.worker.timeout == 25 &&
@@ -209,6 +209,22 @@ run "sibling_worker_resource_bounds_unchanged" {
       aws_lambda_function_recursion_config.worker.recursive_loop == "Allow" &&
       aws_sqs_queue.work.visibility_timeout_seconds == 180
     )
-    error_message = "Security full repository settings must not alter other service workers."
+    error_message = "Security and DevOps settings must not alter other service workers."
+  }
+}
+
+run "devops_multi_step_verification_and_collection" {
+  command = plan
+  variables { service_id = "devops" }
+  assert {
+    condition = (
+      aws_lambda_function.worker.timeout == 120 &&
+      aws_lambda_function.worker.timeout < 300 &&
+      aws_sqs_queue.work.visibility_timeout_seconds >= 6 * aws_lambda_function.worker.timeout &&
+      aws_lambda_function.worker.memory_size == 512 &&
+      aws_lambda_function.repair.timeout == 25 &&
+      aws_lambda_event_source_mapping.work.enabled == false
+    )
+    error_message = "DevOps resource verification and report collection need a bounded two-minute invocation, within the five-minute setup lease and with matching queue visibility."
   }
 }
