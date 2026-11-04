@@ -42,12 +42,14 @@ run "instance_grant_only_changes_userdata_on_the_reviewed_instance" {
     reviewed_instance_update = {
       instance_id = "i-0123456789abcdef0", source_revision = sha1("source")
       plan_sha256 = sha256("plan"), approval_ref = "reviewed-owner-decision"
+      expires_at = "2026-11-04T09:00:00Z"
     }
   }
   assert {
     condition = alltrue([for statement in jsondecode(aws_iam_role_policy.reviewed_instance_update[0].policy).Statement :
       statement.Resource == "arn:aws:ec2:us-west-2:123456789012:instance/i-0123456789abcdef0"
-    ]) && jsondecode(aws_iam_role_policy.reviewed_instance_update[0].policy).Statement[1].Condition == { StringEquals = { "ec2:Attribute" = "userData" } }
+      && statement.Condition.DateLessThan["aws:CurrentTime"] == "2026-11-04T09:00:00Z"
+    ]) && jsondecode(aws_iam_role_policy.reviewed_instance_update[0].policy).Statement[1].Condition.StringEquals == { "ec2:Attribute" = "userData" }
     error_message = "Bind the exact instance and permit only its userData attribute mutation."
   }
   assert {
@@ -64,6 +66,19 @@ run "reject_missing_instance_approval_reference" {
     reviewed_instance_update = {
       instance_id = "i-0123456789abcdef0", source_revision = sha1("source")
       plan_sha256 = sha256("plan"), approval_ref = ""
+      expires_at = "2026-11-04T09:00:00Z"
+    }
+  }
+  expect_failures = [var.reviewed_instance_update]
+}
+
+run "reject_invalid_instance_expiry" {
+  command = plan
+  variables {
+    reviewed_instance_update = {
+      instance_id = "i-0123456789abcdef0", source_revision = sha1("source")
+      plan_sha256 = sha256("plan"), approval_ref = "reviewed-owner-decision"
+      expires_at = "unbounded"
     }
   }
   expect_failures = [var.reviewed_instance_update]

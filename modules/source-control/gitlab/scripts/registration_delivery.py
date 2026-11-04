@@ -5,6 +5,7 @@ import json
 import os
 import re
 import stat
+import time
 from pathlib import Path
 
 LIVE_CHECKS = frozenset({
@@ -194,6 +195,29 @@ async def observe_registration_groups(admin, config, targets):
     return {name: expected[name] for name in ("registration-product-group", "registration-qualification-groups")}
 
 
+def wait_for_private_liveness(client, url, *, timeout=600, clock=time.monotonic, pause=time.sleep):
+    """Allow the reviewed stop/start to finish booting, retaining strict TLS."""
+    import httpx
+
+    deadline = clock() + timeout
+    while True:
+        try:
+            response = client.get(url)
+        except (httpx.ConnectError, httpx.TimeoutException):
+            response = None
+        if response is not None:
+            if response.status_code == 200:
+                if response.json() != {"status": "ok"}:
+                    raise ValueError("private HTTPS liveness not verified")
+                return
+            if response.status_code not in {500, 502, 503, 504}:
+                raise ValueError("private HTTPS liveness not verified")
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise ValueError("private HTTPS liveness not verified after startup deadline")
+        pause(min(5, remaining))
+
+
 def observe_ca_root(acm, secrets, targets, *, certificate_arn, runner_url, root_file, ca_secret_arn, ca_version):
     """Recheck independent root, TLS liveness and the stored bundle without writing a secret.
 
@@ -226,7 +250,5 @@ def observe_ca_root(acm, secrets, targets, *, certificate_arn, runner_url, root_
         raise ValueError("stored CA bundle differs from approved chain")
     context = ssl.create_default_context(cadata=bundle)
     with httpx.Client(verify=context, follow_redirects=False, trust_env=False, timeout=5) as client:
-        response = client.get(runner_url.rstrip("/") + "/-/liveness")
-    if response.status_code != 200 or response.json() != {"status": "ok"}:
-        raise ValueError("private HTTPS liveness not verified")
+        wait_for_private_liveness(client, runner_url.rstrip("/") + "/-/liveness")
     return expected_observations(targets)["ca-root-verified"]

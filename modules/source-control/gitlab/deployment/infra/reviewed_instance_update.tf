@@ -5,6 +5,7 @@ variable "reviewed_instance_update" {
     source_revision = string
     plan_sha256     = string
     approval_ref    = string
+    expires_at      = string
   })
   default = null
   validation {
@@ -12,9 +13,10 @@ variable "reviewed_instance_update" {
       can(regex("^i-[0-9a-f]{8,17}$", var.reviewed_instance_update.instance_id)) &&
       can(regex("^[0-9a-f]{40}$", var.reviewed_instance_update.source_revision)) &&
       can(regex("^[0-9a-f]{64}$", var.reviewed_instance_update.plan_sha256)) &&
-      length(var.reviewed_instance_update.approval_ref) > 0 && length(var.reviewed_instance_update.approval_ref) < 512
+      length(var.reviewed_instance_update.approval_ref) > 0 && length(var.reviewed_instance_update.approval_ref) < 512 &&
+      can(formatdate("YYYY-MM-DD'T'hh:mm:ssZ", var.reviewed_instance_update.expires_at))
     )
-    error_message = "An instance update needs its exact instance, reviewed source/plan digests and attributable approval reference."
+    error_message = "An instance update needs its exact instance, reviewed source/plan digests, attributable approval reference and explicit RFC3339 expiry."
   }
 }
 
@@ -29,13 +31,17 @@ resource "aws_iam_role_policy" "reviewed_instance_update" {
     Version = "2012-10-17"
     Statement = [
       {
-        Effect   = "Allow", Action = ["ec2:StopInstances", "ec2:StartInstances"]
-        Resource = "arn:aws:ec2:${var.aws_region}:${var.account_id}:instance/${var.reviewed_instance_update.instance_id}"
+        Effect    = "Allow", Action = ["ec2:StopInstances", "ec2:StartInstances"]
+        Resource  = "arn:aws:ec2:${var.aws_region}:${var.account_id}:instance/${var.reviewed_instance_update.instance_id}"
+        Condition = { DateLessThan = { "aws:CurrentTime" = var.reviewed_instance_update.expires_at } }
       },
       {
-        Effect    = "Allow", Action = "ec2:ModifyInstanceAttribute"
-        Resource  = "arn:aws:ec2:${var.aws_region}:${var.account_id}:instance/${var.reviewed_instance_update.instance_id}"
-        Condition = { StringEquals = { "ec2:Attribute" = "userData" } }
+        Effect   = "Allow", Action = "ec2:ModifyInstanceAttribute"
+        Resource = "arn:aws:ec2:${var.aws_region}:${var.account_id}:instance/${var.reviewed_instance_update.instance_id}"
+        Condition = {
+          StringEquals = { "ec2:Attribute" = "userData" }
+          DateLessThan = { "aws:CurrentTime" = var.reviewed_instance_update.expires_at }
+        }
       },
     ]
   })

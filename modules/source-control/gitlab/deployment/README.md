@@ -89,3 +89,8 @@ permits stop/start of that instance and `ModifyInstanceAttribute` only when
 carry the same approval before the workflow can apply. Updating user data may
 stop and start the instance; it does not rerun cloud-init automatically. Review
 service health, retained volumes and recent backups before enabling it.
+An explicit RFC3339 `expires_at` bounds every statement with `aws:CurrentTime`.
+After the operation is verified, set this input back to null and have the IAM
+coordinator remove only this temporary inline policy, then reconcile state.
+Retain the reviewed pre-change metadata and service-restoration handoff until
+the instance is running and its HTTPS health checks pass.

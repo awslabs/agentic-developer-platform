@@ -222,3 +222,50 @@ def test_live_checks_must_be_complete_in_contract(tmp_path, missing):
     reduced = contract.model_copy(update={"required_checks": [key for key in ACCEPTED_CHECKS if key != missing]})
     env.update(ADP_DELIVERY_CONTRACT_JSON=reduced.model_dump_json(), ADP_CONTRACT_DIGEST=reduced.digest)
     with pytest.raises(ValueError): delivery.produce(env, identity, checkout)
+
+
+def test_private_liveness_recovers_from_reboot_without_changing_tls_client():
+    import httpx
+    from registration_delivery import wait_for_private_liveness
+    responses = iter([httpx.ConnectError('starting'), httpx.Response(503), httpx.Response(200, json={'status': 'ok'})])
+    class Client:
+        def get(self, url):
+            assert url == 'https://gitlab.example.internal/gitlab/-/liveness'
+            result = next(responses)
+            if isinstance(result, Exception):
+                raise result
+            return result
+    pauses = []
+    wait_for_private_liveness(Client(), 'https://gitlab.example.internal/gitlab/-/liveness', clock=lambda: 0, pause=pauses.append)
+    assert pauses == [5, 5]
+
+
+@pytest.mark.parametrize('status,body', [(401, {}), (302, {}), (200, {'status': 'failed'})])
+def test_private_liveness_rejects_non_startup_failure(status, body):
+    import httpx
+    from registration_delivery import wait_for_private_liveness
+    class Client:
+        def get(self, url):
+            return httpx.Response(status, json=body)
+    def forbidden_pause(_):
+        raise AssertionError('permanent failure was retried')
+    with pytest.raises(ValueError, match='liveness not verified'):
+        wait_for_private_liveness(Client(), 'https://gitlab.example.internal/gitlab/-/liveness', pause=forbidden_pause)
+
+
+def test_private_liveness_has_a_bounded_startup_deadline():
+    import httpx
+    from registration_delivery import wait_for_private_liveness
+    elapsed = [0]
+    calls = []
+    class Client:
+        def get(self, url):
+            calls.append(url)
+            raise httpx.ReadTimeout('starting')
+    def advance(seconds):
+        elapsed[0] += seconds
+    with pytest.raises(ValueError, match='startup deadline'):
+        wait_for_private_liveness(Client(), 'https://gitlab.example.internal/gitlab/-/liveness',
+                                  timeout=6, clock=lambda: elapsed[0], pause=advance)
+    assert elapsed == [6]
+    assert len(calls) == 3
