@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import httpx
+from botocore.exceptions import ClientError
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from starlette.exceptions import HTTPException
 
@@ -60,6 +61,16 @@ _SOURCE_PATHS = {
 
 
 def _error_metadata(error):
+    if isinstance(error, ClientError):
+        result = {"error_code": "provider_error"}
+        code = error.response.get("Error", {}).get("Code")
+        if code in {"AccessDenied", "AccessDeniedException", "ValidationException", "ResourceNotFoundException",
+                    "NoSuchBucket", "NoSuchKey", "NoSuchVersion", "ThrottlingException", "InternalServerException"}:
+            result["cause_code"] = code
+        if error.operation_name in {"GetObject", "HeadObject", "PutObject", "UpdateAgentSpace", "CreateCodeReview",
+                                    "StartCodeReviewJob", "AddArtifact", "UpdateThreatModel", "StartThreatModelJob"}:
+            result["provider_operation"] = error.operation_name
+        return result
     if isinstance(error, SQLAlchemyError):
         if isinstance(error, DBAPIError):
             # Do not inspect SQL, parameters, messages, diag or exception chains.

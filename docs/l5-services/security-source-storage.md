@@ -20,6 +20,12 @@ rolling out the setting, and wait for every gateway replica to finish rolling
 before submitting repository captures. Background capture workers run in each
 replica and require the same storage configuration.
 
+The selected connection role needs `s3:PutObject`, `s3:GetObject` and
+`s3:GetObjectVersion` on the dedicated `security-agent/source/*` prefix. Upload
+verification reads the exact S3 version; current-object read permission alone
+is insufficient. Scope `iam:PassRole` to the registered execution role and
+`securityagent.amazonaws.com`.
+
 After provisioning, verify versioning and gateway get/put permissions, complete
 the gateway rollout, and submit through the Product Security API. Admission
 captures sources before native execution. A first worker read atomically binds
@@ -36,8 +42,9 @@ Threat-model setup reads the one architecture document selected in the saved
 Security configuration through a fenced internal Product API. It retains a
 versioned source snapshot, uploads its verified bytes as a native artifact, and
 passes that artifact as `scopeDocs` when creating the persistent model. Later
-assessments update both the scope document and supporting document to the run's
-captured revision.
+assessments update `scopeDocs` to the run's captured revision and include the
+selected model's existing `serviceRole`. Documents must not be sent under
+`assets.documents`.
 
 The setup session permits artifact upload only into the selected, ADP-owned
 space. It permits passing the previously registered source role, or the exact
