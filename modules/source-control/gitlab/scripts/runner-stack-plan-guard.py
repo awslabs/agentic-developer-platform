@@ -16,6 +16,7 @@ from deployment_guard import check_plan
 OWNED_TYPES = {
     "terraform_data", "helm_release",
     "aws_autoscaling_group", "aws_launch_template", "aws_iam_role",
+    "aws_eks_access_entry", "aws_eks_access_policy_association",
     "aws_iam_role_policy", "aws_iam_role_policy_attachment", "aws_iam_policy",
     "aws_iam_instance_profile", "aws_security_group", "aws_security_group_rule",
     "aws_vpc_security_group_ingress_rule", "aws_vpc_security_group_egress_rule",

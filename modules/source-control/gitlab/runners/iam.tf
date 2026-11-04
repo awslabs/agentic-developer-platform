@@ -24,7 +24,7 @@ resource "aws_iam_role" "manager" {
 }
 
 resource "aws_iam_role_policy" "manager" {
-  for_each = local.group_bindings
+  for_each = var.runtime_iam_policies_enabled ? local.group_bindings : {}
   name     = "gitlab-runner-${each.key}"
   role     = aws_iam_role.manager[each.key].id
   policy = jsonencode({
