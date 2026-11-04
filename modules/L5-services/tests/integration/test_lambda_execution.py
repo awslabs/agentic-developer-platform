@@ -1332,7 +1332,8 @@ async def test_cancel_during_uncertain_submit_reconciles_original_job(work_db):
         assert not (await session.scalars(select(Work).where(Work.completed_at.is_(None)))).all()
 
 
-async def test_revoked_broker_response_is_a_terminal_authority_fence(work_db):
+@pytest.mark.parametrize("status", [403, 404])
+async def test_revoked_broker_response_is_a_terminal_authority_fence(work_db, status):
     import httpx
 
     from l5_services.workers.execution import ExecutionService
@@ -1351,7 +1352,7 @@ async def test_revoked_broker_response_is_a_terminal_authority_fence(work_db):
 
     async def authorize(run, claim, action):
         request = httpx.Request("POST", "http://internal.test/delegation")
-        response = httpx.Response(403, request=request)
+        response = httpx.Response(status, request=request, json={"detail": {"code": "delegation_denied", "message": "private provider text"}})
         raise httpx.HTTPStatusError("revoked", request=request, response=response)
 
     async def publish(envelope, delay):
@@ -1362,6 +1363,10 @@ async def test_revoked_broker_response_is_a_terminal_authority_fence(work_db):
     async with work_db() as session:
         run = await session.get(Run, ("tenant-one", "run-one"))
         assert (run.state, run.provider_state) == ("blocked", "unknown")
+        assert run.monitoring["last_poll_error"]["stage"] == "submit"
+        assert run.monitoring["last_poll_error"]["cause"] == "delegation_denied"
+        assert "Reconcile" in run.monitoring["last_poll_error"]["action"]
+        assert "private provider text" not in str(run.monitoring)
         assert (await session.get(Work, ("tenant-one", "work-one"))).completed_at is not None
 
 

@@ -19,6 +19,16 @@ The configuration contains the actual immutable key ARN and the existing public
 frontend origin for issuer and browser approval. It contains no credentials.
 There is no provisioned user, credential, entitlement, policy approval or consent.
 
+When the issuer configuration is enabled and valid, the administrative tool
+catalogue includes `credentials.assume_role` and `credentials.materialize`, even
+without the optional AgentCore broker target. These are permission entries for
+the native private channel; generic facade execution remains refused. An
+administrator must grant the exact tenant/team entitlement and per-user allowed
+policy, and the owner must consent to both the tool and the selected credential.
+Native delivery still requires a separate browser approval for each request.
+Catalogue registration grants none of these permissions. Disabled deployments
+do not add native entries; an enabled but incomplete configuration is unavailable.
+
 The normal Gateway workflow and `deploy-all.sh` read and validate the SSM record
 before rendering the ConfigMap. An absent record preserves disabled behavior.
 An unreadable, partial, duplicate-key, malformed or wrong-account enabled record

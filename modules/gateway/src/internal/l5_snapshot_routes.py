@@ -49,15 +49,29 @@ async def authorized_snapshot(
         # SetupWork claim. The work verifier below must prove exact admission;
         # ordinary Run grants retain their existing operation/attempt checks.
         knowledge = is_knowledge_scope(grant)
+        # Admission captures sources before the worker claims its first work.
+        # Let the work authorizer atomically bind that child grant, after proving
+        # its exact run, live lease, configuration, parent and source membership.
+        unbound = (
+            grant.operation_id is None
+            and grant.parent_delegation_id is not None
+            and grant.attempt_id is None
+            and grant.lease_fence is None
+            and bool(body.lease_owner)
+            and body.lease_fence >= 1
+        )
         if knowledge and (grant.revision != body.delegation_revision or not body.lease_owner or body.lease_fence < 1):
             raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
         if not knowledge and (
             grant.revision != body.delegation_revision
-            or grant.operation_id != body.operation_id
-            or grant.attempt_id is None
-            or grant.lease_fence is None
-            or (grant.attempt_id == body.attempt_id and grant.lease_fence > body.lease_fence)
-            or (grant.attempt_id != body.attempt_id and not body.lease_owner)
+            or not unbound
+            and (
+                grant.operation_id != body.operation_id
+                or grant.attempt_id is None
+                or grant.lease_fence is None
+                or (grant.attempt_id == body.attempt_id and grant.lease_fence > body.lease_fence)
+                or (grant.attempt_id != body.attempt_id and not body.lease_owner)
+            )
         ):
             raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
         await scoped_product(db, actor, product_id, project_id, body.delegation_id)

@@ -4,6 +4,7 @@ from asyncio import to_thread
 from datetime import UTC, datetime
 
 import httpx
+from botocore.exceptions import ClientError
 
 from l5_services.adapters.protocol import AdapterOutcome
 from l5_services.source_manifest import SourceIntegrityError, materialize_inputs
@@ -66,7 +67,7 @@ class ThreatModelAdapter:
         if (response.get("notFound") or len(jobs) != 1
                 or any(jobs[0].get(key) != value for key, value in (
                     ("agentSpaceId", space_id), ("threatModelId", model_id), ("threatModelJobId", job_id)))
-                or {item.get("artifactId") for item in jobs[0].get("documents", [])} != {native["artifact_id"]}):
+                or {item.get("artifactId") for item in jobs[0].get("scopeDocs", [])} != {native["artifact_id"]}):
             raise ValueError("native job readback mismatch")
         return jobs[0]
 
@@ -102,15 +103,29 @@ class ThreatModelAdapter:
                                    artifactContent=content[0], artifactType=artifact_type,
                                    fileName=f"{run.run_id}{suffix}")
         artifact_id = artifact["artifactId"]
-        assets = models[0].get("assets") or {}
-        await to_thread(client.update_threat_model, agentSpaceId=space_id, threatModelId=model_id,
-                        assets={**assets, "documents": [{"artifactId": artifact_id}]})
+        try:
+            # Scope documents belong to scopeDocs. The live service rejects documents
+            # under assets even though the SDK still exposes that legacy member.
+            await to_thread(client.update_threat_model, agentSpaceId=space_id, threatModelId=model_id,
+                            scopeDocs=[{"artifactId": artifact_id}], serviceRole=models[0]["serviceRole"])
+        except ClientError as error:
+            code = error.response.get("Error", {}).get("Code")
+            if code not in {"ValidationException", "AccessDeniedException", "ResourceNotFoundException"}:
+                raise
+            # No StartThreatModelJob call has occurred. Retain a safe, actionable
+            # diagnosis without reflecting provider messages or document contents.
+            return AdapterOutcome("definitive_failure", observation={
+                "code": "threat_model_scope_rejected", "stage": "update_threat_model",
+                "cause": code,
+                "next_action": "Check the selected threat model, scope document and connection permissions; "
+                               "correct setup and start a new run. No assessment was started.",
+            })
         started = await to_thread(client.start_threat_model_job,
                                   agentSpaceId=space_id, threatModelId=model_id)
         job_id = started["threatModelJobId"]
         native = self._native(run, space_id, model_id, job_id, artifact_id)
         job = await self._job(run, native, session)
-        if {entry.get("artifactId") for entry in job.get("documents", [])} != {artifact_id}:
+        if {entry.get("artifactId") for entry in job.get("scopeDocs", [])} != {artifact_id}:
             raise ValueError("native job did not capture submitted document")
         return AdapterOutcome("accepted", native_job_ref=native)
 
@@ -157,8 +172,8 @@ class ThreatModelAdapter:
             for job in jobs:
                 if job.get("agentSpaceId") != space_id or job.get("threatModelId") != model_id:
                     return AdapterOutcome("outcome_unknown")
-                identified = artifact_ids & {item.get("artifactId") for item in job.get("documents", [])}
-                if len(identified) == 1 and len(job.get("documents", [])) == 1:
+                identified = artifact_ids & {item.get("artifactId") for item in job.get("scopeDocs", [])}
+                if len(identified) == 1 and len(job.get("scopeDocs", [])) == 1:
                     matches.append((job["threatModelJobId"], identified.pop()))
             token = response.get("nextToken")
             if not token:

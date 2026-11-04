@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from botocore.exceptions import BotoCoreError, ClientError
 
 
-async def read_model(client, reference, registration, binding, selected_model=None):
+async def read_model(client, reference, registration, binding, selected_model=None, *, scope_document=None):
     receipt = binding.creation_receipt
     title = f'adp-{receipt["operation_id"]}-threat-model'
     description = f'ADP setup {receipt["intent_hash"]}'
@@ -47,17 +47,41 @@ async def read_model(client, reference, registration, binding, selected_model=No
     elif len(matches) > 1:
         raise ValueError("native_model_selection_ambiguous")
     created = False
+    source_receipt = {}
     if not matches and previous is None:
+        if scope_document is None:
+            raise ValueError("security_architecture_document_required")
+        document = await scope_document()
+        if document is None:
+            return None
+        media_type = document["snapshot"]["content"]["media_type"]
+        artifact_type, suffix = {"text/markdown": ("MD", ".md"), "text/plain": ("TXT", ".txt"),
+                                 "application/pdf": ("PDF", ".pdf")}.get(media_type, (None, None))
+        if artifact_type is None:
+            raise ValueError("security_architecture_document_format_unsupported")
+        artifact = await to_thread(client.add_artifact, agentSpaceId=reference["record_id"],
+                                   artifactContent=document["content"], artifactType=artifact_type,
+                                   fileName=f'setup-{receipt["operation_id"]}{suffix}')
+        artifact_id = artifact.get("artifactId")
+        if not isinstance(artifact_id, str) or not artifact_id:
+            raise ValueError("security_architecture_artifact_unconfirmed")
+        source_receipt = {"source_snapshot": document["snapshot"], "scope_artifact_id": artifact_id}
         try:
             response = await to_thread(client.create_threat_model,
                                        title=title, description=description,
                                        agentSpaceId=reference["record_id"],
+                                       scopeDocs=[{"artifactId": artifact_id}],
                                        serviceRole=registration["service_role"])
-        except (BotoCoreError, ClientError, TimeoutError, ConnectionError):
-            return {"kind": "threat_model_outcome_unknown"}
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") in {
+                    "AccessDeniedException", "ValidationException", "ResourceNotFoundException"}:
+                raise ValueError("security_threat_model_create_rejected") from error
+            return {"kind": "threat_model_outcome_unknown", **source_receipt}
+        except (BotoCoreError, TimeoutError, ConnectionError):
+            return {"kind": "threat_model_outcome_unknown", **source_receipt}
         model_id = response.get("threatModelId")
         if not model_id:
-            return {"kind": "threat_model_outcome_unknown"}
+            return {"kind": "threat_model_outcome_unknown", **source_receipt}
         matches = [model_id]
         created = True
     if not matches:
@@ -73,7 +97,7 @@ async def read_model(client, reference, registration, binding, selected_model=No
                                    agentSpaceId=reference["record_id"], threatModelIds=matches)
     except (BotoCoreError, ClientError) as error:
         if created:
-            return {"kind": "threat_model_outcome_unknown", "candidate_id": matches[0]}
+            return {"kind": "threat_model_outcome_unknown", "candidate_id": matches[0], **source_receipt}
         raise ConnectionError("native_model_readback_unavailable") from error
     models = response.get("threatModels") or []
     if (response.get("notFound") or len(models) != 1
@@ -81,9 +105,10 @@ async def read_model(client, reference, registration, binding, selected_model=No
             or models[0].get("agentSpaceId") != reference["record_id"]
             or models[0].get("title") != title or models[0].get("description") != description
             or models[0].get("serviceRole") != registration["service_role"]
+            or created and models[0].get("scopeDocs") != [{"artifactId": source_receipt["scope_artifact_id"]}]
             or not isinstance(models[0].get("createdAt"), datetime)):
         if created:
-            return {"kind": "threat_model_outcome_unknown", "candidate_id": matches[0]}
+            return {"kind": "threat_model_outcome_unknown", "candidate_id": matches[0], **source_receipt}
         raise ValueError("native_model_identity_unconfirmed")
     created_at = models[0]["createdAt"]
     if created_at.tzinfo is None:
@@ -97,5 +122,7 @@ async def read_model(client, reference, registration, binding, selected_model=No
     if (previous and previous.get("native_model_ref")
             and previous["native_model_ref"] != model_ref):
         raise ValueError("native_model_identity_changed")
-    return {"kind": "threat_model", "native_model_ref": model_ref,
+    if not source_receipt and previous:
+        source_receipt = {key: previous[key] for key in ("source_snapshot", "scope_artifact_id") if key in previous}
+    return {"kind": "threat_model", "native_model_ref": model_ref, **source_receipt,
             "observed_at": datetime.now(UTC).isoformat()}

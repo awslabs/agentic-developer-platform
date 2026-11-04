@@ -117,6 +117,7 @@ COPY contracts/ contracts/
 # Import the staged observer with only the standard library available. Missing
 # staging, damaged bytes or an adapter application dependency must fail the build.
 RUN python -I -B -S src/orchestration/adapter_observer_selfcheck.py
+RUN python -I -B src/internal/domain_closed_cleanup_source.py
 RUN python -c "from contracts.insights import results; assert results.ResultsReader"
 RUN python src/auth/operation_contract.py
 RUN python -c "from src.products.jira_context_contract import JiraContextQuery; assert JiraContextQuery.model_fields['limit'].default == 20"

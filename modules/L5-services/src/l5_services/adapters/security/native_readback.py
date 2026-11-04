@@ -22,22 +22,33 @@ def native_jobs(client, run):
     space = run["admission"]["native_space_ref"]["record_id"]
     if run["input"]["capability"] == "code_review":
         reviews = list(pages(client.list_code_reviews, "codeReviewSummaries", agentSpaceId=space))
-        if any(row.get("agentSpaceId") != space or not row.get("codeReviewId") for row in reviews):
+        # AWS list summaries omit agentSpaceId. Keep the scoped request and
+        # validate each job's full identity before returning inventory evidence.
+        if any(row.get("agentSpaceId", space) != space or not row.get("codeReviewId") for row in reviews):
             raise ValueError("foreign native review inventory")
         jobs = []
         for review in reviews:
             rows = list(pages(client.list_code_review_jobs_for_code_review, "codeReviewJobSummaries",
                               agentSpaceId=space, codeReviewId=review["codeReviewId"]))
-            if any(row.get("codeReviewId") != review["codeReviewId"] or row.get("agentSpaceId") != space
+            if any(row.get("codeReviewId") != review["codeReviewId"] or row.get("agentSpaceId", space) != space
                    for row in rows):
                 raise ValueError("foreign native review job")
+            for row in rows:
+                detail = client.batch_get_code_review_jobs(agentSpaceId=space,
+                                                           codeReviewJobIds=[row["codeReviewJobId"]])
+                records = detail.get("codeReviewJobs") or []
+                if (detail.get("notFound") or len(records) != 1
+                        or records[0].get("agentSpaceId", space) != space
+                        or records[0].get("codeReviewId") != review["codeReviewId"]
+                        or records[0].get("codeReviewJobId") != row["codeReviewJobId"]):
+                    raise ValueError("native review job inventory is incomplete")
             jobs.extend({**ref, "record_id": row["codeReviewJobId"], "record_revision": review["codeReviewId"]}
                         for row in rows)
     else:
         summaries = pages(client.list_threat_model_jobs, "threatModelJobSummaries",
                           agentSpaceId=space, threatModelId=ref["threat_model_id"], maxResults=100)
         rows = list(summaries)
-        if any(row.get("agentSpaceId") != space or row.get("threatModelId") != ref["threat_model_id"]
+        if any(row.get("agentSpaceId", space) != space or row.get("threatModelId") != ref["threat_model_id"]
                for row in rows):
             raise ValueError("foreign native threat job")
         jobs = []
@@ -49,11 +60,11 @@ def native_jobs(client, run):
                     or records[0].get("agentSpaceId") != space
                     or records[0].get("threatModelId") != ref["threat_model_id"]
                     or records[0].get("threatModelJobId") != row["threatModelJobId"]
-                    or len(records[0].get("documents", [])) != 1
-                    or not records[0]["documents"][0].get("artifactId")):
+                    or len(records[0].get("scopeDocs", [])) != 1
+                    or not records[0]["scopeDocs"][0].get("artifactId")):
                 raise ValueError("native threat job inventory is incomplete")
             jobs.append({**ref, "threat_model_job_id": row["threatModelJobId"],
-                         "artifact_id": records[0]["documents"][0]["artifactId"]})
+                         "artifact_id": records[0]["scopeDocs"][0]["artifactId"]})
     if len(jobs) > 10000 or len({json.dumps(job, sort_keys=True) for job in jobs}) != len(jobs):
         raise ValueError("native job inventory is incomplete or duplicated")
     return jobs
@@ -68,7 +79,8 @@ def native_job(client, run):
         if (len(records) != 1 or records[0].get("agentSpaceId") != space
                 or records[0].get("threatModelId") != ref["threat_model_id"]
                 or records[0].get("threatModelJobId") != ref["threat_model_job_id"]
-                or {item.get("artifactId") for item in records[0].get("documents", [])} != {ref["artifact_id"]}):
+                or len(records[0].get("scopeDocs", [])) != 1
+                or records[0]["scopeDocs"][0].get("artifactId") != ref["artifact_id"]):
             raise ValueError("independent threat job differs from scoped run")
         job = records[0]
         rows = list(pages(client.list_threats, "threats", agentSpaceId=space,
@@ -94,7 +106,7 @@ def native_job(client, run):
     else:
         records = client.batch_get_code_review_jobs(agentSpaceId=space,
                                                     codeReviewJobIds=[ref["record_id"]])["codeReviewJobs"]
-        if (len(records) != 1 or records[0].get("agentSpaceId") != space
+        if (len(records) != 1 or records[0].get("agentSpaceId", space) != space
                 or records[0].get("codeReviewId") != ref["record_revision"]
                 or records[0].get("codeReviewJobId") != ref["record_id"]):
             raise ValueError("independent code review job differs from scoped run")

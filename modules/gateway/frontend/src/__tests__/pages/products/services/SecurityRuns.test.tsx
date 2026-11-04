@@ -272,6 +272,21 @@ describe('Security assessment lifecycle', () => {
     expect(screen.getByText(/stall advisory after disabled seconds/)).toBeInTheDocument();
   });
 
+  it('shows the retained recovery action and collapses diagnostic details', async () => {
+    const failed: SecurityRun = { ...observed, state: 'failed', provider_state: 'not_started', monitoring: {
+      ...observed.monitoring!, last_poll_error: { code: 'threat_model_scope_rejected', stage: 'update_threat_model',
+        cause: 'ValidationException', next_action: 'Correct the scope document and start a new run. No assessment was started.' },
+    } };
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [failed] });
+    vi.mocked(getSecurityRun).mockResolvedValue({ value: failed, etag: '"failed"' });
+    mount();
+    await userEvent.selectOptions(await screen.findByLabelText('Visible assessments'), 'run-one');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Correct the scope document and start a new run. No assessment was started.');
+    expect(screen.getByText('Failure details').closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByText(/threat_model_scope_rejected at update_threat_model: ValidationException/)).toBeInTheDocument();
+    expect(submitSecurityRun).not.toHaveBeenCalled();
+  });
+
   it('keeps overdue monitoring and missing native progress separate from an unknown provider outcome', async () => {
     const unknown: SecurityRun = { ...observed, state: 'outcome_unknown', provider_state: 'unknown', monitoring: {
       state: 'overdue', progress_state: 'unknown', poll_attempts: 2, consecutive_poll_errors: 0, next_poll_at: '2026-10-27T12:02:00Z',

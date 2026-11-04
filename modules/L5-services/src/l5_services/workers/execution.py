@@ -204,11 +204,11 @@ class ExecutionService:
             return session
         except HTTPException as error:
             if run.service_id in {"finops", "transform", "well_architected"} and error.status_code in {401, 403, 409, 410}:
-                raise AuthorityRevoked("delegated authority unavailable") from None
+                raise AuthorityRevoked("delegated authority unavailable") from error
             raise
         except httpx.HTTPStatusError as error:
-            if error.response.status_code in {401, 403, 409, 410}:
-                raise AuthorityRevoked("delegated authority unavailable") from None
+            if error.response.status_code in {401, 403, 404, 409, 410}:
+                raise AuthorityRevoked("delegated authority unavailable") from error
             raise
 
     async def execute(self, envelope):
@@ -583,6 +583,10 @@ class ExecutionService:
                                     recovery_until if finops_late else run.deadline_at.replace(
                                         tzinfo=run.deadline_at.tzinfo or UTC))}
                     if outcome is not None and outcome.classification == "definitive_failure":
+                        if run.service_id == "security" and outcome.observation is not None:
+                            return {"state": "failed", "provider_state": "not_started",
+                                    "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure",
+                                    "poll_error": outcome.observation}
                         if finops_late:
                             return {"state": run.state, "provider_state": "not_started",
                                     "attempt_id": attempt.attempt_id, "attempt_status": "definitive_failure"}
@@ -847,8 +851,9 @@ class ExecutionService:
                 except (ValueError, TimeoutError, ConnectionError):
                     LOGGER.exception("Post-commit WA comparison failed; original result remains durable")
             return completed
-        except AuthorityRevoked:
+        except AuthorityRevoked as error:
             from l5_services.models.run import Run
+            from l5_services.workers.diagnostics import authority_failure
 
             if active_claim is None:
                 raise
@@ -869,7 +874,7 @@ class ExecutionService:
             state = "expired" if expired else "outcome_unknown" if active_claim.native_job_ref else "blocked"
             provider = run.provider_state if active_claim.native_job_ref else "unknown"
             return await finish_work(self.sessions, active_claim, state=state,
-                                     provider_state=provider, now=now) is not None
+                                     provider_state=provider, poll_error=authority_failure(error, active_claim.kind), now=now) is not None
 
     async def _retain_transform_result(self, run, result, authority, now):
         from l5_services.adapters.transform.retention import normalize_transform_result, retain_transform_artifacts

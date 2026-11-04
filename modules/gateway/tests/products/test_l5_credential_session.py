@@ -619,10 +619,19 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
         _security_session_policy(
             binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
         ),
-        _threat_model_session_policy(binding, expires_at),
+        _threat_model_session_policy(
+            binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
+        ),
     ):
         assert json.loads(policy)["Statement"][0]["Resource"] == exact
-    assert "securityagent:StartThreatModelJob" in json.loads(_threat_model_session_policy(binding, expires_at))["Statement"][0]["Action"]
+    assert (
+        "securityagent:StartThreatModelJob"
+        in json.loads(
+            _threat_model_session_policy(
+                binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
+            )
+        )["Statement"][0]["Action"]
+    )
     for invalid in ("space*", "../other", "space/other"):
         binding.native_resource_ref = {**space, "record_id": invalid}
         with pytest.raises(HTTPException) as denied:
@@ -631,9 +640,13 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
             )
         assert denied.value.status_code == 409
         with pytest.raises(HTTPException):
-            _threat_model_session_policy(binding, expires_at)
+            _threat_model_session_policy(
+                binding, {"bucket": "example-source-staging", "service_role": "arn:aws:iam::123456789012:role/example-security-execution"}, expires_at
+            )
 
-    intent = SimpleNamespace(operation_id="setup-one")
+    intent = SimpleNamespace(
+        operation_id="setup-one", tenant_id="tenant-one", product_id="product-one", project_id="project-one", configuration_id="config-one"
+    )
     action = SimpleNamespace(action="create")
     create = json.loads(_security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, None, False))["Statement"]
     assert create[0]["Resource"] == "*"
@@ -648,7 +661,27 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
     assert reconciled[1]["Resource"] == exact and "StringEquals" not in reconciled[1]["Condition"]
     action.action = "check"
     check = json.loads(_security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, space, True))["Statement"]
-    assert len(check) == 1 and check[0]["Resource"] == exact
+    assert len(check) == 2 and check[0]["Resource"] == exact
+    assert check[1]["Action"] == ["iam:PassRole"]
+    assert check[1]["Resource"].startswith("arn:aws:iam::123456789012:role/adp/security/ADP-Security-")
+    assert "*" not in check[1]["Resource"]
+    assert check[1]["Condition"]["StringEquals"] == {"iam:PassedToService": "securityagent.amazonaws.com"}
+    registered = {"service_role": "arn:aws:iam::123456789012:role/ExistingSourceRole", "bucket": "example-source-staging"}
+    selected_policy = json.loads(
+        _security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, space, True, registered)
+    )
+    assert selected_policy["Statement"][1]["Resource"] == registered["service_role"]
+    with pytest.raises(HTTPException):
+        _security_setup_policy(
+            identity["account_id"],
+            identity["region"],
+            expires_at,
+            intent,
+            action,
+            space,
+            True,
+            {**registered, "service_role": "arn:aws:iam::210987654321:role/Foreign"},
+        )
     assert "securityagent:CreateThreatModel" in check[0]["Action"]
     assert "securityagent:ListThreatModels" in check[0]["Action"]
     assert "securityagent:BatchGetThreatModels" in check[0]["Action"]
