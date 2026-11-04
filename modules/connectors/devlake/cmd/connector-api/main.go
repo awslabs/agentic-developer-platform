@@ -27,6 +27,7 @@ type discoveryItem struct {
 	Namespace      string `json:"namespace"`
 	NativeID       string `json:"native_id"`
 	Name           string `json:"name"`
+	FullName       string `json:"full_name,omitempty"`
 	SourceRevision string `json:"source_revision"`
 	ObservedAt     string `json:"observed_at"`
 	Provenance     string `json:"provenance"`
@@ -37,6 +38,7 @@ type discoveryPage struct {
 	Items           []discoveryItem `json:"items"`
 	NextCursor      string          `json:"next_cursor,omitempty"`
 	Coverage        string          `json:"coverage"`
+	Reason          string          `json:"reason,omitempty"`
 }
 
 var errUnsupportedCapability = errors.New("unsupported_capability")
@@ -72,7 +74,10 @@ func providerPage(client plugin.ApiClient, provider string, installation bool, n
 	if limit < 1 || limit > 100 {
 		return discoveryPage{}, errInvalidPage
 	}
-	if provider != "github" && provider != "jira" || provider == "jira" && (installation || namespace == "") {
+	if provider != "github" && provider != "jira" {
+		return expandedProviderPage(client, provider, installation, namespace, cursor, limit, observedAt)
+	}
+	if provider == "jira" && (installation || namespace == "") {
 		return discoveryPage{}, errUnsupportedCapability
 	}
 	position, err := pagePosition(cursor, provider, limit)
@@ -169,7 +174,7 @@ func handler(response http.ResponseWriter, request *http.Request) {
 		"status":                    "packaged",
 		"github_model":              github.GithubRepo{}.TableName(),
 		"jira_model":                jira.JiraBoard{}.TableName(),
-		"linked_provider_functions": []string{fmt.Sprintf("%T", githubapi.RemoteScopes), fmt.Sprintf("%T", jiraapi.RemoteScopes)},
+		"linked_provider_functions": []string{fmt.Sprintf("%T", githubapi.RemoteScopes), fmt.Sprintf("%T", jiraapi.RemoteScopes), fmt.Sprintf("%T", providerPage)},
 	})
 }
 

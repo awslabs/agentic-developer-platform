@@ -1,7 +1,7 @@
 # Story designs and implementation backlog
 
-The [S14 provider expansion](stories/s14.md) adds SonarQube, Jenkins and Argo CD
-after #9437 and before the live campaign. The 13-story tables below preserve the
+The [S14 provider expansion](stories/s14.md) adds SonarQube, Jenkins, Argo CD,
+GitLab, PagerDuty, Linear and Slack after #9437 and before the live campaign. The 13-story tables below preserve the
 original baseline; S14 is an explicit supplement, not a renumbering.
 
 **Delivery amendment:** [The POC flow](delivery-flow/README.md) uses code-only handoffs and one coordinated release campaign. Its [file plans](delivery-flow/planned-files.md) and [44-pair acceptance map](delivery-flow/acceptance-mapping.json) preserve all original criteria. Implementation checkpoints are not per-story deployment barriers.

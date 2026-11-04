@@ -83,8 +83,8 @@ it cannot be replaced with a raw user token or deferred to operator configuratio
 Keep the current repair owner and release campaign. #9437 owns adapter-to-producer
 integration under AC-03 and capability/configuration preflight under AC-04.
 Original S03, S10, S11 and S12 owners retain live acceptance. Preserve every
-AC/SCN ID and all 41 pilot/44 closure criteria. The subsequent three-provider
-amendment adds EC-11 and supersedes the original primary pair. GitHub/Jira
+AC/SCN ID and all 41 pilot/44 closure criteria. The subsequent [provider amendment](provider-expansion.md), expanded to seven
+providers on Nov 4, adds EC-11 and supersedes the original primary pair. GitHub/Jira
 compatibility work must not make a new Jira setup the expansion blocker.
 
 | Planned files / existing areas | Purpose |

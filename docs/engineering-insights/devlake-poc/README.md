@@ -13,9 +13,10 @@ the live campaign. Implementation progress is not live acceptance.
 
 | Start here | Purpose |
 |---|---|
-| [Selected providers](provider-expansion.md) | User-approved SonarQube/Jenkins/Argo CD expansion, disposable lab and acceptance amendment. |
+| [Selected providers](provider-expansion.md) | Seven-provider selection, disposable tools, consented SaaS test scopes and acceptance amendment. |
 | [Architecture](architecture.md) | Shared design for Go connector reuse, Profile integration, tenant/Project isolation, normalization and evidence lineage. |
-| [S01 evaluation contract](evaluation-contract.md) | Original pilot boundaries/field map, measurement plan and readiness inventory; S14 must migrate the runtime contract for the selected three providers before live admission. |
+| [Normalized model reuse](normalization-reuse.md) | Actual upstream domain types/converters, ADP governance boundary and required cross-tool query proof. |
+| [S01 evaluation contract](evaluation-contract.md) | Original pilot boundaries/field map, measurement plan and readiness inventory; S14 must migrate the runtime contract for the selected seven providers before live admission. |
 | [Optional deployment](optional-deployment.md) | Default-off feature flags and separate connector/collection infrastructure. Connector-only onboarding needs no Insights database; collection uses separate cell databases and roles on the existing PostgreSQL instance with renewable IAM-only authentication. |
 | [Story designs and dependencies](backlog.md) | The 13 feature stories, their individual design contracts and implementation prerequisites. |
 | [Traceability](traceability.md) | Epic criteria and story acceptance/scenario mappings. |
