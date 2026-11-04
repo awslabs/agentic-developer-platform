@@ -32,3 +32,51 @@ permission to deploy infrastructure. Those need reviewed plans with actual
 resource bindings. Retain the original instance, exporter, builder and runner
 state keys. Do not replay their earlier creation plans. Configuring this role
 alone is not proof of registration, working CI or live qualification.
+
+## Registration workflow permissions
+
+The optional registration inputs below let this root own the protected
+workflow's remaining permissions. They default off. Populate them from the
+reviewed repository, live resource inventory and immutable input receipt:
+
+| Input | Scope |
+| --- | --- |
+| `registration_readback` | Resource-policy reads for the admin and two group secrets; six per-run registration evidence objects and the repository's signed delivery object. |
+| `registration_state_access` | Read/write the original GitLab state, read its platform remote state, and use only the existing GitLab DynamoDB lock and checksum rows. |
+| `registration_input_versions` | Read exactly one saved plan, variables file and approved CA root, each restricted to its S3 version ID. |
+| `registration_refresh` | Read existing GitLab resources for an ordinary Terraform refresh. A separate managed policy avoids the role's cumulative inline-policy limit. |
+
+Registration evidence writes require literal `If-None-Match: *`; the six
+registration objects also require `AES256`. Input object keys are
+`gitlab-registration/inputs/<sha256>/<filename>` in the environment's private,
+versioned deployment evidence bucket. Supported filenames are `tfplan`,
+`variables.tfvars.json` and `approved-root.pem`. Upload with create-only
+preconditions and verify the exact returned version and bytes before binding.
+Keep plans, variables and state private: Terraform can include credentials.
+
+The refresh inventory contains exact role/profile, instance, secret and SSM
+parameter ARNs. Backup, DNS and Cognito bindings are optional when absent from
+that environment. Refresh reads the existing OIDC SecureString and Cognito
+client secret because those values are part of the module's Terraform state;
+it does not add Secrets Manager value reads. Enumerated EC2, ELB, Cognito and
+SSM discovery calls require `Resource: *` and are region constrained. Route 53
+zone discovery is global; subsequent reads bind the exact zone. This read set
+matches the current module with AWS provider 5.100.0 and an on-demand M6i
+instance; review it if the resource inventory or provider changes.
+
+When the coordinator has already applied a policy, import it into this original
+deployment backend before an ordinary replan. Inline policy import IDs are
+`<deployment-role-name>:<policy-name>` at
+`aws_iam_role_policy.registration_readback[0]`,
+`aws_iam_role_policy.registration_state[0]` and
+`aws_iam_role_policy.registration_inputs[0]`. Import the refresh managed policy
+ARN at `aws_iam_policy.registration_refresh[0]`, then its
+`<deployment-role-name>/<policy-arn>` attachment at
+`aws_iam_role_policy_attachment.registration_refresh[0]`. Never replay a saved
+create plan after an external apply. Verify a zero-change replan and preserve
+existing role trust and policies. Actual workflow verification must use the
+protected environment; policy simulation and devbox reads are not runtime proof.
+
+These inputs do not grant instance changes or remove the saved-plan approval
+gate. Keep an unapproved instance plan marked as gated even when its input
+objects and IAM prerequisites are ready.
