@@ -52,10 +52,11 @@ def decode_document(document):
     import gzip
     import io
 
-    require(isinstance(document, str) and len(document.encode()) <= MAX_STORED_BYTES)
+    require(isinstance(document, str) and len(document.encode()) <= 400 * 1024)
     value = json.loads(document)
     require(isinstance(value, dict))
     if set(value) == {"encoding", "value"}:
+        require(len(document.encode()) <= MAX_STORED_BYTES)
         require(value["encoding"] == "gzip-base64-v1")
         with gzip.GzipFile(fileobj=io.BytesIO(base64.b64decode(value["value"], validate=True))) as stream:
             raw = stream.read(MAX_DOCUMENT_BYTES + 1)

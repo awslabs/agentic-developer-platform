@@ -224,6 +224,10 @@ def test_complete_large_owner_history_keeps_record_identity_and_revision():
     stored = {**item(value), "document": {"S": document}}
     assert contract.decode_item(stored, value["record_id"]) == value
     assert stored["revision"]["S"] == contract.digest(value)
+    legacy = proof()
+    legacy["retained_history_example"] = "x" * 390000
+    assert contract.MAX_STORED_BYTES < len(contract.canonical(legacy).encode()) < 400 * 1024
+    assert contract.decode_item(item(legacy), legacy["record_id"]) == legacy
     small = proof()
     assert contract.encode_document(small) == contract.canonical(small)
     assert contract.decode_item(item(small), small["record_id"]) == small
