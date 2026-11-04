@@ -86,6 +86,8 @@ def stage(lock, destination, customization, component):
     if component == "worker":
         shutil.copytree(worker / "cmd/collector-worker/internal", target / "internal", dirs_exist_ok=True)
         shutil.copytree(ROOT / "sourceapi", target / "internal/sourceapi", dirs_exist_ok=True)
+        shutil.copytree(ROOT / "normalization", destination / "backend/adp/normalization",
+                        ignore=shutil.ignore_patterns("*_test.go", "README.md", "testdata"), dirs_exist_ok=True)
     assets = destination / "backend" / "adp"
     assets.mkdir(exist_ok=True)
     schema = worker / "schema-manifest.json"
