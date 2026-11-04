@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import httpx
+from botocore.exceptions import ClientError
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from starlette.exceptions import HTTPException
 
@@ -16,6 +17,30 @@ _HTTP_CODES = frozenset({
     "setup_continuation_invalid", "setup_continuation_expired",
     "setup_persistence_failed", "provider_unqualified", "stale_delegation_or_attempt",
 })
+
+
+def authority_failure(error, stage):
+    """A retained action and allowlisted cause; never provider exception text."""
+    result = {"code": "work_authority_unavailable",
+              "action": "Check service consent, connection verification and selected source access. Reconcile the run after correcting the cause."}
+    if stage in {"execute", "submit", "poll", "collect", "reconcile", "cancel"}:
+        result["stage"] = stage
+    for _ in range(4):
+        if isinstance(error, httpx.HTTPStatusError):
+            result["http_status"] = error.response.status_code
+            try:
+                payload = error.response.json() if len(error.response.content) <= 16384 else {}
+                detail = payload.get("detail", {}) if isinstance(payload, dict) else {}
+                code = detail.get("code") if isinstance(detail, dict) else None
+                if code in _HTTP_CODES | {"delegation_denied", "snapshot_expired", "source_integrity_mismatch"}:
+                    result["cause"] = code
+            except (ValueError, TypeError):
+                pass
+            break
+        error = error.__cause__
+        if error is None:
+            break
+    return result
 # Absolute paths are compared but never emitted. Both file and function must be
 # known source locations; dependency frames, dynamic code and locals are omitted.
 _SOURCE_FUNCTIONS = {
@@ -36,6 +61,16 @@ _SOURCE_PATHS = {
 
 
 def _error_metadata(error):
+    if isinstance(error, ClientError):
+        result = {"error_code": "provider_error"}
+        code = error.response.get("Error", {}).get("Code")
+        if code in {"AccessDenied", "AccessDeniedException", "ValidationException", "ResourceNotFoundException",
+                    "NoSuchBucket", "NoSuchKey", "NoSuchVersion", "ThrottlingException", "InternalServerException"}:
+            result["cause_code"] = code
+        if error.operation_name in {"GetObject", "HeadObject", "PutObject", "UpdateAgentSpace", "CreateCodeReview",
+                                    "StartCodeReviewJob", "AddArtifact", "UpdateThreatModel", "StartThreatModelJob"}:
+            result["provider_operation"] = error.operation_name
+        return result
     if isinstance(error, SQLAlchemyError):
         if isinstance(error, DBAPIError):
             # Do not inspect SQL, parameters, messages, diag or exception chains.

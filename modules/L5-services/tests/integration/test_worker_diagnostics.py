@@ -269,3 +269,19 @@ def test_runtime_probes_remain_outside_batch_diagnostics(caplog, connectivity):
         expected["connectivity"] = {"state": "ready"}
     assert execution.lambda_handler(event, Context(), service=service) == expected
     assert caplog.records == []
+
+
+@pytest.mark.parametrize("code,operation,expected", [
+    ("AccessDenied", "GetObject", {"cause_code": "AccessDenied", "provider_operation": "GetObject"}),
+    ("ValidationException", "UpdateThreatModel", {"cause_code": "ValidationException", "provider_operation": "UpdateThreatModel"}),
+    (SECRET, SECRET, {}),
+])
+async def test_aws_failure_metadata_is_allowlisted(caplog, code, operation, expected):
+    from botocore.exceptions import ClientError
+    class Service:
+        async def execute(self, envelope):
+            raise ClientError({"Error": {"Code": code, "Message": SECRET}}, operation)
+    await execution.process_batch({"Records": [record()]}, Service())
+    data = diagnostic(caplog)
+    assert data["error_code"] == "provider_error"
+    assert {key: data[key] for key in ("cause_code", "provider_operation") if key in data} == expected

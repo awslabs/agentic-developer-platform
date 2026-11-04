@@ -44,6 +44,7 @@ on:
       - 'modules/domain-apps/superplane/infra/installer-access/**'
       - 'modules/domain-apps/superplane/infra/bootstrap-registrar-cleanup/**'
       - 'modules/domain-apps/superplane/infra/bootstrap-acquisition-cleanup/**'
+      - 'modules/domain-apps/superplane/infra/closed-cleanup-access/**'
       - 'modules/domain-apps/superplane/infra/shared-operation-authority/**'
       # The workspaces root module (#5532, w6-09). Its tests run in the matrixed `tests`
       # job below; it has no entry in the credentialed `plan` job, which is deliberate —
@@ -127,6 +128,8 @@ jobs:
             dir: modules/domain-apps/superplane/infra/bootstrap-registrar-cleanup
           - name: bootstrap-acquisition-cleanup
             dir: modules/domain-apps/superplane/infra/bootstrap-acquisition-cleanup
+          - name: closed-cleanup-access
+            dir: modules/domain-apps/superplane/infra/closed-cleanup-access
           - name: shared-operation-authority
             dir: modules/domain-apps/superplane/infra/shared-operation-authority
     # Tests use mocks. Disable normal AWS credential discovery in this job only;

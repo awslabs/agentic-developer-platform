@@ -355,6 +355,7 @@ async def _derived_run(test_client, db, fixture, owner, service):
     )
     assert child.parent_delegation_id == parent.id
     admission.update(
+        admitted_at=datetime.now(UTC).isoformat(),
         delegation_id=child.id,
         delegation_version=child.revision,
         source_snapshots=[{"source_ref": source, "snapshot_id": str(uuid4())} for source in sources],
@@ -425,6 +426,35 @@ async def test_owner_api_child_grant_reaches_real_work_policy_and_revocation(tes
     with pytest.raises(HTTPException) as denied:
         await get_l5_work_authorizer(db_session)(selected.child, selected.body)
     assert denied.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "stale_at_admission", "binding_changed", "missing_admission"])
+async def test_security_continues_past_setup_freshness_only_with_original_pins(
+    test_client,
+    db_session,
+    work_fixture,
+    l5_owner,
+    failure,
+):
+    selected = await _derived_run(test_client, db_session, work_fixture, l5_owner, "security")
+    now = datetime.now(UTC)
+    selected.binding.readiness = [{**selected.binding.readiness[0], "observed_at": (now - timedelta(minutes=25)).isoformat()}]
+    selected.run.admission = {**selected.run.admission, "admitted_at": (now - timedelta(minutes=20)).isoformat()}
+    if failure == "stale_at_admission":
+        selected.run.admission = {**selected.run.admission, "admitted_at": now.isoformat()}
+    elif failure == "binding_changed":
+        selected.binding.generation += 1
+    elif failure == "missing_admission":
+        selected.run.admission = {key: value for key, value in selected.run.admission.items() if key != "admitted_at"}
+    await db_session.commit()
+    if failure:
+        with pytest.raises(HTTPException) as denied:
+            await get_l5_work_authorizer(db_session)(selected.child, selected.body)
+        assert denied.value.status_code == 409
+    else:
+        permit = await get_l5_work_authorizer(db_session)(selected.child, selected.body)
+        assert permit.operation_id == selected.run.run_id
 
 
 @pytest.mark.asyncio

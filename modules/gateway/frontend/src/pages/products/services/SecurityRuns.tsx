@@ -256,6 +256,13 @@ function SecurityAssessments({ productId, projectId, configuration, onAccessDeni
         <a href="#l5-security-results">Inspect visible results for this assessment</a>
         <p>Local run state: {detail.value.state}</p>
         <p>Provider state: {detail.value.provider_state}</p>
+        {monitoring?.last_poll_error && <div role="alert" className="rounded-md bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
+          <p>{monitoring.last_poll_error.next_action || 'The last run step could not finish. Refresh this assessment and inspect the failure details before retrying.'}</p>
+          <details>
+            <summary>Failure details</summary>
+            <p>{monitoring.last_poll_error.code}{monitoring.last_poll_error.stage ? ` at ${monitoring.last_poll_error.stage}` : ''}{monitoring.last_poll_error.cause ? `: ${monitoring.last_poll_error.cause}` : ''}</p>
+          </details>
+        </div>}
         <p>Deadline: {detail.value.deadline_at}</p>
         <p>Monitoring freshness: {monitoring?.state ?? 'not started'}; poll attempts: {monitoring?.poll_attempts ?? 0}; consecutive read errors: {monitoring?.consecutive_poll_errors ?? 0}</p>
         <p>Progress evidence: {monitoring?.progress_state ?? 'unknown'}{monitoring?.progress_state === 'suspected_stalled' ? ' (advisory only; no automatic restart)' : ''}</p>

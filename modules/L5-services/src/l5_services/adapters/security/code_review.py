@@ -215,8 +215,22 @@ class CodeReviewAdapter:
             with open(archived, "rb") as content:
                 if content.read(2) != b"PK":
                     raise SourceIntegrityError("source archive is not a ZIP")
-            await asyncio.to_thread(_stage_archive, provider_session.client("s3"),
-                                    bucket, key, archived, reference)
+            try:
+                await asyncio.to_thread(_stage_archive, provider_session.client("s3"),
+                                        bucket, key, archived, reference)
+            except ClientError as error:
+                code = error.response.get("Error", {}).get("Code")
+                if code not in {"AccessDenied", "AccessDeniedException", "NoSuchBucket", "NoSuchKey", "NoSuchVersion"}:
+                    raise
+                # The immutable upload is preparatory: CreateCodeReview and
+                # StartCodeReviewJob have not been called. Do not reconcile a
+                # nonexistent assessment indefinitely after a known rejection.
+                return AdapterOutcome("definitive_failure", observation={
+                    "code": "source_archive_unavailable", "stage": "verify_source_archive", "cause": code,
+                    "next_action": "Verify the Product source bucket and grant the connection role "
+                                   "s3:PutObject, s3:GetObject and s3:GetObjectVersion on its source prefix; "
+                                   "then start a new run. No assessment was started.",
+                })
         review = await asyncio.to_thread(
             client.create_code_review, title=f"adp-{run.run_id}", agentSpaceId=space_id,
             assets={"sourceCode": [{"s3Location": f"s3://{bucket}/{key}"}]},

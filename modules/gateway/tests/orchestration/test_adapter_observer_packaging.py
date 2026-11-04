@@ -34,6 +34,9 @@ def staged(tmp_path):
     (repo / "modules/agent-factory/rules/personas").mkdir(parents=True)
     for name in ("orchestration-review", "orchestration-evaluation", "multi-repository-evaluation"):
         shutil.copytree(ROOT / "contracts" / name, repo / "contracts" / name)
+    for package in ("workspace_bootstrap/superplane_bootstrap", "contracts/superplane_contracts"):
+        relative = Path("modules/domain-apps/superplane") / package
+        shutil.copytree(ROOT / relative, repo / relative, ignore=shutil.ignore_patterns("__pycache__"))
     # An application sentinel in the owning tree must never enter the gateway.
     app = repo / "modules/tools/adapters/tool_adapters"
     app.mkdir()
