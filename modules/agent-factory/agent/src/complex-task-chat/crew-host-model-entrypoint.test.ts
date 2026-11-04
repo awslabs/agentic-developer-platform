@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
-import { currentCrewHostModel, currentCrewModelToken, currentCrewModelTokenExpiry, probeClaudeBackend, startCrewHostModel, verifyCrewHostModelProfile, TOOLS_WARMUP_GIVE_UP_MS, TOOLS_WARMUP_RETRY_MS, TOOLS_WARMUP_WAIT_MS, warmCrewTools } from './crew-host-model-entrypoint';
+import { currentCrewHostModel, currentCrewModelToken, currentCrewModelTokenExpiry, probeClaudeBackend, startCrewHostModel, verifyCrewHostModelProfile, TOOLS_WARMUP_GIVE_UP_MS, TOOLS_WARMUP_RETRY_MS, TOOLS_WARMUP_WAIT_MS, warmCrewTools, seedCrewHomeSkills } from './crew-host-model-entrypoint';
 import type { currentCrewHostAuthority } from './crew-host-entrypoint';
 
 const runId = '11111111-2222-4333-8444-555555555555';
@@ -50,9 +50,10 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
   const removeShell = jest.fn(async () => undefined);
   const warmTools = jest.fn(async () => { expect(renderTools).toHaveBeenCalledTimes(1); expect(publishShell).not.toHaveBeenCalled(); return 200; });
   const clearQuarantine = jest.fn(async (home: string) => { expect(home).toBe('/mnt/crew'); expect(command).toEqual([]); });
+  const seedSkills = jest.fn(async (home: string) => { expect(home).toBe('/mnt/crew'); expect(command).toEqual([]); });
   const supervisor = await startCrewHostModel({ refreshAws: async (env) => {
     expect(env).toMatchObject({ AWS_CONFIG_FILE: "/run/adp-crew-aws/config", AWS_EC2_METADATA_DISABLED: "true", AWS_SHARED_CREDENTIALS_FILE: "/dev/null" });
-  }, probeBackend, warmTools, clearQuarantine, report: line => reported.push(line), config: () => {
+  }, probeBackend, warmTools, clearQuarantine, seedSkills, report: line => reported.push(line), config: () => {
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, publishShell, removeShell, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
@@ -70,6 +71,10 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
       env: { ADP_CREW_TOOLS_URL: supervisor.adapter.baseUrl, ADP_CREW_TOOLS_TOKEN: supervisor.adapter.secret, ADP_CREW_RUN_ID: runId },
     });
     expect(environment.ANTHROPIC_BASE_URL).toBe(supervisor.adapter.baseUrl);
+    // #9589: a dashboard session's Claude Code runs the box CLI in host-run mode and finds the seeded skills.
+    expect(environment.PATH).toMatch(/^\/opt\/adp\/crew\/current\/host:\/opt\/adp\/crew\/current\/host\/adp:/);
+    expect(environment).toMatchObject({ ADP_CREW_TOOLS_URL: supervisor.adapter.baseUrl, ADP_CREW_TOOLS_TOKEN: supervisor.adapter.secret, ADP_CREW_RUN_ID: runId });
+    expect(seedSkills).toHaveBeenCalledWith('/mnt/crew');
     expect(environment.ANTHROPIC_API_KEY).toBe(supervisor.adapter.secret);
     expect(environment.ANTHROPIC_MODEL).toBe(modelId);
     // The bundle's Node must lead PATH: the Claude agent adapter is a `#!/usr/bin/env node` script (#8223 cause 31).
@@ -230,6 +235,32 @@ test('failed owner credential publication closes the adapter without starting Cr
   })).rejects.toThrow('synthetic publisher refused');
   expect(removeShell).toHaveBeenCalledTimes(1);
   expect(launch).not.toHaveBeenCalled();
+});
+
+test('the Crew home receives both clients\' ADP skills from the bundle installer, and a seeding failure is advisory (#9589)', async () => {
+  const calls: Array<[string, string[]]> = [];
+  await seedCrewHomeSkills('/mnt/crew', async (file, args) => { calls.push([file, args]); return undefined; });
+  expect(calls).toEqual([
+    ['/opt/adp/crew/current/venv/bin/python3', ['-I', '/opt/adp/crew/current/host/adp/adp_skills.py', '--client', 'claude-code',
+      '--source', '/opt/adp/crew/current/host/adp/skills', '--home', '/mnt/crew']],
+    ['/opt/adp/crew/current/venv/bin/python3', ['-I', '/opt/adp/crew/current/host/adp/adp_skills.py', '--client', 'codex',
+      '--source', '/opt/adp/crew/current/host/adp/skills', '--home', '/mnt/crew']],
+  ]);
+  const reported: string[] = [];
+  const launch = jest.fn(() => Object.assign(new EventEmitter(), { kill: jest.fn(() => true) }) as unknown as ChildProcess);
+  const supervisor = await startCrewHostModel({ config: () => ({ runId, modelId, region: 'us-east-1', gatewayUrl }),
+    verifyProfile: () => modelId, renderTools: async () => undefined, ensureGhWrapper: async () => undefined,
+    publishShell: async () => undefined, removeShell: async () => undefined, launch, warmTools: async () => 200,
+    clearQuarantine: async () => undefined, probeBackend: async () => [], refreshAws: async () => undefined,
+    seedSkills: async () => { throw new Error('synthetic skills installer refused'); }, report: line => reported.push(line),
+    credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
+    send: jest.fn(async () => new Response(null, { status: 204 })), modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature' });
+  try {
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(reported.some(line => line.includes('crew_home_skills_unseeded') && line.includes('synthetic skills installer refused'))).toBe(true);
+  } finally {
+    await supervisor.close();
+  }
 });
 
 test('the Claude backend probe names each component, bounds its output and never leaks the adapter secret', async () => {

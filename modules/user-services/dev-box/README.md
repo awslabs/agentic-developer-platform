@@ -1020,6 +1020,29 @@ use this account" stops new mints within the hour. Operator setup is the existin
 one for the GitHub OAuth app in Settings → Connections (platform admin registers
 the app's client id and secret; the app's callback is AgentCore's).
 
+### ADP skills from the Kiro Crew dashboard (#9589)
+
+A dashboard session is not the owner shell. Kiro Crew runs Claude Code and Codex as
+the `agent` user in the retained Crew home `/mnt/crew`; the owner shell path
+(`prepare_shell.sh`, the `claude()`/`codex()` functions, `/home/ec2-user`) never
+touches that home. Until #9589 a dashboard session therefore found neither the ADP
+skills nor the box CLI's host-run binding (dev generation 67, 2026-11-04: the agent
+looked for `~/.claude/skills/adp-flow` under `/mnt/crew`, found nothing and stopped).
+
+What `crew-host-model.js` does at every Crew start (`crew-host-model-entrypoint.ts`):
+
+| Piece | What it does |
+|---|---|
+| `seedCrewHomeSkills` | Runs the bundle's `host/adp/adp_skills.py` for `claude-code` and `codex` with `--home /mnt/crew` and the verified `host/adp/skills` source — the same installer, source and provenance markers as `adp claude setup --skills-only` in the owner shell. Idempotent; a modified or user-owned skill directory is left alone with a warning. A failure is journaled (`crew_home_skills_unseeded`) and Kiro Crew still starts. |
+| Kiro Crew gateway environment | `PATH` has the bundle's `host/adp` right after `host/` (the bundle's Node stays first), and `ADP_CREW_TOOLS_URL`, `ADP_CREW_TOOLS_TOKEN`, `ADP_CREW_RUN_ID` carry the loopback adapter and this host run, exactly as the owner shell's `model.env` and the ADP tools shim receive them. `adp status --json` inside a dashboard session therefore answers `{"mode":"host-run",…}`. |
+
+Using the `adp-flow` skill from the dashboard: keep repository checkouts under the
+Crew home (for example `/mnt/crew/workspace/<repo>`); ask for the skill in plain
+words or with Kiro Crew's `$adp-flow` mention. Kiro Crew auto-approves Claude Code's
+read-only built-ins (Read, Grep, Glob) and the ADP tools server; every `adp …` Bash
+call asks for the owner's approval once in the dashboard unless the session runs in
+YOLO mode. Flow gate approval stays refused on the box, as in the owner shell.
+
 ## Crew image pipeline
 
 Nothing in the repository is downloaded without a pin, and nothing in the image

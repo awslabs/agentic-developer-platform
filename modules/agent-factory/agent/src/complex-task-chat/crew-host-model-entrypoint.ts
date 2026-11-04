@@ -160,6 +160,7 @@ export async function startCrewHostModel(options: {
   warmTools?: () => Promise<number>;
   warmupWaitMs?: number;
   clearQuarantine?: (home: string) => Promise<void>;
+  seedSkills?: (home: string) => Promise<void>;
   refreshAws?: (environment: NodeJS.ProcessEnv) => Promise<void>;
   report?: (line: string) => void;
 } = {}) {
@@ -208,6 +209,13 @@ export async function startCrewHostModel(options: {
     // #8835: a quarantine verdict on the retained home is history, not evidence; never fatal.
     try { await (options.clearQuarantine ?? (home => clearToolsQuarantine(home, report)))('/mnt/crew'); }
     catch (error) { report(JSON.stringify({ event: 'crew_tools_quarantine_unreadable', message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })); }
+    // #9589: a dashboard session runs Claude Code and Codex as this user in this home, not in the
+    // owner shell, so the bundle's ADP skills (adp-flow, adp-grilling) are seeded here too. Same
+    // installer and provenance markers as the owner shell (`adp claude setup --skills-only`); a
+    // user-owned or modified skill directory is left alone. Advisory: a seeding failure is journaled,
+    // Kiro Crew still starts.
+    try { await (options.seedSkills ?? (home => seedCrewHomeSkills(home)))('/mnt/crew'); }
+    catch (error) { report(JSON.stringify({ event: 'crew_home_skills_unseeded', message: error instanceof Error ? error.message.slice(0, 200) : 'unknown' })); }
     // #8835: list the tools now (and keep trying until the host is bound) so Kiro Crew's first MCP
     // probe answers from the adapter's memory.
     await warmCrewTools(options.warmTools ?? adapter.warmTools, report, { waitMs: options.warmupWaitMs, signal: hostCancellation.signal });
@@ -222,7 +230,12 @@ export async function startCrewHostModel(options: {
       AWS_SHARED_CREDENTIALS_FILE: '/dev/null',
       // host/ first: the Claude agent adapter is a `#!/usr/bin/env node` script and the guest has no
       // system Node (#8223 cause 31) — without it every ACP session died at exec and turns hung.
-      PATH: '/opt/adp/crew/current/host:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin',
+      // host/adp right after host/: a dashboard session's Claude Code runs the box CLI (`adp …`) the
+      // way the owner shell does (#9589); the three ADP_CREW_* values below are what `adp` reads for
+      // host-run mode (loopback adapter URL, its secret, this host run), exactly as the owner shell's
+      // model.env and the ADP tools shim receive them.
+      PATH: `/opt/adp/crew/current/host:${CREW_HOST_ADP_DIR}:/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin`,
+      ADP_CREW_TOOLS_URL: adapter.baseUrl, ADP_CREW_TOOLS_TOKEN: adapter.secret, ADP_CREW_RUN_ID: initial.runId,
       CLAUDE_AGENT_ACP_BIN: '/opt/adp/crew/current/clients/node_modules/.bin/claude-agent-acp',
       CLAUDE_CODE_EXECUTABLE: '/opt/adp/crew/current/clients/node_modules/.bin/claude',
       ANTHROPIC_BASE_URL: adapter.baseUrl, ANTHROPIC_API_KEY: adapter.secret, ANTHROPIC_MODEL: initial.modelId,
@@ -317,6 +330,26 @@ const execFile = promisify(runFile);
  * generic prerequisite card, so this names the real state. ``--version`` costs no model call.
  * Output is bounded and never includes the adapter secret (``--version`` prints a version).
  */
+export const CREW_HOST_ADP_DIR = '/opt/adp/crew/current/host/adp';
+const CREW_HOME_SKILL_CLIENTS = ['claude-code', 'codex'] as const;
+
+/**
+ * Install the bundle's ADP skills into the Crew home for both clients (#9589).
+ *
+ * The owner shell gets them from `prepare_shell.sh` (`adp claude setup --skills-only`); a dashboard
+ * session runs as the Crew agent user in `/mnt/crew`, which that path never touches. Same installer
+ * (`adp_skills.py`), same source (`host/adp/skills`, the archive the bundle verified) and the same
+ * provenance markers, so re-seeding on every start is idempotent and a modified or user-owned skill
+ * directory is preserved with a warning rather than replaced.
+ */
+export async function seedCrewHomeSkills(home: string,
+  runner: (file: string, args: string[], options: { timeout: number; maxBuffer: number }) => Promise<unknown> = execFile): Promise<void> {
+  for (const client of CREW_HOME_SKILL_CLIENTS) {
+    await runner('/opt/adp/crew/current/venv/bin/python3', ['-I', `${CREW_HOST_ADP_DIR}/adp_skills.py`,
+      '--client', client, '--source', `${CREW_HOST_ADP_DIR}/skills`, '--home', home], { timeout: 30_000, maxBuffer: 16_384 });
+  }
+}
+
 export async function probeClaudeBackend(environment: NodeJS.ProcessEnv,
   runner: (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string> = defaultProbeRunner,
 ): Promise<string[]> {
