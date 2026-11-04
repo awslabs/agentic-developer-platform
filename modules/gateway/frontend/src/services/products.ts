@@ -309,8 +309,9 @@ export const setFinancialsApplicabilityStep = (
 });
 
 export interface SourceResource {
-  kind: 'repository' | 'tracker' | 'document' | 'environment' | 'pipeline' | 'support';
+  kind: 'repository' | 'tracker' | 'document' | 'environment' | 'pipeline' | 'ci_job' | 'support';
   namespace: string; native_id: string; name: string; source_revision: string;
+  full_name?: string;
   repository_id?: string;
   verified_environment?: { account_id: string; regions: string[]; role_ref: string };
 }

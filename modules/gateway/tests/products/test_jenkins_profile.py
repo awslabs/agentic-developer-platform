@@ -1,0 +1,316 @@
+"""Jenkins Profile selection through the production Go executable and Gateway."""
+
+import asyncio
+import ipaddress
+import json
+import os
+import socket
+import ssl
+import subprocess
+import threading
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import httpx
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+from fastapi import HTTPException, Request
+from sqlalchemy import update
+
+from src.internal.auth_deps import verify_internal_or_irsa
+from src.product_onboarding import jenkins
+from src.products.models import ConnectorModuleAdmission, ProductSourceBinding
+from src.shared.models.vault import UserCredential
+from tests.products.test_i01 import HEADERS, REQUEST
+from tests.products.test_i08_api import mutation
+
+
+@pytest.fixture
+async def jenkins_source(test_client, db_session, source_member, monkeypatch):
+    monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+    created = await test_client.post("/v1/products", json=REQUEST, headers=HEADERS)
+    assert created.status_code == 201, created.text
+    root = f"/v1/products/{created.json()['product_id']}/projects/{created.json()['project_id']}"
+    credential = UserCredential(
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        service="jenkins",
+        credential_type="basic_auth",
+        label="Controlled Jenkins",
+        secret_arn="fixture-only",
+    )
+    db_session.add_all([credential, ConnectorModuleAdmission(tenant_id=source_member.org_id, enabled=True)])
+    await db_session.commit()
+    state = {"reads": [], "version": "fixture-version", "provider_failure": False, "revoke": False}
+    payload = json.dumps({"url": "https://jenkins.example.test/jenkins", "username": "fixture-reader", "token": "fixture-only"})
+    secrets = Mock(
+        current_version_id=Mock(side_effect=lambda _: state["version"]),
+        get_secret_at_version=Mock(side_effect=lambda _, version: (payload, version)),
+    )
+    monkeypatch.setattr("src.auth.vault_routes.get_secrets_manager", lambda: secrets)
+
+    def provider(request):
+        state["reads"].append(request)
+        assert request.method == "GET" and request.url.host == "jenkins.example.test"
+        path = request.url.raw_path.split(b"?", 1)[0]
+        assert request.headers["authorization"].startswith("Basic ")
+        assert path == b"/jenkins/job/team%20space/job/api/api/json"
+        assert request.url.params["tree"] == "fullName,name,_class"
+        if state["provider_failure"]:
+            return httpx.Response(503, text="fixture unavailable")
+        if state.get("wrong_job"):
+            return httpx.Response(
+                200, json={"_class": "hudson.model.FreeStyleProject", "name": "private-sibling", "fullName": "team space/private-sibling"}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "_class": "hudson.model.FreeStyleProject",
+                "name": "api",
+                "fullName": "team space/api",
+                "unrequested": "private-sibling",
+            },
+        )
+
+    # Inject only the native HTTP transport; preserve bounded reads, secret
+    # version checks, Gateway routes and production Go provider execution.
+    monkeypatch.setattr(
+        jenkins,
+        "httpx",
+        SimpleNamespace(
+            AsyncClient=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(provider), **kwargs),
+            BasicAuth=httpx.BasicAuth,
+        ),
+    )
+    selection = {
+        "kind": "ci_job",
+        "provider": "jenkins",
+        "namespace": "team space",
+        "native_id": "team space/api",
+        "connection_ref": {"kind": "credential", "id": credential.id},
+    }
+    linked = await test_client.post(root + "/bindings", json=selection, headers=mutation(1, "jenkins_binding_123456"))
+    assert linked.status_code == 201, linked.text
+    assert linked.json()["status"] == "unverified"
+    binding_id = linked.json()["id"]
+    verified = await test_client.post(root + f"/bindings/{binding_id}/verify", headers=mutation(2, "jenkins_verify_123456"))
+    assert verified.status_code == 202 and verified.json()["status"] == "succeeded", verified.text
+    listed = await test_client.get(root + "/sources")
+    selected = next(source for source in listed.json()["items"] if source["provider"] == "jenkins")
+    assert selected["connection_ref"] == selection["connection_ref"] and selected["capabilities"] == ["ci_job"]
+    started = await test_client.post(root + "/onboarding-sessions", json={}, headers=mutation(2, "jenkins_session_123456"))
+    assert started.status_code == 201, started.text
+    return {"root": root, "binding_id": binding_id, "session_id": started.json()["id"], "state": state, "credential": credential}
+
+
+@pytest.fixture
+async def go_profile_process(test_client, db_session, app, source_member, jenkins_source, monkeypatch, tmp_path):
+    executable = os.getenv("DEVLAKE_CONNECTOR_BINARY")
+    if not executable:
+        pytest.skip("set DEVLAKE_PROFILE_PYTEST when running scripts/test-providers.sh for the real Go process proof")
+    loop = asyncio.get_running_loop()
+    state = jenkins_source["state"]
+    state["callbacks"] = []
+    service = source_member.model_copy(
+        update={
+            "user_id": "iam-agent:registered-connector-api",
+            "agent_registry_id": "registered-connector-api",
+            "account_type": "service",
+            "auth_source": "iam",
+            "scope": "internal",
+            "credential_scopes": ["connector:profile:read"],
+        }
+    )
+
+    async def verified(request: Request):
+        request.state.token_context = service
+
+    app.dependency_overrides[verify_internal_or_irsa] = verified
+
+    async def gateway(path, body):
+        if path.endswith("/jenkins-page") and state["revoke"]:
+            await db_session.execute(
+                update(ProductSourceBinding)
+                .where(
+                    ProductSourceBinding.tenant_id == source_member.org_id,
+                    ProductSourceBinding.id == jenkins_source["binding_id"],
+                )
+                .values(status="revoked")
+            )
+            await db_session.commit()
+        return await test_client.post(path, json=body)
+
+    class Callback(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def reply(self, status, body):
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):  # noqa: N802 - stdlib HTTP handler interface
+            assert self.path == "/credentials"
+            self.reply(
+                200,
+                json.dumps(
+                    {
+                        "AccessKeyId": "fixture-access",
+                        "SecretAccessKey": "fixture-secret",
+                        "Token": "fixture-session",
+                        "Expiration": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+                    }
+                ).encode(),
+            )
+
+        def do_POST(self):  # noqa: N802 - stdlib HTTP handler interface
+            assert self.headers["Authorization"].startswith("AWS4-HMAC-SHA256 Credential=fixture-access/")
+            assert self.headers["X-Amz-Security-Token"] == "fixture-session"
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert set(body) == {"tenant_id", "product_id", "project_id", "operation_id", "attempt_id", "binding_id", "cursor", "limit"}
+            state["callbacks"].append(self.path)
+            result = asyncio.run_coroutine_threadsafe(gateway(self.path, body), loop).result(timeout=15)
+            assert "private-sibling" not in result.text
+            self.reply(result.status_code, result.content)
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "fixture")])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime.now(UTC) - timedelta(minutes=1))
+        .not_valid_after(datetime.now(UTC) + timedelta(hours=1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    cert_path, key_path = tmp_path / "cert.pem", tmp_path / "key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Callback)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert_path, key_path)
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    callback = f"https://127.0.0.1:{server.server_port}"
+    environment = {
+        key: value for key, value in os.environ.items() if not key.startswith(("AWS_", "CONNECTOR_", "FEATURE_DEVLAKE_")) and key != "SSL_CERT_FILE"
+    }
+    environment.update(
+        {
+            "FEATURE_DEVLAKE_CONNECTORS_ENABLED": "true",
+            "CONNECTOR_API_LISTEN": f"127.0.0.1:{port}",
+            "CONNECTOR_GATEWAY_URL": callback,
+            "AWS_REGION": "us-east-1",
+            "AWS_EC2_METADATA_DISABLED": "true",
+            "AWS_CONTAINER_CREDENTIALS_FULL_URI": callback + "/credentials",
+            "SSL_CERT_FILE": str(cert_path),
+        }
+    )
+    process = subprocess.Popen([executable], env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    address = f"http://127.0.0.1:{port}"
+    monkeypatch.setattr(
+        "src.product_onboarding.discovery.configured_devlake", lambda: (address + "/v1/profile-discovery", "registered-connector-api")
+    )
+    try:
+        async with httpx.AsyncClient(timeout=1) as client:
+            for _ in range(100):
+                try:
+                    assert (await client.get(address + "/healthz")).status_code == 200
+                    break
+                except httpx.ConnectError:
+                    await asyncio.sleep(0.05)
+            else:
+                pytest.fail("Go connector did not start")
+        yield process
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        await asyncio.to_thread(process.wait, timeout=10)
+        await asyncio.to_thread(server.shutdown)
+        server.server_close()
+        thread.join(timeout=5)
+
+
+async def discover(client, source, key, revision=2):
+    response = await client.post(
+        source["root"] + f"/onboarding-sessions/{source['session_id']}/discoveries",
+        json={"binding_ids": [source["binding_id"]], "adapter": "devlake"},
+        headers=mutation(revision, key),
+    )
+    assert response.status_code == 202, response.text
+    return response.json()
+
+
+@pytest.mark.asyncio
+async def test_jenkins_real_go_profile_selection_readback_and_go_loss(test_client, jenkins_source, go_profile_process):
+    source = jenkins_source
+    discovery = await discover(test_client, source, "jenkins_discovery_123456")
+    assert discovery["coverage"] == "complete", discovery
+    assert len(discovery["resources"]) == 1
+    item = discovery["resources"][0]
+    assert (item["kind"], item["namespace"], item["native_id"], item["full_name"]) == ("ci_job", "team space", "team space/api", "team space/api")
+    assert item["provenance"] == "observation_only"
+    applied = await test_client.post(
+        source["root"] + f"/onboarding-sessions/{source['session_id']}/source-enrichment",
+        json={"operation_id": discovery["id"]},
+        headers=mutation(2, "jenkins_apply_123456"),
+    )
+    assert applied.status_code == 200 and applied.json()["revision"] == 3, applied.text
+    readback = await test_client.get(source["root"])
+    assert readback.status_code == 200, readback.text
+    reference = readback.json()["configuration"]["advanced"]["pipelines"][0]
+    assert reference["record_type"] == "ci_job" and reference["record_id"] == "team space/api"
+    assert reference["record_revision"] == item["source_revision"]
+    assert len(source["state"]["reads"]) == 2
+    assert source["state"]["callbacks"] == ["/internal/v1/profile-discovery/resolve", "/internal/v1/profile-discovery/jenkins-page"]
+    go_profile_process.terminate()
+    await asyncio.to_thread(go_profile_process.wait, timeout=10)
+    failed = await discover(test_client, source, "jenkins_stopped_123456", revision=3)
+    assert failed["coverage"] == "unavailable" and not failed.get("resources")
+    assert len(source["state"]["reads"]) == 2  # no native fallback
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["revoke", "provider_failure", "wrong_job"])
+async def test_jenkins_real_go_rejects_revoked_work_and_provider_failure(test_client, jenkins_source, go_profile_process, failure):
+    source = jenkins_source
+    source["state"][failure] = True
+    result = await discover(test_client, source, "jenkins_denied_123456")
+    assert result["coverage"] in ("unavailable", "denied") and not result.get("resources")
+    assert len(source["state"]["reads"]) == (1 if failure == "revoke" else 2)
+    readback = await test_client.get(source["root"])
+    assert not (readback.json()["configuration"].get("advanced") or {}).get("pipelines")
+
+
+@pytest.mark.asyncio
+async def test_jenkins_flag_off_and_secret_rotation_fail_before_provider(test_client, jenkins_source, monkeypatch):
+    source = jenkins_source
+    state = source["state"]
+    credential = source["credential"]
+    state["version"] = "rotated-version"
+    secrets = Mock(current_version_id=Mock(return_value=state["version"]))
+    with pytest.raises(HTTPException) as failure:
+        await jenkins.read_jenkins(credential, secrets, name="team space/api", expected_version="fixture-version")
+    assert failure.value.status_code == 409
+    secrets.get_secret_at_version.assert_not_called()
+    assert len(state["reads"]) == 1
+    monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "false")
+    sources = await test_client.get(source["root"] + "/sources")
+    assert all(item["provider"] != "jenkins" for item in sources.json()["items"])
+    bindings = await test_client.get(source["root"] + "/bindings")
+    assert bindings.json()["items"][0]["status"] == "restricted"
+    assert len(state["reads"]) == 1

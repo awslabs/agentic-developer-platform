@@ -230,30 +230,28 @@ the existing S03 branch helpers; integrate current authority, IAM and SQL APIs.
 
 ## S14 — provider expansion
 
-The [independent provider foundation](../provider-foundation.md) develops in a
-separate local branch alongside #9437. Its extraction patch, provider package,
-Go fixtures and isolated tests are independently implementable. The foundation
-also updates existing API dispatch/staging; reconcile the documented #9437 overlap. Served integration
-and campaign changes below remain ordered after #9437's verified merge. The
-accepted flow still owns the complete S14 story; a foundation PR does not close
-it. Exact schema paths follow the reviewed #9437 contract. This list does not
-grant operations repair or deployment authority.
+The seven-provider foundation is merged in #9554. The
+[parallel recovery](parallel-recovery.md) first extracts the shared served API
+from #9439, then #9449 proceeds alongside #9437 campaign repair. Do not recreate
+the merged adapters, Go fixtures or staging. The coordinator serializes shared
+consumer/workflow edits before the combined release; the complete story remains
+open until all its acceptance criteria pass. File plans grant no deployment authority.
 
 | Group | Change | File |
 |---|---|---|
-| Seven injected providers | create | `modules/connectors/devlake/patches/0003-provider-expansion.patch`, `0004-workflow-providers.patch` |
-| Independent adapters and tests | create | `modules/connectors/devlake/providers/`, `modules/connectors/devlake/scripts/test-providers.sh` |
+| Seven injected providers | merged foundation; consume | `modules/connectors/devlake/patches/0003-provider-expansion.patch`, `0004-workflow-providers.patch` |
+| Independent adapters and tests | merged foundation; consume | `modules/connectors/devlake/providers/`, `modules/connectors/devlake/scripts/test-providers.sh` |
 | Source/provenance | modify | `modules/connectors/devlake/source-lock.json`, `patches/series`, `README.md` |
-| API dispatch and image staging | modify/create in foundation; reconcile #9437 | `modules/connectors/devlake/cmd/connector-api/main.go`, `expanded.go`, `expanded_test.go`, `scripts/build.py`, `scripts/test-discovery.sh` |
-| Current ADP authority | modify after #9437 | `modules/gateway/src/internal/connector_source_broker.py`, `modules/gateway/src/product_onboarding/discovery.py` |
+| API dispatch and image staging | extend existing served path | `modules/connectors/devlake/cmd/connector-api/main.go`, `jenkins_profile.go`, `expanded.go`, `scripts/build.py`, `scripts/test-discovery.sh` |
+| Current ADP authority | modify after shared API merge | `modules/gateway/src/internal/connector_source_broker.py`, `modules/gateway/src/product_onboarding/discovery.py` |
 | Profile/capability types | modify | `modules/gateway/src/product_onboarding/source_discovery.py`, `modules/gateway/frontend/src/pages/products/ProductOnboarding.tsx`; related versioned schema and installed CLI definitions |
-| Actual served process checks | create | `tests/e2e/product_onboarding/test_devlake_provider_expansion.py` |
+| Actual served process checks | extend existing process fixture and provider cases | `modules/gateway/tests/products/test_jenkins_profile.py`, `modules/connectors/devlake/cmd/connector-api/jenkins_profile_test.go`, related provider tests |
 | Live test tools | extend existing operations | Minimal declarative tool manifests and seed/readback steps under `modules/insights/poc/devlake/`; reuse campaign ownership ledger/finalizer, no new lab framework |
-| Isolated provider CI | create | `.github/workflows/devlake-provider-tests.yml`; test-only workflow, no publication or deployment |
-| Upstream normalized collection and cell handoff | modify | `modules/connectors/devlake/sourceapi/records.go`, `modules/insights/poc/devlake/cmd/collector-worker/internal/collection/normalize.go`, cell schema/migrations; retain needed pinned upstream tasks/DAL as specified in `normalization-reuse.md` |
-| Pilot and closure consumers | modify after #9437 | `modules/insights/poc/devlake/provider_profile_source.py`, `criterion_producers.py`, `verify_campaign.py`, `complete_campaign.py` |
+| Isolated provider CI | merged foundation; consume | `.github/workflows/devlake-provider-tests.yml`; test-only workflow, no publication or deployment |
+| Upstream normalized collection and cell handoff | wire existing upstream task entry points into worker | `modules/connectors/devlake/normalization/pipelines.go`, `pipelines_test.go`, `modules/insights/poc/devlake/cmd/collector-worker/internal/collection/normalize.go`, cell schema/migrations; retain pinned upstream tasks/DAL as specified in `normalization-reuse.md` |
+| Pilot and closure consumers | coordinated integration with #9437 | `modules/insights/poc/devlake/provider_profile_source.py`, `criterion_producers.py`, `verify_campaign.py`, `complete_campaign.py` |
 | Expansion evidence tests | create | `modules/insights/tests/devlake_poc/test_provider_expansion.py` |
 | Revised runtime contracts | modify | `docs/engineering-insights/devlake-poc/pilot-contract.json`, `source-field-map.json`, `delivery-flow/acceptance-mapping.json`, `delivery-flow/launch-contract.json` |
-| One campaign and cleanup | modify after #9437 | `.github/workflows/devlake-poc-qualify.yml`, `_devlake-poc-window.yml`, `insights-poc-finalize.yml`; module-local implementation helpers |
+| One campaign and cleanup | coordinated integration with #9437 | `.github/workflows/devlake-poc-qualify.yml`, `_devlake-poc-window.yml`, `insights-poc-finalize.yml`; module-local implementation helpers |
 
 Original S01–S13/repair file groups and stable acceptance IDs are retained.

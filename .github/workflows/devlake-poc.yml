@@ -45,6 +45,10 @@ jobs:
         run: python -m pip install pgserver==0.1.4 'psycopg[binary]==3.3.6'
       - name: Verify pinned schemas, IAM connection factory and SQL isolation
         run: python modules/insights/poc/devlake/scripts/check_collection_contracts.py
+      - name: Verify native DevLake pipeline normalization
+        run: |
+          export DEVLAKE_TEST_PG_BIN="$(python -c 'from pathlib import Path; import pgserver; print(Path(pgserver.__file__).resolve().parent / "pginstall" / "bin")')"
+          modules/connectors/devlake/scripts/test-normalization.sh
       - name: Verify migration and optional-installation contracts
         run: python -m unittest discover -s modules/insights/tests/devlake_poc -p 'test_s02*.py' -v
 

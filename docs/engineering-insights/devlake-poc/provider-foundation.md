@@ -16,13 +16,16 @@ architecture: upstream raw/tool/domain tasks inside ADP's governed cell boundary
 | Work | Owner and completion boundary |
 |---|---|
 | Extraction patches, seven adapters, existing Go dispatch and API image staging | Foundation PR; locally reproducible discovery/build checks |
-| Served Gateway-to-Go authority/transport and campaign repair | #9437; existing review and merge process |
+| Served Gateway-to-Go authority/transport | Extract from #9439 as a partial #9449 implementation; review and merge before provider integration |
+| Original campaign repair | #9437; proceeds alongside #9449 after the shared integration |
 | Registration, capability schema, Profile UI/CLI and actual DevLake collection tasks | #9449; integrates the foundation with #9437 and proves the served path |
 | Real tools, consented GitLab/SaaS sources, release and cleanup | Existing POC operations and acceptance nodes; one coordinated campaign |
 
-The current API handler on main serves health only. Compiling a provider into
-its image does not expose a new authorized onboarding endpoint. S14 must merge
-against #9437's final served contract, extend provider allowlists and typed scope
+The foundation merge serves health only. The [shared service](shared-service.md)
+adds the authorized Profile transport and GitHub/Jira callbacks used to prove
+that contract. Seven-provider routing remains #9449 work; compiling an adapter
+into the image does not expose it through Profile. S14 must use
+the merged shared served contract, extend provider allowlists and typed scope
 schemas, and exercise the actual Go process through Gateway and Profile/CLI.
 Native GitHub/Jira remain compatible; the master flag gates all discovery and
 historical collection remains separately optional.
@@ -38,7 +41,8 @@ Shared-file overlap with #9437 now includes `cmd/connector-api/main.go`,
 Preserve #9437's served authorization path and this PR's provider dispatch/staging
 when reconciling them. `expanded.go` is the narrow mapping to the existing
 discovery result; `full_name` and `reason` must survive the served schema update.
-No change to the running flow graph, budgets or deployment count is required.
+The approved parallel recovery removes S14's dependency on the whole campaign
+repair after the shared API merges; budgets and deployment count stay unchanged.
 The foundation PR must not close #9449 or claim live POC acceptance.
 
 ## Validation

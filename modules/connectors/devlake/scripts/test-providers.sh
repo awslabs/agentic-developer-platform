@@ -25,3 +25,12 @@ PYTHON
 cp "$root/modules/connectors/devlake/providers/"*_test.go "$source_tmp/source/backend/adp/providers/"
 cp "$root/modules/connectors/devlake/cmd/connector-api/"*_test.go "$source_tmp/source/backend/cmd/adp-connector-api/"
 (cd "$source_tmp/source/backend" && GOMAXPROCS="${GOMAXPROCS:-2}" CGO_ENABLED=0 go test -mod=readonly -p 2 ./adp/providers ./cmd/adp-connector-api -count=1)
+
+# Optional Gateway integration uses this same prepared production source. Supply
+# the pytest executable from the Gateway test environment; no live services run.
+if [[ -n "${DEVLAKE_PROFILE_PYTEST:-}" ]]; then
+  (cd "$source_tmp/source/backend" && GOMAXPROCS="${GOMAXPROCS:-2}" CGO_ENABLED=0 go build -mod=readonly -p 2 -o "$source_tmp/connector-api" ./cmd/adp-connector-api)
+  (cd "$root/modules/gateway" && DEVLAKE_CONNECTOR_BINARY="$source_tmp/connector-api" \
+    PYTHONPATH="$root/modules/L5-services/src:$root/libs/python/adp-common/src${PYTHONPATH:+:$PYTHONPATH}" \
+    "$DEVLAKE_PROFILE_PYTEST" tests/products/test_jenkins_profile.py -q)
+fi

@@ -1,6 +1,7 @@
 """S10 observations only map to authorized, selected Profile source references."""
 
 import hashlib
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -34,7 +35,7 @@ def selection(provider="github", kind="repository"):
         namespace="namespace",
         native_id="42",
         installation_id="registered-connection" if provider == "github" else None,
-        credential_id="registered-connection" if provider == "jira" else None,
+        credential_id="registered-connection" if provider in ("jira", "atlassian-mcp") else None,
         unlinked_at=None,
         status="healthy",
     )
@@ -74,6 +75,31 @@ async def test_selected_provider_fact_has_only_typed_reference_and_provenance(mo
         },
     }
     access.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_shared_jira_fact_requires_current_product_access(monkeypatch):
+    access = AsyncMock(return_value=object())
+    monkeypatch.setattr("src.product_onboarding.enrichment.collection_connection_access", access)
+    monkeypatch.setattr("src.product_onboarding.enrichment.connection_access", AsyncMock(side_effect=AssertionError("wrong access path")))
+    binding = selection("atlassian-mcp")
+    binding.native_id = "100:42"
+    binding.desired = {"share_with_product": True, "product_id": "product", "jira_project_id": "100", "board_id": 42}
+    item = observed(kind="tracker", native_id="42")
+    result = await selected_source_fact(None, SimpleNamespace(org_id="tenant"), binding, item, "complete")
+    assert result["field_path"] == "/configuration/basic/trackers"
+    assert result["value"]["record_revision"] == item["source_revision"]
+    access.assert_awaited_once_with(None, SimpleNamespace(org_id="tenant"), binding, "product")
+    access.reset_mock()
+    access.return_value = None
+    assert await selected_source_fact(None, SimpleNamespace(org_id="tenant"), binding, item, "complete") is None
+    access.assert_awaited_once()
+    access.reset_mock()
+    assert await selected_source_fact(None, SimpleNamespace(org_id="tenant"), binding, {**item, "name": "changed"}, "complete") is None
+    access.assert_not_awaited()
+    binding.desired = {**binding.desired, "board_id": None}
+    assert await selected_source_fact(None, SimpleNamespace(org_id="tenant"), binding, item, "complete") is None
+    access.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -172,8 +198,10 @@ async def test_existing_manual_field_is_never_replaced_even_when_source_changes(
 async def setup_enrichment(test_client, db_session, source_member, monkeypatch):
     from datetime import timedelta
 
+    from src.product_onboarding.discovery import connection_fence
     from src.products.models import ConnectorModuleAdmission, ProductOnboardingSession, ProductOperation, ProductSourceBinding
     from src.shared.models.base import utcnow
+    from src.shared.models.vault import ChannelTenantMap
     from tests.products.test_i08_api import mutation, setup_source
 
     monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
@@ -184,12 +212,14 @@ async def setup_enrichment(test_client, db_session, source_member, monkeypatch):
     started = await test_client.post(root + "/onboarding-sessions", json={}, headers=mutation(2, "enrichment_session_123"))
     assert started.status_code == 201, started.text
     binding = await db_session.get(ProductSourceBinding, (source_member.org_id, created.json()["id"]))
+    connection = await db_session.get(ChannelTenantMap, binding.installation_id)
+    connection_pin = hashlib.sha256(json.dumps([str(value) for value in connection_fence(connection)], separators=(",", ":")).encode()).hexdigest()
     item = observed("repository", selected["namespace"], selected["native_id"], "Repo")
     now = utcnow()
     item["observed_at"] = now.isoformat().replace("+00:00", "Z")
     binding.status = "healthy"
     binding.observed = {
-        "source_revision": item["source_revision"],
+        "source_revision": "verified-provider-revision",
         "namespace": binding.namespace,
         "native_id": binding.native_id,
         "observed_at": now.isoformat(),
@@ -206,7 +236,13 @@ async def setup_enrichment(test_client, db_session, source_member, monkeypatch):
         state="succeeded",
         key_hash="enrichment-discovery-key",
         request_hash="discovery-hash",
-        request={"adapter": "devlake", "binding_ids": [binding.id], "generations": [binding.generation]},
+        request={
+            "adapter": "devlake",
+            "binding_ids": [binding.id],
+            "generations": [binding.generation],
+            "source_revisions": [binding.observed["source_revision"]],
+            "connection_fences": [connection_pin],
+        },
         receipt={"coverage": "complete", "resources": [{**item, "binding_id": binding.id}]},
         expected_revision=2,
         expires_at=now + timedelta(hours=1),
@@ -215,6 +251,47 @@ async def setup_enrichment(test_client, db_session, source_member, monkeypatch):
     db_session.add(operation)
     await db_session.commit()
     return root, session.id, operation.id, item
+
+
+@pytest.mark.asyncio
+async def test_connector_discovery_preserves_verified_revision_and_observation_for_apply(
+    test_client,
+    db_session,
+    source_member,
+    monkeypatch,
+):
+    from sqlalchemy import select
+
+    from src.products.models import ProductOperation, ProductSourceBinding
+    from tests.products.test_i08_api import mutation
+
+    root, session_id, _, item = await setup_enrichment(test_client, db_session, source_member, monkeypatch)
+    binding = await db_session.scalar(select(ProductSourceBinding).where(ProductSourceBinding.tenant_id == source_member.org_id))
+    monkeypatch.setenv("CONNECTOR_PROFILE_DISCOVERY_URL", "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery")
+    monkeypatch.setenv("CONNECTOR_PROFILE_DISCOVERY_CONSUMER", "registered-connector-api")
+
+    async def connector_page(db, actor, selected, connection, page, limit, operation):
+        assert selected.id == binding.id and operation.request["source_revisions"] == ["verified-provider-revision"]
+        return [item], None, "complete"
+
+    monkeypatch.setattr("src.product_onboarding.discovery.discover_devlake_page", connector_page)
+    discovery = await test_client.post(
+        root + f"/onboarding-sessions/{session_id}/discoveries",
+        json={"binding_ids": [binding.id], "adapter": "devlake"},
+        headers=mutation(2, "enrichment_connector_discovery_123"),
+    )
+    assert discovery.status_code == 202, discovery.text
+    operation = await db_session.get(ProductOperation, (source_member.org_id, discovery.json()["id"]))
+    await db_session.refresh(operation)
+    assert operation.receipt["resources"][0]["provenance"] == "observation_only"
+    assert operation.receipt["resources"][0]["source_revision"] == item["source_revision"]
+    applied = await test_client.post(
+        root + f"/onboarding-sessions/{session_id}/source-enrichment",
+        json={"operation_id": operation.id},
+        headers=mutation(2, "enrichment_connector_apply_123"),
+    )
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["revision"] == 3 and len(applied.json()["applied"]) == 1
 
 
 @pytest.mark.asyncio
@@ -432,6 +509,29 @@ async def test_apply_rejects_changed_source_evidence_without_profile_write(test_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_pin", ["missing_revision", "changed_revision", "changed_connection"])
+async def test_apply_refuses_missing_or_changed_verified_revision(test_client, db_session, source_member, monkeypatch, invalid_pin):
+    from src.products.models import Product, ProductOperation, Project
+    from tests.products.test_i08_api import mutation
+
+    root, session_id, operation_id, _ = await setup_enrichment(test_client, db_session, source_member, monkeypatch)
+    operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
+    if invalid_pin == "changed_connection":
+        operation.request = {**operation.request, "connection_fences": ["0" * 64]}
+    else:
+        operation.request = {**operation.request, "source_revisions": [] if invalid_pin == "missing_revision" else ["different-provider-revision"]}
+    await db_session.commit()
+    endpoint = root + f"/onboarding-sessions/{session_id}/source-enrichment"
+    response = await test_client.post(endpoint, json={"operation_id": operation_id}, headers=mutation(2, "enrichment_invalid_pin_123"))
+    assert response.status_code in (409, 403)
+    project = await db_session.get(Project, (source_member.org_id, root.split("/")[5]))
+    product = await db_session.get(Product, (source_member.org_id, root.split("/")[3]))
+    await db_session.refresh(project)
+    await db_session.refresh(product)
+    assert not (project.configuration.get("basic") or {}).get("repositories") and product.revision == 2
+
+
+@pytest.mark.asyncio
 async def test_resumed_partial_discovery_is_scoped_and_not_complete(test_client, db_session, source_member, monkeypatch):
     from sqlalchemy import func, select
 
@@ -440,7 +540,15 @@ async def test_resumed_partial_discovery_is_scoped_and_not_complete(test_client,
 
     root, session_id, operation_id, item = await setup_enrichment(test_client, db_session, source_member, monkeypatch)
     operation = await db_session.get(ProductOperation, (source_member.org_id, operation_id))
-    operation.receipt = {**operation.receipt, "coverage": "partial", "cursor": True}
+    checkpoint = {
+        "contract_version": 1,
+        "cursor": "v1:github:100:2",
+        "binding_id": operation.request["binding_ids"][0],
+        "generation": operation.request["generations"][0],
+        "namespace": item["namespace"],
+    }
+    operation.receipt = {**operation.receipt, "coverage": "partial", "cursor": True, "page": checkpoint, "index": 0}
+    assert "checkpoint_sha256" not in operation.receipt
     await db_session.commit()
     session_path = root + f"/onboarding-sessions/{session_id}"
     first = await test_client.get(session_path)
@@ -459,7 +567,19 @@ async def test_resumed_partial_discovery_is_scoped_and_not_complete(test_client,
         }
     ]
     assert item["native_id"] not in first.text and item["name"] not in first.text
-    assert (await test_client.get(root + "/operations/" + operation_id)).json()["cursor"] == operation_id
+    checkpoint_readback = await test_client.get(root + "/operations/" + operation_id)
+    assert checkpoint_readback.json()["cursor"] == operation_id
+    assert (
+        checkpoint_readback.json()["checkpoint_sha256"]
+        == hashlib.sha256(json.dumps(checkpoint, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    )
+    assert checkpoint["cursor"] not in checkpoint_readback.text
+
+    operation.receipt = {**operation.receipt, "consumed": True}
+    await db_session.commit()
+    consumed_readback = await test_client.get(root + "/operations/" + operation_id)
+    assert "cursor" not in consumed_readback.json()
+    assert consumed_readback.json()["checkpoint_sha256"] == checkpoint_readback.json()["checkpoint_sha256"]
 
     monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "false")
     off = await test_client.get(session_path)
@@ -474,7 +594,8 @@ async def test_resumed_partial_discovery_is_scoped_and_not_complete(test_client,
     ]
     readback = await test_client.get(root + "/operations/" + operation_id)
     assert readback.json()["state"] == "cancelled" and readback.json()["coverage"] == "denied"
-    assert "cursor" not in readback.json() and readback.json().get("resources") == []
+    assert "cursor" not in readback.json() and "checkpoint_sha256" not in readback.json()
+    assert readback.json().get("resources") == []
     assert item["native_id"] not in readback.text
 
     monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
@@ -486,8 +607,46 @@ async def test_resumed_partial_discovery_is_scoped_and_not_complete(test_client,
     assert "cursor" not in revoked.json()["discoveries"][0] and item["native_id"] not in revoked.text
     denied = await test_client.get(root + "/operations/" + operation_id)
     assert denied.json()["coverage"] == "denied" and item["native_id"] not in denied.text
+    assert "checkpoint_sha256" not in denied.json()
     assert await db_session.scalar(select(func.count(ProductSourceBinding.id))) == 1
     session = await db_session.get(ProductOnboardingSession, (source_member.org_id, session_id))
     session.actor_user_id = "another-member"
     await db_session.commit()
     assert (await test_client.get(session_path)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "change", ["missing_page", "foreign_binding", "old_generation", "blank_cursor", "oversized_cursor", "native", "complete", "denied"]
+)
+def test_discovery_checkpoint_fingerprint_refuses_invalid_or_ineligible_page(change):
+    from src.product_onboarding.discovery import view
+
+    page = {"contract_version": 1, "cursor": "v1:github:100:2", "binding_id": "owned-binding", "generation": 2, "namespace": "owned-namespace"}
+    operation = SimpleNamespace(
+        id="owned-operation",
+        tenant_id="tenant",
+        product_id="product",
+        project_id="project",
+        operation="discoverSources",
+        state="succeeded",
+        request={"adapter": "devlake", "binding_ids": ["owned-binding"], "generations": [2]},
+        receipt={"coverage": "partial", "cursor": True, "index": 0, "page": page},
+    )
+    if change == "missing_page":
+        del operation.receipt["page"]
+    elif change == "foreign_binding":
+        page["binding_id"] = "foreign-binding"
+    elif change == "old_generation":
+        page["generation"] = 1
+    elif change == "blank_cursor":
+        page["cursor"] = ""
+    elif change == "oversized_cursor":
+        page["cursor"] = "x" * 513
+    elif change == "native":
+        operation.request["adapter"] = "native"
+    elif change == "complete":
+        operation.receipt["coverage"] = "complete"
+    else:
+        operation.receipt["coverage"] = "denied"
+
+    assert "checkpoint_sha256" not in view(operation, 4)

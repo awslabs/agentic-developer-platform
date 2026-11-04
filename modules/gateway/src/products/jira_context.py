@@ -13,7 +13,7 @@ from src.auth.atlassian_system_routes import adapter_read, audit, current_system
 from src.auth.dependencies import get_current_user
 from src.internal.tool_adapter_observation import canonical
 from src.knowledge.product_access import require_product_access
-from src.products.jira_context_contract import JiraContextQuery, jira_jql
+from src.products.jira_context_contract import JiraContextQuery, jira_board_in_project, jira_jql
 from src.products.models import ProductProjectBinding, ProductSourceBinding
 from src.products.routes import scoped_product
 from src.shared.database import get_db
@@ -297,6 +297,7 @@ async def select_source(product_id: str, project_id: str, body: JiraSourceInput,
     if body.share_with_product is not True:
         raise HTTPException(422, detail={"error": "product_sharing_required"})
     _, connection = await current_system(db, body.connection_id, actor.org_id, product_id, lock=True)
+    connection_revision, site_id = connection.revision, connection.site_id
     observed = await adapter_read(connection, "projects", {"query": body.jira_project_key, "maxResults": 100, "expand": "description"})
     data = observed.get("data")
     projects = data.get("values", data.get("projects", [])) if isinstance(data, dict) else data
@@ -308,11 +309,27 @@ async def select_source(product_id: str, project_id: str, body: JiraSourceInput,
     if project is None:
         raise HTTPException(404, detail={"error": "jira_project_not_found"})
     board_type = None
+    board_data = None
     if body.board_id is not None:
         board = await adapter_read(connection, "board", {"boardId": body.board_id})
-        board_type = board.get("data", {}).get("type")
-        if not isinstance(board_type, str):
+        board_data = board.get("data")
+        board_type = board_data.get("type") if isinstance(board_data, dict) else None
+        if (
+            not isinstance(board_type, str)
+            or str(board_data.get("id")) != str(body.board_id)
+            or not jira_board_in_project(board_data, body.jira_project_id, body.jira_project_key)
+        ):
             raise HTTPException(503, detail={"error": "board_configuration_unavailable"})
+    _, current = await current_system(db, body.connection_id, actor.org_id, product_id, lock=True)
+    if current.revision != connection_revision or current.site_id != site_id:
+        raise HTTPException(409, detail={"error": "jira_connection_changed"})
+    observed_at = utcnow()
+    observed = {
+        "connection_revision": connection_revision,
+        "source_revision": hashlib.sha256(canonical({"project": project, "board": board_data})).hexdigest(),
+        "observed_at": observed_at.isoformat(),
+        "stale_after": (observed_at + timedelta(minutes=15)).isoformat(),
+    }
     native_id = body.jira_project_id + ":" + (str(body.board_id) if body.board_id is not None else "all")
     binding = await db.scalar(
         select(ProductSourceBinding)
@@ -339,13 +356,20 @@ async def select_source(product_id: str, project_id: str, body: JiraSourceInput,
             namespace=connection.site_id,
             native_id=native_id,
             desired={**body.model_dump(exclude={"connection_id"}), "label": project.get("name", body.jira_project_key), "product_id": product_id},
-            observed={"connection_revision": connection.revision, "observed_at": utcnow().isoformat()},
+            observed=observed,
             status="healthy",
         )
         db.add(binding)
         await db.flush()
-    elif binding.desired.get("product_id") != product_id:
-        binding.revision += 1
+    else:
+        if (
+            binding.desired.get("product_id") != product_id
+            or (binding.observed or {}).get("source_revision") != observed["source_revision"]
+            or (binding.observed or {}).get("connection_revision") != connection.revision
+        ):
+            binding.revision += 1
+            binding.generation += 1
+        binding.observed = observed
     binding.desired = {**binding.desired, "product_id": product_id, "share_with_product": True, "board_type": board_type}
     audit(db, actor, "jira_source_selected", connection.credential_id, product_id=product_id, project_id=project_id, source_id=binding.id)
     await db.commit()

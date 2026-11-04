@@ -32,6 +32,11 @@ async def observe_binding(
     now: datetime | None = None,
 ) -> dict:
     """Return observed metadata only after a live read proves both native IDs."""
+    if binding.provider == "jenkins" and binding.kind == "ci_job":
+        from src.auth.vault_routes import get_secrets_manager
+        from src.product_onboarding.jenkins import observe_jenkins
+
+        return await observe_jenkins(binding, installation, get_secrets_manager(), now=now)
     if binding.kind == "environment" and binding.provider == "aws" and binding.credential_id is not None:
         from src.products.aws_environment_verification import observe_aws_environment
 

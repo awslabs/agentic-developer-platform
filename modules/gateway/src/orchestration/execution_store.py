@@ -96,6 +96,7 @@ from .models import (
     ClaimState,
     OrchestrationAcceptedPlan,
     OrchestrationAction,
+    OrchestrationDecision,
     OrchestrationExecution,
     OrchestrationFlow,
     OrchestrationNode,
@@ -124,13 +125,16 @@ async def supersede_replaced_admission(
     successor_revision: int,
     successor_cycle: int,
     issue_number: int,
+    failed_settlement_decision_id: str | None = None,
 ) -> bool:
     """Retire an actionless admission after its positively exited worker was replaced.
 
-    Called only by replaced_admission recovery after reading the old run's protected
-    terminal record and locking its passed graph node. This does not adopt expired authority: every SQL binding is
-    rechecked under locks, and the only write retires that exact historical row.
-    The completed successor, claim, attempts, plan and all effects remain unchanged.
+    Called by replaced_admission recovery or explicit owner failure settlement
+    after reading the old run's protected terminal record. Every SQL binding is
+    rechecked under locks; the only write retires that exact historical row.
+    The settled successor, claim, attempts, plan and all effects remain unchanged.
+    An explicit human failure-settlement receipt also permits a failed successor;
+    its old-worker proof and exact predecessor revision must be in that receipt.
     """
     flow_id = await _resolve_flow_id(session, identity)
     if flow_id is None:
@@ -144,6 +148,32 @@ async def supersede_replaced_admission(
         return False
     if successor_cycle <= identity.cycle:
         return False
+    if failed_settlement_decision_id:
+        decision = await session.get(OrchestrationDecision, failed_settlement_decision_id)
+        node = await session.get(OrchestrationNode, identity.node_id, populate_existing=True)
+        try:
+            data = json.loads(decision.reason) if decision else {}
+            old = next((item for item in data.get("retired_admission_evidence", []) if item.get("cycle") == identity.cycle), {})
+            if (
+                decision is None
+                or decision.kind != "failed_review_settled"
+                or decision.actor_kind != "human"
+                or decision.org_id != identity.org_id
+                or decision.node_id != identity.node_id
+                or decision.flow_id != flow_id
+                or node is None
+                or node.state != "failed"
+                or node.attempts != successor_cycle
+                or data.get("execution_id") != successor_id
+                or old.get("revision") != expected_revision
+                or old.get("claim_id") != identity.claim_id
+                or old.get("claim_generation") != identity.claim_generation
+                or old.get("accepted_plan_version") != identity.accepted_plan_version
+                or not old.get("terminal_digest")
+            ):
+                return False
+        except (ValueError, TypeError, AttributeError):
+            return False
     claim = await session.scalar(
         select(OrchestrationWorkClaim)
         .where(OrchestrationWorkClaim.org_id == identity.org_id, OrchestrationWorkClaim.id == identity.claim_id)
@@ -155,7 +185,7 @@ async def supersede_replaced_admission(
         or claim.owner_kind != "engine_flow"
         or claim.owner_ref != flow_id
         or claim.state != "released"
-        or claim.release_reason != "completed"
+        or claim.release_reason != ("failed" if failed_settlement_decision_id else "completed")
         or claim.active_run_id is not None
         or claim.generation <= identity.claim_generation
         or issue_number != claim.issue_number
@@ -195,6 +225,7 @@ async def supersede_replaced_admission(
         or row.pending_action_key is not None
         or row.handoff_receipt_ref is not None
         or row.notification_receipt_ref is not None
+        or (failed_settlement_decision_id and old.get("execution_id") != row.id)
     ):
         return False
     # An absent pending pointer does not establish that no effect was started.
@@ -209,7 +240,7 @@ async def supersede_replaced_admission(
     row.next_check_at = None
     row.revision += 1
     row.progressed_at = _now()
-    row.progress_note = f"Exited admission replaced by completed execution {successor.id}; historical authority and attempts retained."
+    row.progress_note = f"Exited admission replaced by settled execution {successor.id}; historical authority and attempts retained."
     await session.flush()
     return True
 

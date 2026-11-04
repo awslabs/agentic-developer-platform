@@ -2,6 +2,11 @@
 
 ## Current provider amendments (2026-11-01 and 2026-11-04)
 
+[The approved parallel recovery](parallel-recovery.md) separates #9449 connector
+integration from #9437 campaign repair after the shared served API merges. Both
+remain prerequisites of the existing release. It supersedes the earlier serial
+ordering below; the baseline proposal remains historical.
+
 The owner selected SonarQube, Jenkins and Argo CD with disposable instances,
 then added GitLab, PagerDuty, Linear and Slack. GitLab and SaaS live qualification
 require consented test scopes; synthetic fixtures do not provision these services. [The scope amendment](../provider-expansion.md) and
@@ -16,6 +21,8 @@ amendment. One coordinated campaign must consume the seven-provider supplement
 as well as the original 44 criteria; both pilot and closure evaluators must reject
 missing/stale expansion evidence. S14 owns executable manifest/mapping/consumer
 updates before release. It does not reset old passes or imply live acceptance.
+For a blocked execution whose reviewer has exited failed, use the
+[owner settlement procedure](failed-review-settlement.md) before replanning.
 
 
 **Prepare and merge the compatible code, then qualify one coordinated release.**
