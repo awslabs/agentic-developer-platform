@@ -313,7 +313,12 @@ For a new stack, prepare a foundation plan with
 `manager_activation_enabled=false` and `runtime_iam_policies_enabled=false`.
 Review/import the two identity-only roles through the IAM coordinator first,
 then generate an ordinary plan containing only the module's network, cache,
-zero-capacity ASGs and discovery records. This stage creates no Kubernetes
+zero-capacity ASGs, inert manager namespaces/service accounts and discovery records.
+Bind `deployment_role_arn` to the existing protected GitLab deployment identity
+to grant administration only inside those exact manager namespaces. The
+foundation owner creates these namespaces because namespace creation is a
+cluster-scoped Kubernetes operation; the runtime identity receives no cluster
+administration. This stage creates no Kubernetes
 manager and cannot consume or activate a staged runner token. Apply only its
 reviewed saved plan under the existing deployment approval.
 

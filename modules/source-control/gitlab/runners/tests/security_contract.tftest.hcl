@@ -524,8 +524,8 @@ run "foundation_has_no_manager_or_unbound_runtime_policy" {
   assert {
     condition = (
       length(helm_release.manager) == 0 &&
-      length(kubernetes_namespace_v1.manager) == 0 &&
-      length(kubernetes_service_account_v1.manager) == 0 &&
+      length(kubernetes_namespace_v1.manager) == 1 &&
+      length(kubernetes_service_account_v1.manager) == 1 &&
       length(kubernetes_config_map_v1.manager_loader) == 0 &&
       length(aws_iam_role_policy.manager) == 0 &&
       length(aws_iam_role_policy.reconciler) == 0 &&
@@ -560,4 +560,31 @@ run "reject_activation_without_bound_runtime_policies" {
     runtime_iam_policies_enabled = false
   }
   expect_failures = [var.manager_activation_enabled]
+}
+
+run "deployment_access_is_only_the_owned_manager_namespace" {
+  command = plan
+  variables {
+    manager_activation_enabled   = false
+    runtime_iam_policies_enabled = false
+    deployment_role_arn          = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
+  }
+  assert {
+    condition = (
+      aws_eks_access_entry.deployment[0].principal_arn == var.deployment_role_arn &&
+      aws_eks_access_policy_association.deployment[0].policy_arn == "arn:aws:eks::aws:cluster-access-policy/AmazonEKSAdminPolicy" &&
+      aws_eks_access_policy_association.deployment[0].access_scope[0].type == "namespace" &&
+      aws_eks_access_policy_association.deployment[0].access_scope[0].namespaces == toset(["gitlab-runner-42"]) &&
+      length(helm_release.manager) == 0
+    )
+    error_message = "Runtime access must remain inside the owned manager namespace and must not activate it."
+  }
+}
+
+run "reject_foreign_deployment_principal" {
+  command = plan
+  variables {
+    deployment_role_arn = "arn:aws:iam::999999999999:role/adp-test-gitlab-trusted-deployment"
+  }
+  expect_failures = [aws_eks_access_entry.deployment]
 }
