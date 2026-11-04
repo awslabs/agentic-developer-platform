@@ -1,4 +1,5 @@
 mock_provider "aws" {
+  mock_data "aws_ami" { defaults = { root_device_name = "/dev/xvda", block_device_mappings = [{ device_name = "/dev/xvda", ebs = { volume_size = "40" } }] } }
   mock_data "aws_subnet" { defaults = { vpc_id = "vpc-0123456789abcdef0", map_public_ip_on_launch = false } }
   mock_data "aws_security_group" { defaults = { vpc_id = "vpc-0123456789abcdef0" } }
   mock_data "aws_network_interface" { defaults = { subnet_id = "subnet-0123456789abcdef0" } }
