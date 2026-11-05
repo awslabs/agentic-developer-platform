@@ -201,6 +201,7 @@ class Run:
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.directory.chmod(0o700)
         self.states = {}
+        self.superplane_auxiliary_states = {}
         self.prepared = {}
         self.lambda_cleaned = set()
         self.sequence = time.time_ns()
@@ -225,6 +226,24 @@ class Run:
             self.states[phase] = json.loads(target.read_text()) if result is not None else {}
             if target.exists():
                 target.chmod(0o600)
+        inventory = self.superplane_inventory()
+        try:
+            self.superplane_auxiliary_states = inventory.discover(
+                call=aws, account=self.account, bucket=self.bucket, environment=self.environment,
+                directory=self.directory / 'superplane-auxiliary')
+        except (ValueError, KeyError, TypeError) as error:
+            raise TeardownError(str(error)) from error
+        write_json(self.directory / 'superplane-auxiliary-inventory.json', self.superplane_auxiliary_states)
+
+    @staticmethod
+    def superplane_inventory():
+        # The app owns discovery of its independently managed infrastructure;
+        # this shared hook only enforces ordering before deleting dependencies.
+        path = ROOT / 'modules/domain-apps/superplane/scripts/teardown_inventory.py'
+        spec = importlib.util.spec_from_file_location('superplane_teardown_inventory', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
 
     def bind_checkpoint(self):
         path = self.directory / 'identity.json'
@@ -253,6 +272,14 @@ class Run:
                     raise TeardownError('Backend still contains tracked resources in ' + item['Key'])
 
     def check_selection(self, phases):
+        blockers = self.superplane_inventory().blockers(self.superplane_auxiliary_states, phases)
+        if blockers:
+            raise TeardownError(
+                'Separately managed Superplane resources still require the selected core phases. '
+                'Remove them through their app-owned lifecycle scripts before core teardown; '
+                'do not discard state. Private inventory: '
+                + str(self.directory / 'superplane-auxiliary-inventory.json') + '. State keys: '
+                + ', '.join(blockers))
         for phase in phases:
             for dependent in DEPENDENTS.get(phase, ()):
                 if dependent not in phases and self.active(self.states[dependent]):

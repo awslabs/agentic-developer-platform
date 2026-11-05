@@ -1421,6 +1421,15 @@ gateway's CloudFront distribution and VPC origin are removed before its ingress.
 still requires a selected dependency. `--bootstrap` refuses to delete a backend
 that still tracks resources, including intentionally retained credentials.
 
+Before removing the Superplane control plane, webhook, gateway or platform,
+the script also discovers separately managed Superplane workspace, reader,
+runtime, provider and foundation states in the selected environment. Nonempty
+states stop core teardown before any deletion and are recorded in the private
+`superplane-auxiliary-inventory.json`. Remove those resources through their
+app-owned lifecycle scripts in dependency order, then repeat the preview. This
+check also refuses unfamiliar Superplane state owners; it never discards state
+or treats core module deletion as a complete workspace reset.
+
 Teardown empties only buckets and repositories in its reviewed deletion plans.
 It also removes service-created log groups tied to recorded Lambda, CodeBuild,
 EKS and API Gateway resources, plus the three application signing secrets created
