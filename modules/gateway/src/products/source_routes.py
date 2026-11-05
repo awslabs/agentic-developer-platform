@@ -69,6 +69,7 @@ class BindingInput(BaseModel):
     namespace: str = Field(min_length=1, max_length=512)
     native_id: str = Field(min_length=1, max_length=512)
     environment: EnvironmentSelection | None = None
+    display_name: str | None = Field(default=None, min_length=1, max_length=200)
     repository_id: str | None = Field(default=None, max_length=20)
     source_revision: str | None = Field(default=None, max_length=512)
 
@@ -888,7 +889,9 @@ async def create_binding(
         )
     )
     if existing is not None:
-        if existing.desired != desired:
+        if {key: value for key, value in existing.desired.items() if key != "display_name"} != {
+            key: value for key, value in desired.items() if key != "display_name"
+        }:
             raise HTTPException(409, detail={"code": "binding_conflict"})
         headers(response, product.revision)
         response.status_code = 200

@@ -432,6 +432,11 @@ test.describe('Context page', () => {
 // the Product across all its delivery Projects.
 async function mockProductWorkspace(page: Page) {
   await mockAssetsApi(page);
+  await page.route('**/v1/products/product-one/profile', route => route.fulfill({ json: {
+    product_id: 'product-one', revision: 1, base_project_id: 'project-a', can_edit: true,
+    resources: [], environments: [], not_applicable: [], knowledge_count: 1,
+    completion: { completed: 2, applicable: 5, percentage: 40, sections: [] },
+  } }));
   await page.route('**/agent-context/products/product-one/sources', (route) => route.fulfill({
     json: { product_id: 'product-one', items: [], after: null },
   }));
@@ -502,7 +507,7 @@ test.describe('Product Context', () => {
       return route.fulfill({ json: { enabled, revision } });
     });
     await page.goto(`${BASE_URL}/products/product-one/projects/project-a`);
-    await page.getByRole('button', { name: 'Context', exact: true }).click();
+    await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
     const panel = page.getByRole('region', { name: 'Product repositories' });
     await expect(panel.getByText('Connection: fixture · ADP GitHub App')).toBeVisible();
     await panel.getByRole('checkbox', { name: 'Keep updated: fixture/service' }).check();
@@ -536,7 +541,7 @@ test.describe('Product Context', () => {
       if (url.pathname.endsWith('/api/agent-context/assets') && request.method() === 'GET') queries.push(url.searchParams);
     });
     await page.goto(`${BASE_URL}/products/product-one/projects/project-a`);
-    await page.getByRole('button', { name: 'Context', exact: true }).click();
+    await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
     await expect(page.getByText('Shared architecture', { exact: true })).toBeVisible();
     await expect(page.getByText('Shared with the Product team and platform admins.')).toBeVisible();
     await expect(page.getByRole('complementary', { name: 'Product summary' })).toBeHidden();
@@ -544,7 +549,7 @@ test.describe('Product Context', () => {
 
     await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption('project-b');
     await expect(page).toHaveURL(/\/projects\/project-b\/knowledge$/);
-    await expect(page.getByRole('button', { name: 'Context', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('button', { name: 'Knowledge', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByText('Shared architecture', { exact: true })).toBeVisible();
     expect(queries.length).toBeGreaterThan(0);
     expect(queries.every((query) => query.get('scope') === 'product' && query.get('product_id') === 'product-one' && !query.has('project_id'))).toBe(true);
@@ -560,7 +565,7 @@ test.describe('Product Context', () => {
     await injectAuth(page);
     await mockProductWorkspace(page);
     await page.goto(`${BASE_URL}/products/product-one/projects/project-a`);
-    await page.getByRole('button', { name: 'Context', exact: true }).click();
+    await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
     await page.getByRole('button', { name: /Shared architecture/ }).click();
     const details = page.getByRole('region', { name: 'Information details' });
     await expect(details.getByRole('heading', { name: 'Shared architecture' })).toBeVisible();
@@ -582,7 +587,7 @@ test.describe('Product Context', () => {
     await injectAuth(page);
     await mockProductWorkspace(page);
     await page.goto(`${BASE_URL}/products/product-one/projects/project-a`);
-    await page.getByRole('button', { name: 'Context', exact: true }).click();
+    await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
     const information = page.getByRole('region', { name: 'Information', exact: true });
     await expect(information.getByText('Shared architecture', { exact: true })).toBeVisible();
     const bounds = (await information.boundingBox())!;
@@ -633,7 +638,7 @@ test('Product storage uploads privately and retries completion on desktop and mo
       : route.fulfill({ json: { id: 'uploaded-doc', product_id: 'product-one', status: 'queued' } });
   });
   await page.goto(`${BASE_URL}/products/product-one/projects/project-a`);
-  await page.getByRole('button', { name: 'Context', exact: true }).click();
+  await page.getByRole('button', { name: 'Knowledge', exact: true }).click();
   await page.getByRole('button', { name: 'Open storage' }).click();
   const dialog = page.getByRole('dialog', { name: 'Product Context storage' });
   await expect(dialog.getByText('Product location', { exact: true })).toBeVisible();

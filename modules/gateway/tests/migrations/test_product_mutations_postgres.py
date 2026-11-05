@@ -118,7 +118,13 @@ async def test_product_mutation_commits_receipt_and_journal(pg_url, valid_token_
             assert operation.operation == operation_name
             assert operation.actor_id == change.actor_id == actor.user_id
             assert change.operation_id == operation.id
-            assert operation.receipt["profile"] == result.json()
+            # Receipts retain configuration, while reads add an authorized, live catalogue.
+            persisted_profile = dict(result.json())
+            shared = persisted_profile.pop("shared_profile")
+            assert shared["product_id"] == product_id and shared["revision"] == product.revision
+            assert shared["resources"] == []
+            persisted_profile["profile_configuration"] = product.profile_configuration or {}
+            assert operation.receipt["profile"] == persisted_profile
             assert operation.project_id == change.project_id == project_id
             if operation_name == "unbindProject":
                 remaining = await readback.get(Project, (actor.org_id, "first-scope"))
@@ -133,7 +139,7 @@ async def test_product_mutation_commits_receipt_and_journal(pg_url, valid_token_
                 assert result.json()["configuration"] == remaining.configuration
                 assert result.json()["provenance"] == remaining.provenance
                 assert change.snapshot == {
-                    **result.json(),
+                    **persisted_profile,
                     "project_id": project_id,
                     "project": {
                         "id": project.id,
@@ -146,7 +152,7 @@ async def test_product_mutation_commits_receipt_and_journal(pg_url, valid_token_
                     "provenance": project.provenance,
                 }
             else:
-                assert change.snapshot == result.json()
+                assert change.snapshot == persisted_profile
                 assert change.snapshot["project_id"] == project_id
             expected_count = {"bindProject": 3, "unbindProject": 1, "updateProject": 2}[operation_name]
             assert len(bindings) == expected_count

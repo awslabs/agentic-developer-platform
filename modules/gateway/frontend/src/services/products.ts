@@ -352,7 +352,7 @@ export const verifySourceBinding = (productId: string, projectId: string, bindin
 export const bindProductSource = (productId: string, projectId: string, revision: number, selection: {
   kind: SourceResource['kind']; provider: string; namespace: string; native_id: string;
   connection_ref: ProductSource['connection_ref']; environment?: { name: string; environment_class: string; production: boolean };
-  repository_id?: string; source_revision?: string;
+  repository_id?: string; source_revision?: string; display_name?: string;
 }, receipt = productReceipt()) => apiClient.request<SourceBinding>(`/v1${productPath(productId, projectId)}/bindings`, {
   method: 'POST', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) }, body: selection,
 });
@@ -370,3 +370,32 @@ export const setProjectBudget = (projectId: string, budget: string) => apiClient
 });
 export const assignChatProject = (sessionId: string, productId: string, projectId?: string) =>
   apiClient.request(`/chat/sessions/${encodeURIComponent(sessionId)}/project`, { method: 'PUT', body: { product_id: productId, ...(projectId ? { project_id: projectId } : {}) } });
+
+export type ProfileSection = 'repositories' | 'environments' | 'backlog' | 'knowledge';
+export interface ProfileResource {
+  id: string; kind: string; provider: string; label: string; namespace: string; native_id: string;
+  purpose?: 'product_code' | 'reference'; default?: boolean;
+  bindings: { id: string; project_id: string; revision: number; generation: number; relationship_revision: number; status: string }[];
+}
+export interface ProfileEnvironment {
+  id: string; name: string; environment_class: 'development' | 'test' | 'staging' | 'production' | 'other';
+  resource_id: string; deployment_target: string;
+}
+export interface SharedProductProfile {
+  product_id: string; revision: number; base_project_id: string | null; can_edit: boolean;
+  resources: ProfileResource[]; environments: ProfileEnvironment[]; not_applicable: ProfileSection[]; knowledge_count: number | null;
+  completion: { completed: number; applicable: number; percentage: number;
+    sections: { id: 'details' | ProfileSection; status: 'complete' | 'missing' | 'not_applicable' | 'unavailable' }[] };
+}
+export interface SharedProfilePatch {
+  repositories?: Record<string, { purpose: 'product_code' | 'reference'; label?: string }>;
+  default_repository?: string | null;
+  environments?: Record<string, Omit<ProfileEnvironment, 'id'> | null>;
+  not_applicable?: ProfileSection[];
+}
+export const getSharedProductProfile = (productId: string) =>
+  apiClient.get<SharedProductProfile>(`/v1/products/${encodeURIComponent(productId)}/profile`);
+export const updateSharedProductProfile = (productId: string, revision: number, patch: SharedProfilePatch, receipt = productReceipt()) =>
+  apiClient.request<ProductProfile>(`/v1/products/${encodeURIComponent(productId)}/profile`, {
+    method: 'PATCH', headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) }, body: { profile_configuration: patch },
+  });

@@ -150,3 +150,13 @@
 .product-profile-people h3 { font-weight: 650; }
 .product-profile-more[open] > summary { margin-bottom: 12px; }
 .product-financial-planning .product-financials { margin-top: 20px; padding: 0; border: 0; box-shadow: none; }
+
+.product-workspace .product-profile-links { display: flex; flex-wrap: wrap; gap: .65rem 1.25rem; }
+.product-workspace .product-profile-links a { color: var(--color-primary, #2563eb); text-decoration: underline; text-underline-offset: 3px; }
+.product-workspace .product-profile-resource { display: flex; align-items: center; gap: .85rem; padding: .85rem 0; }
+.product-workspace .product-profile-input { display: block; width: 100%; margin-top: .35rem; padding: .65rem; border: 1px solid var(--color-border, #d1d5db); border-radius: .375rem; background: var(--color-surface, #fff); }
+.product-workspace [id^="product-"] { scroll-margin-top: 1.5rem; }
+@media (max-width: 640px) {
+  .product-workspace .product-profile-resource { flex-wrap: wrap; }
+  .product-workspace .product-profile-resource > .min-w-0 { min-width: 65%; }
+}

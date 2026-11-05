@@ -173,6 +173,7 @@ async def observe_binding(
                     "observed_at": observed_at.isoformat(),
                     "stale_after": (observed_at + OBSERVATION_LIFETIME).isoformat(),
                     "source_revision": revision,
+                    "display_name": f"{login}/{name}",
                     "native_id": binding.native_id,
                     "namespace": binding.namespace,
                 },

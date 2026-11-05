@@ -125,6 +125,9 @@ async def test_service_delivery_home_respects_source_grant(test_client, db_sessi
     for path in paths:
         result = await test_client.get(path, headers=headers)
         assert result.status_code == 200, result.text
+        assert bool(result.json()["shared_profile"]["resources"]) == (source_access == "allowed")
+        for resource in result.json()["shared_profile"]["resources"]:
+            assert all(binding["project_id"] == human.json()["project_id"] for binding in resource["bindings"])
         assert result.json()["delivery_home_repository"] == (home if source_access == "allowed" else None)
         assert result.json()["delivery_home_implied"] == (not explicit and source_access == "allowed")
 

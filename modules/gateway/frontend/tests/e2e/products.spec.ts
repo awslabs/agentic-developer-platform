@@ -29,6 +29,7 @@ for (const width of [390, 1440]) {
     });
     await page.setViewportSize({ width, height: 1000 });
     await page.goto('/products/product-1/projects/project-1');
+    await page.getByRole('button', { name: 'Manage connections', exact: true }).click();
     const connections = page.getByRole('region', { name: 'Project sources', exact: true });
     const jiraRow = connections.getByRole('button', { name: 'Browse Team Jira', exact: true });
     await expect(jiraRow).toBeVisible();
@@ -103,9 +104,10 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.goto('/products/product-1/projects/project-1');
     const workspace = page.getByRole('navigation', { name: 'Product workspace', exact: true });
-    await expect(workspace.getByRole('button', { name: 'Product profile', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(workspace.getByRole('button', { name: 'Profile', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('region', { name: 'Product details and team', exact: true })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Project sources', exact: true })).toContainText('Repositories, workflows, environments and Jira sources for General');
+    await expect(page.getByRole('region', { name: 'Code repositories', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Project sources', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Product settings', exact: true })).toHaveCount(0);
     await expect(page.getByRole('navigation', { name: 'Profile setup sections', exact: true })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath(`profile-${width}.png`), fullPage: true });
@@ -186,6 +188,7 @@ for (const width of [390, 1440]) {
     });
     await page.setViewportSize({ width, height: 1000 });
     await page.goto('/products/product-1/projects/project-1');
+    await page.getByRole('button', { name: 'Manage connections', exact: true }).click();
     const sources = page.getByRole('region', { name: 'Project sources', exact: true });
     await sources.getByRole('button', { name: 'Add connection', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Add connection', exact: true });
@@ -214,7 +217,7 @@ for (const width of [390, 1440]) {
 }
 
 for (const width of [390, 1440]) {
-  test(`financial planning at ${width}px updates workspace progress`, async ({ page }, testInfo) => {
+  test(`financial planning at ${width}px preserves shared Profile completion`, async ({ page }, testInfo) => {
     const api = await installFixture(page);
     const scope = '/api/v1/products/product-1/projects/project-1';
     const profile = {
@@ -250,7 +253,7 @@ for (const width of [390, 1440]) {
     });
     await page.setViewportSize({ width, height: 1000 });
     await page.goto('/products/product-1/projects/project-1');
-    await page.getByRole('button', { name: 'Product profile', exact: true }).click();
+    await page.getByRole('button', { name: 'Profile', exact: true }).click();
     await page.getByRole('button', { name: 'Budget & spend', exact: true }).click();
     await page.getByText('Financial planning', { exact: true }).click();
     await page.getByRole('button', { name: 'Start or resume onboarding', exact: true }).click();
@@ -265,8 +268,8 @@ for (const width of [390, 1440]) {
     await form.getByLabel('Period end', { exact: true }).fill('2027-03-31');
     await form.getByLabel('Release target date', { exact: true }).fill('2027-01-18');
     await form.getByRole('button', { name: 'Save proposed allocation' }).click();
-    await page.getByRole('button', { name: 'Product profile', exact: true }).click();
-    await expect(page.getByRole('progressbar', { name: 'Profile completion' })).toHaveAttribute('value', '100');
+    await page.getByRole('button', { name: 'Profile', exact: true }).click();
+    await expect(page.getByRole('progressbar', { name: 'Profile completion' })).toHaveAttribute('value', '20');
     await page.getByRole('button', { name: 'Budget & spend', exact: true }).click();
     await expect(form.getByLabel('Amount', { exact: true })).toHaveValue('75.00');
     await page.getByText('Optional guidance', { exact: true }).click();
@@ -307,6 +310,15 @@ async function installFixture(page: Page) {
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
     const respond = (value: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });
+    const sharedProduct = path.match(/^\/api\/v1\/products\/([^/]+)\/profile$/);
+    if (sharedProduct && method === 'GET') {
+      const product = profiles.get(sharedProduct[1]);
+      return product ? respond({ product_id: product.product_id, revision: product.revision, base_project_id: product.project_id,
+        can_edit: true, resources: [], environments: [], not_applicable: [], knowledge_count: 0,
+        completion: { completed: 1, applicable: 5, percentage: 20, sections: [
+          { id: 'details', status: 'complete' }, ...['repositories', 'environments', 'backlog', 'knowledge'].map(id => ({ id, status: 'missing' })),
+        ] } }) : respond({ detail: 'not_found' }, 404);
+    }
     if (path === '/api/features') return respond({ features: { product_profile: true } });
     if (path === '/api/access/status') return respond({ status: 'registered' });
     if (path === '/api/auth/workspaces') return respond({ items: [{ org_id: 'tenant-a', name: 'Example organization' }] });
@@ -512,7 +524,7 @@ test('optional_portfolio_ui: optional dated collections survive reload without c
   await expect(page.getByRole('heading', { name: 'Example Planner' })).toBeVisible();
   expect(api.profiles.get('product-1')?.revision).toBe(1);
   expect([...memberships.values()].flat()).toHaveLength(0);
-  await page.getByRole('button', { name: 'Product profile', exact: true }).click();
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
   await page.getByText('Organization and Portfolios').click();
   const organization = page.getByRole('region', { name: 'Portfolio organization' });
   await expect(organization.getByText('No visible Portfolio memberships for this Product.')).toBeVisible();
@@ -526,7 +538,7 @@ test('optional_portfolio_ui: optional dated collections survive reload without c
       product_ref: { record_id: 'product-1', project_id: 'project-1', record_revision: '1' } });
   }
   await page.reload();
-  await page.getByRole('button', { name: 'Product profile', exact: true }).click();
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
   await page.getByText('Organization and Portfolios').click();
   await expect(organization.getByText('Commerce: 2020-01-01 to ongoing')).toBeVisible();
   await expect(organization.getByText('Shared services: 2020-01-01 to ongoing')).toBeVisible();
@@ -591,7 +603,7 @@ test('initiative_selection_ui: choose existing Initiative and view only this Pro
   await page.getByRole('textbox', { name: 'Purpose' }).fill('Coordinate small releases');
   await page.getByRole('textbox', { name: 'Intended users' }).fill('Maintainers');
   await page.getByRole('button', { name: 'Save product' }).click();
-  await page.getByRole('button', { name: 'Product profile', exact: true }).click();
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
   await page.getByRole('button', { name: 'Budget & spend', exact: true }).click();
   await page.getByText('Financial planning', { exact: true }).click();
   await page.getByRole('button', { name: 'Start or resume onboarding' }).click();
@@ -672,7 +684,7 @@ test('catalog_ui_failure_states: optional coverage fails safely while Product ed
   await page.getByRole('textbox', { name: 'Intended users' }).fill('Maintainers');
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.getByRole('heading', { name: 'Catalog Fallback' })).toBeVisible();
-  await page.getByRole('button', { name: 'Product profile', exact: true }).click();
+  await page.getByRole('button', { name: 'Profile', exact: true }).click();
   await page.getByText('Organization and Portfolios').click();
   const organization = page.getByRole('region', { name: 'Portfolio organization' });
   await expect(organization.getByRole('alert')).toContainText('Portfolio coverage unavailable');
@@ -753,11 +765,11 @@ for (const width of [390, 1440]) {
     await people.getByLabel('GitHub username', { exact: true }).fill('@octocat');
     await people.getByRole('button', { name: 'Add to team' }).click();
     await expect(people.getByText('New member (@octocat)')).toBeVisible();
-    await page.getByRole('button', { name: 'Product profile', exact: true }).click();
+    await page.getByRole('button', { name: 'Profile', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Purpose' })).toBeVisible();
     await page.getByRole('textbox', { name: 'Purpose' }).fill('Unsaved purpose');
-    await page.getByRole('button', { name: 'Product profile', exact: true }).click();
-    await page.getByRole('button', { name: 'Product profile', exact: true }).click();
+    await page.getByRole('button', { name: 'Profile', exact: true }).click();
+    await page.getByRole('button', { name: 'Profile', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Purpose' })).toHaveValue('Unsaved purpose');
     await page.screenshot({ path: testInfo.outputPath(`setup-${width}.png`), fullPage: true });
     const dimensions = await page.evaluate(() => ({ viewport: window.innerWidth, content: document.documentElement.scrollWidth }));

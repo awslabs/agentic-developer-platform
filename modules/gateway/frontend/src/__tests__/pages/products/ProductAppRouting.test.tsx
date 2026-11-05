@@ -182,7 +182,7 @@ describe('production Product routes', () => {
     expect(await screen.findByRole('navigation', { name: 'DevOps service sections' })).toBeVisible();
     await act(async () => go(-1));
     expect(await screen.findByRole('region', { name: 'Product agents' })).toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: 'Product profile', exact: true }));
+    await userEvent.click(screen.getByRole('button', { name: 'Profile', exact: true }));
     expect(screen.getByLabelText('Current route')).toHaveTextContent('/products/product-1/projects/project-1');
     expect(screen.queryByRole('navigation', { name: 'DevOps service sections' })).not.toBeInTheDocument();
     assertNoRuns();

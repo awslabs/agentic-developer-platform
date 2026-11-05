@@ -162,6 +162,7 @@ UNIT_MODULES = [
     "src.admin.onboarding.handler",  # Issue #538: Self-serve onboarding flow
     "src.pool.routes",
     "src.products.routes",
+    "src.products.shared_profile_routes",
     "src.gitlab.home_routes",
     "src.products.evaluation_cleanup_routes",
     "src.products.runtime_proof_routes",

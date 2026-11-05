@@ -4,7 +4,7 @@ import { createScope, getProduct, linkScope, listProductScopes, listProjectBindi
 import { Button, Modal } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
 import ProductOnboarding from './ProductOnboarding';
-import ProductSources from './ProductSources';
+import ProductProfileSections from './ProductProfileSections';
 import ProductOrganization from './ProductOrganization';
 import ProductPeople from './ProductPeople';
 import ProductBudget from './ProductBudget';
@@ -14,7 +14,6 @@ import { ProductAgents, ProductLifecycle, agentNames } from './ProductLifecycle'
 import { productWorkspaces, workspaceFromPath, workspacePath, workspaceService, type ProductWorkspace } from './productWorkspaceNavigation';
 import ProductServices from './services/ProductServices';
 import { CompactServiceJourney } from './services/L5ServiceJourney';
-import ProductGitlabHome from './ProductGitlabHome';
 import Knowledge from '@/pages/Knowledge';
 import type { ProductPeople as People } from '@/services/products';
 import { isConnectionService } from '@/services/productConnectionSetup';
@@ -60,7 +59,6 @@ export default function ProductOverview() {
   const [scopesStatus, setScopesStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const [editingDetails, setEditingDetails] = useState(false);
-  const [sourcesVisited, setSourcesVisited] = useState(tab === 'profile');
   const [financialsVisited, setFinancialsVisited] = useState(false);
   const [financialsOpen, setFinancialsOpen] = useState(false);
   // Keep saved URLs working while giving the profile one canonical home.
@@ -84,7 +82,6 @@ export default function ProductOverview() {
     }
   }, [location.pathname, location.search, navigate, productId, projectId, tab]);
   useEffect(() => {
-    if (tab === 'profile') setSourcesVisited(true);
     if (tab === 'budget' && location.hash === '#financial-planning') {
       setFinancialsOpen(true); setFinancialsVisited(true);
     }
@@ -448,6 +445,7 @@ export default function ProductOverview() {
         <CompactServiceJourney capability={new URLSearchParams(location.search).get('capability')} onNavigate={hash => navigate({ pathname: location.pathname, search: location.search, hash })}><ProductServices key={`${server.tenant_id}:${productId}:${projectId}:${activeService}`} productId={productId} projectId={projectId} tenantId={server.tenant_id} activeService={activeService} compact /></CompactServiceJourney>
       </section>}
       <div hidden={tab !== 'profile'} className="product-profile-cards space-y-5">
+        {productId && projectId && <ProductProfileSections key={productId} productId={productId} projectId={projectId} revision={server.revision} projects={scopeNames} productProfile={server} onSaved={refresh}>
         <section id="product-details" className="blueprint-card product-card space-y-5" aria-label="Product details and team">
           <div className="product-section-heading"><h2>Product details &amp; team</h2>
             <Button variant="secondary" aria-expanded={editingDetails} aria-controls="product-details-editor" onClick={() => setEditingDetails(value => !value)}>{editingDetails ? 'Close details editor' : 'Edit information'}</Button>
@@ -456,7 +454,7 @@ export default function ProductOverview() {
             <p className="product-muted mt-2">Built for {server.product.intended_users.join(', ') || 'your users'}.</p>
             {baseline && isDirty(draft, baseline) && <p className="product-muted mt-2">You have unsaved product details. Open Edit information to continue.</p>}
           </div>
-          {server.progress && <div aria-label="Profile completion"><p className="product-muted">{server.progress.completed} of {server.progress.applicable} checks complete</p><progress aria-label="Profile completion" className="product-progress" max={100} value={server.progress.percentage}>{server.progress.percentage}%</progress></div>}
+
           <div id="product-details-editor" hidden={!editingDetails}>
             <form noValidate className="space-y-4" onSubmit={(event) => void save(event)}>
               <label className="block">Name<input id="product-edit-name" className="mt-1 block w-full rounded border p-2" value={draft.name} disabled={saving || !!pending} aria-invalid={!!errors.name} aria-describedby={errors.name ? "product-edit-name-error" : undefined} maxLength={200} onChange={(event) => changeDraft({ ...draft, name: event.target.value })} /></label>
@@ -496,11 +494,7 @@ export default function ProductOverview() {
             </details>
           <details className="product-profile-more"><summary>CLI &amp; saved details</summary><p className="product-muted mt-3">Read this same profile from the CLI.</p><code className="product-command">adp product show --product {productId} --project {projectId} --json</code><p className="product-muted mt-3">Saved revision {server.revision}</p>{bindingId && <p className="product-muted break-all">Binding: {bindingId}</p>}</details>
         </section>
-        <div id="product-connections">
-          {sourcesVisited && productId && projectId && <ProductSources key={`${productId}:${projectId}`} productId={productId} projectId={projectId} projectName={server.project?.name ?? 'Current project'} profile={server} onSaved={refresh}>
-            <details className="product-profile-more"><summary>GitLab home</summary><ProductGitlabHome key={`${user?.orgId}:${user?.id}:${productId}`} productId={productId} /></details>
-          </ProductSources>}
-        </div>
+        </ProductProfileSections>}
       <section id="product-projects" className="blueprint-card product-card product-projects space-y-5" aria-label="Product projects">
         <div>
           <div className="product-section-heading"><div><h2>Projects</h2><p className="product-muted">Organize this product’s delivery flows, agents and budgets.</p></div>

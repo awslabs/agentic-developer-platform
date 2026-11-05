@@ -29,6 +29,7 @@ from src.features.routes import _is_enabled_strict
 from src.product_onboarding.progress import profile_progress, required_checks
 from src.products.configuration import Financials, ProjectConfiguration, manually_confirmed_paths, normalize_environments
 from src.products.models import Product, ProductChange, ProductOperation, ProductProjectBinding, ProductSourceBinding, Project
+from src.products.shared_profile import SharedProfilePatch
 from src.shared.config import get_settings
 from src.shared.database import get_db
 from src.shared.identity.product_scope import product_member, product_visibility_scope, service_product_scope
@@ -143,6 +144,7 @@ class ProductPatch(BaseModel):
     domain: str | None = Field(default=None, min_length=1, max_length=200)
     goals: list[str] | None = Field(default=None, max_length=100)
     delivery_home_repository: DeliveryHomeRepository | None = None
+    profile_configuration: SharedProfilePatch | None = None
 
     @field_validator("intended_users")
     @classmethod
@@ -181,6 +183,7 @@ def profile(product: Product, project: Project) -> dict:
         "delivery_home_repository": product.delivery_home_repository,
         "delivery_home_implied": False,
         "product_provenance": product.provenance,
+        "profile_configuration": product.profile_configuration or {},
         "product": {
             "name": product.name,
             "purpose": product.purpose,
@@ -303,6 +306,11 @@ async def projected_profile(
 
     observed_now = now or utcnow()
     result = json.loads(json.dumps(snapshot if snapshot is not None else profile(product, project)))
+    from src.products.shared_profile import shared_profile
+
+    saved_settings = result.pop("profile_configuration", {})
+    result["shared_profile"] = await shared_profile(db, actor, product, service_grant=service_grant, settings=saved_settings)
+    result["shared_profile"]["revision"] = result["revision"]
     result["peer_availability"] = peer_availability()
     projected, evidence = await source_overlay(
         db, actor, project, snapshot=result, now=observed_now, service_grant=service_grant, product_id=product.id
@@ -567,6 +575,11 @@ async def update_product(
         )
         if binding is None or await verified_delivery_home(db, actor, binding) != home:
             raise HTTPException(422, detail={"code": "delivery_home_not_bound"})
+    if "profile_configuration" in fields:
+        from src.products.shared_profile import apply_patch
+
+        # The receipt hashes the requested patch; audit snapshots retain the merged configuration.
+        fields = {**fields, "profile_configuration": await apply_patch(db, actor, product, fields["profile_configuration"])}
     changed = {field: value for field, value in fields.items() if getattr(product, field) != value}
     if "owner_user_id" in changed or "team_id" in changed:
         access = AccessControl(db)

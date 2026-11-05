@@ -33,6 +33,7 @@ class Product(Base):
     goals: Mapped[list] = mapped_column(ProfileJSON, nullable=False, default=list)
     provenance: Mapped[list] = mapped_column(ProfileJSON, nullable=False, default=list)
     delivery_home_repository: Mapped[dict | None] = mapped_column(ProfileJSON)
+    profile_configuration: Mapped[dict | None] = mapped_column(ProfileJSON)
     revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
     schema_version: Mapped[str] = mapped_column(String(16), nullable=False, default="1.0", server_default="1.0")
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

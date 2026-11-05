@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ProductOverview from '@/pages/products/ProductOverview';
-import { getProduct, getProductPeople, getProjectBudget, listProductScopes, listProductSources, listSourceBindings } from '@/services/products';
+import { getSharedProductProfile, getProduct, getProductPeople, getProjectBudget, listProductScopes, listProductSources, listSourceBindings } from '@/services/products';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'owner', orgId: 'tenant' }, hasRole: () => false }) }));
 vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
@@ -12,7 +12,7 @@ vi.mock('@/pages/products/JiraContextSources', () => ({ default: () => null }));
 vi.mock('@/pages/products/ProductOnboarding', () => ({ default: () => <div>Financial planning form</div> }));
 vi.mock('@/pages/products/ProductBuild', () => ({ default: () => <div>Build workspace</div> }));
 vi.mock('@/services/products', async original => ({
-  ...await original<typeof import('@/services/products')>(), getProduct: vi.fn(), getProductPeople: vi.fn(),
+  ...await original<typeof import('@/services/products')>(), getSharedProductProfile: vi.fn(), getProduct: vi.fn(), getProductPeople: vi.fn(),
   getProjectBudget: vi.fn(), listProductScopes: vi.fn(), listProductSources: vi.fn(), listSourceBindings: vi.fn(),
 }));
 
@@ -41,6 +41,7 @@ describe('Product profile navigation', () => {
       names?.({ 'project-one': 'General', 'project-two': 'Mobile release' }); baseProject?.('project-one');
       return ['project-one', 'project-two'];
     });
+    vi.mocked(getSharedProductProfile).mockResolvedValue({ product_id: 'product-one', revision: 1, base_project_id: 'project-one', can_edit: true, resources: [], environments: [], not_applicable: [], knowledge_count: 0, completion: { completed: 1, applicable: 5, percentage: 20, sections: [] } });
     vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
     vi.mocked(getProjectBudget).mockResolvedValue({ product_id: 'product-one', project_id: 'project-one', project_name: 'General', is_base: true, budget_usd: 100, spent_usd: 0, reserved_usd: 0, available_usd: 100, accounting_status: 'current', can_manage: false, flows: [] });
@@ -49,10 +50,11 @@ describe('Product profile navigation', () => {
   it('opens one profile with details, connections and projects and edits in place', async () => {
     mount();
     const nav = await screen.findByRole('navigation', { name: 'Product workspace' });
-    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['Product profile', 'Build', 'Release', 'Operate', 'Insights', 'Agents', 'Context', 'Budget & spend']);
-    expect(within(nav).getByRole('button', { name: 'Product profile' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['Profile', 'Build', 'Release', 'Operate', 'Insights', 'Agents', 'Knowledge', 'Budget & spend']);
+    expect(within(nav).getByRole('button', { name: 'Profile' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('region', { name: 'Product details and team' })).toHaveTextContent('Coordinate releases');
-    expect(screen.getByRole('region', { name: 'Project sources' })).toHaveTextContent('Repositories, workflows, environments and Jira sources for General');
+    expect(screen.getByRole('region', { name: 'Code repositories' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Project sources' })).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Product projects' })).toHaveTextContent('Mobile release');
     expect(screen.getByText('Base', { exact: true })).toBeVisible();
     await waitFor(() => expect(screen.getByRole('button', { name: 'New project', exact: true })).toBeEnabled());
@@ -77,7 +79,7 @@ describe('Product profile navigation', () => {
     mount(base + suffix);
     await screen.findByRole('heading', { name: 'Planner' });
     expect(screen.getByLabelText('Current route')).toHaveTextContent(base + hash);
-    expect(screen.getByRole('button', { name: 'Product profile' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'Profile' })).toHaveAttribute('aria-current', 'page');
     expect(!!screen.queryByRole('textbox', { name: 'Purpose' })).toBe(editing);
   });
 
@@ -89,12 +91,15 @@ describe('Product profile navigation', () => {
     expect(screen.queryByRole('region', { name: 'Product details and team' })).not.toBeInTheDocument();
   });
 
-  it('shows and reads the selected project when switching from a connection link', async () => {
-    mount(base + '/settings?section=advanced');
-    await screen.findByRole('heading', { name: 'Connections', exact: true });
+  it('keeps product connections on the Base project when switching the workspace project', async () => {
+    mount(base);
+    await screen.findByRole('heading', { name: 'Planner' });
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project', exact: true }), 'project-two');
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Project sources' })).toHaveTextContent('Repositories, workflows, environments and Jira sources for Mobile release'));
-    expect(listProductSources).toHaveBeenLastCalledWith('product-one', 'project-two');
-    expect(screen.getByLabelText('Current route')).toHaveTextContent('/products/product-one/projects/project-two#product-connections');
+    await waitFor(() => expect(screen.getByLabelText('Current route')).toHaveTextContent('/products/product-one/projects/project-two'));
+    await userEvent.click(screen.getByRole('button', { name: 'Manage connections' }));
+    await screen.findByRole('region', { name: 'Project sources' });
+    expect(listProductSources).toHaveBeenLastCalledWith('product-one', 'project-one');
+    expect(screen.getByRole('combobox', { name: 'Project using these connections' })).toHaveValue('project-one');
+    expect(getSharedProductProfile).toHaveBeenLastCalledWith('product-one');
   });
 });

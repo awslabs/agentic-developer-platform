@@ -251,7 +251,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
       const { source, resource } = write;
       const saved = await bindProductSource(productId, projectId, write.revision, {
         kind: resource.kind, provider: source.provider, namespace: resource.namespace, native_id: resource.native_id,
-        connection_ref: source.connection_ref,
+        connection_ref: source.connection_ref, display_name: (resource.full_name || resource.name).slice(0, 200),
         ...(resource.kind === 'pipeline' ? { repository_id: resource.repository_id, source_revision: resource.source_revision } : {}),
         ...(resource.kind === 'environment' ? { environment: {
           name: write.environmentName, environment_class: write.environmentClass, production: write.environmentClass === 'production',

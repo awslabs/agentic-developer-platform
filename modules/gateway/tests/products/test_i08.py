@@ -95,6 +95,7 @@ async def binding_verified_identity(test_client, test_engine, db_session, source
             "observed_at": clock.isoformat(),
             "stale_after": (clock + timedelta(minutes=15)).isoformat(),
             "source_revision": "a" * 40,
+            "display_name": "example/app",
             "namespace": "27",
             "native_id": "0035",
         }

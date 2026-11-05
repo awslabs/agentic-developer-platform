@@ -3,8 +3,8 @@ import { productServices } from './services/productServiceNavigation';
 import type { L5Service } from './services/L5ServiceJourney';
 
 export const productWorkspaces = [
-  ['profile', 'Product profile'], ['build', 'Build'], ['release', 'Release'], ['operate', 'Operate'],
-  ['insights', 'Insights'], ['agents', 'Agents'], ['knowledge', 'Context'], ['budget', 'Budget & spend'],
+  ['profile', 'Profile'], ['build', 'Build'], ['release', 'Release'], ['operate', 'Operate'],
+  ['insights', 'Insights'], ['agents', 'Agents'], ['knowledge', 'Knowledge'], ['budget', 'Budget & spend'],
 ] as const;
 export type ProductWorkspace = typeof productWorkspaces[number][0];
 

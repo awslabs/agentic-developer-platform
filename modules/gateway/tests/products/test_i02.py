@@ -384,7 +384,13 @@ async def lost_response_replay(tmp_path, valid_token_context):
     async with AsyncClient(transport=ASGITransport(app=reopened_app), base_url="http://test") as client:
         replay = await client.patch(url, json=request, headers=headers)
         assert replay.status_code == 200, replay.text
-        assert replay.json() == receipt
+        # Durable receipts hold saved settings; responses project the authorized catalogue.
+        persisted_profile = dict(replay.json())
+        shared = persisted_profile.pop("shared_profile")
+        assert shared["product_id"] == receipt["product_id"] and shared["revision"] == 2
+        assert shared["resources"] == []
+        persisted_profile["profile_configuration"] = {}
+        assert persisted_profile == receipt
         assert replay.headers["Profile-Revision"] == "2"
         current = await client.get(url)
         assert current.status_code == 200

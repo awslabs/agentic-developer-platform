@@ -68,7 +68,7 @@ describe('Product screens', () => {
     expect(screen.queryByText('Restricted Project')).not.toBeInTheDocument();
     expect(listProjects).not.toHaveBeenCalled();
     expect(listProjectBindings).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Product profile' }));
+    await user.click(screen.getByRole('button', { name: 'Profile' }));
     await user.click(screen.getByRole('button', { name: 'Edit information' }));
     const purpose = screen.getByRole('textbox', { name: 'Purpose' });
     await user.clear(purpose);
@@ -301,10 +301,10 @@ describe('Product screens', () => {
     await user.click(screen.getByRole('button', { name: 'Save product' }));
     expect(await screen.findByText('Saved revision 1')).toBeInTheDocument();
     expect(listPortfolios).not.toHaveBeenCalled();
-    await user.click(await screen.findByRole('button', { name: 'Product profile' }));
+    await user.click(await screen.findByRole('button', { name: 'Profile' }));
     await user.click(screen.getByText('Organization and Portfolios'));
     expect(await screen.findByText(/Portfolio coverage unavailable/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Product profile' }));
+    await user.click(screen.getByRole('button', { name: 'Profile' }));
     await user.click(screen.getByRole('button', { name: 'Edit information' }));
     const purpose = screen.getByRole('textbox', { name: 'Purpose' });
     await user.clear(purpose);

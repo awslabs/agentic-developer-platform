@@ -137,7 +137,7 @@ describe('Product sources', () => {
     await waitFor(() => expect(screen.getAllByRole('button', { name: linkLabel })).toHaveLength(2));
     fireEvent.click(screen.getAllByRole('button', { name: linkLabel })[1]);
     await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, {
-      kind, provider, namespace, native_id: nativeId, connection_ref: connection.connection_ref,
+      kind, provider, namespace, native_id: nativeId, display_name: 'Same name', connection_ref: connection.connection_ref,
     }, 'i10_browser_receipt_123'));
     expect(inspectProductSource).toHaveBeenNthCalledWith(2, 'product-1', 'project-1', connection.connection_ref, 'next');
   });
@@ -346,7 +346,7 @@ describe('Product sources', () => {
     fireEvent.change(screen.getByLabelText('Document path in existing'), { target: { value: 'plans/financials.json' } });
     fireEvent.click(screen.getByRole('button', { name: 'Connect document from existing' }));
     await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, {
-      kind: 'document', provider: 'github', namespace: '27', native_id: '35:plans/financials.json', connection_ref: github.connection_ref,
+      kind: 'document', provider: 'github', namespace: '27', native_id: '35:plans/financials.json', display_name: 'plans/financials.json', connection_ref: github.connection_ref,
     }, 'i10_browser_receipt_123'));
     expect(screen.queryByLabelText(/repository id|account id/i)).not.toBeInTheDocument();
   });
@@ -379,7 +379,7 @@ describe('Product sources', () => {
     expect(screen.queryByLabelText(/repository id|account id/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Link repository to project' }));
     await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, {
-      kind: 'repository', provider: 'github', namespace: '27', native_id: '35',
+      kind: 'repository', provider: 'github', namespace: '27', native_id: '35', display_name: 'existing',
       connection_ref: github.connection_ref,
     }, 'i10_browser_receipt_123'));
     expect(inspectProductSource).toHaveBeenCalledWith('product-1', 'project-1', github.connection_ref);
@@ -467,7 +467,7 @@ describe('Product sources', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Link to project' }));
     await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, {
       kind: 'pipeline', provider: 'github', namespace: '27', native_id: '77', connection_ref: connection.connection_ref,
-      repository_id: '35', source_revision: 'pipeline-rev',
+      repository_id: '35', source_revision: 'pipeline-rev', display_name: 'Existing build',
     }, 'i10_browser_receipt_123'));
   });
 

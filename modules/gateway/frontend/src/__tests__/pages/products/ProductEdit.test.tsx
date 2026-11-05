@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductOverview from '@/pages/products/ProductOverview';
-import { getProductPeople, getProduct, listProductScopes, listProductSources, listSourceBindings, updateProduct, type ProductProfile } from '@/services/products';
+import { getSharedProductProfile, getProductPeople, getProduct, listProductScopes, listProductSources, listSourceBindings, updateProduct, type ProductProfile } from '@/services/products';
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
@@ -11,7 +11,7 @@ vi.mock('@/pages/products/JiraContextSources', () => ({ default: () => null }));
 
 vi.mock('@/services/products', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/products')>(),
-  getProductPeople: vi.fn(),
+  getSharedProductProfile: vi.fn(), getProductPeople: vi.fn(),
   getProduct: vi.fn(), listProductScopes: vi.fn(), updateProduct: vi.fn(), listProductSources: vi.fn(), listSourceBindings: vi.fn(),
 }));
 
@@ -42,6 +42,7 @@ describe('revision-aware information editing', () => {
     vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
     vi.mocked(getProductPeople).mockResolvedValue({ product_id: 'product-1', revision: 1, owner: { id: 'actor-a', name: 'Owner', github_username: null }, team: null, members: [], next_offset: null, is_owner: true, permissions: { manage_team: false, manage_people: false, enroll_github: false } });
+    vi.mocked(getSharedProductProfile).mockResolvedValue({ product_id: 'one', revision: 1, base_project_id: 'two', can_edit: true, resources: [], environments: [], not_applicable: [], knowledge_count: 0, completion: { completed: 1, applicable: 5, percentage: 20, sections: [] } });
     sessionStorage.clear();
     vi.mocked(getProduct).mockResolvedValueOnce(first).mockResolvedValue(latest);
   });
@@ -62,7 +63,7 @@ describe('revision-aware information editing', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Agents' }));
     expect(await screen.findByRole('region', { name: 'Product agents' })).toBeInTheDocument();
     expect(within(section).getByText(availability.l5.message)).not.toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: 'Product profile' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Profile' }));
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
   });
 
@@ -152,6 +153,7 @@ describe('revision-aware information editing', () => {
     ] });
 
     await renderOverview();
+    await userEvent.click(screen.getByRole('button', { name: 'Manage connections' }));
     await screen.findByText('repository: 102 · healthy');
     const home = screen.getByLabelText('Delivery home');
     expect(screen.getAllByLabelText('Delivery home')).toHaveLength(1);

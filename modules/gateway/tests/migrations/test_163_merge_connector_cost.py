@@ -77,6 +77,7 @@ def test_upgrade_plan_applies_only_missing_branch_revisions(previous_heads, pend
         "180_l5_knowledge_evidence",
         "169_atlassian_system",
         "181_atlassian_forge",
+        "182_product_delivery_home",
         GATEWAY_HEAD,
     }
     revisions = list(scripts.iterate_revisions("head", previous_heads, implicit_base=True))
