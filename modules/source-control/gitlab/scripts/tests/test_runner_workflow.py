@@ -1,5 +1,6 @@
 """Exercise live runner gates without AWS/GitLab credentials or job capacity."""
 import asyncio
+import base64
 import copy
 from datetime import datetime, timedelta, timezone
 import io
@@ -205,7 +206,47 @@ def test_invalid_runtime_input_refused_before_any_provider_operation(changed):
 def test_private_terraform_failure_never_exposes_provider_output(monkeypatch,tmp_path,capsys):
     monkeypatch.setattr(runtime.subprocess,'run',Mock(return_value=SimpleNamespace(returncode=1,stdout=b'glrt-secret-canary',stderr=b'private-state')))
     with pytest.raises(ValueError,match='runner_terraform_failed'):runtime.terraform(tmp_path,'apply','reviewed.tfplan')
-    assert not capsys.readouterr().out
+    captured=capsys.readouterr()
+    assert not captured.out and not captured.err
+    path=tmp_path/'terraform-failure.json'
+    failure=json.loads(path.read_text())
+    assert failure['phase']=='apply' and failure['exit_code']==1
+    assert base64.b64decode(failure['stdout_base64'])==b'glrt-secret-canary'
+    assert base64.b64decode(failure['stderr_base64'])==b'private-state'
+    assert path.stat().st_mode & 0o777 == 0o600
+    with pytest.raises(ValueError):runtime.terraform(tmp_path,'plan')
+    assert json.loads(path.read_text())==failure
+
+
+def test_changed_plan_is_not_a_failure_diagnostic(monkeypatch,tmp_path):
+    monkeypatch.setattr(runtime.subprocess,'run',Mock(return_value=SimpleNamespace(returncode=2,stdout=b'plan',stderr=b'')))
+    assert runtime.terraform(tmp_path,'plan',allowed=(0,2)).returncode==2
+    assert not (tmp_path/'terraform-failure.json').exists()
+
+
+def test_failure_diagnostic_uses_private_versioned_conditional_write(tmp_path):
+    config,env=fixture()
+    env.update(GITHUB_REPOSITORY_ID='123',GITHUB_RUN_ID='456',GITHUB_RUN_ATTEMPT='1')
+    body=b'{"stderr_base64":"cHJpdmF0ZQ=="}'
+    (tmp_path/'terraform-failure.json').write_bytes(body)
+    s3=Mock()
+    s3.put_object.return_value={'VersionId':'v1'}
+    response={'Body':io.BytesIO(body),'VersionId':'v1','ServerSideEncryption':'AES256'}
+    s3.get_object.return_value=response
+    runtime.retain_failure(config,tmp_path,SimpleNamespace(client=lambda _:s3),env)
+    s3.put_object.assert_called_once_with(Bucket='adp-dev-deployment-evidence-123456789012',
+        Key='gitlab-runner-diagnostics/repos/123/runs/456/attempts/1/terraform-failure.json',
+        Body=body,ContentType='application/json',ServerSideEncryption='AES256',IfNoneMatch='*',ExpectedBucketOwner='123456789012')
+    assert s3.get_object.call_args.kwargs['VersionId']=='v1' and response['Body'].closed
+
+
+def test_failure_diagnostic_rejects_unversioned_write(tmp_path):
+    config,env=fixture();env.update(GITHUB_REPOSITORY_ID='123',GITHUB_RUN_ID='456',GITHUB_RUN_ATTEMPT='1')
+    (tmp_path/'terraform-failure.json').write_bytes(b'{}')
+    s3=Mock();s3.put_object.return_value={'VersionId':'null'}
+    with pytest.raises(ValueError,match='runner_diagnostic_version_missing'):
+        runtime.retain_failure(config,tmp_path,SimpleNamespace(client=lambda _:s3),env)
+    s3.get_object.assert_not_called()
 
 
 def infrastructure():

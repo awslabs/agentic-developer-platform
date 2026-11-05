@@ -2,6 +2,7 @@
 """Activate a paused group runner and prove real product CI in one protected job."""
 import argparse
 import asyncio
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
@@ -96,8 +97,39 @@ def terraform(directory, *args, allowed=(0,)):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TF_CLI_ARGS", "TF_VAR_"))}
     env.update(TF_DATA_DIR=str(directory / "terraform-data"), TF_IN_AUTOMATION="true", TF_WORKSPACE="default")
     result = subprocess.run(["terraform", f"-chdir={RUNNERS}", *args], capture_output=True, timeout=1800, env=env)
+    if result.returncode not in allowed:
+        failure = directory / "terraform-failure.json"
+        if not failure.exists():
+            write_private(failure, canonical({"phase": args[0], "exit_code": result.returncode,
+                "stdout_base64": base64.b64encode(result.stdout).decode(),
+                "stderr_base64": base64.b64encode(result.stderr).decode()}))
     require(result.returncode in allowed, "runner_terraform_failed")
     return result
+
+
+def retain_failure(config, directory, session, env):
+    """Keep provider output private, encrypted, and immutable before cleanup."""
+    path = directory / "terraform-failure.json"
+    if not path.exists():
+        return
+    repository, run, attempt = (int(env[name]) for name in
+        ("GITHUB_REPOSITORY_ID", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+    require(min(repository, run, attempt) > 0, "runner_diagnostic_identity_invalid")
+    key = f"gitlab-runner-diagnostics/repos/{repository}/runs/{run}/attempts/{attempt}/terraform-failure.json"
+    bucket = f"adp-{config['environment']}-deployment-evidence-{config['account_id']}"
+    owner = {"ExpectedBucketOwner": config["account_id"]}
+    body = path.read_bytes()
+    s3 = session.client("s3")
+    result = s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json",
+        ServerSideEncryption="AES256", IfNoneMatch="*", **owner)
+    version = result.get("VersionId")
+    require(version not in (None, "", "null"), "runner_diagnostic_version_missing")
+    actual = s3.get_object(Bucket=bucket, Key=key, VersionId=version, **owner)
+    try:
+        require(actual["Body"].read(len(body) + 1) == body and actual["VersionId"] == version
+                and actual["ServerSideEncryption"] == "AES256", "runner_diagnostic_readback_failed")
+    finally:
+        actual["Body"].close()
 
 
 def reviewed_image_change(config, resource):
@@ -481,6 +513,7 @@ def publish(config, env, s3, observations, details):
 def main():
     parser = argparse.ArgumentParser();parser.parse_args()
     logging.disable(logging.CRITICAL);os.umask(0o077)
+    config = directory = session = None
     try:
         import boto3
         config = validate(json.loads(os.environ["ADP_RUNNER_CONFIG_JSON"]), os.environ)
@@ -492,6 +525,11 @@ def main():
         write_private(directory / "receipt.json", canonical(receipt))
         with open(os.environ["GITHUB_ENV"], "a") as target:target.write(f"ADP_RUNNER_RECEIPT={directory / 'receipt.json'}\n")
     except Exception as error:
+        if config is not None and directory is not None and session is not None:
+            try:
+                retain_failure(config, directory, session, os.environ)
+            except Exception:
+                print("runner_diagnostic_retention_failed", file=sys.stderr)
         code = str(error) if type(error) is ValueError and re.fullmatch(r"[a-z_]{3,96}", str(error)) else "runner_activation_failed"
         print(code, file=sys.stderr);return 1
     print("Seven live runner checks verified");return 0

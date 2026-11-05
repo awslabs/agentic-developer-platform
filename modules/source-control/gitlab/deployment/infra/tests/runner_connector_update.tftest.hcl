@@ -27,11 +27,12 @@ run "only_the_bound_existing_rule" {
   command = plan
   variables {
     runner_connector_update = {
-      cache_security_group_id = "sg-0123456789abcdef3"
-      cache_manager_rule_id   = "sgr-0123456789abcdef3"
-      group_id                = 37
-      security_group_id       = "sg-0123456789abcdef0"
-      security_group_rule_id  = "sgr-0123456789abcdef0"
+      manager_security_group_id = "sg-0123456789abcdef4"
+      cache_security_group_id   = "sg-0123456789abcdef3"
+      cache_manager_rule_id     = "sgr-0123456789abcdef3"
+      group_id                  = 37
+      security_group_id         = "sg-0123456789abcdef0"
+      security_group_rule_id    = "sgr-0123456789abcdef0"
     }
   }
   assert {
@@ -39,7 +40,7 @@ run "only_the_bound_existing_rule" {
       Version = "2012-10-17"
       Statement = [{
         Sid       = "CorrectBoundJobConnector", Effect = "Allow", Action = "ec2:ModifySecurityGroupRules"
-        Resource  = ["arn:aws:ec2:us-west-2:123456789012:security-group/sg-0123456789abcdef0", "arn:aws:ec2:us-west-2:123456789012:security-group-rule/sgr-0123456789abcdef0", "arn:aws:ec2:us-west-2:123456789012:security-group/sg-0123456789abcdef3", "arn:aws:ec2:us-west-2:123456789012:security-group-rule/sgr-0123456789abcdef3"]
+        Resource  = ["arn:aws:ec2:us-west-2:123456789012:security-group/sg-0123456789abcdef0", "arn:aws:ec2:us-west-2:123456789012:security-group-rule/sgr-0123456789abcdef0", "arn:aws:ec2:us-west-2:123456789012:security-group/sg-0123456789abcdef3", "arn:aws:ec2:us-west-2:123456789012:security-group-rule/sgr-0123456789abcdef3", "arn:aws:ec2:us-west-2:123456789012:security-group/sg-0123456789abcdef4"]
         Condition = { StringEquals = { "aws:RequestedRegion" = "us-west-2" } }
       }]
     }))
@@ -50,11 +51,12 @@ run "reject_foreign_group" {
   command = plan
   variables {
     runner_connector_update = {
-      cache_security_group_id = "sg-0123456789abcdef3"
-      cache_manager_rule_id   = "sgr-0123456789abcdef3"
-      group_id                = 99
-      security_group_id       = "sg-0123456789abcdef0"
-      security_group_rule_id  = "sgr-0123456789abcdef0"
+      manager_security_group_id = "sg-0123456789abcdef4"
+      cache_security_group_id   = "sg-0123456789abcdef3"
+      cache_manager_rule_id     = "sgr-0123456789abcdef3"
+      group_id                  = 99
+      security_group_id         = "sg-0123456789abcdef0"
+      security_group_rule_id    = "sgr-0123456789abcdef0"
     }
   }
   expect_failures = [var.runner_connector_update]
@@ -63,11 +65,42 @@ run "reject_rule_wildcard" {
   command = plan
   variables {
     runner_connector_update = {
-      cache_security_group_id = "sg-0123456789abcdef3"
-      cache_manager_rule_id   = "sgr-0123456789abcdef3"
-      group_id                = 37
-      security_group_id       = "sg-0123456789abcdef0"
-      security_group_rule_id  = "*"
+      manager_security_group_id = "sg-0123456789abcdef4"
+      cache_security_group_id   = "sg-0123456789abcdef3"
+      cache_manager_rule_id     = "sgr-0123456789abcdef3"
+      group_id                  = 37
+      security_group_id         = "sg-0123456789abcdef0"
+      security_group_rule_id    = "*"
+    }
+  }
+  expect_failures = [var.runner_connector_update]
+}
+
+run "reject_manager_source_wildcard" {
+  command = plan
+  variables {
+    runner_connector_update = {
+      group_id                  = 37
+      security_group_id         = "sg-0123456789abcdef0"
+      security_group_rule_id    = "sgr-0123456789abcdef0"
+      cache_security_group_id   = "sg-0123456789abcdef3"
+      cache_manager_rule_id     = "sgr-0123456789abcdef3"
+      manager_security_group_id = "*"
+    }
+  }
+  expect_failures = [var.runner_connector_update]
+}
+
+run "reject_manager_source_as_destination" {
+  command = plan
+  variables {
+    runner_connector_update = {
+      group_id                  = 37
+      security_group_id         = "sg-0123456789abcdef0"
+      security_group_rule_id    = "sgr-0123456789abcdef0"
+      cache_security_group_id   = "sg-0123456789abcdef3"
+      cache_manager_rule_id     = "sgr-0123456789abcdef3"
+      manager_security_group_id = "sg-0123456789abcdef0"
     }
   }
   expect_failures = [var.runner_connector_update]
