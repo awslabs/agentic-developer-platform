@@ -2,6 +2,7 @@
 
 import copy
 import json
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -145,6 +146,7 @@ def component_source(acquisition, monkeypatch):  # noqa: F811 -- Imported Postgr
 
 @pytest.mark.parametrize("acquisition", [(29, "revoke_intent", True)], indirect=True)
 @pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.parametrize("batched", [False, True])
 @pytest.mark.parametrize(
     "fault",
     [
@@ -162,11 +164,14 @@ def component_source(acquisition, monkeypatch):  # noqa: F811 -- Imported Postgr
         "revoked-regression",
         "changed-progress-identity",
         "residual",
+        "batch-revoked",
     ],
 )
 def test_partial_component_cleanup_retains_native_claim_on_any_uncertainty(
-    component_source, fault, partial
+    component_source, fault, partial, batched
 ):
+    if fault == "batch-revoked" and not batched:
+        pytest.skip("batch-specific refusal")
     (
         journal,
         registry,
@@ -248,6 +253,40 @@ def test_partial_component_cleanup_retains_native_claim_on_any_uncertainty(
         key = before_plan["grants"][4]["key"]
         resources.pop(key)
 
+    batches, active = [], []
+    if batched:
+        observe, delete = backend.observe, backend.delete
+
+        @contextmanager
+        def read_batch(bodies):
+            assert not active
+            active.extend(bodies)
+            batches.append(copy.deepcopy(bodies))
+            try:
+                yield
+            finally:
+                active.clear()
+                if fault == "batch-revoked" and len(batches) == 2:
+                    raise BootstrapRefused("read batch authority revoked")
+
+        def scoped_observe(spec):
+            if active:
+                assert spec["kind"] == "kubernetes" and spec["body"] in active
+            return observe(spec)
+
+        def fenced_delete(spec, identity):
+            assert not active, "a read batch must never authorize deletion"
+            return delete(spec, identity)
+
+        backend.read_batch = read_batch
+        backend.observe = scoped_observe
+        backend.delete = fenced_delete
+
+    def read_component(desired):
+        if batched:
+            assert desired in active
+        return copy.deepcopy(objects.get(component_key(desired)))
+
     def run():
         revalidate = cleanup_revalidator(
             qualification,
@@ -262,9 +301,7 @@ def test_partial_component_cleanup_retains_native_claim_on_any_uncertainty(
             backend,
             revalidate=revalidate,
             verify_absence=lambda _: set(resources) == {"workspace-namespace"},
-            read_component=lambda desired: copy.deepcopy(
-                objects.get(component_key(desired))
-            ),
+            read_component=read_component,
         )
 
     if fault not in {None, "lost-delete-ack", "completed-before-release"}:
@@ -298,6 +335,12 @@ def test_partial_component_cleanup_retains_native_claim_on_any_uncertainty(
     )
     assert progress["phase"] == "revoked" and progress["complete"] is True
     assert "retain_workspace" not in progress
+    if batched:
+        # Pre-cleanup retained identity check, then two independent complete
+        # absence/retained-identity passes before the claim is released.
+        assert [len(batch) for batch in batches] == [6, 24, 6, 24, 6]
+        assert batches[1] == batches[3] and batches[0] == batches[2] == batches[4]
+        assert not active
     if partial:
         assert len(progress["components"]) == 2
         assert "component_inventory_complete" not in progress

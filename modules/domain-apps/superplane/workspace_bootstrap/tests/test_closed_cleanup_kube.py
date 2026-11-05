@@ -152,3 +152,132 @@ def test_reader_propagation_probe_never_mutates(scoped, monkeypatch):
     monkeypatch.setattr(transport.time, "sleep", lambda _: None)
     kube.wait_ready()
     assert methods == ["GET", "GET"]
+
+
+def second_read(scoped):
+    kube, spec = scoped[:2]
+    body = copy.deepcopy(spec["body"])
+    body["metadata"]["name"] = "second-original"
+    kube.reads[kube.key(body)] = body
+    return body
+
+
+def test_separate_roster_passes_have_fresh_checks_and_reader(scoped):
+    kube, spec, _, _, calls, status = scoped
+    second = second_read(scoped)
+    status[0] = 404
+    checks, readers = [], []
+    kube.revalidate = lambda: checks.append(len(calls))
+    kube.reader = lambda: readers.append(len(calls)) or "read"
+    for _ in range(2):
+        with kube.read_batch([spec["body"], second]):
+            assert kube.request("GET", spec["body"]) is None
+            assert kube.request("GET", second) is None
+        assert kube._read_batch is None
+    assert checks == [0, 0, 2, 2, 2, 4]
+    assert readers == [0, 2]
+    assert all(method == "GET" for method, _, _ in calls)
+    # A later mutation uses its own ordinary fresh checks and registrar session.
+    status[0] = 200
+    kube.delete(spec, scoped[2])
+    assert calls[-1][0] == "DELETE"
+    assert calls[-1][2]["headers"]["Authorization"] == "Bearer registrar"
+    assert len(checks) > 6
+
+
+@pytest.mark.parametrize("fault", ["unknown", "duplicate", "changed", "empty"])
+def test_invalid_batch_roster_refuses_before_any_authority_or_network(scoped, fault):
+    kube, spec, _, _, calls, _ = scoped
+    body = copy.deepcopy(spec["body"])
+    if fault == "unknown":
+        body["kind"] = "Secret"
+    elif fault == "changed":
+        body["rules"] = []
+    bodies = (
+        [] if fault == "empty" else [body, body] if fault == "duplicate" else [body]
+    )
+    kube.reader = lambda: pytest.fail("invalid roster reached reader")
+    kube.revalidate = lambda: pytest.fail("invalid roster reached authority")
+    with pytest.raises(BootstrapRefused), kube.read_batch(bodies):
+        pytest.fail("invalid roster accepted")
+    assert calls == [] and kube._read_batch is None
+
+
+@pytest.mark.parametrize("fault", ["write", "outside-roster", "nested"])
+def test_read_batch_cannot_mutate_expand_or_nest(scoped, fault):
+    kube, spec, _, _, calls, _ = scoped
+    second = second_read(scoped)
+    with pytest.raises(BootstrapRefused):
+        with kube.read_batch([spec["body"]]):
+            if fault == "nested":
+                with kube.read_batch([second]):
+                    pytest.fail("nested batch accepted")
+            elif fault == "write":
+                kube.request(
+                    "DELETE",
+                    spec["body"],
+                    deletion={"uid": "original-uid", "resourceVersion": "7"},
+                )
+            else:
+                kube.request("GET", second)
+    assert calls == [] and kube._read_batch is None
+
+
+def test_revocation_during_batch_prevents_success_and_clears_reader(scoped):
+    kube, spec, _, _, calls, _ = scoped
+
+    def current():
+        if calls:
+            raise BootstrapRefused("source authority revoked")
+
+    kube.revalidate = current
+    with pytest.raises(BootstrapRefused, match="source authority revoked"):
+        with kube.read_batch([spec["body"]]):
+            kube.observe(spec)
+    assert len(calls) == 1 and kube._read_batch is None
+    with pytest.raises(BootstrapRefused):
+        kube.delete(spec, scoped[2])
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("fault", ["before-request", "after-request", "at-exit"])
+def test_batch_has_finite_wall_time_and_never_reuses_expired_read_authority(
+    scoped, monkeypatch, fault
+):
+    kube, spec, _, _, calls, _ = scoped
+    clock = [0.0]
+    monkeypatch.setattr(transport.time, "monotonic", lambda: clock[0])
+    original_factory = kube.connection_factory
+
+    def connection(*args, **kwargs):
+        value = original_factory(*args, **kwargs)
+        old_close = value.close
+
+        def close():
+            old_close()
+            clock[0] = 31.0
+
+        value.close = close
+        return value
+
+    if fault == "after-request":
+        kube.connection_factory = connection
+    with pytest.raises(BootstrapRefused):
+        with kube.read_batch([spec["body"]]):
+            if fault == "before-request":
+                clock[0] = 31.0
+            kube.observe(spec)
+            clock[0] = 31.0
+    assert len(calls) == (0 if fault == "before-request" else 1)
+    assert kube._read_batch is None
+
+
+def test_failed_read_still_revalidates_and_discards_batch(scoped):
+    kube, spec, _, _, calls, status = scoped
+    checks = []
+    kube.revalidate = lambda: checks.append(len(calls))
+    status[0] = 403
+    with pytest.raises(BootstrapRefused):
+        with kube.read_batch([spec["body"]]):
+            kube.observe(spec)
+    assert checks == [0, 0, 1] and kube._read_batch is None

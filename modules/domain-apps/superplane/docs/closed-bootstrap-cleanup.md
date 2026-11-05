@@ -154,3 +154,26 @@ below 380,000 bytes. Small historical owner items retain their original encoding
 record IDs and revisions; larger new owner proofs use canonical gzip/base64 with
 revision hashes over the original expanded document. Deploy compatible Gateway
 readers before publishing a compressed proof. No historical item is rewritten.
+
+## Bounded verification reads
+
+The sealed Kubernetes transport can verify one exact roster as a read-only batch.
+It validates the full source, owner, operation, enrollment and expiry before
+obtaining the reader and immediately before and after the batch. A batch lasts
+no longer than 30 seconds to qualify; later results are refused. It selects
+only original named objects and refuses nested
+batches, writes, undeclared targets, redirects and failed responses. Reader
+material stays in service memory and is discarded when the batch exits.
+
+Native component recovery still performs both complete absence checks and all
+original namespace/component UID, desired-document and creation checks. Each
+pass obtains fresh authority; no result is cached for another pass or mutation.
+Per-object deletion still uses its existing fences, separate registrar session
+and exact UID/resourceVersion preconditions. A failed post-read authority check
+prevents successful cleanup and claim release. Transports without this optional
+capability retain their original per-request verification behavior.
+
+This avoids multiplying full cloud-identity validation by every read in both
+final verification passes. Source/CI/image deployment and a fresh exact native
+permit remain required before using changed runtime bytes; the optimization
+does not extend an active permit or make an incomplete cleanup successful.

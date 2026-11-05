@@ -11,6 +11,7 @@ import json
 import re
 import ssl
 import time
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 from .closed_cleanup_permit import object_scope, require
@@ -93,6 +94,7 @@ class ScopedKubernetes:
                 qualified["retained_progress"][spec["key"]]["identity"],
             )
         self.connection_factory = connection_factory
+        self._read_batch = None
         endpoint = urlsplit(target.endpoint)
         require(
             endpoint.scheme == "https"
@@ -140,10 +142,17 @@ class ScopedKubernetes:
         if namespace:
             path += "/namespaces/" + namespace
         path += "/" + RESOURCES[(version, kind)] + "/" + name
-        self.revalidate()
-        session = self.reader() if method == "GET" else self.registrar()
+        batch = self._read_batch
+        if batch is not None:
+            require(method == "GET" and deletion is None and key in batch["keys"])
+            require(time.monotonic() < batch["deadline"])
+            authorization = batch["authorization"]
+        else:
+            self.revalidate()
+            session = self.reader() if method == "GET" else self.registrar()
+            authorization = token(session, self.target)
         headers = {
-            "Authorization": "Bearer " + token(session, self.target),
+            "Authorization": "Bearer " + authorization,
             "Accept": "application/json",
         }
         payload = None
@@ -160,7 +169,8 @@ class ScopedKubernetes:
             payload = json.dumps(
                 {"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": deletion}
             ).encode()
-        self.revalidate()
+        if batch is None:
+            self.revalidate()
         connection = self.connection_factory(
             self.host, 443, context=self.context, timeout=15
         )
@@ -182,8 +192,49 @@ class ScopedKubernetes:
                 require(isinstance(result, dict))
         finally:
             connection.close()
-        self.revalidate()
+        if batch is None:
+            self.revalidate()
+        else:
+            require(self._read_batch is batch and time.monotonic() < batch["deadline"])
         return result
+
+    @contextmanager
+    def read_batch(self, bodies):
+        """One finite named-read pass, with fresh authority around all its I/O.
+
+        No deletion can use this context. Results cannot establish cleanup until
+        the final current source/owner/operation/enrollment check succeeds. Each
+        pass revalidates its service-held reader; none of its proof is reused by a
+        later pass or mutation. Network transport still pins the original CA and
+        refuses redirects, unlisted objects, oversized responses and bad status.
+        """
+        require(self._read_batch is None)
+        require(
+            isinstance(bodies, (list, tuple)) and 0 < len(bodies) <= len(self.reads)
+        )
+        keys = [self.key(body) for body in bodies]
+        require(len(set(keys)) == len(keys))
+        require(
+            all(
+                key in self.reads and self.reads[key] == body
+                for key, body in zip(keys, bodies)
+            )
+        )
+        self.revalidate()
+        authorization = token(self.reader(), self.target)
+        self.revalidate()
+        deadline = time.monotonic() + 30
+        self._read_batch = {
+            "keys": frozenset(keys),
+            "authorization": authorization,
+            "deadline": deadline,
+        }
+        try:
+            yield
+        finally:
+            self._read_batch = None
+            self.revalidate()
+            require(time.monotonic() < deadline)
 
     def wait_ready(self):
         # Propagation probes only the original namespace with the independent

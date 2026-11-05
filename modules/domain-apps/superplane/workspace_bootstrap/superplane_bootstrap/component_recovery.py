@@ -6,6 +6,7 @@ changes their documents, removes the namespace, or admits tenant workloads.
 """
 
 import copy
+from contextlib import nullcontext
 
 from .component_journal import _contains, component_identity, component_key
 from .denied_grant import digest
@@ -146,14 +147,26 @@ def recover_components(
                     and spec["kind"] in {"eks-entry", "eks-policy", "kubernetes"}
                 )
 
+        def reads(bodies):
+            batch = getattr(kube, "read_batch", None)
+            return batch(bodies) if batch is not None else nullcontext()
+
         def retained_objects():
-            require(kube.observe(namespace) == original[namespace["key"]]["identity"])
-            for key, record in retained.items():
-                require(record["phase"] == "owned")
-                observed = read_component(record["desired"])
-                require(isinstance(observed, dict) and component_key(observed) == key)
-                require(_contains(observed, record["desired"]))
-                require(component_identity(observed) == record["identity"])
+            bodies = [namespace["body"]] + [
+                record["desired"] for record in retained.values()
+            ]
+            with reads(bodies):
+                require(
+                    kube.observe(namespace) == original[namespace["key"]]["identity"]
+                )
+                for key, record in retained.items():
+                    require(record["phase"] == "owned")
+                    observed = read_component(record["desired"])
+                    require(
+                        isinstance(observed, dict) and component_key(observed) == key
+                    )
+                    require(_contains(observed, record["desired"]))
+                    require(component_identity(observed) == record["identity"])
 
         class Backend:
             def current(self):
@@ -210,8 +223,16 @@ def recover_components(
                         if s != namespace
                     )
                 )
-                for spec in grants:
-                    if spec != namespace and spec["kind"] == "kubernetes":
+                selected = [
+                    spec
+                    for spec in grants
+                    if spec != namespace and spec["kind"] == "kubernetes"
+                ]
+                # Both native verification passes still reread the whole roster.
+                # The sealed transport brackets each finite read-only batch with
+                # fresh authority; original per-object deletion fencing remains.
+                with reads([spec["body"] for spec in selected]):
+                    for spec in selected:
                         require(kube.observe(spec) is None)
                 require(verify_absence(plan) is True)
                 retained_objects()

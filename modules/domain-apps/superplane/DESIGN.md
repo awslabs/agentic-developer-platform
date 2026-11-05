@@ -11,6 +11,13 @@ management observation or a system workload baseline. Native unknown closure,
 source/expiry proof and a fresh original-human decision remain separate gates.
 See [closed bootstrap cleanup](docs/closed-bootstrap-cleanup.md).
 
+Closed cleanup verifies each exact Kubernetes roster as a finite read-only batch
+with fresh source, owner, operation, enrollment and expiry checks around all I/O.
+Results exceeding thirty seconds refuse. Both native absence/retained-identity
+passes remain independent, and every deletion retains its ordinary fences and
+immutable preconditions. Batch readers cannot write, expand the sealed roster or
+provide proof for later effects. Runtime deployment and fresh permit gates remain.
+
 An expired bootstrap can be observed while paid dispatch and KEDA remain paused.
 The original requester selects its exact version and fence; Gateway checks both
 under the normal dispatch lock. One installation-owned, ten-minute observer Job
