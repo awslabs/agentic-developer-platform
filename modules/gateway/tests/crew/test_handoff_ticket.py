@@ -481,3 +481,83 @@ def test_cloudfront_crew_host_redeems_tickets_minted_for_it(monkeypatch, registr
     assert response.headers["location"] == "https://d111crew.cloudfront.net/?token=link-token-pod-a-g1"
     assert response.headers["set-cookie"].startswith("adp_crew=")
     assert "samesite=lax" in response.headers["set-cookie"].lower()
+
+
+# --- #9619: the handoff waits while the host's Crew is still starting -------------------
+
+
+def _still_starting():
+    return HTTPException(503, detail={"error": "crew_mint_unavailable"})
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(dashboard_module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(dashboard_module, "_monotonic", lambda: clock["now"])
+    return sleeps, clock
+
+
+async def test_handoff_retries_the_mint_while_the_host_crew_is_starting(dashboard, registry, link_mint, no_sleep):
+    sleeps, _ = no_sleep
+    link_mint.side_effect = [_still_starting(), _still_starting(), "link-token-pod-a-g1"]
+    app, host_app, _, _ = dashboard
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=CREW) as client:
+        response = await client.get(f"/crew/handoff?ticket={ticket_for()}", headers={"Accept": "text/html"}, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{CREW}/?token=link-token-pod-a-g1"
+    assert link_mint.await_count == 3
+    assert sleeps == [dashboard_module.CREW_HANDOFF_RETRY_INTERVAL_SECONDS] * 2
+    audit_db = host_app.dependency_overrides[get_db]()
+    assert [row.event_type for row in audit_db.rows] == ["crew_dashboard_handoff"]
+
+
+async def test_handoff_gives_up_with_a_readable_page_inside_the_edge_timeout(dashboard, registry, link_mint, no_sleep, monkeypatch):
+    sleeps, clock = no_sleep
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "https://app.example.test, https://other.example.test")
+
+    async def never_ready(owner, target, *, now):
+        clock["now"] += 6.0  # each refused mint costs the ingress' own upstream wait
+        raise _still_starting()
+
+    link_mint.side_effect = never_ready
+    app, host_app, _, _ = dashboard
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=CREW) as client:
+        response = await client.get(f"/crew/handoff?ticket={ticket_for()}", headers={"Accept": "text/html"}, follow_redirects=False)
+    assert response.status_code == 503
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["cache-control"] == "no-store"
+    assert "still starting" in response.text and "https://app.example.test/settings/dev-box/open" in response.text
+    assert "set-cookie" not in response.headers
+    # 20 s budget, 6 s per attempt, 2 s pause: three attempts, then stop with time to answer.
+    assert link_mint.await_count == 3 and len(sleeps) == 2
+    audit_db = host_app.dependency_overrides[get_db]()
+    assert audit_db.rows == []
+
+
+async def test_handoff_does_not_retry_a_fenced_lease_or_a_json_caller(dashboard, registry, link_mint, no_sleep, monkeypatch):
+    sleeps, _ = no_sleep
+    link_mint.side_effect = HTTPException(409, detail={"error": "lease_fenced"})
+    app, _, _, _ = dashboard
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=CREW) as client:
+        response = await client.get(f"/crew/handoff?ticket={ticket_for()}", headers={"Accept": "text/html"}, follow_redirects=False)
+    assert response.status_code == 409 and response.json() == {"detail": {"error": "lease_fenced"}}
+    assert link_mint.await_count == 1 and sleeps == []
+
+    # A bearer caller asking for JSON (no ticket) keeps the machine-readable 503 after the wait.
+    async def authenticated_user(request, authorization):
+        return identity("user-a")
+
+    monkeypatch.setattr(dashboard_module, "get_current_user", authenticated_user)
+    link_mint.reset_mock()
+    link_mint.side_effect = _still_starting()
+    # A budget shorter than one retry interval means a single attempt, then the error as-is.
+    monkeypatch.setattr(dashboard_module, "CREW_HANDOFF_WAIT_BUDGET_SECONDS", 1.0)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=CREW) as client:
+        response = await client.get("/crew/handoff", headers={"Accept": "application/json", "Authorization": "Bearer valid"}, follow_redirects=False)
+    assert response.status_code == 503 and response.json() == {"detail": {"error": "crew_mint_unavailable"}}

@@ -9,7 +9,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, WebSocket
-from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +38,54 @@ from src.shared.database import get_db
 from src.shared.models.audit import AuditLog
 from src.shared.models.dev_box import DevBox
 from src.shared.schemas.auth import TokenContext
+
+# Issue #9619: after a cold start the controller activates the host run (and GET
+# /crew/target answers "ready") a few seconds before Kiro Crew on the box accepts a
+# mint, so the first "Open my Dev Box" landed on a raw 503 JSON page. The handoff is a
+# top-level navigation behind a 30 s edge timeout, so the wait is bounded well below
+# that; a mint refused for any other reason (lease fenced, bad response) is not retried.
+CREW_HANDOFF_WAIT_BUDGET_SECONDS = float(os.environ.get("CREW_HANDOFF_WAIT_BUDGET_SECONDS", "20"))
+CREW_HANDOFF_RETRY_INTERVAL_SECONDS = 2.0
+_monotonic = time.monotonic
+
+
+def _mint_still_starting(exc: HTTPException) -> bool:
+    return exc.status_code == 503 and isinstance(exc.detail, dict) and exc.detail.get("error") == "crew_mint_unavailable"
+
+
+async def mint_crew_link_when_ready(owner: CrewOwner, target: ResolvedCrewTarget, *, now: int) -> str:
+    """Mint the Crew login link, retrying only while the host's Crew is still starting."""
+    deadline = _monotonic() + CREW_HANDOFF_WAIT_BUDGET_SECONDS
+    while True:
+        try:
+            return await mint_crew_link(owner, target, now=now)
+        except HTTPException as exc:
+            if not _mint_still_starting(exc) or _monotonic() + CREW_HANDOFF_RETRY_INTERVAL_SECONDS >= deadline:
+                raise
+        await asyncio.sleep(CREW_HANDOFF_RETRY_INTERVAL_SECONDS)
+
+
+def _frontend_open_url() -> str | None:
+    """The ADP page that re-runs the open flow, when this deployment names its frontend origin."""
+    for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(","):
+        origin = origin.strip().rstrip("/")
+        if origin.startswith("https://") and "*" not in origin:
+            return f"{origin}/settings/dev-box/open"
+    return None
+
+
+def _still_starting_page() -> HTMLResponse:
+    link = _frontend_open_url()
+    action = f'<p><a href="{link}">Open my Dev Box again</a></p>' if link else "<p>Go back to the Dev Box page and open it again.</p>"
+    body = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Dev Box is still starting</title>'
+        '<meta name="referrer" content="no-referrer"></head><body style="font-family:system-ui;margin:3rem;max-width:40rem">'
+        "<h1>Your Dev Box is still starting</h1>"
+        f"<p>The machine is running, but Kiro Crew on it did not answer within {int(CREW_HANDOFF_WAIT_BUDGET_SECONDS)} seconds. "
+        "This usually clears within a minute of a cold start.</p>"
+        f"{action}</body></html>"
+    )
+    return HTMLResponse(body, status_code=503, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 def crew_proxy_enabled() -> None:
@@ -421,7 +469,15 @@ def create_crew_dashboard() -> FastAPI:
             or claims["generation"] != target.lease.generation
         ):
             raise HTTPException(409, detail={"error": "lease_fenced"}, headers={"Cache-Control": "no-store"})
-        link = await mint_crew_link(owner, target, now=now)
+        wants_json = claims is None and "application/json" in request.headers.get("accept", "").lower()
+        try:
+            link = await mint_crew_link_when_ready(owner, target, now=now)
+        except HTTPException as exc:
+            # The ticket is already burned by design; the page sends the owner back
+            # through the Dev Box open flow, which mints a fresh one.
+            if _mint_still_starting(exc) and not wants_json:
+                return _still_starting_page()
+            raise
         try:
             db.add(
                 AuditLog(
@@ -436,7 +492,7 @@ def create_crew_dashboard() -> FastAPI:
             await db.rollback()
             raise HTTPException(503, detail={"error": "crew_handoff_unavailable"}) from None
         destination = f"{os.environ['CREW_DASHBOARD_ORIGIN'].rstrip('/')}/?token={quote(link, safe='')}"
-        if claims is None and "application/json" in request.headers.get("accept", "").lower():
+        if wants_json:
             response = JSONResponse({"redirect_url": destination}, headers={"Cache-Control": "no-store"})
         else:
             # A top-level navigation lands here, so this Set-Cookie is first-party even when the
