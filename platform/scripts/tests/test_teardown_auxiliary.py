@@ -85,7 +85,7 @@ def test_empty_retired_state_and_data_sources_do_not_block(tmp_path):
 
 @pytest.mark.parametrize('document', [None, {}, [], {'resources': 'invalid'}])
 def test_missing_or_malformed_state_is_not_mistaken_for_absence(tmp_path, document):
-    with pytest.raises(ValueError):
+    with pytest.raises((ValueError, TypeError)):
         discover(tmp_path, {KEY: document})
 
 

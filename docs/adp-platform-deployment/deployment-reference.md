@@ -1429,6 +1429,9 @@ states stop core teardown before any deletion and are recorded in the private
 app-owned lifecycle scripts in dependency order, then repeat the preview. This
 check also refuses unfamiliar Superplane state owners; it never discards state
 or treats core module deletion as a complete workspace reset.
+The launcher exposes app-owned preparation, quiesce and apply commands; follow
+[Superplane decommissioning](../../modules/domain-apps/superplane/scripts/TEARDOWN.md)
+for their scope and dependency order.
 
 Teardown empties only buckets and repositories in its reviewed deletion plans.
 It also removes service-created log groups tied to recorded Lambda, CodeBuild,
