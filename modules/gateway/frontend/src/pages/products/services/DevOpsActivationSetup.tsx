@@ -12,6 +12,7 @@ import {
 
 interface Props {
   productId: string; projectId: string; configuration: Versioned<SetupConfiguration>;
+  onAttention?: (message: string) => void;
   disabled?: boolean; onActivated: (configuration: Versioned<SetupConfiguration>, confirmedRevision?: number) => void;
 }
 const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
@@ -32,12 +33,12 @@ export default function DevOpsActivationSetup(props: Props) {
     if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
   }}>
     <h4>{config.settings.enabled ? "Workload setup saved" : "Verify resources and activate Investigation"}</h4>
-    <p>{config.settings.enabled ? "The workload and logs above are saved for investigations. Current run access is checked in Runs & schedules." : "Complete these steps after creating the DevOps workspace. They use the saved configuration; local setup edits are excluded."}</p>
+    <p>{config.settings.enabled ? "The workload and logs are saved for investigations. Current run access is checked in Runs & schedules." : "Complete these steps after creating the DevOps workspace. They use the saved configuration; local setup edits are excluded."}</p>
     <ActivationPanel {...props} key={[config.scope.tenant_id, props.productId, props.projectId, config.configuration_id, config.scope.owner_id].join(':')} />
   </section>;
 }
 
-function ActivationPanel({ productId, projectId, configuration, disabled = false, onActivated }: Props) {
+function ActivationPanel({ productId, projectId, configuration, disabled = false, onActivated, onAttention }: Props) {
   const config = configuration.value;
   const owner = config.scope.owner_id;
   const storageKey = owner?.trim() ? `adp:devops-activation:${JSON.stringify([config.scope.tenant_id, productId, projectId, config.configuration_id, owner])}` : null;
@@ -81,6 +82,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const pending = Boolean(pendingConsent || pendingCheck || pendingActivation);
   const verificationRunning = Boolean(journal.check?.operation && !['succeeded', 'blocked', 'failed'].includes(journal.check.operation.state));
   const setupEligible = devOpsSetupDraft(config.settings, config.scope);
+  useEffect(() => { onAttention?.(error || (pending || verificationRunning ? 'Workload setup has an unfinished request. Review its original outcome before continuing.' : '')); }, [error, pending, verificationRunning, onAttention]);
 
   function retain(next: SetupJournal) {
     if (!storageKey) throw new Error('Reload a configuration with its current owner before retaining a request.');

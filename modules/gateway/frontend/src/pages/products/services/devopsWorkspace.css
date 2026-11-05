@@ -184,3 +184,28 @@
 @media (max-width: 700px) {
   .devops-workspace .devops-saved-settings { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* The everyday setup is a compact summary; editing happens in retained side panels. */
+.devops-workspace .devops-setup-overview { display: grid; gap: 16px; }
+.devops-workspace .devops-setup-overview .devops-panel { padding: 20px 24px; }
+.devops-workspace .devops-setup-overview .devops-panel-heading { margin-bottom: 18px; }
+.devops-workspace .devops-setup-overview .devops-panel-heading button { min-height: 34px; padding: 5px 12px; }
+.devops-workspace .devops-setup-overview .devops-saved-settings { gap: 14px 28px; }
+.devops-workspace .devops-access-summary { font-size: 13px; }
+.devops-workspace .devops-access-summary small { display: block; margin-top: 3px; }
+.devops-workspace .devops-setup-footer { display: flex; justify-content: space-between; margin-top: 12px; }
+.devops-workspace .devops-setup-dialog { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(680px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; padding: 0; border: 0; background: var(--devops-surface); color: var(--devops-ink); box-shadow: -12px 0 40px #0f172a26; }
+.devops-workspace .devops-setup-dialog::backdrop { background: #0f172a66; }
+.devops-workspace .devops-setup-dialog > header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 24px; border-bottom: 1px solid var(--devops-line); background: var(--devops-surface); z-index: 1; }
+.devops-workspace .devops-setup-dialog-content { padding: 24px; }
+.devops-workspace .devops-setup-dialog-content > * + *,
+.devops-workspace .devops-edit-form > * + *,
+.devops-workspace .devops-reference-details > * + *,
+.devops-workspace .devops-edit-form details > * + * { margin-top: 20px; }
+.devops-workspace .devops-setup-dialog .devops-native-access { border: 0; padding: 0; background: transparent; }
+@media (max-width: 700px) {
+  .devops-workspace .devops-setup-overview .devops-panel { padding: 16px; }
+  .devops-workspace .devops-setup-dialog-content, .devops-workspace .devops-setup-dialog > header { padding: 16px; }
+  .devops-workspace .devops-setup-overview .devops-panel-heading { flex-wrap: nowrap; align-items: center; }
+  .devops-workspace .devops-setup-overview .devops-panel-heading button { flex-shrink: 0; }
+}

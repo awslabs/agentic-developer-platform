@@ -19,10 +19,14 @@ export const useRequestedCapability = () => useContext(RequestedCapabilityContex
 export function CompactServiceJourney({ children, capability = null, onNavigate }: { children: ReactNode; capability?: string | null; onNavigate?: (hash: string) => void }) {
   return <CompactContext.Provider value><JourneyNavigationContext.Provider value={onNavigate}><RequestedCapabilityContext.Provider value={capability}>{children}</RequestedCapabilityContext.Provider></JourneyNavigationContext.Provider></CompactContext.Provider>;
 }
-const stepFromHash = (service: L5Service): ServiceStep => steps.find(step => window.location.hash === `#l5-${service}-${step.id}`)?.id ?? 'setup';
+const stepFromHash = (service: L5Service): ServiceStep => {
+  const step = steps.find(item => window.location.hash === `#l5-${service}-${item.id}`)?.id ?? 'setup';
+  return service === 'devops' && step === 'capabilities' ? 'runs' : step;
+};
 
-export function ServiceJourney({ service, children }: { service: L5Service; children: ReactNode }) {
-  const compact = useContext(CompactContext);
+export function ServiceJourney({ service, children, compact: compactOverride }: { service: L5Service; children: ReactNode; compact?: boolean }) {
+  const inheritedCompact = useContext(CompactContext);
+  const compact = compactOverride ?? inheritedCompact;
   const navigateSection = useContext(JourneyNavigationContext);
   const requested = useRequestedCapability();
   const capability = serviceCapabilities[service].find(item => item.id === requested && !item.unavailable);

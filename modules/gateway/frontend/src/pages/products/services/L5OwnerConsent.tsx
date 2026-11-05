@@ -11,7 +11,7 @@ import {
 
 interface Props {
   service: ConsentService; productId: string; projectId: string;
-  configuration: ConsentConfiguration | null; disabled?: boolean;
+  configuration: ConsentConfiguration | null; disabled?: boolean; onAttention?: (message: string) => void;
 }
 const statusOf = (error: unknown) => (error as { status?: number } | null)?.status;
 const denied = (error: unknown) => [401, 403, 404].includes(statusOf(error) ?? 0);
@@ -57,7 +57,7 @@ export default function L5OwnerConsent(props: Props) {
   </section>;
 }
 
-function ConsentPanel({ service, productId, projectId, configuration, disabled = false }: Props & { configuration: ConsentConfiguration }) {
+function ConsentPanel({ service, productId, projectId, configuration, disabled = false, onAttention }: Props & { configuration: ConsentConfiguration }) {
   const [grants, setGrants] = useState<OwnerGrant[] | null>(null);
   const [bindings, setBindings] = useState<ConsentBinding[]>([]);
   const [mode, setMode] = useState('');
@@ -79,6 +79,7 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
     configuration.scope.tenant_id, productId, projectId, service, configuration.configuration_id, configuration.scope.owner_id,
   ])}` : null;
   const pending = receipt?.state === 'pending' ? receipt : null;
+  useEffect(() => { onAttention?.(error || (pending || revokeUncertain ? 'An access request needs review. Read its original outcome before trying again.' : '')); }, [error, pending, revokeUncertain, onAttention]);
   const blocked = disabled || busy;
   const active = grants?.some(grant => !grant.revoked_at && Date.parse(grant.expires_at) > Date.now()
     && !(service === 'devops' && grant.execution_scope?.purpose === 'devops_native_ui')) ?? false;

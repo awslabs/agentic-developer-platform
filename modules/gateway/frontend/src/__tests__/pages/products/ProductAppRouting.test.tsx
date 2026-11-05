@@ -160,8 +160,8 @@ describe('production Product routes', () => {
     for (const section of ['Setup', 'Runs & schedules', 'Results']) {
       await userEvent.click(sections.getByRole('link', { name: section, exact: true }));
       expect(screen.getByRole('region', { name: section, exact: true })).toBeVisible();
-      expect(document.querySelectorAll('.l5-service-section:not([hidden])')).toHaveLength(section === 'Setup' ? 2 : 1);
-      expect(document.querySelectorAll('.l5-service-section')).toHaveLength(4);
+      expect(document.querySelectorAll('.l5-service-section:not([hidden])')).toHaveLength(section === 'Setup' && id !== 'devops' ? 2 : 1);
+      expect(document.querySelectorAll('.l5-service-section')).toHaveLength(id === 'devops' ? 3 : 4);
     }
     await userEvent.click(sections.getByRole('link', { name: 'Setup' }));
     expect(screen.queryByRole('navigation', { name: 'Product services' })).not.toBeInTheDocument();

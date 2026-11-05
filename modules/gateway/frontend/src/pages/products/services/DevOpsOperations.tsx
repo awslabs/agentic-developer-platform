@@ -1,5 +1,5 @@
 import { DevOpsBadge, devOpsDate, devOpsCapability } from './DevOpsPresentation';
-import { ServiceDisclosure } from './L5ServiceJourney';
+import { serviceCapabilities, ServiceDisclosure } from './L5ServiceJourney';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { devOpsSetupDraft, devOpsSetupTarget, sameConsentScope } from '@/services/l5OwnerConsent';
 import { devOpsSetupStorageKey, readDevOpsSetupReceipt, retainDevOpsSetupReceipt, setupOperationMatches, type DevOpsSetupReceipt } from '@/services/devOpsSetupReceipt';
@@ -23,6 +23,7 @@ export interface DevOpsOperationSections {
   capabilities: ReactNode;
   nativeConsent?: ReactNode;
   nativeAccess?: ReactNode;
+  workspace?: { saved: DevOpsBinding | null; nativeReady: boolean; busy: boolean; open: () => void; notice: string };
   runs: ReactNode;
   results: ReactNode;
 }
@@ -51,6 +52,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   const [nativeCheck, setNativeCheck] = useState<{ value: NativeEligibility; configuration: Versioned<DevOpsConfiguration>; binding: Versioned<DevOpsBinding> } | null>(null);
   const [checkingNative, setCheckingNative] = useState(false);
   const [nativeError, setNativeError] = useState('');
+  const [nativeConsentNotice, setNativeConsentNotice] = useState('');
   const nativeGeneration = useRef(0);
   const invalidateNative = useCallback(() => { nativeGeneration.current += 1; setNativeCheck(null); setCheckingNative(false); setNativeError(''); }, []);
   useEffect(() => { invalidateNative(); }, [configuration, invalidateNative]);
@@ -590,7 +592,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
     {!children && nativeAccess}
-    <div className="devops-status-toolbar"><button type="button" onClick={() => void refresh()} className="product-text-button" disabled={loading || busy}>Refresh status</button></div>
+    {!children && <div className="devops-status-toolbar"><button type="button" onClick={() => void refresh()} className="product-text-button" disabled={loading || busy}>Refresh status</button></div>}
   </>;
   const retryReceipt = (kind: 'binding' | 'run') => uncertain?.kind === kind && !uncertain.observationChallenge && <button type="button" disabled={busy || (kind === 'binding' && (staleBindingReceipt
     || (!(uncertain.request as BindingRequest).binding_id && (loading || readbackFailed || !setupRestored || Boolean(setupStorageError)))))} onClick={() => {
@@ -598,8 +600,8 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     void (pending.kind === 'binding' ? startBinding(pending.request as BindingRequest, pending.receipt, true) : startRun(pending.request as DevOpsRunInput, pending.receipt, true));
   }}>Retry original receipt</button>;
   const setup = <>
-    <div className="devops-panel-heading"><div><h3>DevOps workspace</h3><p>The AWS DevOps Agent space linked to this Product. Use your ADP sign-in when workspace access is enabled.</p></div></div>
-    {savedWorkspace && <dl className="devops-saved-settings" aria-label="Saved DevOps workspace">
+    {!children && <div className="devops-panel-heading"><div><h3>DevOps workspace</h3><p>The AWS DevOps Agent space linked to this Product. Use your ADP sign-in when workspace access is enabled.</p></div></div>}
+    {!children && savedWorkspace && <dl className="devops-saved-settings" aria-label="Saved DevOps workspace">
       <div><dt>Workspace ID</dt><dd>{savedWorkspace.native_resource_ref?.record_id ?? 'Not assigned yet'}<small>{savedWorkspace.ownership === 'adp_created' ? 'Created by ADP' : 'Linked to ADP'}</small></dd></div>
       <div><dt>AWS account and region</dt><dd>{savedWorkspace.provider_identity?.account_id ?? 'Not reported'}<small>{savedWorkspace.provider_identity?.region ?? settings.devops.region}</small></dd></div>
       <div><dt>Saved workspace status</dt><dd><DevOpsBadge value={savedWorkspace.state} /><small>Current run and sign-in access are checked separately.</small></dd></div>
@@ -656,6 +658,10 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   const runControls = <>
     <section className="devops-panel" aria-label="New investigation">
     <div className="devops-panel-heading"><div><h3>Start an investigation</h3><p>Ask about the workload and logs selected in Setup.</p></div></div>
+    <label>Run activity <select value="investigation" aria-describedby="devops-activity-note" onChange={() => undefined}>
+      {serviceCapabilities.devops.map(item => <option key={item.id} value={item.id} disabled={Boolean(item.unavailable)}>{item.title}{item.unavailable ? ' — Not available yet' : ''}</option>)}
+    </select></label>
+    <p id="devops-activity-note" className="product-muted">Investigation uses the workload saved in Setup. Other activities are not available yet.</p>
     {!settings.enabled && <p className="devops-next-step">Finish workload setup and execution consent in <a href="#l5-devops-setup">Setup</a> to enable investigations.</p>}
     {(!detail || bindings.length > 1) && <label>Investigation connection <select value={bindingId} disabled={loading || busy || Boolean(uncertain)} onChange={event => void inspectBinding(event.target.value)}>
       <option value="">Choose a saved DevOps connection</option>{bindings.map((item, index) => <option key={item.binding_id} value={item.binding_id}>
@@ -744,8 +750,12 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     </ServiceDisclosure>}
   </>;
   const nativeConsent = detail && <DevOpsNativeConsent key={`${configuration.value.configuration_id}:${configuration.value.revision}:${configuration.value.hash}:${detail.value.binding_id}:${detail.value.revision}`}
-        productId={productId} projectId={projectId} configuration={configuration} binding={detail} disabled={busy || readbackFailed} onChange={invalidateNative} />;
-  const sections = { status, setup, capabilities, nativeConsent, nativeAccess, runs: runControls, results: resultReadback };
+        productId={productId} projectId={projectId} configuration={configuration} binding={detail} disabled={busy || readbackFailed} onChange={invalidateNative} onAttention={setNativeConsentNotice} />;
+  const sections = { status, setup, capabilities, nativeConsent, nativeAccess,
+    workspace: { saved: savedWorkspace, nativeReady: ready('native_ui'), busy: loading || busy,
+      open: () => { void launch(); }, notice: nativeError || nativeConsentNotice || (uncertain?.kind === 'binding' || setupReceipt?.state === 'pending'
+        ? 'Workspace setup has an unfinished request. Review it before starting another setup.' : '') },
+    runs: runControls, results: resultReadback };
   if (children) return children(sections);
   return <section aria-label="DevOps operations" className="devops-workspace devops-panel space-y-4">
     <h2>DevOps operations</h2>

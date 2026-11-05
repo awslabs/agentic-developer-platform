@@ -1,12 +1,11 @@
 import type { RecordReference } from '@/services/products';
 import type { DevOpsConfiguration } from '@/services/l5Services';
-import { DevOpsBadge, workloadName } from './DevOpsPresentation';
-import { ServiceDisclosure } from './L5ServiceJourney';
+import { workloadName } from './DevOpsPresentation';
 
-export default function DevOpsSavedSetup({ configuration, productId, projectId }: {
-  configuration: DevOpsConfiguration; productId: string; projectId: string;
+export default function DevOpsSavedSetup({ configuration, projectId }: {
+  configuration: DevOpsConfiguration; projectId: string;
 }) {
-  const { settings, inherited_fields: inherited, gaps } = configuration;
+  const { settings, inherited_fields: inherited } = configuration;
   const origin = (field: string) => settings.overrides.some(item => item.field === field) ? 'Service override'
     : inherited.includes(field) ? 'From Product profile' : 'Added for DevOps';
   const inScope = (ref: RecordReference) => ref.tenant_id === configuration.scope.tenant_id && ref.project_id === projectId;
@@ -22,20 +21,22 @@ export default function DevOpsSavedSetup({ configuration, productId, projectId }
   const rows = [
     { label: 'Environment', value: settings.source_refs.map(ref => ref.record_id).join(', ') || 'Choose an environment', source: origin('source_refs') },
     { label: 'Region', value: settings.devops.region || 'Choose a region', source: origin('region') },
-    { label: 'AWS account', value: settings.devops.accounts.map(account => (account as { account_id?: string }).account_id).filter(Boolean).join(', ') || 'Not configured', source: 'Saved for DevOps' },
     { label: 'Workload', value: resources.map(ref => workloadName(ref.record_id)).join(', ') || 'Select a workload and its logs', source: resources.length ? 'Added for DevOps' : 'Needs your input' },
     { label: 'CloudWatch logs', value: telemetry.map(ref => ref.record_id.split(':log-group:').pop()?.replace(/:\*$/, '')).join(', ') || 'No logs selected', source: telemetry.length ? 'Added for DevOps' : 'Needs your input' },
   ];
   return <section className="devops-saved-overview" aria-label="DevOps setup overview">
-    <div className="devops-panel-heading"><div><h4>Saved setup</h4></div>
-      <DevOpsBadge value={settings.enabled ? 'configured' : 'setup required'} /></div>
     <dl className="devops-saved-settings">{rows.map(row => <div key={row.label}>
       <dt>{row.label}</dt><dd>{row.value}<small>{row.source}</small></dd>
     </div>)}</dl>
-    <p className="devops-next-step">{settings.enabled
-      ? <>Next: open <a href="#l5-devops-runs">Runs &amp; schedules</a> to check access and start an investigation. Saved setup does not confirm current run permission.</>
-      : <>Next: {gaps.includes('investigation.needs_space') ? 'connect a DevOps workspace below.' : 'review access and verify the workload below to enable investigations.'}</>}</p>
-    <ServiceDisclosure title="Saved references and profile details" hint="Sources, overrides and configuration status">
+  </section>;
+}
+
+export function DevOpsSavedReferences({ configuration, productId, projectId }: {
+  configuration: DevOpsConfiguration; productId: string; projectId: string;
+}) {
+  const { settings, inherited_fields: inherited, gaps } = configuration;
+  return (
+    <section className="devops-reference-details" aria-label="Saved references and profile details">
       <p>Configuration revision {configuration.revision} · Product profile revision {settings.profile_ref.record_revision}.</p>
       <a href={`/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}`}>View Product profile</a>
       <p>Inherited from Profile: {inherited.join(', ') || 'none'}</p>
@@ -50,6 +51,6 @@ export default function DevOpsSavedSetup({ configuration, productId, projectId }
         <dt>Saved source revisions</dt><dd>{settings.source_refs.map(ref => <p key={`${ref.record_type}:${ref.record_id}`}>
           {ref.record_id} · revision {ref.record_revision}</p>)}</dd></dl>
       <p className="product-muted">Product profile changes need review before they are applied to this saved setup.</p>
-    </ServiceDisclosure>
-  </section>;
+    </section>
+  );
 }

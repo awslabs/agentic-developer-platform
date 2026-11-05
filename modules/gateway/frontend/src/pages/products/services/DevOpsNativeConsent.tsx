@@ -6,10 +6,11 @@ import { productReceipt } from '@/services/products';
 
 interface Props {
   productId: string; projectId: string; configuration: Versioned<DevOpsConfiguration>; binding: Versioned<DevOpsBinding>;
+  onAttention?: (message: string) => void;
   disabled: boolean; onChange: () => void;
 }
 
-export default function DevOpsNativeConsent({ productId, projectId, configuration, binding, disabled, onChange }: Props) {
+export default function DevOpsNativeConsent({ productId, projectId, configuration, binding, disabled, onChange, onAttention }: Props) {
   const [launcher, setLauncher] = useState(typeof configuration.value.settings.devops.launcher_role_arn === 'string' ? configuration.value.settings.devops.launcher_role_arn : '');
   const [operator, setOperator] = useState(typeof configuration.value.settings.devops.operator_role_arn === 'string' ? configuration.value.settings.devops.operator_role_arn : '');
   const [expiry, setExpiry] = useState(''); const [reviewed, setReviewed] = useState(false);
@@ -18,6 +19,7 @@ export default function DevOpsNativeConsent({ productId, projectId, configuratio
   const [pending, setPending] = useState<{ body: NativeConsentRequest; scope: ConsentPreview['scope']; key: string; etag: string } | null>(null);
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState('');
   const alive = useRef(true);
+  useEffect(() => { onAttention?.(pending ? 'Workspace sign-in has an unfinished access request. Review its original outcome before continuing.' : message); }, [pending, message, onAttention]);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const validExpiry = expiryValid(expiry);
   const policy = { launcher_role_arn: launcher.trim(), operator_role_arn: operator.trim() };
