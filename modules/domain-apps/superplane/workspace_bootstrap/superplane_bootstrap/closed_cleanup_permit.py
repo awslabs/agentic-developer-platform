@@ -141,6 +141,7 @@ def object_scope(permit):
     qualified = permit["qualification"]
     plan, progress = qualified["retained_plan"], qualified["retained_progress"]
     reads, deletes = {}, {}
+    retirement = None
     for spec in plan["grants"]:
         if spec["kind"] != "kubernetes":
             continue
@@ -157,6 +158,15 @@ def object_scope(permit):
             "adopted",
             "revoked",
         }:
+            if body["kind"] not in {
+                "Role",
+                "RoleBinding",
+                "ClusterRole",
+                "ClusterRoleBinding",
+            }:
+                if retirement is None:
+                    retirement = dormant_retirement_specs(qualified)
+                require(spec in retirement)
             deletes[key] = copy.deepcopy(progress[spec["key"]]["identity"])
     for component in qualified.get(
         "inherited_components", progress["components"]
@@ -171,13 +181,55 @@ def object_scope(permit):
                 metadata["name"],
             )
         ] = copy.deepcopy(body)
+    return reads, deletes
+
+
+def dormant_retirement_specs(qualified):
+    """Only the native dormant pair in this sealed original grant plan."""
+    from .retirement_fence import documents
+
+    generation = qualified["generation"]
+    require(isinstance(generation, str) and re.fullmatch(r"[0-9a-f]{64}", generation))
+    grants = qualified["retained_plan"]["grants"]
+    pair = [
+        s
+        for s in grants
+        if s["key"] in {"retirement-fence-policy", "retirement-fence-binding"}
+    ]
+    require(len(pair) == 2)
+    allocation = pair[0].get("original_allocation_id")
+    # This is the native plan's allocation, not the operation/lifecycle root ID.
+    require(isinstance(allocation, str) and bool(allocation))
     require(
         all(
-            key[1] in {"Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"}
-            for key in deletes
+            s["original_allocation_id"] == allocation
+            for s in grants
+            if "original_allocation_id" in s
         )
     )
-    return reads, deletes
+    expected = [
+        {
+            "key": "retirement-fence-" + suffix,
+            "kind": "kubernetes",
+            "actor": "registrar",
+            "cluster_arn": qualified["cluster_arn"],
+            "generation": generation,
+            "body": body,
+            "lifetime": "workspace",
+            "original_allocation_id": allocation,
+        }
+        for body, suffix in zip(
+            documents(
+                "sp-bootstrap-" + generation[:24] + "-retirement",
+                generation,
+                active=False,
+            ),
+            ("policy", "binding"),
+            strict=True,
+        )
+    ]
+    require(pair == expected)
+    return pair
 
 
 # A third retained closure carries both predecessor proofs twice in the sealed
