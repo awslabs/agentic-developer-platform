@@ -1369,6 +1369,13 @@ Items marked *(fixed on `main`)* only bite on older checkouts.
 
 ## Teardown
 
+Installation-owned evaluator smoke fixtures have a separate state owner. Use
+`platform/scripts/undeploy.sh --evaluator-fixtures --help` to prepare a private
+delete-only plan for the exact evaluator target, review it, and repeat with
+`--apply`. This checks fixture IAM identities, security-group ownership and no
+attached network interfaces before deletion; shared evaluator evidence and
+credentials retain their separate cleanup policy.
+
 ### Primary: `undeploy.sh` (self-managed)
 
 ```bash

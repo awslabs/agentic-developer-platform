@@ -35,9 +35,19 @@ identities. It never recreates the provisioning role. KMS waiting periods remain
 
 Installer-namespace decommissioning accepts only its retained StorageClass.
 Temporary grants must first use their recorded cleanup path. Class deletion does
-not reclaim retained PVCs, PVs or cloud volumes; remove owned storage through app
-cleanup and verify absence before deleting the management cluster. Adopted
+not reclaim retained PVCs, PVs or cloud volumes. Use `--superplane-storage` with
+the exact claim namespace/name and installation to prepare deletion of its
+retained lifecycle PVC, PV and EBS volume. Review its private receipt, then repeat
+with `--apply`. It checks the original claim UID, CSI volume binding, cluster tags
+and detached volume, and uses Kubernetes UID/resource-version delete preconditions.
+Verify absence before deleting the management cluster. Adopted
 workspace infrastructure and shared platform state remain outside this scope.
+
+Core webhook teardown invokes the app's provider-authority decommissioning hook.
+It validates the app-owned addresses and original table ownership and TableId,
+prepares a delete-only plan without provisioning dependencies, and releases AWS
+table deletion protection only immediately before applying a reviewed deletion.
+Provider authority remains in its original webhook state throughout cleanup.
 
 After app states are empty, repeat normal core `undeploy.sh --dry-run`, then
 execute core teardown in its documented order. Keep configuration, plans and

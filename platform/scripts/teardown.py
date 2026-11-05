@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import tempfile
+from types import SimpleNamespace
 import urllib.request
 import zipfile
 
@@ -379,6 +380,16 @@ class Run:
     def tf(self, phase, *args, capture=True):
         return command(['terraform', *args], cwd=self.root / MODULES[phase][0], capture=capture)
 
+    def provider_authority(self, operation, value):
+        # App-owned resources remain in webhook state; the app owns their cleanup.
+        spec = importlib.util.spec_from_file_location(
+            'superplane_teardown_authority', self.root /
+            'modules/domain-apps/superplane/scripts/teardown_provider_authority.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        shared = SimpleNamespace(aws=aws, instances=instances, write_json=write_json)
+        return getattr(module, operation)(self, value, shared)
+
     def inputs(self, phase, state):
         directory = self.root / MODULES[phase][0]
         saved = state.get('outputs', {}).get('release_configuration', {}).get('value')
@@ -528,13 +539,16 @@ class Run:
             config['dynamodb_table'] = 'adp-terraform-locks'
         write_json(backend, config)
         override = directory / 'adp_teardown_target_override.tf.json'
-        data = {'provider': {'aws': {'region': self.region, 'allowed_account_ids': [self.account]}}}
+        target_override = {'provider': {'aws': {'region': self.region, 'allowed_account_ids': [self.account]}}}
+        data = dict(target_override)
+        if phase == 'webhook_ingress':
+            data.update(self.provider_authority('prepare', state))
         if phase == 'tools':
             data['resource'] = {'aws_kms_key': {
                 'gateway': {'lifecycle': {'prevent_destroy': False}},
                 'assertion': {'lifecycle': {'prevent_destroy': False}},
             }}
-        if override.exists() and json.loads(override.read_text()) != data:
+        if override.exists() and json.loads(override.read_text()) not in (data, target_override):
             raise TeardownError(f'Different teardown target override already exists at {override}')
         write_json(override, data)
         self.tf(phase, 'init', '-input=false', '-reconfigure', '-backend-config=' + str(backend))
@@ -587,7 +601,10 @@ class Run:
 
     def apply(self, phase, plan):
         if plan:
-            self.record_deletions(phase, deletions(json.loads(plan.with_suffix('.json').read_text())))
+            rows = deletions(json.loads(plan.with_suffix('.json').read_text()))
+            self.record_deletions(phase, rows)
+            if phase == 'webhook_ingress':
+                self.provider_authority('before_apply', rows)
             self.tf(phase, 'apply', '-input=false', '-lock-timeout=60s', str(plan), capture=False)
 
     def verify(self, phase):
