@@ -1,5 +1,6 @@
 """Read-only owner projections for the Dev Box's verified host run."""
 
+import os
 import time
 from typing import Annotated, Literal
 
@@ -20,6 +21,7 @@ from src.products import routes as product_routes
 from src.proxy.routes import get_token_context, set_agent_run_id_from_header
 from src.shared.database import get_db
 from src.shared.identity.workflow_access import is_workflow_member
+from src.shared.models.audit import AuditLog
 from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(prefix="/crew/orchestration", tags=["crew"])
@@ -57,6 +59,108 @@ async def draft_actor(
     if not await is_workflow_member(db, user_id=actor.user_id, org_id=actor.org_id):
         raise HTTPException(403, detail={"error": "workflow_membership_denied"})
     return actor.model_copy(update={"account_type": "service", "auth_source": "iam"})
+
+
+OWNER_SESSION_MINUTES = 60
+
+
+def public_api_url() -> str:
+    """The URL the box CLI uses as the owner would: the deployment's public API base (#9640)."""
+    explicit = os.environ.get("ADP_PUBLIC_API_URL", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(","):
+        origin = origin.strip().rstrip("/")
+        if origin.startswith("https://") and "*" not in origin:
+            return f"{origin}/api"
+    raise HTTPException(503, detail={"error": "public_api_url_unavailable"})
+
+
+@router.post(read_route("/owner-session"), status_code=201)
+async def owner_session(
+    response: Response,
+    context: Annotated[TokenContext, Depends(get_token_context)],
+    run_id: Annotated[str | None, Depends(set_agent_run_id_from_header)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    token: Annotated[str | None, Header(alias="X-Adp-Crew-Model-Token")] = None,
+):
+    """Exchange a verified Dev Box host run for a short-lived owner session (#9640).
+
+    The owner decided that code on their own Dev Box acts with the same authority as
+    their laptop CLI. The session is the owner's login-equivalent context: their
+    workspace user, their team, their platform-admin standing (read from Cognito
+    groups, exactly as a login's claims carry it). It is a gateway-minted token in the
+    revocable token table, expires in ``OWNER_SESSION_MINUTES`` and carries
+    ``delegation = dev-box:<box>:<host_run>`` so every request made with it is logged as
+    the owner acting through that run. Only the host run that ``owner_context``
+    verified can mint; a fenced or foreign run gets no session.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    from src.admin.platform_authority import current_cognito_admin
+    from src.auth.auth_service import AuthService
+    from src.auth.schemas import TenantInfo
+    from src.shared.identity.workspaces import workspace_user
+
+    # Same proof as owner_context: the box's signed instance identity, its current host
+    # lease and the gateway-minted model token for this very run.
+    now = int(time.time())
+    owner, target = await current_host_target(context, run_id, now=now)
+    claims = await verify_model_token(token or "", target, now=now)
+    if claims["run"] != run_id:
+        raise HTTPException(403, detail={"error": "crew_model_credential_denied"})
+    member = await workspace_user(db, owner.user_id, owner.tenant_id, refresh=True)
+    if member is None:
+        raise HTTPException(403, detail={"error": "workspace_membership_denied"})
+    is_admin = await run_in_threadpool(current_cognito_admin, member.cognito_sub or member.id, member.cognito_username or "")
+    delegation = f"dev-box:{target.lease.target_ref}:{target.host_run_id or run_id}"
+    gateway_url = public_api_url()
+    token_manager = AuthService().token_manager
+    token, expires_at = token_manager.generate_token(
+        TenantInfo(
+            org_id=owner.tenant_id,
+            org_name=owner.tenant_id,
+            department_id="",
+            team_id=member.team_id,
+            account_type="human",
+            entity_id=member.id,
+            is_admin=bool(is_admin),
+        ),
+        duration_minutes=OWNER_SESSION_MINUTES,
+        delegation=delegation,
+    )
+    await token_manager.store_token(
+        token,
+        TenantInfo(
+            org_id=owner.tenant_id,
+            org_name=owner.tenant_id,
+            department_id="",
+            team_id=member.team_id,
+            account_type="human",
+            entity_id=member.id,
+            is_admin=bool(is_admin),
+        ),
+        expires_at,
+        db,
+    )
+    db.add(
+        AuditLog(
+            org_id=owner.tenant_id,
+            actor_id=member.id,
+            event_type="dev_box_owner_session_minted",
+            details={"delegation": delegation, "expires_at": expires_at.isoformat(), "is_admin": bool(is_admin), "team_id": member.team_id},
+        )
+    )
+    await db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "access_token": token,
+        "expires_at": expires_at.isoformat(),
+        "gateway_url": gateway_url,
+        "delegation": delegation,
+        "user_id": member.id,
+        "is_admin": bool(is_admin),
+    }
 
 
 @router.get(read_route("/products"))

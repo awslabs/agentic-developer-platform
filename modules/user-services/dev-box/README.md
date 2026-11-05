@@ -1020,6 +1020,33 @@ use this account" stops new mints within the hour. Operator setup is the existin
 one for the GitHub OAuth app in Settings → Connections (platform admin registers
 the app's client id and secret; the app's callback is AgentCore's).
 
+### The box CLI acts with the owner's full authority (#9640)
+
+Until #9640 the `adp` CLI on a box (owner shell and Kiro Crew sessions alike) was
+limited to Product/flow reads and inert flow drafts, and saw Products at
+membership scope. The owner decided their own Dev Box must have the same access as
+their laptop CLI, so an agent there can monitor flows and resolve what blocks them.
+
+How it works now: the CLI's host-run binding (the loopback adapter, its secret and
+the current host run) is exchanged through the adapter for an **owner session**:
+`POST /crew/orchestration/owner-session` on the gateway, callable only by the verified
+host run with its current model token. The gateway mints a one-hour token in its
+revocable token table that *is* the owner's login-equivalent context (their workspace
+user, their team, their platform-admin standing read from Cognito groups) and carries
+`delegation = dev-box:<box>:<host_run>`. The CLI caches it under `~/.adp/crew-owner-session.json`
+(0600; refreshed five minutes before expiry or when the run changes) and then calls
+the public API (`gateway_url` from the mint response; `ADP_PUBLIC_API_URL` overrides the
+`CORS_ALLOWED_ORIGINS` default) exactly as the laptop does. Every request made with the
+session is logged with that `delegation`, and the mint itself is audited
+(`dev_box_owner_session_minted`). A fenced or expired host run cannot mint; an
+existing session lasts at most an hour.
+
+Consequences: `adp flow gate approve|reject`, `adp flow budget|retry|node|execution`,
+`adp product create|update|lifecycle|source-*` and `adp product budget set` work on the
+box; `adp product list` shows what the owner sees in the dashboard. Code running as the
+owner or Crew on the box therefore holds the owner's full ADP authority and must be
+trusted accordingly; the earlier read/draft relay remains for older bundles.
+
 ### ADP skills from the Kiro Crew dashboard (#9589)
 
 A dashboard session is not the owner shell. Kiro Crew runs Claude Code and Codex as

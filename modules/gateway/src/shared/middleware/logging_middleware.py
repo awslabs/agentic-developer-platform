@@ -123,7 +123,7 @@ class LoggingMiddleware:
                             team_id=token_context.team_id,
                             department_id=token_context.department_id,
                         )
-                    _log_request_end(request, response_status[0], latency_ms)
+                    _log_request_end(request, response_status[0], latency_ms, delegation=getattr(token_context, "delegation", "") or None)
 
         try:
             await self.app(scope, receive, send_wrapper)
@@ -198,7 +198,7 @@ def _log_request_start(request: Request) -> None:
     logger.info("Request started", extra=extra)
 
 
-def _log_request_end(request: Request, status_code: int, latency_ms: float) -> None:
+def _log_request_end(request: Request, status_code: int, latency_ms: float, *, delegation: str | None = None) -> None:
     extra = {
         "event": "request_end",
         "method": request.method,
@@ -206,6 +206,9 @@ def _log_request_end(request: Request, status_code: int, latency_ms: float) -> N
         "status_code": status_code,
         "latency_ms": round(latency_ms, 2),
     }
+    if delegation:
+        # #9640: the principal is the owner; this names the Dev Box host run acting for them.
+        extra["delegation"] = delegation
     timings = get_timings(request)
     timings_dict = timings.to_dict()
     if timings_dict:

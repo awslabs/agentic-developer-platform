@@ -228,8 +228,9 @@ def execute(args, client):
         if args.budget_verb == "show":
             result = client.request("GET", budget_path)
         else:
-            if any(os.environ.get(key) for key in ("ADP_CREW_TOOLS_URL", "ADP_CREW_TOOLS_TOKEN", "ADP_CREW_RUN_ID", "SIGV4_PROXY_TARGET")):
-                raise common.CliError("Budget set is not available on a Dev Box.", "usage_error", 2)
+            if os.environ.get("SIGV4_PROXY_TARGET"):
+                # An agent run behind the SigV4 proxy is not the owner; a Dev Box owner session is (#9640).
+                raise common.CliError("Budget set is not available to agent runs.", "usage_error", 2)
             if not args.reason.strip():
                 raise common.CliError("--reason must explain the budget change.", "usage_error", 2)
             if len(args.reason) > 500:

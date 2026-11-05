@@ -67,6 +67,13 @@ class TokenContext(BaseModel):
     scope: str = ""
     token_scopes: str = ""
     token_use: str = ""
+    # Issue #9640: who is acting on the principal's behalf when the token was minted
+    # for a delegate instead of presented by the principal's own login. The only
+    # value shape today is ``dev-box:<box_id>:<host_run_id>``: the owner's Dev Box
+    # host run exchanged its verified identity for an owner session. Empty for every
+    # login token. Carried into the request log; it never widens authority (the
+    # context IS the owner's) and nothing may read it as a permission.
+    delegation: str = ""
     # Registry-owned requirement, never accepted from a worker request/header.
     requires_run_identity: bool = False
     requires_host_identity: bool = False

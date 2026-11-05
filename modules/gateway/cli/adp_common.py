@@ -6,10 +6,12 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
+import datetime
 import hashlib
 import importlib.util
 import json
 import os
+import pathlib
 import re
 import stat
 import subprocess
@@ -222,6 +224,71 @@ def access_token():
         raise CliError("Sign in with adp login or adp admin login.", "authentication_required", 2) from None
 
 
+OWNER_SESSION_REFRESH_MARGIN = 300
+
+
+def _owner_gateway_url_ok(url):
+    """The public API over TLS; plain HTTP only to the loopback (local command doubles in tests)."""
+    return isinstance(url, str) and (url.startswith("https://") or url.startswith("http://127.0.0.1:"))
+
+
+
+def owner_session_cache_path():
+    return pathlib.Path(os.environ.get("ADP_HOME") or os.path.expanduser("~")) / ".adp" / "crew-owner-session.json"
+
+
+def owner_session(binding, opener):
+    """The owner's session for this Dev Box host run (#9640): minted by the gateway, cached per home.
+
+    The box's verified host run (adapter URL, its secret, the run id) is exchanged through the
+    adapter for a short-lived gateway token that IS the owner's login context (user, team,
+    platform-admin standing) and names this run as the delegate. The cache is rewritten when the
+    run changes or the token is within five minutes of expiry.
+    """
+    url, secret, run_id = binding
+    path = owner_session_cache_path()
+    now = time.time()
+    try:
+        cached = json.loads(path.read_text())
+        expires = datetime.datetime.fromisoformat(cached["expires_at"].replace("Z", "+00:00")).timestamp()
+        if (cached.get("run_id") == run_id and cached.get("access_token") and _owner_gateway_url_ok(cached.get("gateway_url", ""))
+                and expires - now > OWNER_SESSION_REFRESH_MARGIN):
+            return cached
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    request = urllib.request.Request(
+        url + "/agent/orchestration/owner-session", data=b"{}", method="POST",
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + secret, "X-Agent-RunId": run_id},
+    )
+    try:
+        with opener.open(request, timeout=60) as response:
+            session = json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = json.load(exc).get("detail", {}).get("error", "")
+        except Exception:
+            pass
+        raise CliError(f"The gateway refused an owner session for this Dev Box run ({exc.code} {detail}).", "authentication_required", 2) from None
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise CliError(f"Owner session unavailable: {exc}", "gateway_unavailable", 2) from None
+    if (not isinstance(session, dict) or not isinstance(session.get("access_token"), str)
+            or not isinstance(session.get("gateway_url"), str) or not _owner_gateway_url_ok(session["gateway_url"])
+            or not isinstance(session.get("expires_at"), str)):
+        raise CliError("The gateway returned an unusable owner session.", "gateway_unavailable", 2)
+    session = {"run_id": run_id, "access_token": session["access_token"], "expires_at": session["expires_at"],
+               "gateway_url": session["gateway_url"].rstrip("/"), "delegation": session.get("delegation", "")}
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(session))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        pass  # a cache is a convenience; the session itself is still returned
+    return session
+
+
 class Api:
     def __init__(self):
         self.binding = crew_binding()
@@ -233,34 +300,24 @@ class Api:
         self.last_etag = None
         if not path.startswith("/") or path.startswith("//"):
             raise CliError("Invalid ADP API path.")
-        if self.binding:
-            route = path.split("?", 1)[0]
-            permitted = (method == "GET" and (route in {"/v1/products", "/github/status", "/orchestration/flows"}
-                          or re.fullmatch(r"/v1/products/[^/]+/projects/[^/]+(?:/sources)?", route)
-                          or re.fullmatch(r"/v1/projects/[^/]+/budget", route)
-                          or re.fullmatch(r"/orchestration/flows/[^/]+(?:/plans|/decisions)?", route))) or (
-                method == "POST" and route in {"/orchestration/flows/drafts", "/orchestration/flows/drafts/preview"})
-            if not permitted:
-                raise CliError("This route is not available on a Dev Box; use the laptop CLI or dashboard.", "usage_error", 2)
-            if token or not authenticated or extra_headers:
-                raise CliError("Crew requests cannot override their run identity.", "usage_error", 2)
-            if path.startswith("/v1/products"):
-                path = "/products" + path[len("/v1/products"):]
-            elif path.startswith("/v1/projects/"):
-                # Project budget read (#9522): the adapter relays /agent/orchestration/* verbatim.
-                path = "/agent/orchestration/projects/" + path[len("/v1/projects/"):]
-            elif path.startswith("/orchestration/"):
-                path = "/agent" + path
+        base = self.base
         headers = {"Content-Type": "application/json"}
         if self.binding:
-            headers["Authorization"] = "Bearer " + self.binding[1]
-            headers["X-Agent-RunId"] = self.binding[2]
+            # #9640: a Dev Box acts with the owner's full authority. The verified host run is
+            # exchanged (once per hour, cached under the home) for the owner's session, and
+            # every route then goes to the public API exactly as the laptop CLI sends it.
+            if token:
+                raise CliError("Crew requests cannot override their run identity.", "usage_error", 2)
+            session = owner_session(self.binding, self.opener)
+            base = session["gateway_url"]
+            if authenticated:
+                headers["Authorization"] = "Bearer " + session["access_token"]
         elif authenticated:
             headers["Authorization"] = "Bearer " + (token or access_token())
         if extra_headers:
             headers.update(extra_headers)
         request = urllib.request.Request(
-            self.base + path, data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method
+            base + path, data=json.dumps(body).encode() if body is not None else None, headers=headers, method=method
         )
         try:
             with self.opener.open(request, timeout=timeout) as response:
