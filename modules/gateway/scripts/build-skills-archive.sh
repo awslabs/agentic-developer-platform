@@ -41,7 +41,9 @@ for skill in manifest["skills"]:
             shutil.copyfile(path, target_file)
 shared = source / "_shared"
 if shared.is_dir():
-    shutil.copytree(shared, target / "_shared", symlinks=True)
+    # Same exclusions as the skills: a test run that imported a _shared script leaves
+    # __pycache__ behind, and that must never ship (CI shard order made it visible).
+    shutil.copytree(shared, target / "_shared", symlinks=True, ignore=shutil.ignore_patterns("tests", "__pycache__"))
 # The skills tell the agent to read the canonical issue-authoring guide and
 # templates from _shared/authoring/; pack them from the rules tree beside skills.
 AUTHORING = (
@@ -111,6 +113,8 @@ for skill in manifest["skills"]:
 shared = source / "_shared"
 if shared.is_dir():
     for path in sorted(shared.rglob("*")):
+        if "tests" in path.relative_to(shared).parts or "__pycache__" in path.relative_to(shared).parts:
+            continue
         if path.is_symlink():
             raise SystemExit("symlinks cannot be packaged as skills")
         if path.is_file():

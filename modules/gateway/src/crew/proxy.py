@@ -192,6 +192,9 @@ async def active_crew_target(
         raise HTTPException(409, detail={"error": "lease_fenced"}, headers={"Cache-Control": "no-store"}) from None
     if target.lease.tenant_id != owner.tenant_id or target.lease.user_id != owner.user_id:
         raise HTTPException(404, detail={"error": "crew_target_missing"}, headers={"Cache-Control": "no-store"})
+    if target.health == "starting" and target.lease.expires_at > now:
+        # #9619: the machine is running and enrolled; Kiro Crew on it is not answering yet.
+        raise HTTPException(409, detail={"error": "crew_starting"}, headers={"Cache-Control": "no-store"})
     if target.health != "ready" or target.lease.expires_at <= now:
         raise HTTPException(409, detail={"error": "lease_fenced"}, headers={"Cache-Control": "no-store"})
     return target

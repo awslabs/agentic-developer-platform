@@ -258,6 +258,32 @@ it('a fenced lease after a restart is awaited, never enrolled again: the control
   expect(replace).toHaveBeenCalledOnce();
 }, 10000);
 
+it('a 409 crew_starting is awaited like a fenced lease and named as Crew starting (#9619)', async () => {
+  // The controller activated the host; Kiro Crew on the box is not answering yet. The page keeps
+  // polling (never enrolls, never fails) and hands off once the target says ready.
+  const activeBox = { ...box, host_binding: 'active', host_readiness_refusal: null };
+  items = [activeBox];
+  let polls = 0;
+  vi.mocked(apiClient.get).mockImplementation(async endpoint => {
+    if (endpoint === '/cloud-desktops') return { contract_version: 1, items };
+    if (endpoint === '/cloud-desktops/owned') return activeBox;
+    if (endpoint === '/cloud-desktops/owned/resources') return { contract_version: 1, items: [] };
+    if (endpoint === '/crew/target') { polls += 1; if (polls < 3) throw { status: 409, detail: { error: 'crew_starting' } }; return ready; }
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  });
+  vi.mocked(apiClient.request).mockResolvedValue({ desktop_id: 'owned', operation_id: null, status: 'succeeded', progress: 'last_observed_running' });
+  vi.mocked(resolveCrewDashboardDestination).mockResolvedValue('https://crew.example.test/?token=test');
+
+  const { result } = renderHook(() => useDevBox());
+  await act(async () => { await result.current.openBox(HANDOFF); });
+  expect(enrollCrewHost).not.toHaveBeenCalled();
+  expect(result.current.failure).toBeNull();
+  expect(result.current.crewTarget).toBe('ready');
+  expect(replace).toHaveBeenCalledOnce();
+  // Two "starting" answers were waited through before the target said ready.
+  expect(polls).toBeGreaterThanOrEqual(3);
+}, 10000);
+
 it('enrolls from the browser only a generation nobody approved yet', () => {
   expect(needsBrowserEnrollment({ host_binding: 'none' }, 'crew_target_missing')).toBe(true);
   expect(needsBrowserEnrollment({ host_binding: 'none' }, 'lease_fenced')).toBe(true);

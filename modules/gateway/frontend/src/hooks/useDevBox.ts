@@ -317,6 +317,7 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
   const [loading, setLoading] = useState(autoLoad);
   const request = useRef<AbortController | null>(null);
   const mounted = useRef(true);
+  const crewStarting = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -375,6 +376,9 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
       }
       const named = crewTargetError(error);
       if (!named) throw error;
+      // #9619: a 409 crew_starting is the controller saying "machine up, Crew not answering yet";
+      // it is waited on like a fenced lease but named as starting while it lasts.
+      crewStarting.current = detailError(error) === 'crew_starting';
       if (mounted.current) setCrewTarget(named);
       return named;
     }
@@ -458,7 +462,9 @@ export function useDevBox({ autoLoad = false }: { autoLoad?: boolean } = {}) {
           mark('enrolling_host');
           mark('starting_crew');
           setPhase(target === 'lease_fenced'
-            ? `Machine running; ${hostReadinessSentence(latest) ?? CREW_TARGET_SENTENCE.lease_fenced}`
+            ? (crewStarting.current
+              ? 'Machine running; Kiro Crew is starting on the box…'
+              : `Machine running; ${hostReadinessSentence(latest) ?? CREW_TARGET_SENTENCE.lease_fenced}`)
             : 'Host enrolled; waiting for Crew to start…');
         }
       } else setPhase(`Machine ${latest.status}; Crew readiness not verified.`);

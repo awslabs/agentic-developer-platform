@@ -181,6 +181,28 @@ def test_shipped_skills_archive_includes_scripts_templates_and_license(tmp_path)
         assert not any("/tests/" in name or "__pycache__" in name for name in names)
 
 
+def test_shared_tree_never_ships_caches_or_tests(tmp_path):
+    """A test that imported a _shared script leaves __pycache__ behind; the archive must skip it."""
+    source = tmp_path / "source"
+    (source / "adp-flow" / "agents").mkdir(parents=True)
+    (source / "MANIFEST.json").write_text(
+        json.dumps({"schema_version": 1, "skills": [{"name": "adp-flow", "clients": ["codex"], "invocation": "adp flow"}]})
+    )
+    (source / "adp-flow/SKILL.md").write_text("# flow\n")
+    (source / "adp-flow/agents/openai.yaml").write_text("interface: {}\n")
+    (source / "_shared" / "__pycache__").mkdir(parents=True)
+    (source / "_shared" / "tests").mkdir()
+    (source / "_shared/check_proposal.py").write_text("print('ok')\n")
+    (source / "_shared/__pycache__/check_proposal.cpython-312.pyc").write_bytes(b"\x00")
+    (source / "_shared/tests/test_check.py").write_text("def test(): pass\n")
+    result = build(source, tmp_path / "output")
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(tmp_path / "output/adp-skills.tar.gz") as archive:
+        names = set(archive.getnames())
+    assert "_shared/check_proposal.py" in names
+    assert not any("__pycache__" in name or "/tests/" in name for name in names), sorted(names)
+
+
 def test_archive_packs_authoring_guide_and_templates_beside_shared(tmp_path):
     """An installed client must find the issue-authoring guide and templates in _shared/authoring/.
 
