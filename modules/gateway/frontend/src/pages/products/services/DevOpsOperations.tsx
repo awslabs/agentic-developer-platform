@@ -22,6 +22,7 @@ export interface DevOpsOperationSections {
   setup: ReactNode;
   capabilities: ReactNode;
   nativeConsent?: ReactNode;
+  nativeAccess?: ReactNode;
   runs: ReactNode;
   results: ReactNode;
 }
@@ -569,21 +570,26 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     }
   }
 
+  // The list can display saved workspace identity without claiming fresh provider readiness.
+  const workspaces = bindings.filter(item => item.configuration_id === configuration.value.configuration_id
+    && !['cleaned', 'cleanup_pending', 'unlinked'].includes(item.state));
+  const savedWorkspace = detail?.value ?? (workspaces.length === 1 ? workspaces[0] : null);
   const nativeAccess = <aside className="devops-native-access" aria-label="AWS DevOps Agent sign-in">
-    <div className="devops-panel-heading"><div><h3>AWS DevOps Agent</h3><p>Open the agent’s own application using your ADP sign-in.</p></div>
+    <div className="devops-panel-heading"><div><h4>Open DevOps workspace</h4><p>Open the agent’s own application using your ADP sign-in.</p></div>
       <button className="product-primary" type="button" disabled={!ready('native_ui') || busy} onClick={() => void launch()}>Open AWS DevOps Agent</button></div>
-    {!detail && <label>DevOps Agent connection <select value={bindingId} disabled={loading || busy || Boolean(uncertain)} onChange={event => void inspectBinding(event.target.value)}>
-      <option value="">Choose a saved DevOps connection</option>{bindings.map((item, index) => <option key={item.binding_id} value={item.binding_id}>Connection {index + 1} · {item.provider_identity?.region ?? 'saved environment'} · {item.state}</option>)}</select></label>}
+    {workspaces.length === 1 && <button type="button" disabled={loading || busy || Boolean(uncertain)} onClick={() => void inspectBinding(workspaces[0].binding_id)}>Review workspace access</button>}
+    {!detail && workspaces.length > 1 && <label>DevOps workspace <select value={bindingId} disabled={loading || busy || Boolean(uncertain)} onChange={event => void inspectBinding(event.target.value)}>
+      <option value="">Choose a saved DevOps workspace</option>{workspaces.map((item, index) => <option key={item.binding_id} value={item.binding_id}>Workspace {index + 1} · {item.provider_identity?.region ?? 'saved environment'} · {item.state}</option>)}</select></label>}
     <div className="devops-actions"><button type="button" disabled={!detail || busy || checkingNative || readbackFailed || Boolean(uncertain)} onClick={() => void checkNative()}>{checkingNative ? 'Checking access…' : 'Check native UI access'}</button>
-      <p className="product-muted">{ready('native_ui') ? 'SSO access confirmed. Opening rechecks your ADP session and permission for this space.' : 'Select the connection and check access. First-time SSO setup requires an enabled AWS operator app and a separate owner grant.'}</p></div>
-    {nativeError && <p role="alert">{nativeError} <a href="#l5-devops-setup">Review AWS connection and access</a>.</p>}
+      <p className="product-muted">{ready('native_ui') ? 'SSO access confirmed. Opening rechecks your ADP session and permission for this space.' : settings.devops.browser_launch_policy === 'disabled' ? 'Workspace sign-in is not configured. A platform administrator must enable the AWS operator app and scoped SSO roles; the Product owner then grants sign-in access.' : 'Review this workspace and check access before opening it with your ADP sign-in.'}</p></div>
+    {nativeError && <p role="alert">{nativeError} <a href="#l5-devops-setup">Review DevOps workspace access</a>.</p>}
     {issuedLaunchUrl && <button type="button" onClick={() => { if (evidence && Date.parse(evidence.expires_at) > Date.now() && Date.parse(issuedLaunchUrl.expiresAt) > Date.now()) window.open(issuedLaunchUrl.url, '_blank', 'noopener,noreferrer'); else setNativeError('The issued SSO launch expired. Review access again.'); }}>Continue with issued SSO launch</button>}
   </aside>;
   const status = <>
     {loading && <p role="status">Loading DevOps bindings, runs and results…</p>}
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
-    {nativeAccess}
+    {!children && nativeAccess}
     <div className="devops-status-toolbar"><button type="button" onClick={() => void refresh()} className="product-text-button" disabled={loading || busy}>Refresh status</button></div>
   </>;
   const retryReceipt = (kind: 'binding' | 'run') => uncertain?.kind === kind && !uncertain.observationChallenge && <button type="button" disabled={busy || (kind === 'binding' && (staleBindingReceipt
@@ -592,9 +598,15 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     void (pending.kind === 'binding' ? startBinding(pending.request as BindingRequest, pending.receipt, true) : startRun(pending.request as DevOpsRunInput, pending.receipt, true));
   }}>Retry original receipt</button>;
   const setup = <>
-    <h3>DevOps connection</h3>
-    <details className="devops-connection-setup" open={!bindings.length}>
-    <summary>{bindings.length ? 'Space setup options' : 'Connect a DevOps space'}</summary>
+    <div className="devops-panel-heading"><div><h3>DevOps workspace</h3><p>The AWS DevOps Agent space linked to this Product. Use your ADP sign-in when workspace access is enabled.</p></div></div>
+    {savedWorkspace && <dl className="devops-saved-settings" aria-label="Saved DevOps workspace">
+      <div><dt>Workspace ID</dt><dd>{savedWorkspace.native_resource_ref?.record_id ?? 'Not assigned yet'}<small>{savedWorkspace.ownership === 'adp_created' ? 'Created by ADP' : 'Linked to ADP'}</small></dd></div>
+      <div><dt>AWS account and region</dt><dd>{savedWorkspace.provider_identity?.account_id ?? 'Not reported'}<small>{savedWorkspace.provider_identity?.region ?? settings.devops.region}</small></dd></div>
+      <div><dt>Saved workspace status</dt><dd><DevOpsBadge value={savedWorkspace.state} /><small>Current run and sign-in access are checked separately.</small></dd></div>
+    </dl>}
+    <div className="devops-connection-setup">
+    {!settings.enabled && <>
+    <h4>Connect a DevOps workspace</h4>
     <p>Save an Investigation setup draft, then review its owner consent before creating or linking the space. Provider setup can incur costs.</p>
     {setupTarget?.action === 'link' && <p>Saved existing space: {setupTarget.native_resource_ref.record_id}; hosting connection: {setupTarget.native_resource_ref.source_connection_id}. Adoption reads and links this space, preserving customer ownership. It does not create a replacement space.</p>}
     {!setupDraft && <p role="status">Space setup is unavailable for this saved selection. Prepare the disabled Investigation setup draft described above, including an exact space ID and hosting connection for adoption. Existing bindings remain available for inspection.</p>}
@@ -605,12 +617,13 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       <li>Grant execution consent for the new configuration revision, then refresh configuration and binding readback here.</li></ol>
       <p>Use Owner consent above for setup and execution grants, and Verify resources and activate Investigation below for resource consent and activation. Setup consent does not authorize investigations or native UI access.</p>
     </details>
-    <p>{bindings.length ? `${bindings.length} bindings` : 'No DevOps bindings. Review the saved configuration and owner consent before setup.'}</p>
+    </>}
+    <p>{workspaces.length ? `${workspaces.length} saved workspace${workspaces.length === 1 ? '' : 's'}` : 'No DevOps workspace is linked to this configuration. Review the saved configuration and owner consent before setup.'}</p>
     {setupStorageError && setupDraft && <p role="alert">{setupStorageError}</p>}
     <button type="button" disabled={busy || !setupStorageKey} onClick={readRetainedSetup}>Read retained setup receipt</button>
-    <button type="button" disabled={loading || readbackFailed || busy || Boolean(uncertain) || !setupDraft || setupBlocked} onClick={() => {
+    {!settings.enabled && <button type="button" disabled={loading || readbackFailed || busy || Boolean(uncertain) || !setupDraft || setupBlocked} onClick={() => {
       if (setupTarget) void startBinding({ ...setupTarget, configuration_revision: configuration.value.revision });
-    }}>{settings.devops?.space_mode === 'adopt' ? 'Link existing DevOps space' : 'Create provider binding'}</button>
+    }}>{settings.devops?.space_mode === 'adopt' ? 'Link existing DevOps space' : 'Create provider binding'}</button>}
     {setupReceipt && <div aria-label="Original binding request">
       <p>Original setup receipt: {setupReceipt.key}. Action: {setupReceipt.request.action}; saved configuration revision: {setupReceipt.request.configuration_revision}; receipt: {setupReceipt.state}.</p>
       {setupReceipt.request.native_resource_ref && <p>Original existing space: {setupReceipt.request.native_resource_ref.record_id}.</p>}
@@ -623,11 +636,11 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       {staleBindingReceipt && <p>The saved configuration or space changed. Replay is blocked. Reconcile the original operation with this receipt before granting consent or requesting setup for another selection.</p>}
     </div>}
     {retryReceipt('binding')}
-    </details>
+    </div>
     {operation && <div>Binding operation {operation.operation_id}: {operation.state}. {operation.gaps.join(', ')}
       <button type="button" disabled={busy} onClick={() => void inspectSetupOperation()}>Check operation</button>
     </div>}
-    <label>Existing DevOps bindings <select value={bindingId} disabled={busy} onChange={event => void inspectBinding(event.target.value)}><option value="">Select a binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} ({item.state})</option>)}</select></label>
+    {workspaces.length > 1 && <label>Saved DevOps workspace <select value={bindingId} disabled={busy} onChange={event => void inspectBinding(event.target.value)}><option value="">Select workspace to inspect access</option>{workspaces.map((item, index) => <option key={item.binding_id} value={item.binding_id}>Workspace {index + 1} · {item.provider_identity?.region ?? settings.devops.region} · {item.state}</option>)}</select></label>}
     {detail && <div>
       <p>Binding {detail.value.binding_id}: {detail.value.state}; ownership: {detail.value.ownership}; generation {detail.value.generation}.</p>
       <p>Binding gaps: {detail.value.gaps.join(', ') || 'none reported'}</p>
@@ -732,7 +745,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   </>;
   const nativeConsent = detail && <DevOpsNativeConsent key={`${configuration.value.configuration_id}:${configuration.value.revision}:${configuration.value.hash}:${detail.value.binding_id}:${detail.value.revision}`}
         productId={productId} projectId={projectId} configuration={configuration} binding={detail} disabled={busy || readbackFailed} onChange={invalidateNative} />;
-  const sections = { status, setup, capabilities, nativeConsent, runs: runControls, results: resultReadback };
+  const sections = { status, setup, capabilities, nativeConsent, nativeAccess, runs: runControls, results: resultReadback };
   if (children) return children(sections);
   return <section aria-label="DevOps operations" className="devops-workspace devops-panel space-y-4">
     <h2>DevOps operations</h2>

@@ -61,6 +61,30 @@ describe('DevOps operations', () => {
 
   afterEach(() => { vi.useRealTimers(); });
 
+  it('displays the saved workspace before an access check and never opens it automatically', async () => {
+    vi.mocked(listDevOpsBindings).mockResolvedValue({ items: [{ ...binding,
+      native_resource_ref: { ...reference, record_type: 'agent_space', record_id: 'workspace-example' },
+      provider_identity: { account_id: '111122223333', region: 'us-east-1' },
+    }] } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    expect(await screen.findByText('workspace-example', { exact: false })).toBeVisible();
+    expect(screen.getByText(/Workspace sign-in is not configured/)).toBeVisible();
+    expect(screen.queryByRole('combobox', { name: 'Saved DevOps workspace' })).not.toBeInTheDocument();
+    expect(getDevOpsBinding).not.toHaveBeenCalled();
+    expect(checkNativeEligibility).not.toHaveBeenCalled();
+    expect(launchDevOpsBrowser).not.toHaveBeenCalled();
+  });
+
+  it('does not display a workspace from another configuration in the same project', async () => {
+    vi.mocked(listDevOpsBindings).mockResolvedValue({ items: [{ ...binding, configuration_id: 'other-configuration',
+      native_resource_ref: { ...reference, record_id: 'other-workspace' },
+    }] } as never);
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    await screen.findByRole('listitem', { name: /Run run-one: admitted/ });
+    expect(screen.queryByText('other-workspace')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review workspace access' })).not.toBeInTheDocument();
+  });
+
   it('shows the recovery action and collects the existing expired investigation without a new run', async () => {
     const expired = { ...run, state: 'expired', native_job_ref: reference, input: { capability: 'investigation' },
       monitoring: { state: 'degraded', last_poll_error: { code: 'observation_expired', message: 'Report collection timed out.', action: 'Collect the existing report.' } } };
@@ -128,8 +152,7 @@ describe('DevOps operations', () => {
   });
 
   async function selectBinding(check = true) {
-    const option = await screen.findByRole('option', { name: 'binding-one (ready)' });
-    await userEvent.selectOptions(screen.getByLabelText('Existing DevOps bindings'), option);
+    await userEvent.click(await screen.findByRole('button', { name: 'Review workspace access' }));
     await screen.findByText(/Binding binding-one: ready/);
     await screen.findByText(/Native-origin events: 1/);
     if (check) await userEvent.click(screen.getByRole('button', { name: 'Check Investigation readiness' }));
@@ -455,7 +478,7 @@ describe('DevOps operations', () => {
     vi.mocked(startDevOpsBindingOperation).mockRejectedValueOnce({ status: 403, detail: { code: 'delegation_denied' } });
     const onAccessDenied = vi.fn();
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={setupConfiguration} onAccessDenied={onAccessDenied} />);
-    await screen.findByText(/1 bindings/);
+    await screen.findByText(/1 saved workspace/);
     expect(screen.getByRole('button', { name: 'Create provider binding' })).toBeEnabled();
     await userEvent.click(screen.getByRole('button', { name: 'Create provider binding' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('current owner authorization for this exact saved configuration');
@@ -467,8 +490,8 @@ describe('DevOps operations', () => {
   it('does not request new-space setup for an active configuration or a draft with enabled integrations', async () => {
     const current = setupConfiguration as unknown as { value: { settings: { devops: object } }; etag: string };
     const view = render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={{ ...current, value: { ...current.value, settings: { ...current.value.settings, enabled: true } } } as never} onAccessDenied={vi.fn()} />);
-    await screen.findByText(/1 bindings/);
-    expect(screen.getByRole('button', { name: 'Create provider binding' })).toBeDisabled();
+    await screen.findByText(/1 saved workspace/);
+    expect(screen.queryByRole('button', { name: 'Create provider binding' })).not.toBeInTheDocument();
     view.rerender(<DevOpsOperations productId="product-one" projectId="project-one" configuration={{ ...current, value: { ...current.value, settings: { ...current.value.settings, devops: { ...current.value.settings.devops, integrations: [{ kind: 'cloudwatch' }] } } } } as never} onAccessDenied={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Create provider binding' })).toBeDisabled();
     expect(startDevOpsBindingOperation).not.toHaveBeenCalled();
@@ -477,7 +500,7 @@ describe('DevOps operations', () => {
   it('replays the same receipt after an uncertain binding create, not a second paid request', async () => {
     vi.mocked(startDevOpsBindingOperation).mockRejectedValueOnce(new Error('Connection lost'));
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={setupConfiguration} onAccessDenied={vi.fn()} />);
-    await screen.findByText(/1 bindings/);
+    await screen.findByText(/1 saved workspace/);
     await userEvent.click(screen.getByRole('button', { name: 'Create provider binding' }));
     const original = vi.mocked(startDevOpsBindingOperation).mock.calls[0];
     await userEvent.click(await screen.findByRole('button', { name: 'Retry original receipt' }));
@@ -491,7 +514,7 @@ describe('DevOps operations', () => {
     vi.mocked(listDevOpsRuns).mockRejectedValueOnce({ status: 503 });
     await userEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('readback is unavailable');
-    expect(screen.getByRole('button', { name: 'Create provider binding' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Create provider binding' })).not.toBeInTheDocument();
     expect(screen.queryByRole('listitem', { name: /Result result-one: partial/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Binding binding-one: ready/)).not.toBeInTheDocument();
     expect(submitDevOpsRun).not.toHaveBeenCalled();

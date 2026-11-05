@@ -110,7 +110,7 @@ describe('DevOps existing-space setup journey', () => {
 
   it.each(['', 'space/with/path', ' space ', 'a'.repeat(129)])('blocks invalid saved adoption ID %s', async id => {
     render(journey({ ...saved, settings: { ...saved.settings, devops: { ...saved.settings.devops, existing_space_id: id } } }));
-    await screen.findByText(/No DevOps bindings/);
+    await screen.findByText(/No DevOps workspace is linked/);
     expect(screen.getByRole('button', { name: 'Link existing DevOps space' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Read owner consent' }));
     expect(await screen.findByRole('option', { name: /Link the saved existing DevOps space/ })).toBeDisabled();
@@ -121,7 +121,7 @@ describe('DevOps existing-space setup journey', () => {
     render(journey({ ...saved, settings: { ...saved.settings, devops: { ...saved.settings.devops,
       hosting_connection_ref: { ...saved.settings.devops.hosting_connection_ref, project_id: 'another-project' },
     } } }));
-    await screen.findByText(/No DevOps bindings/);
+    await screen.findByText(/No DevOps workspace is linked/);
     expect(screen.getByRole('button', { name: 'Link existing DevOps space' })).toBeDisabled();
   });
 
@@ -246,7 +246,7 @@ describe('DevOps existing-space setup journey', () => {
     const view = render(journey()); await dispatch(); await screen.findByRole('button', { name: 'Retry original receipt' });
     view.unmount(); render(journey({ ...saved, revision: saved.revision + 1, hash: 'c'.repeat(64),
       settings: { ...saved.settings, devops: { ...saved.settings.devops, existing_space_id: 'changed-space' } } }));
-    await screen.findByText(/No DevOps bindings/);
+    await screen.findByText(/No DevOps workspace is linked/);
     expect(screen.getByLabelText('Original binding request')).toHaveTextContent('saved-space');
     expect(screen.getByLabelText('Original binding request')).toHaveTextContent('Replay is blocked');
     expect(screen.getByRole('button', { name: 'Retry original receipt' })).toBeDisabled();
@@ -268,7 +268,7 @@ describe('DevOps existing-space setup journey', () => {
   it('blocks new setup when its stored receipt is malformed instead of discarding it', async () => {
     const storageKey = devOpsSetupStorageKey(saved, 'product', 'project')!;
     sessionStorage.setItem(storageKey, '{');
-    render(journey()); await screen.findByText(/No DevOps bindings/);
+    render(journey()); await screen.findByText(/No DevOps workspace is linked/);
     expect(screen.getByRole('alert')).toHaveTextContent('malformed');
     expect(screen.getByRole('button', { name: 'Link existing DevOps space' })).toBeDisabled();
     expect(operationsApi.startDevOpsBindingOperation).not.toHaveBeenCalled();
@@ -289,7 +289,7 @@ describe('DevOps existing-space setup journey', () => {
 
   it('blocks setup when the original receipt cannot be read from storage', async () => {
     vi.spyOn(sessionStorage, 'getItem').mockImplementation(() => { throw new Error('Storage unavailable'); });
-    render(journey()); await screen.findByText(/No DevOps bindings/);
+    render(journey()); await screen.findByText(/No DevOps workspace is linked/);
     expect(screen.getByRole('button', { name: 'Link existing DevOps space' })).toBeDisabled();
     expect(screen.getByRole('alert')).toHaveTextContent('could not be read');
     expect(operationsApi.startDevOpsBindingOperation).not.toHaveBeenCalled();
@@ -312,7 +312,7 @@ describe('DevOps existing-space setup journey', () => {
     const view = render(journey()); await dispatch(); await screen.findByRole('button', { name: 'Retry original receipt' });
     const original = sessionStorage.getItem(devOpsSetupStorageKey(saved, 'product', 'project')!);
     view.unmount(); render(journey({ ...saved, scope: { ...saved.scope, owner_id: 'new-owner' } }));
-    await screen.findByText(/No DevOps bindings/);
+    await screen.findByText(/No DevOps workspace is linked/);
     expect(screen.queryByLabelText('Original binding request')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry original receipt' })).not.toBeInTheDocument();
     expect(sessionStorage.getItem(devOpsSetupStorageKey(saved, 'product', 'project')!)).toBe(original);

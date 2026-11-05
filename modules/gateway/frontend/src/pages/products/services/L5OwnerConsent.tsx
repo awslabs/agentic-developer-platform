@@ -1,5 +1,5 @@
 import { ServiceDisclosure } from './L5ServiceJourney';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { productReceipt } from '@/services/products';
 import type { Versioned } from '@/services/l5Services';
 import {
@@ -35,20 +35,25 @@ function ScopeDetails({ scope }: { scope: ConsentScope }) {
   </div>;
 }
 
+function ConsentSection({ service, children }: { service: ConsentService; children: ReactNode }) {
+  return service === 'devops' ? <div className="devops-setup-fields"><h4>Owner consent</h4>{children}</div>
+    : <ServiceDisclosure title="Owner consent" hint="Review access, scope and expiry">{children}</ServiceDisclosure>;
+}
+
 export default function L5OwnerConsent(props: Props) {
   const configuration = props.configuration;
   return <section aria-label="Owner consent" className="space-y-3" onKeyDown={event => {
     // This panel can live inside a configuration form. Enter in consent inputs must not save that form.
     if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
   }}>
-    <ServiceDisclosure title="Owner consent" hint="Review access, scope and expiry">
+    <ConsentSection service={props.service}>
     <p>Only the current Product and configuration owner can grant consent. Review the saved scope and choose an expiry; consent is never renewed automatically.</p>
     {configuration && configuration.scope.product_id === props.productId && configuration.scope.project_id === props.projectId
       ? <ConsentPanel {...props} configuration={configuration}
           key={[props.service, configuration.scope.tenant_id, props.productId, props.projectId, configuration.configuration_id,
             configuration.scope.owner_id, configuration.revision, configuration.hash].join(':')} />
       : <p>Save and load a service configuration before reviewing consent.</p>}
-    </ServiceDisclosure>
+    </ConsentSection>
   </section>;
 }
 
@@ -231,7 +236,7 @@ function ConsentPanel({ service, productId, projectId, configuration, disabled =
     <button type="button" disabled={blocked} onClick={() => void readConsent()}>Read owner consent</button>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     {!configuration.settings.enabled && <p>Execution consent requires an enabled saved configuration. Complete its prerequisites and explicitly enable it before granting execution consent.</p>}
-    {service === 'devops' && <>
+    {service === 'devops' && !configuration.settings.enabled && <>
       <p>Setup consent requires a saved disabled Investigation draft with integrations, triggers, prevention and native actions disabled. Select either creation of one new space or adoption of the exact saved existing space. It permits one setup operation, without investigation or native UI authority.</p>
       {setupTarget?.action === 'link' && <p>Saved adoption target: {setupTarget.native_resource_ref.record_id}. Consent permits reading and linking this space through its saved hosting connection. The space remains customer-owned.</p>}
       {!setupEligible && <p>This saved configuration does not match an eligible creation or adoption setup selection.</p>}

@@ -31,8 +31,8 @@ export default function DevOpsActivationSetup(props: Props) {
   return <section aria-label="Investigation activation setup" className="space-y-3" onKeyDown={event => {
     if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
   }}>
-    <h3>Verify resources and activate Investigation</h3>
-    <p>Complete these steps after creating the DevOps space. They use the saved configuration; local setup edits are excluded.</p>
+    <h4>{config.settings.enabled ? "Workload setup saved" : "Verify resources and activate Investigation"}</h4>
+    <p>{config.settings.enabled ? "The workload and logs above are saved for investigations. Current run access is checked in Runs & schedules." : "Complete these steps after creating the DevOps workspace. They use the saved configuration; local setup edits are excluded."}</p>
     <ActivationPanel {...props} key={[config.scope.tenant_id, props.productId, props.projectId, config.configuration_id, config.scope.owner_id].join(':')} />
   </section>;
 }
@@ -326,12 +326,12 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const changeSelection = () => { setPreview(null); setConsentReviewed(false); setBinding(null); setResources(null); setPolicy(null); setActivation(null); };
   const changeLimits = () => { setActivation(null); setActivationReviewed(false); };
   return <div className="space-y-3">
-    <p>Verify the workload, activate investigations, then review execution consent in Owner consent.</p>
-    {!setupEligible && <p>Resource setup requires a saved disabled Investigation draft, one account and environment, a created or adopted space matching that saved selection, and native automation disabled.</p>}
+    {!config.settings.enabled && <p>Verify the workload, activate investigations, then review execution consent in Owner consent.</p>}
+    {!setupEligible && !config.settings.enabled && <p>Resource setup requires a saved disabled Investigation draft, one account and environment, a created or adopted space matching that saved selection, and native automation disabled.</p>}
     {!owner?.trim() && <p>Reload the configuration with its owner identity before making setup requests.</p>}
     <button type="button" disabled={blocked} onClick={() => void readSetup()}>Read resource setup and recover receipts</button>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-    {readBack && !accessDenied && <>
+    {readBack && !accessDenied && (!config.settings.enabled || pending) && <>
       <label className="block">Resource verification binding <select value={bindingId} disabled={blocked || pending} onChange={event => { setBindingId(event.target.value); changeSelection(); }}>
         <option value="">Choose the created or adopted binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} — {item.state}</option>)}
       </select></label>
@@ -362,7 +362,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
         {journal.check.operation.gaps.map(code => <p key={code}>{investigationGapAction(code)} <small>({code})</small></p>)}
         <button type="button" disabled={blocked} onClick={() => void readOperation()}>Read original resource verification</button></>}
     </div>}
-    {readBack && !accessDenied && <button type="button" disabled={blocked || pending || !setupEligible} onClick={() => void readResources()}>Read verified workload references</button>}
+    {readBack && !accessDenied && (!config.settings.enabled || pending) && <button type="button" disabled={blocked || pending || !setupEligible} onClick={() => void readResources()}>Read verified workload references</button>}
     {resources && policy && <div>
       <details><summary>Verified workload and access policy</summary><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify({ ...resources, policy_ref: policy.policy_ref, expires_at: policy.document.resource_observation.expires_at }, null, 2)}</pre></details>
       <fieldset disabled={blocked || pending}><legend>Investigation settings</legend>

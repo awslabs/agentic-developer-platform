@@ -76,8 +76,8 @@ export default function DevOpsNativeConsent({ productId, projectId, configuratio
     } catch (error) { if (alive.current) { setGrants(null); setMessage(`${nativeAccessError(error)} Read current native UI grants to confirm revocation.`); } }
     finally { if (alive.current) setBusy(false); }
   }
-  return <details onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault(); }}>
-    <summary>Native UI owner consent</summary>
+  return <section className="devops-setup-fields" aria-label="Workspace sign-in access" onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault(); }}>
+    <h4>Workspace sign-in access</h4>
     <p>The Product owner can allow sign-in to this DevOps space for a chosen time. This access is separate from permission to run investigations.</p>
     {(!launcher || !operator) && <div className="devops-next-step"><strong>One-time SSO setup needed</strong><p>A platform administrator must enable the operator app for this space and provide its separate launcher and operator roles. Add those roles below, then review and grant sign-in access.</p></div>}
     <details><summary>Session permissions and expiry</summary>
@@ -86,8 +86,9 @@ export default function DevOpsNativeConsent({ productId, projectId, configuratio
     <button type="button" disabled={disabled || busy} onClick={() => void read()}>Read native UI grants</button>
     {grants?.map(grant => <p key={grant.delegation_id}>Native UI grant {grant.delegation_id}: {grant.active ? 'active' : 'inactive'}; expires {grant.expires_at}.
       <button type="button" disabled={disabled || busy || Boolean(grant.revoked_at)} onClick={() => void revoke(grant)}>Revoke native UI grant</button></p>)}
-    <label>Native UI launcher role ARN <input value={launcher} disabled={disabled || busy || Boolean(pending)} onChange={event => { setLauncher(event.target.value); edit(); }} /></label>
-    <label>Native UI operator role ARN <input value={operator} disabled={disabled || busy || Boolean(pending)} onChange={event => { setOperator(event.target.value); edit(); }} /></label>
+    <div className="devops-form-grid"><label>Native UI launcher role ARN <input value={launcher} placeholder="Platform administrator setup required" disabled={disabled || busy || Boolean(pending)} onChange={event => { setLauncher(event.target.value); edit(); }} /></label>
+    <label>Native UI operator role ARN <input value={operator} placeholder="Platform administrator setup required" disabled={disabled || busy || Boolean(pending)} onChange={event => { setOperator(event.target.value); edit(); }} /></label>
+    </div>
     <button type="button" disabled={disabled || busy || Boolean(pending) || !launcher.trim() || !operator.trim()} onClick={() => void review()}>Review native UI scope</button>
     {preview && <div><p>Account {preview.value.scope.provider_account_id}; region {preview.value.scope.region}; space {binding.value.native_resource_ref?.record_id}; binding generation {preview.value.scope.binding_generation}; configuration revision {preview.value.scope.configuration_revision}.</p>
       <p>Allowed ADP action: launchNativeBrowser. Launcher {policy.launcher_role_arn}; operator {policy.operator_role_arn}.</p>
@@ -99,5 +100,5 @@ export default function DevOpsNativeConsent({ productId, projectId, configuratio
     </div>}
     {pending && <button type="button" disabled={disabled || busy} onClick={() => void grant()}>Retry original native UI consent</button>}
     {message && <p role="status">{message}</p>}
-  </details>;
+  </section>;
 }

@@ -173,3 +173,14 @@
   .devops-workspace .devops-native-access { padding: 16px; }
   .devops-workspace .devops-native-access .devops-actions { align-items: flex-start; flex-direction: column; }
 }
+
+/* Ordinary setup values and forms stay visible; only diagnostic details collapse. */
+.devops-workspace .devops-setup-fields { padding-top: 20px; border-top: 1px solid var(--devops-line); }
+.devops-workspace .devops-setup-fields > * + * { margin-top: 14px; }
+.devops-workspace .devops-setup-fields > .devops-form-grid { align-items: start; }
+.devops-workspace .devops-setup-fields > label { max-width: 720px; }
+.devops-workspace .devops-saved-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.devops-workspace .devops-connection-setup { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .devops-workspace .devops-saved-settings { grid-template-columns: minmax(0, 1fr); }
+}

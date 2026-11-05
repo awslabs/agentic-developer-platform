@@ -49,8 +49,6 @@ async function openDisclosure(title: string) {
 
 async function editSetup() {
   await navigateTo('Setup');
-  await openDisclosure('Edit AWS connection');
-  await openDisclosure('Change environment');
 }
 
 async function showStatus() {
@@ -68,6 +66,58 @@ describe('DevOps project configuration', () => {
     vi.mocked(getDevOpsConfiguration).mockImplementation(async (_, projectId) => configuration(projectId) as never);
   });
 
+  it('shows saved connection and environment selections regardless of JSON property order', async () => {
+    const current = configuration('project-one');
+    const reorder = <T extends object,>(ref: T) => Object.fromEntries(Object.entries(ref).reverse()) as T;
+    current.value.settings.devops.hosting_connection_ref = reorder(current.value.settings.devops.hosting_connection_ref);
+    current.value.settings.source_refs = current.value.settings.source_refs.map(reorder);
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue(current as never);
+    render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await navigateTo('Setup');
+    const host = await screen.findByLabelText('Hosting AWS connection');
+    expect(host).toHaveValue('0');
+    expect(host).toBeVisible();
+    expect(host.closest('details')).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'environment-one' })).toBeChecked();
+    expect(screen.getByLabelText('AWS Region')).toBeVisible();
+    expect(screen.getByLabelText('AWS Region').closest('details')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Read owner consent' })).toBeVisible();
+    expect(saveDevOpsConfiguration).not.toHaveBeenCalled();
+  });
+
+  it('does not silently select a newer connection revision', async () => {
+    const current = configuration('project-one');
+    current.value.settings.devops.hosting_connection_ref.record_revision = '1';
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue(current as never);
+    render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await navigateTo('Setup');
+    expect(await screen.findByLabelText('Hosting AWS connection')).toHaveValue('-1');
+    expect(screen.getByRole('alert')).toHaveTextContent('saved AWS connection revision is no longer available');
+  });
+
+  it('shows the saved workload and logs without presenting a fresh activation form', async () => {
+    const current = configuration('project-one');
+    const ref = reference('project-one', 'resource');
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue({ ...current, value: { ...current.value, settings: {
+      ...current.value.settings, enabled: true, region: 'us-east-1', overrides: [{ field: 'region', value: 'us-east-1', reason: 'Saved workload region' }],
+      devops: { ...current.value.settings.devops, trigger_policies: [{ kind: 'manual', enabled: true, capability: 'investigation',
+        resource_refs: [{ ...ref, record_id: 'arn:aws:lambda:us-east-1:111122223333:function:example-worker' }],
+        telemetry_refs: [{ ...ref, record_type: 'telemetry', record_id: 'arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/example-worker:*' }],
+      }] },
+    } } } as never);
+    vi.mocked(saveDevOpsConfiguration).mockResolvedValue(current as never);
+    render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
+    await navigateTo('Setup');
+    expect(await screen.findByText('example-worker', { exact: true })).toBeVisible();
+    expect(screen.getByText('/aws/lambda/example-worker')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Workload setup saved' })).toBeVisible();
+    expect(screen.queryByText(/Resource setup requires a saved disabled/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Lambda function ARN')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save DevOps configuration' }));
+    await waitFor(() => expect(saveDevOpsConfiguration).toHaveBeenCalledOnce());
+    expect(vi.mocked(saveDevOpsConfiguration).mock.calls[0][2].overrides).toEqual([{ field: 'region', value: 'us-east-1', reason: 'Saved workload region' }]);
+  });
+
   it('shows inherited values and gaps, saves explicit project overrides without starting setup', async () => {
     vi.mocked(saveDevOpsConfiguration).mockResolvedValue({ ...configuration('project-one'), etag: '"three"' } as never);
     render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
@@ -75,8 +125,8 @@ describe('DevOps project configuration', () => {
     expect(await screen.findByText(/Inherited from Profile: purpose, source_refs/)).toBeInTheDocument();
     expect(screen.getByText(/investigation.needs_space/)).toBeInTheDocument();
     await navigateTo('Capabilities');
-    await openDisclosure('Change capability selection');
-    expect(screen.getByText(/region_options_unavailable/)).toBeInTheDocument();
+      await openDisclosure('Advanced capability settings');
+    expect(screen.getByText(/region_options_unavailable/)).toBeVisible();
     await editSetup();
     await userEvent.clear(screen.getByLabelText('AWS Region'));
     await userEvent.type(screen.getByLabelText('AWS Region'), 'us-west-2');
@@ -147,8 +197,7 @@ describe('DevOps project configuration', () => {
     await screen.findByText(/Inherited from Profile/);
     await waitFor(() => expect(listDevOpsBindings).toHaveBeenCalledTimes(1));
     await editSetup();
-    await openDisclosure('Connect or manage a DevOps space');
-    const region = screen.getByLabelText('AWS Region');
+      const region = screen.getByLabelText('AWS Region');
     const setup = region.closest('.l5-service-section')!;
     expect(setup.id).not.toBe('');
     expect(within(setup).getByRole('button', { name: 'Create provider binding' })).toBeInTheDocument();
@@ -160,8 +209,7 @@ describe('DevOps project configuration', () => {
     await userEvent.clear(region);
     await userEvent.type(region, 'us-west-2');
     await navigateTo('Capabilities');
-    await openDisclosure('Change capability selection');
-    const capabilities = screen.getByRole('group', { name: 'DevOps capabilities' }).closest('.l5-service-section')!;
+      const capabilities = screen.getByRole('group', { name: 'DevOps capabilities' }).closest('.l5-service-section')!;
     expect(setup).not.toBe(capabilities);
     expect(capabilities.id).not.toBe('');
     const links = within(screen.getByRole('navigation', { name: 'DevOps service sections' })).getAllByRole('link');
@@ -175,8 +223,7 @@ describe('DevOps project configuration', () => {
     expect(screen.getByLabelText('AWS Region')).toBe(region);
     expect(region).toHaveValue('us-west-2');
     await navigateTo('Capabilities');
-    await openDisclosure('Change capability selection');
-    expect(screen.getByRole('checkbox', { name: 'investigation' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'investigation' })).toBeChecked();
     expect(listDevOpsBindings).toHaveBeenCalledTimes(1);
     expect(saveDevOpsConfiguration).not.toHaveBeenCalled();
   });
@@ -188,8 +235,7 @@ describe('DevOps project configuration', () => {
       settings: { ...current.value.settings, capabilities: ['investigation', 'release_verification'] } } } as never);
     render(<DevOpsServiceTab productId="product-one" projectId="project-one" tenantId="tenant-one" />);
     await navigateTo('Capabilities');
-    await openDisclosure('Change capability selection');
-    const unavailable = await screen.findByRole('checkbox', { name: 'release_verification — Not available yet' });
+      const unavailable = await screen.findByRole('checkbox', { name: 'release_verification — Not available yet' });
     expect(unavailable).toBeDisabled();
     expect(unavailable).toBeChecked();
     await userEvent.click(screen.getByRole('button', { name: 'Remove unavailable selections from draft' }));
