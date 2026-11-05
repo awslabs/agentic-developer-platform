@@ -139,11 +139,52 @@ def reviewed_image_change(config, resource):
     return False
 
 
+def reviewed_connector_change(config, plan, resource):
+    """Rebind existing SSH/cache rules to the discovered cluster nodes."""
+    group = str(config["product"]["group_id"])
+    connector = resource.get("address") == f'aws_vpc_security_group_ingress_rule.manager_connector["{group}"]'
+    cache = resource.get("address") == "aws_vpc_security_group_ingress_rule.cache_manager"
+    if (resource.get("type") != "aws_vpc_security_group_ingress_rule"
+            or not (connector or cache)
+            or resource.get("change", {}).get("actions") != ["update"]):
+        return False
+    before, after = resource["change"].get("before"), resource["change"].get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    values = {item["address"]: item.get("values", {})
+              for item in plan.get("planned_values", {}).get("root_module", {}).get("resources", [])}
+    # Terraform stores data read during refresh in prior_state; deferred reads
+    # appear in planned_values. The approved plan binds either representation.
+    discovered = {item["address"]: item.get("values", {}) for item in
+                  plan.get("prior_state", {}).get("values", {}).get("root_module", {}).get("resources", [])
+                  if item.get("mode") == "data"}
+    nodes = values.get("data.aws_security_group.eks_nodes", discovered.get("data.aws_security_group.eks_nodes", {}))
+    template = values.get(f'aws_launch_template.job["{group}"]', {})
+    interfaces = template.get("network_interfaces", [])
+    destination = values.get("aws_security_group.cache_endpoint", {}).get("id") if cache else (
+        interfaces[0]["security_groups"][0] if len(interfaces) == 1
+        and len(interfaces[0].get("security_groups", [])) == 1 else None)
+    changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
+    return (changed == {"referenced_security_group_id"}
+            and not any(resource["change"].get("after_unknown", {}).values())
+            and re.fullmatch(r"sgr-[0-9a-f]{8,17}", after.get("id", "")) is not None
+            and re.fullmatch(r"sg-[0-9a-f]{8,17}", nodes.get("id", "")) is not None
+            and nodes.get("vpc_id") == config["vpc_id"]
+            and after.get("referenced_security_group_id") == nodes["id"]
+            and template.get("id") == config["launch_template_id"]
+            and isinstance(destination, str)
+            and after.get("security_group_id") == destination
+            and after.get("ip_protocol") == "tcp"
+            and after.get("from_port") == after.get("to_port") == (443 if cache else 22)
+            and not any(after.get(key) for key in ("cidr_ipv4", "cidr_ipv6", "prefix_list_id")))
+
+
 def activation_plan(config, plan):
     require(plan["terraform_version"] == "1.14.6", "runner_terraform_version_mismatch")
     changes = [x for x in plan["resource_changes"] if x.get("mode") == "managed" and x["change"]["actions"] != ["no-op"]]
     require(all((x["type"] in {"helm_release", "kubernetes_config_map_v1"} and x["change"]["actions"] in (["create"], ["update"]))
                 or reviewed_image_change(config, x)
+                or reviewed_connector_change(config, plan, x)
                 for x in changes), "runner_activation_requires_reconciled_foundation")
     variables = {k: v["value"] for k, v in plan["variables"].items()}
     require(variables["manager_activation_enabled"] is True and variables["runtime_iam_policies_enabled"] is True

@@ -359,3 +359,71 @@ def test_reviewed_image_update_rejects_another_bound_resource(kind):
     after = {**before, "image_id": config["ami_id"], "user_data": "new"} if kind == "aws_launch_template" else copy.deepcopy(before)
     assert not runtime.reviewed_image_change(config, {"type": kind, "address": f'{kind}.job["42"]',
         "change": {"actions": ["update"], "before": before, "after": after}})
+
+
+def connector_plan(cache=False):
+    config, _ = fixture()
+    before = {"id": "sgr-0123456789abcdef0", "security_group_id": "sg-0123456789abcdef1",
+              "referenced_security_group_id": "sg-0123456789abcdef0", "ip_protocol": "tcp",
+              "from_port": 22, "to_port": 22, "cidr_ipv4": None, "cidr_ipv6": None, "prefix_list_id": None}
+    after = {**before, "referenced_security_group_id": "sg-0123456789abcdef2"}
+    resource = {"mode": "managed", "type": "aws_vpc_security_group_ingress_rule",
+                "address": 'aws_vpc_security_group_ingress_rule.manager_connector["42"]',
+                "change": {"actions": ["update"], "before": before, "after": after, "after_unknown": {}}}
+    plan = {"terraform_version": "1.14.6", "resource_changes": [resource],
+            "variables": {k: {"value": v} for k, v in {"manager_activation_enabled": True,
+                "runtime_iam_policies_enabled": True, "groups": {"42": {}}}.items()},
+            "planned_values": {"root_module": {"resources": [
+                {"address": "data.aws_security_group.eks_nodes", "values": {
+                    "id": "sg-0123456789abcdef2", "vpc_id": config["vpc_id"]}},
+                {"address": 'aws_launch_template.job["42"]', "values": {
+                    "id": config["launch_template_id"], "network_interfaces": [
+                        {"security_groups": [before["security_group_id"]]}]}}]}}}
+    plan["planned_values"]["root_module"]["resources"].append({"address": "aws_security_group.cache_endpoint", "values": {"id": "sg-0123456789abcdef3"}})
+    if cache:
+        resource["address"] = "aws_vpc_security_group_ingress_rule.cache_manager"
+        for rule in (before, after):
+            rule.update(security_group_id="sg-0123456789abcdef3", from_port=443, to_port=443)
+    return config, plan, resource
+
+
+@pytest.mark.parametrize("cache", [False, True])
+def test_existing_manager_rules_can_follow_the_discovered_cluster_node_group(cache):
+    config, plan, resource = connector_plan(cache)
+    assert runtime.reviewed_connector_change(config, plan, resource)
+    assert runtime.activation_plan(config, plan)["manager_activation_enabled"]
+
+
+@pytest.mark.parametrize("change", ["create", "replace", "other_rule", "other_group", "wrong_node_group",
+    "other_vpc", "other_template", "wrong_destination", "open_ipv4", "open_ipv6", "prefix_list", "port", "protocol", "unknown"])
+def test_connector_recovery_cannot_open_or_change_unrelated_rules(change):
+    config, plan, resource = connector_plan()
+    rule = resource["change"]; after = rule["after"]
+    nodes, template = [item["values"] for item in plan["planned_values"]["root_module"]["resources"][:2]]
+    if change == "create": rule["actions"] = ["create"]
+    elif change == "replace": rule["actions"] = ["delete", "create"]
+    elif change == "other_rule": after["id"] = "sgr-0123456789abcdef9"
+    elif change == "other_group": resource["address"] = 'aws_vpc_security_group_ingress_rule.manager_connector["99"]'
+    elif change == "wrong_node_group": after["referenced_security_group_id"] = "sg-0123456789abcdef9"
+    elif change == "other_vpc": nodes["vpc_id"] = "vpc-0123456789abcdef9"
+    elif change == "other_template": template["id"] = "lt-0123456789abcdef9"
+    elif change == "wrong_destination": template["network_interfaces"][0]["security_groups"] = ["sg-0123456789abcdef9"]
+    elif change == "open_ipv4": after["cidr_ipv4"] = "0.0.0.0/0"
+    elif change == "open_ipv6": after["cidr_ipv6"] = "::/0"
+    elif change == "prefix_list": after["prefix_list_id"] = "pl-0123456789abcdef0"
+    elif change == "port": after["to_port"] = 65535
+    elif change == "protocol": after["ip_protocol"] = "-1"
+    elif change == "unknown": rule["after_unknown"] = {"referenced_security_group_id": True}
+    assert not runtime.reviewed_connector_change(config, plan, resource)
+    with pytest.raises(ValueError, match="runner_activation_requires_reconciled_foundation"):
+        runtime.activation_plan(config, plan)
+
+
+def test_connector_guard_uses_real_refreshed_data_representation():
+    config, plan, resource = connector_plan()
+    node = plan["planned_values"]["root_module"]["resources"].pop(0)
+    node["mode"] = "data"
+    plan["prior_state"] = {"values": {"root_module": {"resources": [node]}}}
+    assert runtime.reviewed_connector_change(config, plan, resource)
+    node["values"]["id"] = "sg-0123456789abcdef9"
+    assert not runtime.reviewed_connector_change(config, plan, resource)
