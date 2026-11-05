@@ -142,6 +142,15 @@ resource "aws_iam_policy" "runner_evidence" {
         Resource  = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${var.account_id}/deployment-evidence/v1/${var.runner_evidence.repository_id}/*/*/context/gitlab-runners-apply.yml.json"
         Condition = { StringEquals = { "s3:if-none-match" = "*" } }
       },
+      {
+        Sid      = "ReadVersionedRunnerDiagnostic", Effect = "Allow", Action = "s3:GetObjectVersion"
+        Resource = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${var.account_id}/gitlab-runner-diagnostics/repos/${var.runner_evidence.repository_id}/runs/*/attempts/*/terraform-failure.json"
+      },
+      {
+        Sid       = "WriteImmutableRunnerDiagnostic", Effect = "Allow", Action = "s3:PutObject"
+        Resource  = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${var.account_id}/gitlab-runner-diagnostics/repos/${var.runner_evidence.repository_id}/runs/*/attempts/*/terraform-failure.json"
+        Condition = { StringEquals = { "s3:if-none-match" = "*", "s3:x-amz-server-side-encryption" = "AES256" } }
+      },
     ])
   })
 }
