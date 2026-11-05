@@ -341,7 +341,9 @@ def test_owner_kubernetes_context_must_match_selected_eks_identity(monkeypatch):
     )  # No request to the unverified cluster, no user/token projection.
 
 
-def binding_rotation(setup):
+def binding_rotation(setup, *, expired=False):
+    if expired:
+        setup.doc["authority"]["expires_at"] = "2000-01-01T00:00:00+00:00"
     setup.run(check_only=False)
     previous = copy.deepcopy(setup.doc)
     binding = json.loads(setup.config["ADP_DOMAIN_OPERATION_BINDINGS"])[0]
@@ -352,14 +354,22 @@ def binding_rotation(setup):
     return previous
 
 
-def test_binding_rotation_is_reviewed_conditional_and_idempotent(setup):
-    previous = binding_rotation(setup)
+@pytest.mark.parametrize("expired", [False, True])
+def test_binding_rotation_is_reviewed_conditional_and_idempotent(setup, expired):
+    previous = binding_rotation(setup, expired=expired)
     assert setup.run(previous_document=previous)["state"] == "rotation-reviewed"
     assert setup.state.writes == 1
     assert (
         setup.run(previous_document=previous, check_only=False)["state"] == "configured"
     )
     assert setup.state.writes == 2
+    stored = json.loads(
+        setup.state.items[previous["authority"]["credential_id"]]["document"]["S"]
+    )
+    assert stored == setup.doc["authority"]
+    assert stored["expires_at"] == previous["authority"]["expires_at"]
+    if expired:
+        assert datetime.fromisoformat(stored["expires_at"]) < datetime.now(timezone.utc)
     assert (
         setup.run(previous_document=previous, check_only=False)["state"] == "configured"
     )
@@ -388,8 +398,11 @@ def test_binding_rotation_is_reviewed_conditional_and_idempotent(setup):
         ("generation", 3),
     ],
 )
-def test_binding_rotation_cannot_change_authority_or_extend_expiry(setup, field, value):
-    previous = binding_rotation(setup)
+@pytest.mark.parametrize("expired", [False, True])
+def test_binding_rotation_cannot_change_authority_or_extend_expiry(
+    setup, field, value, expired
+):
+    previous = binding_rotation(setup, expired=expired)
     setup.doc["authority"][field] = value
     with pytest.raises(ValueError):
         setup.run(previous_document=previous, check_only=False)
@@ -401,17 +414,20 @@ def test_binding_rotation_cannot_change_authority_or_extend_expiry(setup, field,
     [
         "absent",
         "revoked",
-        "expired",
         "wrong-binding",
         "policy-drift",
+        "operator-drift",
+        "extra-policy",
+        "registry-drift",
         "no-explicit-rotation",
         "same-binding",
     ],
 )
-def test_binding_rotation_refuses_invalid_predecessor_or_live_state(setup, problem):
-    if problem == "expired":
-        setup.doc["authority"]["expires_at"] = "2000-01-01T00:00:00+00:00"
-    previous = binding_rotation(setup)
+@pytest.mark.parametrize("expired", [False, True])
+def test_binding_rotation_refuses_invalid_predecessor_or_live_state(
+    setup, problem, expired
+):
+    previous = binding_rotation(setup, expired=expired)
     key = previous["authority"]["credential_id"]
     if problem == "absent":
         del setup.state.items[key]
@@ -423,6 +439,12 @@ def test_binding_rotation_refuses_invalid_predecessor_or_live_state(setup, probl
         setup.doc["authority"]["binding_sha256"] = "f" * 64
     elif problem == "policy-drift":
         setup.state.policy_version = "v2"
+    elif problem == "operator-drift":
+        setup.state.selected_role_id = "AROA" + "B" * 17
+    elif problem == "extra-policy":
+        setup.state.extra_policy = True
+    elif problem == "registry-drift":
+        setup.state.registry = "another-registry"
     elif problem == "same-binding":
         setup.doc["authority"]["binding_sha256"] = previous["authority"][
             "binding_sha256"
@@ -435,8 +457,11 @@ def test_binding_rotation_refuses_invalid_predecessor_or_live_state(setup, probl
     assert setup.state.writes == 1
 
 
-def test_binding_rotation_lost_reply_reconciles_exact_committed_generation(setup):
-    previous = binding_rotation(setup)
+@pytest.mark.parametrize("expired", [False, True])
+def test_binding_rotation_lost_reply_reconciles_exact_committed_generation(
+    setup, expired
+):
+    previous = binding_rotation(setup, expired=expired)
     setup.state.lose_reply = True
     with pytest.raises(RuntimeError):
         setup.run(previous_document=previous, check_only=False)
@@ -447,8 +472,9 @@ def test_binding_rotation_lost_reply_reconciles_exact_committed_generation(setup
     assert setup.state.writes == 2
 
 
-def test_binding_rotation_concurrent_change_does_not_write(setup):
-    previous = binding_rotation(setup)
+@pytest.mark.parametrize("expired", [False, True])
+def test_binding_rotation_concurrent_change_does_not_write(setup, expired):
+    previous = binding_rotation(setup, expired=expired)
     setup.state.conflict = True
     with pytest.raises(RuntimeError):
         setup.run(previous_document=previous, check_only=False)
@@ -637,6 +663,28 @@ def renewal(setup, *, expired=False):
         datetime.now(timezone.utc) + timedelta(hours=12)
     ).isoformat()
     return previous
+
+
+def test_expired_binding_reconciliation_composes_with_separate_owner_renewal(setup):
+    previous = binding_rotation(setup, expired=True)
+    setup.run(previous_document=previous, check_only=False)
+    rotated = copy.deepcopy(setup.doc)
+    assert rotated["authority"]["expires_at"] == previous["authority"]["expires_at"]
+    setup.doc["authority"]["generation"] += 1
+    setup.doc["authority"]["expires_at"] = (
+        datetime.now(timezone.utc) + timedelta(hours=1)
+    ).isoformat()
+    with pytest.raises(ValueError):
+        setup.run(previous_document=rotated, check_only=False)
+    assert setup.state.writes == 2
+    assert (
+        setup.run(previous_document=rotated, renew=True)["state"] == "renewal-reviewed"
+    )
+    assert setup.state.writes == 2
+    answer = setup.run(previous_document=rotated, renew=True, check_only=False)
+    assert setup.state.writes == 3
+    assert answer["state"] == "configured"
+    assert not answer["human_admitted"] and not answer["worker_ready"]
 
 
 @pytest.mark.parametrize("expired", [False, True])

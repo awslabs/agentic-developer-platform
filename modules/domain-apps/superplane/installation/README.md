@@ -455,6 +455,16 @@ The separate [domain runtime preparation source](RUNTIME-PREPARATION.md) provide
 
 ### Renew a provider authority as its installation owner
 
+When a deployment update changes the installed binding, first review
+`python -m installation.provider_authority --document SUCCESSOR.json --rotate-binding-from PREVIOUS.json`.
+Binding rotation changes only the installed digest and generation (+1), including
+for an expired active identity baseline. It retains the exact original expiry;
+normal provider consumption still refuses expired authority. All live owner,
+registry, role, policy, secret, boundary and installation checks remain required.
+Apply only the reviewed successor with `--write` and preserve both documents.
+Revoked records cannot be restored. Closed cleanup requires its own fresh permit;
+binding rotation does not issue credentials or admit or resume paid work.
+
 `python -m installation.provider_authority --document SUCCESSOR.json --renew-from PREVIOUS.json`
 performs a read-only renewal review. Add `--write` to apply that exact successor
 with a conditional generation update. Run with the original authorized operator

@@ -560,6 +560,7 @@ def enroll(
         )
     )
     previous = None
+    binding_only_rotation = False
     if previous_document is not None:
         require(isinstance(previous_document, dict))
         require(
@@ -576,6 +577,7 @@ def enroll(
             if previous_tag_policy is None
             else "policy_sha256"
         )
+        binding_only_rotation = changed_field == "binding_sha256"
         if renew:
             # Explicit owner renewal may advance an expired active grant, never a
             # revoked one. All live ownership/policy/binding checks below still run.
@@ -641,8 +643,12 @@ def enroll(
                 if k not in {changed_field, "generation"}
             }
         )
+        # Owner binding reconciliation can retain an expired identity baseline.
+        # The exact expiry is unchanged above; normal consumption still refuses
+        # expired authority. Renewal and permission repair remain separate modes.
         require(
-            datetime.fromisoformat(value["expires_at"]) > datetime.now(timezone.utc)
+            binding_only_rotation
+            or datetime.fromisoformat(value["expires_at"]) > datetime.now(timezone.utc)
         )
     elif not revoke:
         require(value["generation"] == 1)
@@ -826,7 +832,8 @@ def enroll(
         # Only this exact active generation may advance. Revocation, concurrent
         # rotation and lost replies cannot restore or overwrite another record.
         require(
-            datetime.fromisoformat(value["expires_at"]) > datetime.now(timezone.utc)
+            binding_only_rotation
+            or datetime.fromisoformat(value["expires_at"]) > datetime.now(timezone.utc)
         )
         ddb.put_item(
             TableName=table,
@@ -879,7 +886,7 @@ def main():
     mode.add_argument(
         "--rotate-binding-from",
         metavar="PREVIOUS_DOCUMENT",
-        help="Rotate only the installed binding digest from this exact active owner document",
+        help="Rotate only the installed binding digest, retaining the exact expiry even when expired",
     )
     mode.add_argument(
         "--repair-session-tag-trust-from",
