@@ -31,3 +31,15 @@ describe('run access recovery panel', () => {
     expect(ready).not.toHaveBeenCalled();
   });
 });
+
+it('resumes a receipt retained by another mounted section before creating new access', async () => {
+  render(<><RunAccess service="devops" configuration={saved} bindingId="binding" onReady={vi.fn()} />
+    <RunAccess service="devops" configuration={saved} bindingId="binding" onReady={vi.fn()} /></>);
+  const pending = { ...journal, effects: { check: { key: 'retained-verification-receipt', etag: '"4"', body: { action: 'check' } } } };
+  vi.mocked(readRunPreparation).mockReturnValue(pending);
+  vi.mocked(advanceRunPreparation).mockResolvedValue({ kind: 'checking' });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Refresh run access' })[1]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Review access' }));
+  await waitFor(() => expect(advanceRunPreparation).toHaveBeenCalledWith(pending, expect.any(Function), undefined, undefined));
+  expect(beginRunPreparation).not.toHaveBeenCalled();
+});

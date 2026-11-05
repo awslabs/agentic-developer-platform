@@ -34,11 +34,12 @@ describe('Security binding lifecycle', () => {
 
   it('links only a typed native reference with an explicit revision', async () => {
     mount();
-    await screen.findByRole('option', { name: /binding-one/ });
-    expect(screen.getByRole('button', { name: 'Link existing resource' })).toBeDisabled();
+    await userEvent.click(await screen.findByText('Connect another workspace'));
+    await userEvent.selectOptions(screen.getByLabelText('Connection method'), 'link');
+    expect(screen.getByRole('button', { name: 'Connect existing workspace' })).toBeDisabled();
     await userEvent.type(screen.getByLabelText('Existing Security resource ID'), 'space-one');
     await userEvent.type(screen.getByLabelText('Resource revision'), 'revision-one');
-    await userEvent.click(screen.getByRole('button', { name: 'Link existing resource' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Connect existing workspace' }));
     await waitFor(() => expect(startSecurityBindingOperation).toHaveBeenCalledWith('product-one', 'project-one', {
       action: 'link', configuration_revision: 4, native_resource_ref: { ...connection, record_type: 'security_space', record_id: 'space-one', record_revision: 'revision-one' },
     }, undefined, expect.any(String)));
@@ -47,8 +48,9 @@ describe('Security binding lifecycle', () => {
   it('uses the binding read ETag for lifecycle operations and confirms owned cleanup separately', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(false);
     mount();
-    await userEvent.selectOptions(await screen.findByLabelText('Existing bindings'), 'binding-one');
-    await screen.findByText(/Binding state: ready/);
+    await userEvent.selectOptions(await screen.findByLabelText('Saved workspace'), 'binding-one');
+    await screen.findByText(/Workspace status: ready/);
+    if (!screen.getByText('Workspace details and maintenance').closest('details')?.open) await userEvent.click(screen.getByText('Workspace details and maintenance'));
     await userEvent.click(screen.getByRole('button', { name: 'Delete owned resource (confirm)' }));
     expect(startSecurityBindingOperation).not.toHaveBeenCalled();
     vi.mocked(window.confirm).mockReturnValue(true);
@@ -63,9 +65,11 @@ describe('Security binding lifecycle', () => {
   it('retries an unconfirmed create using the original receipt, never a new paid request', async () => {
     vi.mocked(startSecurityBindingOperation).mockRejectedValueOnce(new Error('Connection lost'));
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Create provider binding' }));
+    await userEvent.click(await screen.findByText('Connect another workspace'));
+    await userEvent.selectOptions(screen.getByLabelText('Connection method'), 'create');
+    await userEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
     expect(await screen.findByRole('button', { name: 'Retry original receipt' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create provider binding' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
     const original = vi.mocked(startSecurityBindingOperation).mock.calls[0];
     await userEvent.click(screen.getByRole('button', { name: 'Retry original receipt' }));
     await waitFor(() => expect(startSecurityBindingOperation).toHaveBeenCalledTimes(2));
@@ -79,20 +83,21 @@ describe('Security binding lifecycle', () => {
     const previous = new Promise<Awaited<ReturnType<typeof getSecurityBinding>>>(resolve => { finishPrevious = resolve; });
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     mount();
-    await screen.findByRole('option', { name: /binding-two/ });
+    await waitFor(() => expect(screen.getByLabelText('Saved workspace').querySelector('option[value="binding-one"]')).not.toBeNull());
     if (readKind === 'refresh') {
-      await userEvent.selectOptions(screen.getByLabelText('Existing bindings'), 'binding-one');
-      await screen.findByText(/Binding state: ready.*revision 2/);
+      await userEvent.selectOptions(screen.getByLabelText('Saved workspace'), 'binding-one');
+      await screen.findByText(/Binding binding-one.*revision 2/);
     }
     vi.mocked(getSecurityBinding).mockImplementation(async (_product, _project, bindingId) =>
       bindingId === 'binding-one' ? previous : { value: secondBinding, etag: '"3"' });
-    if (readKind === 'refresh') await userEvent.click(screen.getByRole('button', { name: 'Refresh bindings and operation' }));
-    else await userEvent.selectOptions(screen.getByLabelText('Existing bindings'), 'binding-one');
+    if (readKind === 'refresh') await userEvent.click(screen.getByRole('button', { name: 'Refresh workspace' }));
+    else await userEvent.selectOptions(screen.getByLabelText('Saved workspace'), 'binding-one');
     expect(screen.queryByRole('button', { name: 'Delete owned resource (confirm)' })).not.toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText('Existing bindings'), 'binding-two');
-    await screen.findByText(/Binding state: ready.*revision 3/);
+    await userEvent.selectOptions(screen.getByLabelText('Saved workspace'), 'binding-two');
+    await screen.findByText(/Binding binding-two.*revision 3/);
+    await userEvent.click(screen.getByText('Workspace details and maintenance'));
     await act(async () => { finishPrevious({ value: binding, etag: '"2"' }); });
-    expect(screen.getByLabelText('Existing bindings')).toHaveValue('binding-two');
+    expect(screen.getByLabelText('Saved workspace')).toHaveValue('binding-two');
     await userEvent.click(screen.getByRole('button', { name: 'Delete owned resource (confirm)' }));
     expect(startSecurityBindingOperation).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one', {
       action: 'cleanup', configuration_revision: 4, binding_id: 'binding-two', owned_cleanup_confirmed: true,
@@ -106,7 +111,9 @@ describe('Security binding lifecycle', () => {
     vi.mocked(getSecurityBindingOperation).mockResolvedValue(unknown as never);
     vi.mocked(reconcileSecurityBindingOperation).mockResolvedValue({ value: { ...unknown, state: 'waiting' }, etag: '"operation-two"' } as never);
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Create provider binding' }));
+    await userEvent.click(await screen.findByText('Connect another workspace'));
+    await userEvent.selectOptions(screen.getByLabelText('Connection method'), 'create');
+    await userEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
     await screen.findByRole('button', { name: 'Reconcile original operation' });
     await userEvent.type(screen.getByLabelText('Reason to reconcile'), 'Check the existing native space');
     await userEvent.click(screen.getByRole('button', { name: 'Reconcile original operation' }));
@@ -116,18 +123,21 @@ describe('Security binding lifecycle', () => {
   it('does not offer an uncertain-retry button or replay a binding edit rejected as stale', async () => {
     vi.mocked(startSecurityBindingOperation).mockRejectedValueOnce({ status: 412 });
     mount();
-    await userEvent.selectOptions(await screen.findByLabelText('Existing bindings'), 'binding-one');
-    await screen.findByText(/Binding state: ready/);
-    await userEvent.click(screen.getByRole('button', { name: 'check' }));
+    await userEvent.selectOptions(await screen.findByLabelText('Saved workspace'), 'binding-one');
+    await screen.findByText(/Workspace status: ready/);
+    if (!screen.getByText('Workspace details and maintenance').closest('details')?.open) await userEvent.click(screen.getByText('Workspace details and maintenance'));
+    await userEvent.click(screen.getByRole('button', { name: 'Verify workspace' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Binding changed elsewhere (412)');
     expect(screen.queryByRole('button', { name: 'Retry original receipt' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create provider binding' })).toBeDisabled();
+    await userEvent.click(await screen.findByText('Connect another workspace'));
+    await userEvent.selectOptions(screen.getByLabelText('Connection method'), 'create');
+    expect(screen.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
     expect(startSecurityBindingOperation).toHaveBeenCalledTimes(1);
     vi.mocked(getSecurityBinding).mockResolvedValue({ value: { ...binding, revision: 3 }, etag: '"binding-three"' });
-    await userEvent.click(screen.getByRole('button', { name: 'Refresh bindings and operation' }));
-    await screen.findByText(/Binding state: ready.*revision 3/);
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh workspace' }));
+    await screen.findByText(/Binding binding-one.*revision 3/);
     expect(startSecurityBindingOperation).toHaveBeenCalledTimes(1);
-    await userEvent.click(screen.getByRole('button', { name: 'check' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Verify workspace' }));
     await waitFor(() => expect(startSecurityBindingOperation).toHaveBeenCalledTimes(2));
     expect(vi.mocked(startSecurityBindingOperation).mock.calls[0][3]).toBe('"binding-two"');
     expect(vi.mocked(startSecurityBindingOperation).mock.calls[1][3]).toBe('"binding-three"');
@@ -138,15 +148,16 @@ describe('Security binding lifecycle', () => {
     vi.mocked(listSecurityBindings).mockResolvedValue({ items: [{ ...binding, scope: { ...binding.scope, tenant_id: 'tenant-other' } }] });
     render(<SecurityBindings productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalled());
-    expect(screen.queryByRole('option', { name: /binding-one/ })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Binding state:/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Workspace binding-/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Workspace status:/)).not.toBeInTheDocument();
   });
 
   it('selects an existing model with binding scope and retains its exact request after an uncertain response', async () => {
     vi.mocked(startSecurityBindingOperation).mockRejectedValueOnce({ status: 503 });
     mount();
-    await userEvent.selectOptions(await screen.findByLabelText('Existing bindings'), 'binding-one');
-    await screen.findByText(/Binding state: ready/);
+    await userEvent.selectOptions(await screen.findByLabelText('Saved workspace'), 'binding-one');
+    await screen.findByText(/Workspace status: ready/);
+    if (!screen.getByText('Workspace details and maintenance').closest('details')?.open) await userEvent.click(screen.getByText('Workspace details and maintenance'));
     expect(screen.getByText(/may initialize the first threat model/)).toBeInTheDocument();
     await userEvent.click(screen.getByText('Select an existing threat model'));
     expect(screen.getByRole('button', { name: 'Select and verify existing threat model' })).toBeDisabled();
@@ -168,12 +179,14 @@ describe('Security binding lifecycle', () => {
     vi.mocked(listSecurityBindings).mockResolvedValue({ items: [binding, other] });
     vi.mocked(getSecurityBinding).mockImplementation(async (_product, _project, id) => ({ value: id === 'binding-one' ? binding : other, etag: '"binding-two"' }));
     mount();
-    await userEvent.selectOptions(await screen.findByLabelText('Existing bindings'), 'binding-one');
-    await screen.findByText(/Binding state: ready/);
+    await userEvent.selectOptions(await screen.findByLabelText('Saved workspace'), 'binding-one');
+    await screen.findByText(/Workspace status: ready/);
+    if (!screen.getByText('Workspace details and maintenance').closest('details')?.open) await userEvent.click(screen.getByText('Workspace details and maintenance'));
     await userEvent.click(screen.getByText('Select an existing threat model'));
     await userEvent.type(screen.getByLabelText('Existing threat model ID'), 'model-for-first-binding');
-    await userEvent.selectOptions(screen.getByLabelText('Existing bindings'), 'binding-two');
-    await screen.findByText(/Binding state: ready/);
+    await userEvent.selectOptions(screen.getByLabelText('Saved workspace'), 'binding-two');
+    await screen.findByText(/Workspace status: ready/);
+    if (!screen.getByText('Workspace details and maintenance').closest('details')?.open) await userEvent.click(screen.getByText('Workspace details and maintenance'));
     expect(screen.getByLabelText('Existing threat model ID')).toHaveValue('');
     expect(startSecurityBindingOperation).not.toHaveBeenCalled();
   });

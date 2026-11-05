@@ -4,7 +4,7 @@ import { getSecurityBinding, getSecurityBindingOperation, listSecurityBindings, 
 
 interface Props { productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void }
 
-const controls: BindingAction[] = ['check', 'update', 'suspend', 'resume', 'unlink', 'cleanup'];
+const controls: BindingAction[] = ['update', 'suspend', 'resume', 'unlink', 'cleanup'];
 const sourceRegistrationGuidance = 'The source bucket and execution role registration could not be verified. Ask an authorized AWS operator to verify or register one approved source bucket and one approved execution role on this binding’s existing Security space, then run check on this binding. Check, update and resume do not register these resources.';
 
 export default function SecurityBindings({ productId, projectId, configuration, onAccessDenied }: Props) {
@@ -12,6 +12,7 @@ export default function SecurityBindings({ productId, projectId, configuration, 
   const [selected, setSelected] = useState('');
   const [detail, setDetail] = useState<Versioned<SecurityBinding> | null>(null);
   const [operation, setOperation] = useState<SecurityBindingOperation | null>(null);
+  const [connectMode, setConnectMode] = useState<'create' | 'link' | ''>('');
   const [resourceId, setResourceId] = useState('');
   const [resourceRevision, setResourceRevision] = useState('');
   const [modelId, setModelId] = useState('');
@@ -56,6 +57,14 @@ export default function SecurityBindings({ productId, projectId, configuration, 
     if (configuration) void refresh();
     return () => { readGeneration.current += 1; };
   }, [configuration, refresh]);
+
+  useEffect(() => {
+    const available = bindings.filter(binding => binding.configuration_id === configuration?.value.configuration_id && !['cleaned', 'cleanup_pending', 'unlinked'].includes(binding.state));
+    if (!selectedBinding.current && available.length === 1) {
+      selectedBinding.current = available[0].binding_id;
+      setSelected(available[0].binding_id);
+    }
+  }, [bindings, configuration]);
 
   function select(bindingId: string) {
     selectedBinding.current = bindingId;
@@ -115,29 +124,33 @@ export default function SecurityBindings({ productId, projectId, configuration, 
   const connection = configuration?.value.settings.connection_ref;
   const registration = detail?.value.readiness.find(item => item.kind === 'code_review_source_registration')?.registration;
   return <section aria-label="Security bindings" className="blueprint-card product-card space-y-4">
-    <h3>Provider binding</h3>
-    <p>Configuration is separate from provider setup. Create or link only when the selected AWS connection, region and delegation are ready.</p>
-    <p>Before creating or linking a binding, use Owner consent in Setup to review and authorize the saved configuration. Consent and provider setup are separate actions.</p>
+    <p>Use a saved Security workspace for assessments. To connect a new one, save setup and approve workspace access first.</p>
     {error && <p role="alert">{error}</p>}
     {uncertain && <button type="button" disabled={busy} onClick={() => void submit(uncertain.request, uncertain.etag, uncertain.receipt)}>Retry original receipt</button>}
     {!configuration && <p>Save a Security configuration before managing bindings.</p>}
     {configuration && !readyForSetup && <p>Choose an AWS connection and region in the configuration first.</p>}
-    <button type="button" className="product-text-button" disabled={busy || !configuration} onClick={() => void refresh()}>Refresh bindings and operation</button>
+    <button type="button" className="product-text-button" disabled={busy || !configuration} onClick={() => void refresh()}>Refresh workspace</button>
     {configuration && <>
-      <div className="space-y-2">
-        <button type="button" disabled={busy || stale || !!uncertain || (operation !== null && !['succeeded', 'failed', 'blocked'].includes(operation.state)) || !readyForSetup} onClick={() => void submit({ action: 'create', configuration_revision: configuration.value.revision })}>Create provider binding</button>
-        <div><label>Existing Security resource ID <input className="rounded border p-2" value={resourceId} onChange={event => setResourceId(event.target.value)} /></label></div>
+      <details className="security-binding-advanced" open={!bindings.length}><summary>{bindings.length ? 'Connect another workspace' : 'Connect a workspace'}</summary>
+        <label>Connection method<select value={connectMode} disabled={busy || !!uncertain} onChange={event => setConnectMode(event.target.value as typeof connectMode)}><option value="">Choose how to connect</option><option value="create">Create a workspace with ADP</option><option value="link">Use an existing AWS Security workspace</option></select></label>
+        {connectMode === 'create' && <><p>ADP creates the Security workspace in the saved AWS account and region using your approved access.</p><button type="button" disabled={busy || stale || !!uncertain || (operation !== null && !['succeeded', 'failed', 'blocked'].includes(operation.state)) || !readyForSetup} onClick={() => void submit({ action: 'create', configuration_revision: configuration.value.revision })}>Create workspace</button></>}
+        {connectMode === 'link' && <><p>Copy the exact workspace ID and revision from its AWS record.</p><div><label>Existing Security resource ID <input className="rounded border p-2" value={resourceId} onChange={event => setResourceId(event.target.value)} /></label></div>
         <div><label>Resource revision <input className="rounded border p-2" value={resourceRevision} onChange={event => setResourceRevision(event.target.value)} /></label></div>
         <button type="button" disabled={busy || stale || !!uncertain || !readyForSetup || !resourceId.trim() || !resourceRevision.trim()} onClick={() => connection && void submit({ action: 'link', configuration_revision: configuration.value.revision,
-          native_resource_ref: { ...connection, record_type: 'security_space', record_id: resourceId.trim(), record_revision: resourceRevision.trim() } })}>Link existing resource</button>
-      </div>
-      <label className="block">Existing bindings <select className="mt-1 block rounded border p-2" value={selected} disabled={busy} onChange={event => select(event.target.value)}>
-        <option value="">Select a binding to inspect</option>
-        {bindings.map(binding => <option key={binding.binding_id} value={binding.binding_id}>{binding.binding_id} — {binding.state}</option>)}
+          native_resource_ref: { ...connection, record_type: 'security_space', record_id: resourceId.trim(), record_revision: resourceRevision.trim() } })}>Connect existing workspace</button></>}
+      </details>
+      <label className="block">Saved workspace <select className="mt-1 block rounded border p-2" value={selected} disabled={busy} onChange={event => select(event.target.value)}>
+        <option value="">Choose a saved workspace</option>
+        {bindings.map(binding => <option key={binding.binding_id} value={binding.binding_id}>Workspace {binding.binding_id.slice(0, 8)} · {binding.state}</option>)}
       </select></label>
-      {!bindings.length && <p>No provider bindings are visible. This does not mean an assessment passed.</p>}
+      {!bindings.length && <p>No workspace is connected. Approve workspace access, then choose how to connect above.</p>}
       {detail && detail.value.binding_id === selected && <div aria-label="Binding detail" className="space-y-2">
-        <p>Binding state: {detail.value.state} · {detail.value.ownership} · revision {detail.value.revision}</p>
+        <p>Workspace status: {detail.value.state}</p>
+        <p>Verify the workspace after changing setup or renewing access. This may initialize the first threat model in an ADP-created space; it does not start an assessment.</p>
+        {detail.value.gaps.includes('source_readiness_unverified') && <p>{sourceRegistrationGuidance}</p>}
+        <button className="product-primary" type="button" disabled={busy || stale || !!uncertain || !readyForSetup} onClick={() => void control('check')}>Verify workspace</button>
+        <details className="security-binding-advanced"><summary>Workspace details and maintenance</summary>
+        <p>Binding {detail.value.binding_id} · {detail.value.ownership} · revision {detail.value.revision}</p>
         <p>Readiness: {securityReadinessSummary(detail.value.readiness) || 'Not yet verified'}</p>
         <dl>
           <div><dt>Security space</dt><dd>{detail.value.native_resource_ref?.record_id ?? 'Not recorded'}</dd></div>
@@ -145,7 +158,6 @@ export default function SecurityBindings({ productId, projectId, configuration, 
           <div><dt>Registered execution role</dt><dd>{typeof registration?.service_role === 'string' ? registration.service_role : 'Not verified'}</dd></div>
         </dl>
         <p>Gaps: {detail.value.gaps.join(', ') || 'None reported'}</p>
-        {detail.value.gaps.includes('source_readiness_unverified') && <p>{sourceRegistrationGuidance}</p>}
         {detail.value.readiness.some(item => item.kind === 'threat_model_selection_required' || item.kind === 'threat_model_outcome_unknown')
           && <p>The existing threat model needs verification or an explicit selection. Select its exact ID and revision below; retain this binding and its operation history.</p>}
         {configuration.value.settings.capabilities?.includes('threat_model') && <details>
@@ -155,9 +167,9 @@ export default function SecurityBindings({ productId, projectId, configuration, 
           <label>Threat model revision <input value={modelRevision} disabled={busy || !!uncertain} onChange={event => setModelRevision(event.target.value)} /></label>
           <button type="button" disabled={busy || stale || !!uncertain || !readyForSetup || !modelId.trim() || !modelRevision.trim()} onClick={() => void selectModel()}>Select and verify existing threat model</button>
         </details>}
-        <p>Check, update and resume verify provider setup and may initialize the first threat model in an ADP-created Security space under current authorization. They do not start an assessment.</p>
+        <p>Maintenance actions change this workspace. Update and resume can initialize a threat model under current authorization.</p>
         <div className="flex flex-wrap gap-2">{controls.filter(action => action !== 'cleanup' || detail.value.ownership === 'adp_created').map(action =>
-          <button type="button" key={action} disabled={busy || stale || !readyForSetup} onClick={() => void control(action)}>{action === 'cleanup' ? 'Delete owned resource (confirm)' : action}</button>)}</div>
+          <button type="button" key={action} disabled={busy || stale || !!uncertain || !readyForSetup} onClick={() => void control(action)}>{action === 'cleanup' ? 'Delete owned resource (confirm)' : action}</button>)}</div></details>
       </div>}
     </>}
     {operation && <div aria-label="Binding operation" className="space-y-2">

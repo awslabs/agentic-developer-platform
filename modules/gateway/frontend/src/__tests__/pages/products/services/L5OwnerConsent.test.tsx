@@ -239,3 +239,59 @@ describe('uncertainty and revocation', () => {
     expect(screen.queryByLabelText('Recorded owner grants')).not.toBeInTheDocument();
   });
 });
+
+describe('guided Security access', () => {
+  const guided = () => render(<L5OwnerConsent service="security" productId="product-example" projectId="project-example" configuration={configuration} guided />);
+  it('selects a unique saved workspace and offers a duration while requiring explicit owner approval', async () => {
+    guided();
+    expect(consent.listOwnerGrants).not.toHaveBeenCalled();
+    await read();
+    await waitFor(() => expect(screen.getByLabelText('Consent binding')).toHaveValue(binding.binding_id));
+    expect(screen.getByLabelText('Consent purpose')).toHaveValue('execution');
+    fireEvent.click(screen.getByRole('button', { name: 'Review consent scope' }));
+    await screen.findByLabelText('Access duration');
+    expect(screen.getByLabelText('Access duration')).toHaveValue('8');
+    expect(screen.getByRole('button', { name: 'Grant reviewed consent' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed this exact scope/ }));
+    fireEvent.change(screen.getByLabelText('Access duration'), { target: { value: '1' } });
+    expect(screen.getByRole('checkbox', { name: /I reviewed this exact scope/ })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed this exact scope/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Grant reviewed consent' }));
+    await screen.findByText(/Owner consent recorded/);
+    expect(vi.mocked(consent.grantOwnerConsent).mock.calls[0][3].body).toMatchObject({ expires_at: '2030-01-01T01:00:00.000Z', binding_id: binding.binding_id, for_control: false });
+  });
+  it('never chooses among multiple workspaces', async () => {
+    vi.mocked(consent.listConsentBindings).mockResolvedValue({ items: [binding, { ...binding, binding_id: 'another-workspace' }] });
+    guided(); await read();
+    await waitFor(() => expect(screen.getByLabelText('Consent purpose')).toHaveValue('execution'));
+    expect(screen.getByLabelText('Consent binding')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Review consent scope' })).toBeDisabled();
+    expect(consent.grantOwnerConsent).not.toHaveBeenCalled();
+  });
+  it('starts with setup access when no workspace exists', async () => {
+    vi.mocked(consent.listConsentBindings).mockResolvedValue({ items: [] });
+    guided(); await read();
+    await waitFor(() => expect(screen.getByLabelText('Consent purpose')).toHaveValue('initial'));
+    expect(consent.grantOwnerConsent).not.toHaveBeenCalled();
+  });
+  it('keeps the original expiry and receipt after an uncertain grant', async () => {
+    vi.mocked(consent.grantOwnerConsent).mockRejectedValueOnce(new Error('lost response'));
+    guided(); await read();
+    await waitFor(() => expect(screen.getByLabelText('Consent binding')).toHaveValue(binding.binding_id));
+    fireEvent.click(screen.getByRole('button', { name: 'Review consent scope' }));
+    await screen.findByLabelText('Access duration');
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed this exact scope/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Grant reviewed consent' }));
+    await screen.findByRole('alert');
+    const original = vi.mocked(consent.grantOwnerConsent).mock.calls[0][3];
+    fireEvent.click(screen.getByRole('button', { name: 'Read owner consent' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Review consent scope' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Review consent scope' }));
+    await screen.findByText(`Original expiry: ${original.body.expires_at}`);
+    expect(screen.queryByLabelText('Access duration')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed this exact scope/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Replay original consent request' }));
+    await screen.findByText(/Owner consent recorded/);
+    expect(vi.mocked(consent.grantOwnerConsent).mock.calls[1][3]).toEqual(original);
+  });
+});

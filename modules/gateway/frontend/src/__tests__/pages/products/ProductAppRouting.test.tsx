@@ -160,12 +160,12 @@ describe('production Product routes', () => {
     for (const section of ['Setup', 'Runs & schedules', 'Results']) {
       await userEvent.click(sections.getByRole('link', { name: section, exact: true }));
       expect(screen.getByRole('region', { name: section, exact: true })).toBeVisible();
-      expect(document.querySelectorAll('.l5-service-section:not([hidden])')).toHaveLength(section === 'Setup' && id !== 'devops' ? 2 : 1);
-      expect(document.querySelectorAll('.l5-service-section')).toHaveLength(id === 'devops' ? 3 : 4);
+      expect(document.querySelectorAll('.l5-service-section:not([hidden])')).toHaveLength(section === 'Setup' && !['devops', 'security'].includes(id) ? 2 : 1);
+      expect(document.querySelectorAll('.l5-service-section')).toHaveLength(['devops', 'security'].includes(id) ? 3 : 4);
     }
     await userEvent.click(sections.getByRole('link', { name: 'Setup' }));
     expect(screen.queryByRole('navigation', { name: 'Product services' })).not.toBeInTheDocument();
-    if (id === 'security') expect(within(screen.getByRole('article', { name: 'Pen testing' })).getByText('Not available yet')).toBeVisible();
+    if (id === 'security') expect(screen.getByText('Pen testing · Not available yet')).toBeVisible();
     if (id === 'finops') expect(within(screen.getByRole('article', { name: 'Cost inquiry' })).getByText('Not available yet')).toBeVisible();
     assertNoRuns();
   });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import SecurityConfiguration from '@/pages/products/services/SecurityConfiguration';
 import { limitsDraft, parseLimits } from '@/pages/products/services/SecurityLimits';
@@ -34,10 +34,11 @@ describe('Security setup limits and reviewed Product refresh', () => {
   });
   it('reads saved limits and writes explicit edits without changing retained triggers', async () => {
     mount();
+    await userEvent.click(await screen.findByRole('button', { name: 'Advanced settings', exact: true }));
     expect(await screen.findByLabelText('Maximum cost per assessment (USD)')).toHaveValue('2.50');
     await userEvent.clear(screen.getByLabelText('Maximum cost per assessment (USD)'));
     await userEvent.type(screen.getByLabelText('Maximum cost per assessment (USD)'), '1.25');
-    await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save advanced settings' }));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
       limits: { ...limits, max_cost: '1.25' }, triggers: configuration.value.settings.triggers,
     }), configuration.etag, undefined, undefined));
@@ -45,7 +46,7 @@ describe('Security setup limits and reviewed Product refresh', () => {
   it('does not send untouched limits or create a budget', async () => {
     mount();
     await screen.findByLabelText('Run deadline (seconds)');
-    await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
     expect(vi.mocked(saveSecurityConfiguration).mock.calls[0][2]).not.toHaveProperty('limits');
     expect(refreshSecurityProfile).not.toHaveBeenCalled();
   });
@@ -60,7 +61,8 @@ describe('Security setup limits and reviewed Product refresh', () => {
     const refreshed = { value: { ...configuration.value, hash: 'hash-four', revision: 4, settings: { ...configuration.value.settings, profile_ref: { ...ref, record_revision: '4' } } }, etag: '"hash-four"' };
     vi.mocked(refreshSecurityProfile).mockResolvedValue(refreshed as never);
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Read current Product profile' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Review profile updates' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Read current Product profile' }));
     expect(await screen.findByText('Current purpose')).toBeInTheDocument();
     expect(refreshSecurityProfile).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Apply reviewed Product profile' })).toBeDisabled();
@@ -73,23 +75,29 @@ describe('Security setup limits and reviewed Product refresh', () => {
   });
   it('blocks applying a Profile while local Security edits are unsaved', async () => {
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Read current Product profile' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Review profile updates' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Read current Product profile' }));
     await screen.findByText('Current purpose');
     await userEvent.click(screen.getByLabelText('I reviewed this Product revision and the effect on inherited Security setup'));
+    await userEvent.click(screen.getByRole('button', { name: 'Close Product profile updates' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Advanced settings', exact: true }));
     await userEvent.clear(screen.getByLabelText('Maximum cost per assessment (USD)'));
     await userEvent.type(screen.getByLabelText('Maximum cost per assessment (USD)'), '1');
+    await userEvent.click(screen.getByRole('button', { name: 'Close Advanced Security settings' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Review profile updates' }));
     expect(screen.getByRole('button', { name: 'Apply reviewed Product profile' })).toBeDisabled();
     expect(refreshSecurityProfile).not.toHaveBeenCalled();
   });
   it('requires readback after an uncertain Profile refresh and never resubmits it automatically', async () => {
     vi.mocked(refreshSecurityProfile).mockRejectedValue(new Error('connection lost'));
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Read current Product profile' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Review profile updates' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Read current Product profile' }));
     await screen.findByText('Current purpose');
     await userEvent.click(screen.getByLabelText('I reviewed this Product revision and the effect on inherited Security setup'));
     await userEvent.click(screen.getByRole('button', { name: 'Apply reviewed Product profile' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Profile refresh could not be confirmed');
-    expect(screen.getByRole('button', { name: 'Save Security configuration' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save setup' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Apply reviewed Product profile' })).toBeDisabled();
     expect(refreshSecurityProfile).toHaveBeenCalledTimes(1);
     expect(getSecurityConfiguration).toHaveBeenCalledTimes(1);
@@ -98,12 +106,13 @@ describe('Security setup limits and reviewed Product refresh', () => {
     let finish!: (value: never) => void;
     vi.mocked(refreshSecurityProfile).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Read current Product profile' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Review profile updates' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Read current Product profile' }));
     await screen.findByText('Current purpose');
     await userEvent.click(screen.getByLabelText('I reviewed this Product revision and the effect on inherited Security setup'));
     await userEvent.click(screen.getByRole('button', { name: 'Apply reviewed Product profile' }));
     expect(screen.getByLabelText('Maximum cost per assessment (USD)')).toBeDisabled();
-    expect(screen.getByLabelText('threat model')).toBeDisabled();
+    expect(screen.getByLabelText('Threat modeling')).toBeDisabled();
     expect(screen.getByLabelText('Daily UTC time for threat_model')).toBeDisabled();
     await userEvent.type(screen.getByLabelText('Maximum cost per assessment (USD)'), '9');
     expect(screen.getByLabelText('Maximum cost per assessment (USD)')).toHaveValue('2.50');
@@ -116,7 +125,8 @@ describe('Security setup limits and reviewed Product refresh', () => {
   it('removes foreign Product data without allowing a refresh', async () => {
     vi.mocked(getProduct).mockResolvedValue({ ...profile, tenant_id: 'foreign-tenant' } as never);
     mount();
-    await userEvent.click(await screen.findByRole('button', { name: 'Read current Product profile' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Review profile updates' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Read current Product profile' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Read current Product profile' })).not.toBeInTheDocument());
     expect(screen.queryByText('Current purpose')).not.toBeInTheDocument();
     expect(refreshSecurityProfile).not.toHaveBeenCalled();
@@ -125,11 +135,48 @@ describe('Security setup limits and reviewed Product refresh', () => {
     vi.mocked(saveSecurityConfiguration).mockRejectedValue(new Error('response lost'));
     mount();
     await screen.findByLabelText('Run deadline (seconds)');
-    await userEvent.click(screen.getByRole('button', { name: 'Save Security configuration' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Reload Security configuration');
-    expect(screen.getByRole('button', { name: 'Save Security configuration' })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Refresh Security configuration' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save Security configuration' })).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Save setup' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Reload setup' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save setup' })).toBeEnabled());
     expect(saveSecurityConfiguration).toHaveBeenCalledTimes(1);
   });
+});
+
+it.each([false, true])('resolves a numeric repository label only from the same Product scope (foreign: %s)', async foreign => {
+  vi.clearAllMocks();
+  const source = { ...ref, record_type: 'repository_commit', record_id: '12345', record_revision: 'abcdef1234567890' };
+  vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [], sources: [source], regions: [], capabilities: ['code_review'], unavailable_reasons: [] });
+  vi.mocked(getSecurityConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value, settings: { ...configuration.value.settings, source_refs: [source], capabilities: ['code_review'] } } } as never);
+  vi.mocked(listSecurityBindings).mockResolvedValue({ items: [] });
+  vi.mocked(getProduct).mockResolvedValue({ ...profile, tenant_id: foreign ? 'other-tenant' : scope.tenant_id,
+    delivery_home_repository: { provider: 'github', repository_id: 12345, repository: 'example/application' } } as never);
+  mount();
+  await screen.findByLabelText('Code scanning');
+  if (foreign) {
+    await waitFor(() => expect(getProduct).toHaveBeenCalled());
+    expect(screen.queryByText('example/application')).not.toBeInTheDocument();
+    expect(screen.getByText('12345')).toBeVisible();
+  } else expect(await screen.findByText('example/application')).toBeVisible();
+});
+
+it('shows server-inherited Product inputs and AWS settings immediately after the first save', async () => {
+  vi.resetAllMocks();
+  const source = { ...ref, record_type: 'document', record_id: 'design', record_revision: '7' };
+  const connection = { ...ref, record_type: 'connection', record_id: 'aws-connection', record_revision: '3' };
+  vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [connection], sources: [source], regions: ['us-east-1'], capabilities: ['threat_model'], unavailable_reasons: [] });
+  vi.mocked(getSecurityConfiguration).mockRejectedValue({ status: 404 });
+  vi.mocked(saveSecurityConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value, settings: {
+    ...configuration.value.settings, source_refs: [source], connection_ref: connection, region: 'us-east-1',
+  } } } as never);
+  mount();
+  await userEvent.click(await screen.findByLabelText('Threat modeling'));
+  await userEvent.click(screen.getByRole('button', { name: 'Save setup', exact: true }));
+  await screen.findByText(/Security setup saved/);
+  expect(screen.getByLabelText('AWS connection')).toHaveValue('0');
+  expect(screen.getByLabelText('AWS region')).toHaveValue('us-east-1');
+  expect(within(screen.getByRole('group', { name: 'Source revisions for Security' })).getByRole('checkbox', { name: /design/ })).toBeChecked();
+  expect(vi.mocked(saveSecurityConfiguration).mock.calls[0][2]).not.toHaveProperty('source_refs');
+  expect(screen.queryByLabelText('Why use these Security settings?')).not.toBeInTheDocument();
 });
