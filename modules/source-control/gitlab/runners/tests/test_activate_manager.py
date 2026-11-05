@@ -67,6 +67,32 @@ class ActivationTests(unittest.TestCase):
                     activation.recover_terminating_manager(kube, "42", "123456789012")
                 self.assertEqual(mutations, [])
 
+    def test_shutdown_race_requires_original_uid_disappearance(self):
+        for failure_at in ("delete", "wait"):
+            for remaining in ("gone", "replacement", "original"):
+                with self.subTest(failure_at=failure_at, remaining=remaining):
+                    base, mutations = self.terminating_fixture()
+                    failed = False
+
+                    def kube(*args):
+                        nonlocal failed
+                        if failed and args[:2] == ("get", "pods"):
+                            return {"items": [] if remaining == "gone" else [{"metadata": {
+                                "uid": "pod-uid" if remaining == "original" else "replacement-uid"}}]}
+                        result = base(*args)
+                        if args[0] == failure_at:
+                            failed = True
+                            raise ValueError("runner_command_failed")
+                        return result
+
+                    if remaining == "original":
+                        with self.assertRaises(ValueError):
+                            activation.recover_terminating_manager(kube, "42", "123456789012")
+                    else:
+                        activation.recover_terminating_manager(kube, "42", "123456789012")
+                    self.assertEqual(len(mutations), 1)
+                    self.assertEqual(mutations[0][1]["preconditions"]["uid"], "pod-uid")
+
     def test_group_not_in_reviewed_plan_cannot_activate(self):
         plan = {"planned_values": {"outputs": {"group_namespaces": {"value": {"42": {"manager": "gitlab-runner-42"}}}},
                 "root_module": {"resources": [{"address": "terraform_data.discovery", "values": {"input": {"cluster_name": "test-cluster"}}}]}}}

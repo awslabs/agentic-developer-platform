@@ -299,16 +299,20 @@ class InlineIntegration:
     async def refresh_finished_manager(self, runner_id):
         """Keep a finished registration while applying reviewed source maintenance."""
         detail = await self.admin.request("GET", f"runners/{runner_id}")
-        require(detail.get("paused") is False and detail.get("runner_type") == "group_type",
-                "runner_finished_but_paused")
+        require(type(detail.get("paused")) is bool and detail.get("runner_type") == "group_type",
+                "runner_finished_identity_invalid")
         namespace = f"gitlab-runner-{self.config['product']['group_id']}"
         deployment = self.kube("get", "deployment", "gitlab-runner", "-n", namespace, "-o", "json")
         annotations = deployment["spec"]["template"]["metadata"].get("annotations", {})
         require(annotations.get("adp.aws-e/runner-operation") == self.config["product"]["operation_id"],
                 "runner_manager_operation_mismatch")
         changed = annotations.get("adp.aws-e/source-revision") != self.config["source_revision"]
+        # A newly reviewed source may recover the same owned operation after
+        # an interrupted update. A same-source operator pause stays closed.
+        require(not detail["paused"] or changed, "runner_finished_but_paused")
         if changed:
-            await self.admin.request("PUT", f"runners/{runner_id}", json={"paused": True})
+            if not detail["paused"]:
+                await self.admin.request("PUT", f"runners/{runner_id}", json={"paused": True})
             # switch independently verifies the pause and drain before mutation.
             # A failed rollout deliberately leaves admission paused for recovery.
             await self.switch(runner_id)
