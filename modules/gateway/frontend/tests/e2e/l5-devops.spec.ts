@@ -287,12 +287,10 @@ test('simple workspace keeps setup compact and preserves panel drafts on desktop
   await expect(page.getByRole('button', { name: 'Change setup' })).toBeFocused();
   await editSetup(page); await expect(page.getByLabel('AWS Region')).toHaveValue('us-west-2'); await closePanel(page);
   await section(page, 'Runs & schedules');
-  await expect(page.getByLabel('Run activity')).toHaveValue('investigation');
-  await expect(page.getByRole('option', { name: 'Release readiness — Not available yet' })).toHaveJSProperty('disabled', true);
-  await workspace.getByLabel('Investigation connection').selectOption(fixture.bindingId);
-  await workspace.getByRole('button', { name: 'Use saved Investigation resources' }).click();
+  await expect(page.getByRole('heading', { name: 'Start an investigation' })).toBeVisible();
+  await expect(workspace.getByLabel('Investigation question')).toBeVisible();
   await workspace.getByLabel('Investigation question').fill('Why did the application error rate increase?');
-  await expect(workspace.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
+  await expect(workspace.getByRole('button', { name: 'Start investigation' })).toBeEnabled();
   await capture('runs-desktop');
   await page.setViewportSize({ width: 390, height: 844 });
   await capture('runs-mobile');
@@ -330,9 +328,7 @@ test('test_ui_operation: scoped binding, run, prevention, native work and browse
   await closePanel(page);
   await refreshSetup(page);
   await selectWorkload(page, fixture.bindingId);
-  await operations.getByRole('button', { name: 'Use saved Investigation resources' }).click();
   await operations.getByLabel('Investigation question').fill('Investigate selected resource');
-  await operations.getByRole('button', { name: 'Check Investigation readiness' }).click();
   await operations.getByRole('button', { name: 'Start investigation' }).click();
   await expect(operations.getByRole('status').filter({ hasText: /^Run run-manual: admitted/ })).toBeVisible();
   await expect(operations.getByRole('listitem', { name: /Run run-manual: admitted; origin adp_submitted/ })).toBeVisible();

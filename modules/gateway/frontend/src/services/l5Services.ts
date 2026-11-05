@@ -392,6 +392,7 @@ export interface SecurityBinding {
  *  be rendered through securityReadinessSummary rather than assumed present. */
 export interface SecurityReadinessEntry {
   kind?: string;
+  observation?: Record<string, unknown>;
   registration?: { [key: string]: unknown };
   native_model_ref?: RecordReference;
   candidate_id?: string;

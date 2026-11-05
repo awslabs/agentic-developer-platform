@@ -154,8 +154,8 @@ describe('DevOps simple setup', () => {
   it('keeps the old capability URL usable by opening run activities', async () => {
     window.history.replaceState({}, '', '/#l5-devops-capabilities'); view();
     await waitFor(() => expect(screen.getByRole('region', { name: 'Runs & schedules', exact: true })).toBeVisible());
-    await screen.findByLabelText('Run activity');
-    expect(screen.getByRole('option', { name: 'Release readiness — Not available yet' })).toBeDisabled();
+    await screen.findByRole('heading', { name: 'Start an investigation' });
+    expect(screen.queryByRole('combobox', { name: 'Run activity' })).not.toBeInTheDocument();
     fireEvent(window, new HashChangeEvent('hashchange'));
   });
 });

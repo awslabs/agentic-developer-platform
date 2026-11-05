@@ -1,5 +1,6 @@
+import RunAccess from './RunAccess';
 import { DevOpsBadge, devOpsDate, devOpsCapability } from './DevOpsPresentation';
-import { serviceCapabilities, ServiceDisclosure } from './L5ServiceJourney';
+import { ServiceDisclosure } from './L5ServiceJourney';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { devOpsSetupDraft, devOpsSetupTarget, sameConsentScope } from '@/services/l5OwnerConsent';
 import { devOpsSetupStorageKey, readDevOpsSetupReceipt, retainDevOpsSetupReceipt, setupOperationMatches, type DevOpsSetupReceipt } from '@/services/devOpsSetupReceipt';
@@ -32,12 +33,13 @@ interface Props {
   projectId: string;
   configuration: Versioned<DevOpsConfiguration>;
   onAccessDenied: () => void;
+  onConfigurationChanged?: (value: Versioned<DevOpsConfiguration>) => void;
   children?: (sections: DevOpsOperationSections) => ReactNode;
 }
 const denied = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error && (error.status === 403 || error.status === 404);
 const stale = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error && error.status === 412;
 
-export default function DevOpsOperations({ productId, projectId, configuration, onAccessDenied, children }: Props) {
+export default function DevOpsOperations({ productId, projectId, configuration, onAccessDenied, onConfigurationChanged, children }: Props) {
   const [bindings, setBindings] = useState<DevOpsBinding[]>([]);
   const [bindingId, setBindingId] = useState('');
   const [detail, setDetail] = useState<Versioned<DevOpsBinding> | null>(null);
@@ -182,10 +184,23 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       setReadbackFailed(false);
       setDetail(null); setPrevention(null); setEvents([]); setFindings([]); setPublication(null);
       setBindingId(''); selection.current = '';
+      const choices = bindingPage.items.filter(item => item.configuration_id === configuration.value.configuration_id
+        && !['cleaned', 'cleanup_pending', 'unlinked'].includes(item.state));
+      const triggerIds = new Set((settings.devops.trigger_policies as Record<string, unknown>[]).filter(item => item.kind === 'manual' && item.enabled
+        && item.capability === 'investigation').map(item => item.binding_id));
+      const preferred = choices.filter(item => triggerIds.has(item.binding_id));
+      const chosen = preferred.length === 1 ? preferred[0] : choices.length === 1 ? choices[0] : null;
+      if (chosen) {
+        const current = await getDevOpsBinding(productId, projectId, chosen.binding_id);
+        if (request !== generation.current) return;
+        if (!matches(current.value) || current.value.binding_id !== chosen.binding_id
+          || current.value.configuration_id !== configuration.value.configuration_id) throw { status: 403 };
+        setDetail(current); setBindingId(chosen.binding_id); selection.current = chosen.binding_id;
+      }
     } catch (readError) {
       if (request === generation.current) fail(readError);
     } finally { if (request === generation.current) setLoading(false); }
-  }, [productId, projectId, matches, fail, invalidateInvestigation, invalidateNative, invalidatePages]);
+  }, [productId, projectId, matches, fail, invalidateInvestigation, invalidateNative, invalidatePages, configuration]);
 
   useEffect(() => { void refresh(); return () => { generation.current += 1; }; }, [refresh]);
 
@@ -229,11 +244,17 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       if (request !== generation.current || id !== selection.current) return;
       if (!matches(current.value) || current.value.binding_id !== id || current.value.configuration_id !== configuration.value.configuration_id) throw { status: 403 };
       setDetail(current);
-      const currentEvents = await listDevOpsEvents(productId, projectId, id);
-      if (request !== generation.current || id !== selection.current) return;
-      if (currentEvents.items.some(item => item.binding_id !== id || !matches(item))) throw { status: 403 };
-      setEvents(currentEvents.items);
       setReadbackFailed(false);
+      try {
+        const currentEvents = await listDevOpsEvents(productId, projectId, id);
+        if (request !== generation.current || id !== selection.current) return;
+        if (currentEvents.items.some(item => item.binding_id !== id || !matches(item))) throw { status: 403 };
+        setEvents(currentEvents.items);
+      } catch (eventError) {
+        if (denied(eventError)) throw eventError;
+        if (request !== generation.current || id !== selection.current) return;
+        setEvents([]); setProgressError('Workspace events could not be loaded. Run access is checked separately.');
+      }
       if (preventionConfigured) {
         try {
           const currentPrevention = await getDevOpsPrevention(productId, projectId, id);
@@ -258,20 +279,22 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     && item.configuration_revision === configuration.value.revision && item.binding_generation === detail.value.generation
     && item.valid_until && Date.parse(item.valid_until) > Date.now())));
 
-  async function checkInvestigation() {
-    if (!detail || busy || checkingInvestigation || readbackFailed || !settings.enabled || !settings.capabilities.includes('investigation')) return;
+  async function checkInvestigation(): Promise<boolean> {
+    if (!detail || busy || checkingInvestigation || readbackFailed || !settings.enabled || !settings.capabilities.includes('investigation')) return false;
     invalidateInvestigation(); const request = checkGeneration.current;
     setCheckingInvestigation(true); setError('');
     try {
       const value = await checkInvestigationReadiness(productId, projectId);
-      if (request !== checkGeneration.current) return;
+      if (request !== checkGeneration.current) return false;
       if (!investigationReadbackMatches(value, configuration, detail)) throw new Error('Investigation scope changed');
       setInvestigationCheck({ value, configuration, binding: detail });
+      return value.ready && !value.gaps.length && Date.parse(value.valid_until ?? '') > Date.now();
     } catch (checkError) {
       const code = (checkError as { detail?: { code?: unknown } })?.detail?.code;
       if (request === checkGeneration.current) setError(typeof code === 'string'
         ? investigationGapAction(code)
         : 'Investigation readiness could not be confirmed for this configuration and binding. Refresh their current revisions, review owner consent and resource verification in Setup, then check again.');
+      return false;
     } finally { if (request === checkGeneration.current) setCheckingInvestigation(false); }
   }
 
@@ -407,7 +430,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   }
 
   async function submitRun() {
-    if (!detail || !settings.enabled || !settings.capabilities.includes(capability) || capability !== 'investigation' || !ready(capability)) return;
+    if (!detail || !settings.enabled || !settings.capabilities.includes(capability) || capability !== 'investigation' || busy || checkingInvestigation || uncertain) return;
     try {
       const input = JSON.parse(runInput) as DevOpsRunInput['devops_input'];
       const refs: RecordReference[] = [
@@ -416,6 +439,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       ];
       if (input.kind !== capability || (capability === 'investigation' && (!String(input.question ?? '').trim() || !Array.isArray(input.resource_refs) || !input.resource_refs.length))
         || refs.some(ref => ref.tenant_id !== scope.tenant_id || ref.project_id !== projectId)) throw new Error();
+      if (!ready(capability) && !await checkInvestigation()) return;
       await startRun({ service_id: 'devops', configuration_revision: configuration.value.revision, binding_id: detail.value.binding_id,
         capability, devops_input: input });
     } catch { setError('Choose a typed run input and scoped resource references for this capability.'); }
@@ -592,7 +616,6 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     {error && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
     {!children && nativeAccess}
-    {!children && <div className="devops-status-toolbar"><button type="button" onClick={() => void refresh()} className="product-text-button" disabled={loading || busy}>Refresh status</button></div>}
   </>;
   const retryReceipt = (kind: 'binding' | 'run') => uncertain?.kind === kind && !uncertain.observationChallenge && <button type="button" disabled={busy || (kind === 'binding' && (staleBindingReceipt
     || (!(uncertain.request as BindingRequest).binding_id && (loading || readbackFailed || !setupRestored || Boolean(setupStorageError)))))} onClick={() => {
@@ -657,11 +680,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   </>;
   const runControls = <>
     <section className="devops-panel" aria-label="New investigation">
-    <div className="devops-panel-heading"><div><h3>Start an investigation</h3><p>Ask about the workload and logs selected in Setup.</p></div></div>
-    <label>Run activity <select value="investigation" aria-describedby="devops-activity-note" onChange={() => undefined}>
-      {serviceCapabilities.devops.map(item => <option key={item.id} value={item.id} disabled={Boolean(item.unavailable)}>{item.title}{item.unavailable ? ' — Not available yet' : ''}</option>)}
-    </select></label>
-    <p id="devops-activity-note" className="product-muted">Investigation uses the workload saved in Setup. Other activities are not available yet.</p>
+    <div className="devops-panel-heading"><div><h3>Start an investigation</h3><p>Ask a question about your saved workload. ADP collects the findings here.</p></div><button type="button" disabled={loading || busy || Boolean(uncertain)} onClick={() => void refresh()}>Refresh status</button></div>
     {!settings.enabled && <p className="devops-next-step">Finish workload setup and execution consent in <a href="#l5-devops-setup">Setup</a> to enable investigations.</p>}
     {(!detail || bindings.length > 1) && <label>Investigation connection <select value={bindingId} disabled={loading || busy || Boolean(uncertain)} onChange={event => void inspectBinding(event.target.value)}>
       <option value="">Choose a saved DevOps connection</option>{bindings.map((item, index) => <option key={item.binding_id} value={item.binding_id}>
@@ -671,21 +690,24 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     {detail ? <div className="space-y-4">
 
       <DevOpsInvestigationInput configuration={configuration.value} bindingId={detail.value.binding_id}
-        value={runInput} onChange={setRunInput} disabled={busy || readbackFailed || Boolean(uncertain)} />
+        value={runInput} onChange={setRunInput} disabled={busy || checkingInvestigation || readbackFailed || Boolean(uncertain)} />
       <details>
         <summary>Advanced run settings</summary>
         <p>Inspect or edit the exact question, workload and telemetry references for this run.</p>
+        <button type="button" disabled={busy || checkingInvestigation || readbackFailed || !settings.enabled} onClick={() => void checkInvestigation()}>Check Investigation readiness</button>
         <label>Typed run input (JSON) <textarea value={runInput} onChange={event => setRunInput(event.target.value)} /></label>
       </details>
       <div className="devops-actions">
-        <button type="button" disabled={busy || checkingInvestigation || readbackFailed || !settings.enabled || !settings.capabilities.includes('investigation')} onClick={() => void checkInvestigation()}>Check Investigation readiness</button>
-        <button className="product-primary" type="button" disabled={!settings.enabled || !settings.capabilities.includes(capability) || !ready(capability) || busy || Boolean(uncertain)} onClick={() => void submitRun()}>Start investigation</button>
+
+        <button className="product-primary" type="button" disabled={!settings.enabled || !settings.capabilities.includes(capability) || readbackFailed || busy || checkingInvestigation || Boolean(error) || Boolean(currentInvestigation && !ready(capability) && !currentInvestigation.gaps.includes('readiness_expired')) || Boolean(uncertain)} aria-label="Start investigation" onClick={() => void submitRun()}>{checkingInvestigation ? 'Checking access…' : busy ? 'Starting investigation…' : 'Start investigation'}</button>
+        <RunAccess service="devops" configuration={configuration} bindingId={bindingId} disabled={busy || checkingInvestigation || Boolean(uncertain) || following} onReady={value => { onConfigurationChanged?.(value as Versioned<DevOpsConfiguration>); void refresh(); }} />
       </div>
+      {following && <p role="status">An investigation is already active. Follow its progress below before starting another.</p>}
       {currentInvestigation ? <div role="status" className="devops-readiness"><p>{ready('investigation') ? 'Ready to start. Access is checked again when you submit.' : 'Not ready to start. Resolve the issues below, then check again.'}</p>
         {currentInvestigation.gaps.map(code => <p key={code}>{investigationGapAction(code)} <small>({code})</small></p>)}
         {!currentInvestigation.gaps.length && !ready('investigation') && <p>This readiness check has expired. Check Investigation readiness again.</p>}
-      </div> : <p className="product-muted">Check readiness to confirm that workload access and execution consent are current.</p>}
-    </div> : <p>Select a DevOps connection in <a href="#l5-devops-setup">Setup</a> before starting a run.</p>}
+      </div> : <p className="product-muted">Starting checks access first. Progress and results appear below.</p>}
+    </div> : <p>Choose a saved workspace above, or <a href="#l5-devops-setup">complete Setup</a> to connect one.</p>}
     </section>
     <div className="devops-panel-heading"><h3>Run history</h3>{following && <span className="devops-badge devops-badge--active">Updating automatically</span>}</div>
     {progressError && <p role="status">{progressError}</p>}
@@ -710,7 +732,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     {runCursor && <button type="button" disabled={paging.runs || loading} onClick={() => void loadMore('runs')}>Load more DevOps runs</button>}
     <div className="devops-secondary-actions">
       <aside className="devops-panel" aria-label="Scheduling availability"><h3>Schedules</h3><p>Scheduled investigations are not available yet. Start an investigation manually using the saved setup.</p></aside>
-      {detail && <>
+      {detail && preventionConfigured && <>
       <ServiceDisclosure title="Prevention schedule" hint="New schedules are not available yet">
       <p>New prevention schedules: Not available yet. Native goal controls exist, but activation of a prevention configuration is not supported yet. Existing schedule status remains visible; an authorized owner can request a pause.</p>
       {preventionError && <p role="status">{preventionError}</p>}

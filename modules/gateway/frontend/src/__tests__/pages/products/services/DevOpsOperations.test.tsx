@@ -66,11 +66,12 @@ describe('DevOps operations', () => {
       native_resource_ref: { ...reference, record_type: 'agent_space', record_id: 'workspace-example' },
       provider_identity: { account_id: '111122223333', region: 'us-east-1' },
     }] } as never);
+    vi.mocked(getDevOpsBinding).mockResolvedValue({ value: { ...binding, native_resource_ref: { ...reference, record_type: 'agent_space', record_id: 'workspace-example' }, provider_identity: { account_id: '111122223333', region: 'us-east-1' } }, etag: '"binding-two"' } as never);
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     expect(await screen.findByText('workspace-example', { exact: false })).toBeVisible();
     expect(screen.getByText(/Workspace sign-in is not configured/)).toBeVisible();
     expect(screen.queryByRole('combobox', { name: 'Saved DevOps workspace' })).not.toBeInTheDocument();
-    expect(getDevOpsBinding).not.toHaveBeenCalled();
+    expect(getDevOpsBinding).toHaveBeenCalledWith('product-one', 'project-one', 'binding-one');
     expect(checkNativeEligibility).not.toHaveBeenCalled();
     expect(launchDevOpsBrowser).not.toHaveBeenCalled();
   });
@@ -155,6 +156,8 @@ describe('DevOps operations', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Review workspace access' }));
     await screen.findByText(/Binding binding-one: ready/);
     await screen.findByText(/Native-origin events: 1/);
+    const advanced = screen.getByText('Advanced run settings');
+    if (!(advanced.parentElement as HTMLDetailsElement).open) await userEvent.click(advanced);
     if (check) await userEvent.click(screen.getByRole('button', { name: 'Check Investigation readiness' }));
   }
 
@@ -169,7 +172,7 @@ describe('DevOps operations', () => {
     expect(screen.getByText(/resource_access; observation only/)).toBeInTheDocument();
     expect(screen.getByText(/native_prevention; observation only/)).toBeInTheDocument();
     expect(screen.getByText(/investigation: blocked; stale or unverified/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeDisabled();
   });
 
@@ -214,7 +217,7 @@ describe('DevOps operations', () => {
     await selectBinding(false);
     expect(checkInvestigationReadiness).not.toHaveBeenCalled();
     expect(getDevOpsPrevention).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeEnabled();
     await userEvent.click(screen.getByRole('button', { name: 'Check Investigation readiness' }));
     expect(checkInvestigationReadiness).toHaveBeenCalledWith('product-one', 'project-one');
     expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
@@ -244,7 +247,7 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={current} onAccessDenied={vi.fn()} />);
     await selectBinding();
     fireEvent.change(screen.getByLabelText('Investigation question'), { target: { value: 'Why did this Lambda fail?' } });
-    await userEvent.click(screen.getByRole('button', { name: 'Use saved Investigation resources' }));
+    expect(screen.queryByRole('button', { name: 'Use saved workload' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Selected Investigation resources')).toHaveTextContent('verified-lambda');
     expect(screen.getByLabelText('Selected Investigation resources')).toHaveTextContent('verified-log-group');
     expect(submitDevOpsRun).not.toHaveBeenCalled();
@@ -262,7 +265,7 @@ describe('DevOps operations', () => {
     current.value.settings.devops.trigger_policies = mismatch === 'ambiguous' ? [trigger, trigger] : [trigger];
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={current} onAccessDenied={vi.fn()} />);
     await selectBinding();
-    expect(screen.getByRole('button', { name: 'Use saved Investigation resources' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Use saved workload' })).toBeDisabled();
     expect(screen.getByText(/No single enabled Investigation scope is saved/)).toBeInTheDocument();
     expect(submitDevOpsRun).not.toHaveBeenCalled();
   });
@@ -349,7 +352,7 @@ describe('DevOps operations', () => {
     render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
     await selectBinding(false);
     expect(screen.getByRole('button', { name: 'Open AWS DevOps Agent' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start investigation' })).toBeEnabled();
     expect(launchDevOpsBrowser).not.toHaveBeenCalled();
     expect(screen.queryByText(/SigninToken/)).not.toBeInTheDocument();
   });

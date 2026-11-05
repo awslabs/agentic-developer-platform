@@ -277,7 +277,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
   return <section aria-label="DevOps configuration" className="devops-workspace space-y-4">
     <span className="sr-only">Product {productId} · Project {projectId}.</span>
     {configuration && !revoked
-      ? <DevOpsOperations productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied}>{journey}</DevOpsOperations>
+      ? <DevOpsOperations productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} onConfigurationChanged={setConfiguration}>{journey}</DevOpsOperations>
       : journey()}
   </section>;
 }
