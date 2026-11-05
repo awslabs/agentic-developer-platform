@@ -29,6 +29,45 @@ beforeEach(() => {
 });
 
 describe('Shared Jira', () => {
+  it('browses the clicked Jira connection and links a project with explicit sharing', async () => {
+    vi.mocked(jira.jiraConnections).mockResolvedValue({ connections: [
+      { id: 'shared', label: 'Team Jira', site_id: 'site' },
+      { id: 'other', label: 'Other Jira', site_id: 'other-site' },
+    ] });
+    vi.mocked(jira.jiraSources).mockResolvedValue({ sources: [{ ...source, id: 'other-source', connection_id: 'other', label: 'Other source' }] });
+    render(<JiraContextSources productId="product" projectId="project" onSaved={vi.fn()} list />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse Team Jira' }));
+    expect(await screen.findByRole('option', { name: 'App (APP)' })).toBeInTheDocument();
+    expect(jira.jiraResources).toHaveBeenCalledWith('product', 'project', 'shared', 'projects', '', 0);
+    expect(screen.queryByLabelText('Shared connection')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Other source/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Jira project'), { target: { value: '100' } });
+    await screen.findByRole('option', { name: 'App board' });
+    expect(screen.getByRole('button', { name: 'Connect Jira source' })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/Share this source/));
+    vi.mocked(jira.jiraSources).mockResolvedValue({ sources: [source] });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Jira source' }));
+    expect(await screen.findByRole('button', { name: 'Read backlog' })).toBeEnabled();
+    expect(jira.selectJiraSource).toHaveBeenCalledWith('product', 'project', 'shared', expect.objectContaining({ id: '100' }), undefined);
+    expect(screen.getByRole('button', { name: 'Browse Team Jira' })).toHaveTextContent('1 linked');
+    fireEvent.click(screen.getByRole('button', { name: 'Browse Other Jira' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Browse Other Jira' })).toHaveAttribute('aria-expanded', 'true'));
+    expect(screen.queryByRole('button', { name: 'Read backlog' })).not.toBeInTheDocument();
+  });
+
+  it('keeps an unavailable linked source removable from its connection row', async () => {
+    vi.mocked(jira.jiraConnections).mockResolvedValue({ connections: [] });
+    const unavailable = { ...source, available: false };
+    vi.mocked(jira.jiraSources).mockResolvedValue({ sources: [unavailable] });
+    render(<JiraContextSources productId="product" projectId="project" onSaved={vi.fn()} list />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse Unavailable Jira connection' }));
+    expect(screen.getByRole('button', { name: 'Read issues' })).toBeDisabled();
+    expect(jira.jiraResources).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove source' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Browse Unavailable Jira connection' })).not.toBeInTheDocument());
+    expect(jira.unlinkJiraSource).toHaveBeenCalledWith('product', 'project', unavailable);
+  });
+
   it('enables an existing shared identity inside setup without a new token or removing other grants', async () => {
     const connection: jira.JiraSystemConnection = { id: 'shared', revision: 'r7', label: 'Existing Jira', site_id: 'site', account_id: null,
       product_ids: ['another-product'], status: 'ready', expires_at: '2099-01-01T00:00:00Z', verified_at: null, capabilities: [] };

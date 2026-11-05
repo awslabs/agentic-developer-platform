@@ -52,7 +52,7 @@ describe('Product profile navigation', () => {
     expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['Product profile', 'Build', 'Release', 'Operate', 'Insights', 'Agents', 'Context', 'Budget & spend']);
     expect(within(nav).getByRole('button', { name: 'Product profile' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('region', { name: 'Product details and team' })).toHaveTextContent('Coordinate releases');
-    expect(screen.getByRole('region', { name: 'Project sources' })).toHaveTextContent('Repositories, workflows and environments for General');
+    expect(screen.getByRole('region', { name: 'Project sources' })).toHaveTextContent('Repositories, workflows, environments and Jira sources for General');
     expect(screen.getByRole('region', { name: 'Product projects' })).toHaveTextContent('Mobile release');
     expect(screen.getByText('Base', { exact: true })).toBeVisible();
     await waitFor(() => expect(screen.getByRole('button', { name: 'New project', exact: true })).toBeEnabled());
@@ -93,7 +93,7 @@ describe('Product profile navigation', () => {
     mount(base + '/settings?section=advanced');
     await screen.findByRole('heading', { name: 'Connections', exact: true });
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project', exact: true }), 'project-two');
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Project sources' })).toHaveTextContent('Repositories, workflows and environments for Mobile release'));
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Project sources' })).toHaveTextContent('Repositories, workflows, environments and Jira sources for Mobile release'));
     expect(listProductSources).toHaveBeenLastCalledWith('product-one', 'project-two');
     expect(screen.getByLabelText('Current route')).toHaveTextContent('/products/product-one/projects/project-two#product-connections');
   });

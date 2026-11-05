@@ -1,6 +1,62 @@
 import { test, expect, type Page } from '@playwright/test';
 
 for (const width of [390, 1440]) {
+  test(`Jira in existing connections at ${width}px`, async ({ page }, testInfo) => {
+    const api = await installFixture(page);
+    const scope = '/api/v1/products/product-1/projects/project-1';
+    api.profiles.set('product-1', { tenant_id: 'tenant-a', product_id: 'product-1', project_id: 'project-1', revision: 1, configuration: {},
+      product: { name: 'Release Planner', purpose: 'Plan releases', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'actor-a' } } });
+    const source = { id: 'jira-source', revision: 1, connection_id: 'jira-1', site_id: 'site', label: 'App', jira_project_id: '100', jira_project_key: 'APP', board_id: null };
+    let linked = false;
+    await page.route('**/api/**', async route => {
+      const url = new URL(route.request().url());
+      const respond = (body: unknown) => route.fulfill({ json: body });
+      if (url.pathname === `${scope}/sources`) return respond({ items: [{ connection_ref: { kind: 'github_installation', id: 'github-1' }, provider: 'github', label: 'Engineering GitHub', capabilities: ['repository'] }], next_cursor: null });
+      if (url.pathname === `${scope}/bindings`) return respond({ items: [] });
+      if (url.pathname === `${scope}/jira-context/connections`) return respond({ connections: [{ id: 'jira-1', label: 'Team Jira', site_id: 'site' }] });
+      if (url.pathname === `${scope}/jira-context/connections/jira-1/resources`) return respond({ data: { values: url.searchParams.get('kind') === 'projects' ? [{ id: '100', key: 'APP', name: 'App' }] : [], isLast: true } });
+      if (url.pathname === `${scope}/jira-context/sources`) {
+        if (route.request().method() === 'GET') return respond({ sources: linked ? [source] : [] });
+        expect(route.request().postDataJSON()).toEqual({ connection_id: 'jira-1', jira_project_id: '100', jira_project_key: 'APP', board_id: null, share_with_product: true });
+        linked = true;
+        return respond(source);
+      }
+      if (url.pathname === `${scope}/jira-context/read`) {
+        expect(route.request().postDataJSON()).toMatchObject({ product_id: 'product-1', project_id: 'project-1', source_id: 'jira-source', view: 'issues' });
+        return respond({ source, view: 'issues', data: { issues: [{ id: '200', key: 'APP-1', fields: { summary: 'Plan next release' } }] }, retrieved_at_ms: 1, next_cursor: null, coverage: 'provider_response' });
+      }
+      return route.fallback();
+    });
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto('/products/product-1/projects/project-1');
+    const connections = page.getByRole('region', { name: 'Project sources', exact: true });
+    const jiraRow = connections.getByRole('button', { name: 'Browse Team Jira', exact: true });
+    await expect(jiraRow).toBeVisible();
+    await expect(jiraRow.locator('svg').first()).toBeVisible();
+    await expect(connections.getByRole('button', { name: 'Browse Engineering GitHub' })).toBeVisible();
+    await expect(connections.getByRole('heading', { name: 'Jira context' })).toHaveCount(0);
+    await expect(connections.getByText('Shared Jira access for this Product', { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`jira-list-${width}.png`), fullPage: true });
+    await jiraRow.click();
+    await connections.getByRole('combobox', { name: 'Jira project', exact: true }).selectOption('100');
+    const save = connections.getByRole('button', { name: 'Connect Jira source' });
+    await expect(save).toBeDisabled();
+    await connections.getByRole('checkbox', { name: /Share this source/ }).check();
+    await save.click();
+    await expect(jiraRow).toContainText('1 linked');
+    await connections.getByRole('button', { name: 'Read issues', exact: true }).click();
+    await expect(connections.getByText('APP-1: Plan next release')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`jira-browse-${width}.png`), fullPage: true });
+    await jiraRow.click();
+    await expect(connections.getByRole('combobox', { name: 'Jira project', exact: true })).toHaveCount(0);
+    await connections.getByRole('button', { name: 'Add connection', exact: true }).click();
+    await page.getByRole('button', { name: 'Jira', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Connect Jira', exact: true })).toBeVisible();
+  });
+}
+
+for (const width of [390, 1440]) {
   test(`project navigation and 135 workflows at ${width}px`, async ({ page }, testInfo) => {
     const api = await installFixture(page);
     const scope = '/api/v1/products/product-1/projects/project-1';
@@ -49,7 +105,7 @@ for (const width of [390, 1440]) {
     const workspace = page.getByRole('navigation', { name: 'Product workspace', exact: true });
     await expect(workspace.getByRole('button', { name: 'Product profile', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('region', { name: 'Product details and team', exact: true })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Project sources', exact: true })).toContainText('Repositories, workflows and environments for General');
+    await expect(page.getByRole('region', { name: 'Project sources', exact: true })).toContainText('Repositories, workflows, environments and Jira sources for General');
     await expect(page.getByRole('button', { name: 'Product settings', exact: true })).toHaveCount(0);
     await expect(page.getByRole('navigation', { name: 'Profile setup sections', exact: true })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath(`profile-${width}.png`), fullPage: true });

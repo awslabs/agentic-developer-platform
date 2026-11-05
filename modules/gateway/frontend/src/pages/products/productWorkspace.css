@@ -150,5 +150,3 @@
 .product-profile-people h3 { font-weight: 650; }
 .product-profile-more[open] > summary { margin-bottom: 12px; }
 .product-financial-planning .product-financials { margin-top: 20px; padding: 0; border: 0; box-shadow: none; }
-
-.product-sources > [aria-label="Jira context"] { border: 0; border-top: 1px solid var(--product-line); border-radius: 0; padding: 18px 0 0; }

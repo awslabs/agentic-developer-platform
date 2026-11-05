@@ -1,4 +1,4 @@
-import JiraContextSources from './JiraContextSources';
+import JiraContextSources, { type JiraConnectionListState } from './JiraContextSources';
 import ProductWorkflowPicker from './ProductWorkflowPicker';
 import { Button } from '@/components/ui';
 import ProductConnectionSetup from './ProductConnectionSetup';
@@ -67,6 +67,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
   const feedbackRef = useRef<HTMLDivElement>(null);
   const [addingConnection, setAddingConnection] = useState(isConnectionService(requestedService));
   const [jiraRevision, setJiraRevision] = useState(0);
+  const [jiraList, setJiraList] = useState<JiraConnectionListState>({ status: 'loading', count: 0 });
   const addConnectionButton = useRef<HTMLButtonElement>(null);
   const workflowButton = useRef<HTMLButtonElement>(null);
   const [inspecting, setInspecting] = useState<string | null>(null);
@@ -90,6 +91,8 @@ export default function ProductSources({ productId, projectId, onSaved, section,
 
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
+    setJiraList({ status: 'loading', count: 0 });
+    setJiraRevision(current => current + 1);
     setBusy(false);
     setCoverage('loading');
     setSelected(null);
@@ -398,14 +401,14 @@ export default function ProductSources({ productId, projectId, onSaved, section,
 
   return <section aria-label="Project sources" className="blueprint-card product-card product-sources space-y-3">
     <h2 className="text-xl font-semibold">{section === 'advanced' ? 'Environments & delivery' : 'Connections'}</h2>
-    {projectName && <p className="product-muted">Repositories, workflows and environments for <strong>{projectName}</strong>. Change the Project above to view another project.</p>}
+    {projectName && <p className="product-muted">Repositories, workflows, environments and Jira sources for <strong>{projectName}</strong>. Change the Project above to view another project.</p>}
     <button ref={addConnectionButton} type="button" className="product-primary" onClick={() => setAddingConnection(true)}>Add connection</button>
     {addingConnection && <ProductConnectionSetup productId={productId} projectId={projectId} onSaved={onSaved}
       initialService={isConnectionService(requestedService) ? requestedService : undefined}
       onClose={() => {
         setAddingConnection(false);
         const next = new URLSearchParams(searchParams); next.delete('connection_setup'); setSearchParams(next, { replace: true });
-        setJiraRevision(current => current + 1); void load();
+        void load();
         window.setTimeout(() => addConnectionButton.current?.focus(), 0);
       }} />}
     {pipelineRepository && selected && <ProductWorkflowPicker key={`${scope}:${connectionKey(selected)}:${pipelineRepository.native_id}`}
@@ -417,7 +420,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     {feedback(null)}
     {coverage === 'loading' && <p role="status">Checking authorized connections…</p>}
     {coverage === 'unavailable' && <p role="alert">Sources unavailable. Retry or check your connections; Product saving remains available.</p>}
-    {coverage === 'ready' && !sources.length && !nextCursor && <p>No connected sources yet. Use Add connection to connect your first service.</p>}
+    {coverage === 'ready' && !sources.length && !nextCursor && (section === 'advanced' || (jiraList.status === 'ready' && !jiraList.count)) && <p>No connected sources yet. Use Add connection to connect your first service.</p>}
     {coverage === 'ready' && sources.map((source) => <div className="product-connection" key={`${source.connection_ref.kind}:${source.connection_ref.id}`}>
       <button type="button" disabled={busy || inspecting !== null} aria-label={`Browse ${sourceLabel(source)}`} aria-busy={inspecting === connectionKey(source)} aria-expanded={selected?.connection_ref.kind === source.connection_ref.kind && selected.connection_ref.id === source.connection_ref.id}
         onClick={() => void inspect(source)}>
@@ -475,6 +478,7 @@ export default function ProductSources({ productId, projectId, onSaved, section,
     </div>)}
     {coverage === 'ready' && nextCursor && <button type="button" disabled={busy} onClick={() => void moreConnections()}>More connections</button>}
     {coverage === 'ready' && nextCursor && <p>Other connections may have additional adapters; load them to check coverage.</p>}
+    {section !== 'advanced' && !addingConnection && <JiraContextSources key={`${scope}:${jiraRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} list onListChange={setJiraList} />}
     {section === 'advanced' && coverage === 'ready' && !nextCursor && !hasAdapter('pipeline') && !hasAdapter('ci_job') && <p>Pipeline selection unavailable: connect a supported existing pipeline adapter when available. No pipeline will be created.</p>}
     {section === 'advanced' && coverage === 'ready' && !nextCursor && !hasAdapter('support') && !hasAdapter('incident_service') && <p>Support selection unavailable: connect a supported existing support adapter when available.</p>}
     {repositoryPreview && <div aria-label="Repository creation preview">
@@ -498,6 +502,5 @@ export default function ProductSources({ productId, projectId, onSaved, section,
 
     {children}
     <button type="button" onClick={() => void load()}>Refresh sources</button>
-    {section !== 'advanced' && !addingConnection && <JiraContextSources key={`${scope}:${jiraRevision}`} productId={productId} projectId={projectId} onSaved={onSaved} />}
   </section>;
 }

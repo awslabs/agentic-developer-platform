@@ -4,10 +4,12 @@ import { MemoryRouter } from 'react-router-dom';
 import ProductSources from '@/pages/products/ProductSources';
 import { bindProductSource, getProduct, inspectProductPipelines, inspectProductSource, listProductSources, listSourceBindings, verifySourceBinding, type ProductSource } from '@/services/products';
 import { registerProfileCredential } from '@/services/credentials';
+import * as jira from '@/services/jiraContext';
 
 const { devlake } = vi.hoisted(() => ({ devlake: { enabled: false } }));
 
-vi.mock('@/pages/products/JiraContextSources', () => ({ default: () => null }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ hasRole: () => false }) }));
+vi.mock('@/services/jiraContext', () => ({ jiraConnections: vi.fn(), jiraSources: vi.fn(), jiraResources: vi.fn() }));
 vi.mock('@/hooks/useFeatures', async original => ({
   ...await original<typeof import('@/hooks/useFeatures')>(),
   useRevalidatingFeaturesQuery: () => ({ data: { devlake_connectors: devlake.enabled } }),
@@ -39,6 +41,8 @@ const discovered: ProductSource = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(jira.jiraConnections).mockResolvedValue({ connections: [] });
+  vi.mocked(jira.jiraSources).mockResolvedValue({ sources: [] });
   devlake.enabled = false;
   vi.mocked(listProductSources).mockResolvedValue({ items: [aws], next_cursor: null });
   vi.mocked(listSourceBindings).mockResolvedValue({ items: [] });
@@ -51,6 +55,46 @@ beforeEach(() => {
 const renderPicker = (section?: 'basic' | 'advanced') => render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} section={section} /></MemoryRouter>);
 
 describe('Product sources', () => {
+  it('lists Jira beside other connections without a separate context section or credential form', async () => {
+    vi.mocked(jira.jiraConnections).mockResolvedValue({ connections: [{ id: 'jira-1', label: 'Team Jira', site_id: 'site' }] });
+    renderPicker();
+    const jiraRow = await screen.findByRole('button', { name: 'Browse Team Jira' });
+    expect(await screen.findByRole('button', { name: 'Browse Test AWS' })).toBeVisible();
+    expect(jiraRow).toHaveAttribute('aria-expanded', 'false');
+    expect(jiraRow.querySelector('svg')).not.toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Jira context' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Shared Jira access for this Product')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Shared connection')).not.toBeInTheDocument();
+    expect(jira.jiraResources).not.toHaveBeenCalled();
+  });
+
+  it('shows the empty state only when all providers have loaded with no connections', async () => {
+    vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
+    let finish!: (result: Awaited<ReturnType<typeof jira.jiraConnections>>) => void;
+    vi.mocked(jira.jiraConnections).mockImplementation(() => new Promise(done => { finish = done; }));
+    renderPicker();
+    await waitFor(() => expect(screen.queryByText('Checking authorized connections…')).not.toBeInTheDocument());
+    expect(screen.queryByText(/No connected sources yet/)).not.toBeInTheDocument();
+    await act(async () => finish({ connections: [{ id: 'jira-1', label: 'Team Jira', site_id: 'site' }] }));
+    expect(await screen.findByRole('button', { name: 'Browse Team Jira' })).toBeVisible();
+    expect(screen.queryByText(/No connected sources yet/)).not.toBeInTheDocument();
+    vi.mocked(jira.jiraConnections).mockResolvedValue({ connections: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh sources' }));
+    expect(await screen.findByText(/No connected sources yet/)).toBeVisible();
+  });
+
+  it('reports Jira discovery failure and retries it through Refresh sources', async () => {
+    vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
+    vi.mocked(jira.jiraConnections).mockRejectedValue(new Error('Unavailable'));
+    renderPicker();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Jira connections could not be loaded');
+    expect(screen.queryByText(/No connected sources yet/)).not.toBeInTheDocument();
+    vi.mocked(jira.jiraConnections).mockResolvedValue({ connections: [{ id: 'jira-1', label: 'Team Jira', site_id: 'site' }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh sources' }));
+    expect(await screen.findByRole('button', { name: 'Browse Team Jira' })).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it.each([undefined, 'basic'] as const)('keeps project context without advanced-only notices in the %s view', async (section) => {
     render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" projectName="Checkout" onSaved={vi.fn()} section={section}>
       <div>Embedded project content</div>

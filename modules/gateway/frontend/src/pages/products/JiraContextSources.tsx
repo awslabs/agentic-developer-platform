@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { AdminRole } from '@/types';
+import { LineIcon } from '@/components/ui/LineIcon';
+import { ProviderIcon } from '@/components/ui/ProviderIcon';
 import JiraSystemConnection from '@/pages/settings/JiraSystemConnection';
 import { jiraConnections, jiraResources, jiraSources, readJiraSource, selectJiraSource, unlinkJiraSource,
   type JiraConnection, type JiraContextResult, type JiraResource, type JiraSource, type JiraView } from '@/services/jiraContext';
 
-type Props = { productId: string; projectId: string; onSaved: () => void; setup?: boolean; onReadyChange?: (ready: boolean) => void };
+export type JiraConnectionListState = { status: 'loading' | 'ready' | 'unavailable'; count: number };
+type Props = { productId: string; projectId: string; onSaved: () => void; setup?: boolean; list?: boolean; onReadyChange?: (ready: boolean) => void; onListChange?: (state: JiraConnectionListState) => void };
 
-export default function JiraContextSources({ productId, projectId, onSaved, setup = false, onReadyChange }: Props) {
+export default function JiraContextSources({ productId, projectId, onSaved, setup = false, list = false, onReadyChange, onListChange }: Props) {
   const { hasRole } = useAuth();
   const isPlatformAdmin = hasRole(AdminRole.PLATFORM_ADMIN);
   const [connectionRevision, setConnectionRevision] = useState(0);
   const refreshConnections = useCallback(() => setConnectionRevision(current => current + 1), []);
+
+  if (list) return <JiraSourceSelection key={`${productId}:${projectId}`} productId={productId} projectId={projectId} onSaved={onSaved} isPlatformAdmin={isPlatformAdmin} list onListChange={onListChange} />;
 
   return <div aria-label="Jira context" className="space-y-3 rounded border p-4">
     {!setup && <><h3 className="font-semibold">Jira context</h3>
@@ -22,7 +27,7 @@ export default function JiraContextSources({ productId, projectId, onSaved, setu
   </div>;
 }
 
-function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin, onReadyChange }: Props & { isPlatformAdmin: boolean }) {
+function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin, onReadyChange, list = false, onListChange }: Props & { isPlatformAdmin: boolean }) {
   const active = useRef(true);
   const [connections, setConnections] = useState<JiraConnection[]>([]);
   const [sources, setSources] = useState<JiraSource[]>([]);
@@ -38,7 +43,14 @@ function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin, o
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [available, setAvailable] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [preview, setPreview] = useState<JiraContextResult | null>(null);
+  // Keep unavailable linked sources reachable so members can still remove them.
+  const rows = [...connections];
+  for (const source of sources) {
+    if (!rows.some(row => row.id === source.connection_id)) rows.push({ id: source.connection_id, label: 'Unavailable Jira connection', site_id: source.site_id });
+  }
+  useEffect(() => { onListChange?.({ status: available ? 'ready' : loadFailed ? 'unavailable' : 'loading', count: rows.length }); }, [available, loadFailed, rows.length, onListChange]);
   useEffect(() => { onReadyChange?.(sources.some(source => source.available !== false)); }, [sources, onReadyChange]);
 
   useEffect(() => {
@@ -46,7 +58,7 @@ function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin, o
     let current = true;
     void Promise.all([jiraConnections(productId, projectId), jiraSources(productId, projectId)]).then(([choices, saved]) => {
       if (current) { setConnections(choices.connections); setSources(saved.sources); setAvailable(true); }
-    }).catch(() => { if (current) setMessage('Shared Jira context is unavailable.'); });
+    }).catch(() => { if (current) { setLoadFailed(true); setMessage('Jira connections could not be loaded. Refresh sources to try again.'); } });
     return () => { current = false; active.current = false; };
   }, [productId, projectId]);
 
@@ -68,8 +80,9 @@ function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin, o
   }
   function chooseConnection(id: string) {
     setConnection(id); setProject(''); setBoard(''); setProjects([]); setBoards([]); setShare(false);
+    setPreview(null); setMessage(''); setSearch('');
     setProjectOffset(null); setBoardOffset(null);
-    if (id) void action(() => discover(id, 'projects'));
+    if (id && connections.some(item => item.id === id)) void action(() => discover(id, 'projects'));
   }
   function chooseProject(id: string) {
     setProject(id); setBoard(''); setBoards([]); setBoardOffset(null); setShare(false);
@@ -96,11 +109,12 @@ function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin, o
     await unlinkJiraSource(productId, projectId, source);
     if (active.current) { setSources(current => current.filter(item => item.id !== source.id)); setPreview(null); onSaved(); }
   }
-  return <>
+  const visibleSources = list ? sources.filter(source => source.connection_id === connection) : sources;
+  const selection = <>
     {message && <p role="status">{message}</p>}
-    {available && !connections.length && <p>{isPlatformAdmin ? 'Set up shared Jira above, then choose a project and optional board here.' : 'Ask a platform admin to set up shared Jira here for this Product. You can then choose a Jira project and board without providing a token.'}</p>}
-    {connections.length > 0 && <fieldset disabled={busy} className="space-y-2">
-      <label className="block">Shared connection <select value={connection} onChange={e => chooseConnection(e.target.value)}><option value="">Choose a connection</option>{connections.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</select></label>
+    {!list && available && !connections.length && <p>{isPlatformAdmin ? 'Set up shared Jira above, then choose a project and optional board here.' : 'Ask a platform admin to set up shared Jira here for this Product. You can then choose a Jira project and board without providing a token.'}</p>}
+    {connections.length > 0 && (!list || connections.some(item => item.id === connection)) && <fieldset disabled={busy} className="space-y-2">
+      {!list && <label className="block">Shared connection <select value={connection} onChange={e => chooseConnection(e.target.value)}><option value="">Choose a connection</option>{connections.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</select></label>}
       {connection && <>
         <form onSubmit={e => { e.preventDefault(); setProject(''); setBoard(''); setBoards([]); void action(() => discover(connection, 'projects', search)); }}>
           <label>Find Jira project <input maxLength={100} value={search} onChange={e => setSearch(e.target.value)} /></label> <button type="submit">Search</button>
@@ -116,11 +130,11 @@ function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin, o
       </>}
     </fieldset>}
     {busy && <p role="status">Reading Jira…</p>}
-    {sources.map(source => <div className="rounded border p-3" key={source.id}>
+    {visibleSources.map(source => <div className={list ? 'product-source-resource' : 'rounded border p-3'} key={source.id}>
       <p>{source.label} ({source.jira_project_key}){source.board_id ? ` · Board ${source.board_id}` : ' · All issues'}</p>
-      {source.available === false && <p>Shared connection unavailable. Ask an admin to check it, or remove this source.</p>}
+      {(source.available === false || !connections.some(item => item.id === source.connection_id)) && <p>Shared connection unavailable. Ask an admin to check it, or remove this source.</p>}
       <div className="flex flex-wrap gap-3">
-        {(['issues', ...(source.board_id ? ['backlog', 'board', ...(source.board_type === 'kanban' ? [] : ['sprints'])] : [])] as JiraView[]).map(view => <button type="button" className="underline" key={view} disabled={busy || source.available === false} onClick={() => void action(() => previewSource(source, view))}>Read {view === 'board' ? 'board configuration' : view}</button>)}
+        {(['issues', ...(source.board_id ? ['backlog', 'board', ...(source.board_type === 'kanban' ? [] : ['sprints'])] : [])] as JiraView[]).map(view => <button type="button" className="underline" key={view} disabled={busy || source.available === false || !connections.some(item => item.id === source.connection_id)} onClick={() => void action(() => previewSource(source, view))}>Read {view === 'board' ? 'board configuration' : view}</button>)}
         <button type="button" className="underline" disabled={busy} onClick={() => void action(() => remove(source))}>Remove source</button>
       </div>
     </div>)}
@@ -137,5 +151,26 @@ function JiraSourceSelection({ productId, projectId, onSaved, isPlatformAdmin, o
       {preview.next_cursor && <button type="button" disabled={busy} onClick={() => void action(() => previewSource(preview.source, preview.view, preview.next_cursor!))}>Next page</button>}
       <p className="text-sm">{preview.next_cursor ? 'More results are available.' : 'Showing the provider response for this request.'}</p>
     </div>}
+  </>;
+  if (!list) return selection;
+  return <>
+    {!available && !loadFailed && <p role="status">Checking Jira connections…</p>}
+    {loadFailed && <p role="alert">{message}</p>}
+    {rows.map(row => <div className="product-connection" key={row.id}>
+      <button type="button" aria-label={`Browse ${row.label}`} aria-expanded={connection === row.id} disabled={busy}
+        onClick={() => chooseConnection(connection === row.id ? '' : row.id)}>
+        <span className="product-connection-identity">
+          <span className="product-provider-icon"><ProviderIcon provider="jira" /></span>
+          <span className="product-connection-copy"><span>{row.label}</span><span className="product-provider-label">Jira · {sources.filter(source => source.connection_id === row.id).length} linked</span></span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">Browse<LineIcon className="h-4 w-4 shrink-0"><path d="m9 5 7 7-7 7" /></LineIcon></span>
+      </button>
+      {connection === row.id && <div className="product-source-results space-y-3">
+        <h4 className="font-semibold">Sources in {row.label}</h4>
+        <p>Choose Jira projects and boards for live issues, backlogs and sprints.</p>
+        {selection}
+        {isPlatformAdmin && <a href="/settings/connections" className="underline">Manage Jira connection</a>}
+      </div>}
+    </div>)}
   </>;
 }
