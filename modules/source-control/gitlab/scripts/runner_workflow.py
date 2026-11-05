@@ -100,10 +100,50 @@ def terraform(directory, *args, allowed=(0,)):
     return result
 
 
+def reviewed_image_change(config, resource):
+    """Only replace the bound job image/boot script and advance its empty ASG."""
+    if resource.get("change", {}).get("actions") != ["update"]:
+        return False
+    before, after = resource["change"].get("before"), resource["change"].get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    group = str(config["product"]["group_id"])
+    changed = {key for key in set(before) | set(after) if before.get(key) != after.get(key)}
+    def contains_unknown(value):
+        # Terraform retains nested block/list structure even when every leaf
+        # is known (for example [{"security_groups": [False]}]).
+        if isinstance(value, dict):
+            return any(contains_unknown(item) for item in value.values())
+        if isinstance(value, list):
+            return any(contains_unknown(item) for item in value)
+        return value is True
+
+    unknown = {key for key, value in resource["change"].get("after_unknown", {}).items() if contains_unknown(value)}
+    if resource.get("type") == "aws_launch_template":
+        return (resource.get("address") == f'aws_launch_template.job["{group}"]'
+                and before.get("id") == after.get("id") == config["launch_template_id"]
+                and after.get("image_id") == config["ami_id"]
+                and not before.get("iam_instance_profile") and not after.get("iam_instance_profile")
+                and isinstance(after.get("user_data"), str) and bool(after["user_data"])
+                and unknown <= {"latest_version", "default_version"}
+                and changed <= {"image_id", "user_data", "latest_version", "default_version"})
+    if resource.get("type") == "aws_autoscaling_group":
+        templates = after.get("launch_template", [])
+        return (resource.get("address") == f'aws_autoscaling_group.job["{group}"]'
+                and before.get("arn") == after.get("arn") == config["asg_arn"]
+                and before.get("name") == after.get("name") == config["asg_name"]
+                and before.get("desired_capacity") == after.get("desired_capacity") == 0
+                and len(templates) == 1 and templates[0].get("id") == config["launch_template_id"]
+                and unknown <= {"launch_template"}
+                and changed <= {"launch_template"})
+    return False
+
+
 def activation_plan(config, plan):
     require(plan["terraform_version"] == "1.14.6", "runner_terraform_version_mismatch")
     changes = [x for x in plan["resource_changes"] if x.get("mode") == "managed" and x["change"]["actions"] != ["no-op"]]
-    require(all(x["type"] in {"helm_release", "kubernetes_config_map_v1"} and x["change"]["actions"] in (["create"], ["update"])
+    require(all((x["type"] in {"helm_release", "kubernetes_config_map_v1"} and x["change"]["actions"] in (["create"], ["update"]))
+                or reviewed_image_change(config, x)
                 for x in changes), "runner_activation_requires_reconciled_foundation")
     variables = {k: v["value"] for k, v in plan["variables"].items()}
     require(variables["manager_activation_enabled"] is True and variables["runtime_iam_policies_enabled"] is True
@@ -189,6 +229,8 @@ class InlineIntegration:
         post = terraform(self.directory, "plan", "-input=false", "-no-color", "-detailed-exitcode",
                          f"-var-file={self.directory / 'variables.json'}", allowed=(0, 2))
         require(post.returncode == 0, "runner_post_apply_drift")
+        # Do not reopen admissions until the reviewed private image is live.
+        observe_infrastructure(self.config, self.session, self.lock)
 
     def apply_manager(self):
         group = str(self.config["product"]["group_id"])
@@ -333,7 +375,7 @@ async def activate(config, directory, session, plan):
     sys.path.insert(0, str(ROOT.parents[1] / "gateway"))
     from src.gitlab.admin_client import GitlabAdmin
     lock = json.loads((directory / "release_lock").read_bytes())
-    observations = observe_infrastructure(config, session, lock)
+    observations = {}
     token = session.client("secretsmanager").get_secret_value(SecretId=config["admin_secret_arn"])["SecretString"]
     require(isinstance(token, str) and token.startswith("glpat-"), "runner_admin_credential_invalid")
     registrar = registrar_module();p = config["product"]
@@ -352,6 +394,9 @@ async def activate(config, directory, session, plan):
         else:
             result = await lifecycle.qualify(p["operation_id"], integration)
             runner_id = result["runner_id"]
+        # Read the bound replacement image after the paused/drained update.
+        # A stale or mismatched launch template must fail before product CI.
+        observations.update(observe_infrastructure(config, session, lock))
         observations["eks-manager-ready"] = {"group_id": p["group_id"], "ready_replicas": 1, "live_managers": 1}
         await registrar.enable_project_ci(admin, p["tenant_id"], p["group_id"], p["product_id"], p["product_group_id"], p["project_id"], config["developer_user_id"])
         observations["project-ci-enabled"] = {"project_id": p["project_id"], "enabled": True, "shared_runners": False,

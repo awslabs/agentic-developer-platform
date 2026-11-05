@@ -315,3 +315,46 @@ def test_activation_plan_cannot_apply_unreconciled_foundation_or_iam(resource, a
     else:
         with pytest.raises(ValueError, match="runner_activation_requires_reconciled_foundation"):
             runtime.activation_plan(config, plan)
+
+
+@pytest.mark.parametrize("kind", ["aws_launch_template", "aws_autoscaling_group"])
+@pytest.mark.parametrize("changed", [None, "wrong_address", "identity", "network", "profile", "capacity", "create", "delete", "unknown_network"])
+def test_reviewed_image_update_is_limited_to_existing_empty_group(kind, changed):
+    config, _ = fixture()
+    if kind == "aws_launch_template":
+        before = {"id": config["launch_template_id"], "image_id": "ami-old", "user_data": "old",
+                  "iam_instance_profile": [], "network_interfaces": [{"associate_public_ip_address": False}],
+                  "latest_version": 1, "default_version": 1}
+        after = {**copy.deepcopy(before), "image_id": config["ami_id"], "user_data": "new", "latest_version": None}
+        unknown = {"latest_version": True, "block_device_mappings": [{"ebs": [{}]}],
+                   "network_interfaces": [{"security_groups": [False]}], "metadata_options": [{}]}
+    else:
+        before = {"arn": config["asg_arn"], "name": config["asg_name"], "desired_capacity": 0,
+                  "launch_template": [{"id": config["launch_template_id"], "name": "job", "version": "1"}]}
+        after = copy.deepcopy(before)
+        after["launch_template"][0]["version"] = None
+        unknown = {"launch_template": [{"version": True}], "tag": [{}, {}, {}],
+                   "vpc_zone_identifier": [False, False], "availability_zone_distribution": [{}]}
+    resource = {"type": kind, "address": f'{kind}.job["42"]', "change": {
+        "actions": ["update"], "before": before, "after": after, "after_unknown": unknown}}
+    if changed == "wrong_address": resource["address"] = f'{kind}.job["99"]'
+    elif changed == "identity":
+        if kind == "aws_launch_template": after["image_id"] = "ami-unreviewed"
+        else: after["launch_template"][0]["id"] = "lt-other"
+    elif changed == "network": after["vpc_zone_identifier"] = ["subnet-other"]
+    elif changed == "profile": after["iam_instance_profile"] = [{"arn": "privileged"}]
+    elif changed == "capacity": after["desired_capacity"] = 1
+    elif changed in {"create", "delete"}: resource["change"]["actions"] = [changed]
+    elif changed == "unknown_network": unknown["network_interfaces"] = True
+    assert runtime.reviewed_image_change(config, resource) is (changed is None)
+
+
+@pytest.mark.parametrize("kind", ["aws_launch_template", "aws_autoscaling_group"])
+def test_reviewed_image_update_rejects_another_bound_resource(kind):
+    config, _ = fixture()
+    before = {"id": "lt-other", "image_id": "ami-old", "user_data": "old"} if kind == "aws_launch_template" else {
+        "arn": "arn:other", "name": "other", "desired_capacity": 0,
+        "launch_template": [{"id": config["launch_template_id"], "version": "1"}]}
+    after = {**before, "image_id": config["ami_id"], "user_data": "new"} if kind == "aws_launch_template" else copy.deepcopy(before)
+    assert not runtime.reviewed_image_change(config, {"type": kind, "address": f'{kind}.job["42"]',
+        "change": {"actions": ["update"], "before": before, "after": after}})
