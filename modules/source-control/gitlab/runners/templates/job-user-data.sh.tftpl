@@ -215,8 +215,10 @@ PY
     ;;
   --ready)
     [[ -x "$(host_path /opt/aws/bin/eic_run_authorized_keys)" ]] || exit 1
-    sshd -T | grep -Fxq 'authorizedkeyscommand /opt/aws/bin/eic_run_authorized_keys %u %f'
-    sshd -T | grep -Fxq 'authorizedkeyscommanduser ec2-instance-connect'
+    # Drain sshd's output: grep -q can close the pipe early and make a valid
+    # configuration fail with SIGPIPE under pipefail.
+    sshd -T | grep -Fx 'authorizedkeyscommand /opt/aws/bin/eic_run_authorized_keys %u %f' >/dev/null
+    sshd -T | grep -Fx 'authorizedkeyscommanduser ec2-instance-connect' >/dev/null
     [[ "$(id -u ec2-instance-connect)" != 10001 ]]
     systemctl is-active --quiet docker.service
     systemctl is-active --quiet adp-job-firewall.service

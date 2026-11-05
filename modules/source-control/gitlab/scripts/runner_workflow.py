@@ -254,6 +254,26 @@ class InlineIntegration:
         self.registration = reg
         return True
 
+    async def refresh_finished_manager(self, runner_id):
+        """Keep a finished registration while applying reviewed source maintenance."""
+        detail = await self.admin.request("GET", f"runners/{runner_id}")
+        require(detail.get("paused") is False and detail.get("runner_type") == "group_type",
+                "runner_finished_but_paused")
+        namespace = f"gitlab-runner-{self.config['product']['group_id']}"
+        deployment = self.kube("get", "deployment", "gitlab-runner", "-n", namespace, "-o", "json")
+        annotations = deployment["spec"]["template"]["metadata"].get("annotations", {})
+        require(annotations.get("adp.aws-e/runner-operation") == self.config["product"]["operation_id"],
+                "runner_manager_operation_mismatch")
+        changed = annotations.get("adp.aws-e/source-revision") != self.config["source_revision"]
+        if changed:
+            await self.admin.request("PUT", f"runners/{runner_id}", json={"paused": True})
+            # switch independently verifies the pause and drain before mutation.
+            # A failed rollout deliberately leaves admission paused for recovery.
+            await self.switch(runner_id)
+        await self.manager_uses(runner_id)
+        if changed:
+            await self.admin.request("PUT", f"runners/{runner_id}", json={"paused": False})
+
 
 def observe_infrastructure(config, session, lock):
     ec2 = session.client("ec2")
@@ -328,9 +348,7 @@ async def activate(config, directory, session, plan):
         if record and record.get("phase") == "finished":
             require(record.get("operation_id") == p["operation_id"] and record.get("group_id") == p["group_id"], "runner_finished_operation_mismatch")
             runner_id = record["new_runner_id"]
-            await integration.manager_uses(runner_id)
-            detail = await admin.request("GET", f"runners/{runner_id}")
-            require(detail.get("paused") is False, "runner_finished_but_paused")
+            await integration.refresh_finished_manager(runner_id)
         else:
             result = await lifecycle.qualify(p["operation_id"], integration)
             runner_id = result["runner_id"]

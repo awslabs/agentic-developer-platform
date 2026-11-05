@@ -105,6 +105,33 @@ echo "${ADP_TEST_EIC_UID:-997}"
         self.assertLess(calls.index("systemctl daemon-reload"), calls.index("systemctl enable adp-job-firewall.service"))
         self.assertFalse((self.root / "run/adp-job-ready").exists())
 
+    def test_readiness_drains_sshd_output_and_preserves_producer_failure(self):
+        self.bake()
+        self.run_host("--enforce")
+        self.run_host("--allow", "10.0.0.10", "10.0.0.11")
+        eic = self.root / "opt/aws/bin/eic_run_authorized_keys"
+        eic.parent.mkdir(parents=True)
+        eic.write_text("#!/bin/sh\nexit 0\n")
+        eic.chmod(0o500)
+        (self.root / "bin/sshd").write_text("""#!/usr/bin/env python3
+import os, signal, sys
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+os.write(1, b'authorizedkeyscommand /opt/aws/bin/eic_run_authorized_keys %u %f\\n')
+os.write(1, b'authorizedkeyscommanduser ec2-instance-connect\\n')
+# Exceed any normal pipe buffer after the matching lines. An early-exiting
+# consumer deterministically breaks sshd even though its config is correct.
+for _ in range(256):
+    os.write(1, b'unrelated-option value\\n' * 1024)
+sys.exit(int(os.environ.get('ADP_TEST_SSHD_EXIT', '0')))
+""")
+        self.run_host("--ready")
+        ready = self.root / "run/adp-job-ready"
+        self.assertTrue(ready.exists())
+        ready.unlink()
+        self.environment["ADP_TEST_SSHD_EXIT"] = "17"
+        self.run_host("--ready", success=False)
+        self.assertFalse(ready.exists())
+
     def test_missing_bake_or_initial_firewall_never_opens_docker(self):
         self.run_host("--boot", success=False)
         self.bake()
