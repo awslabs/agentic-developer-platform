@@ -77,26 +77,27 @@ async def product_bindings(db, product):
     ).all()
 
 
-async def catalogue(db, actor, product, service_grant=None):
+async def catalogue(db, actor, product, service_grant=None, *, resolve_names=False):
+    from src.products.repository_names import numeric_label, qualified_name, repository_names
     from src.products.source_routes import binding_view, collection_connection_access, service_visible_bindings
+    from src.shared.models.vault import ChannelTenantMap
 
     allowed = {b.id for b in await service_visible_bindings(db, service_grant)} if service_grant else set()
     resources = {}
+    unnamed = []
     for binding, relationship in await product_bindings(db, product):
-        visible = (
-            binding.id in allowed
-            if actor.account_type == "service"
-            else await collection_connection_access(db, actor, binding, product.id) is not None
-        )
+        connection = None if actor.account_type == "service" else await collection_connection_access(db, actor, binding, product.id)
+        visible = binding.id in allowed if actor.account_type == "service" else connection is not None
         view = binding_view(binding, visible)
         if "selection" not in view:
             continue
         rid = resource_id(binding)
         desired = binding.desired or {}
         label = (
-            desired.get("display_name")
+            (binding.observed or {}).get("display_name")
+            or desired.get("full_name")
+            or desired.get("display_name")
             or desired.get("label")
-            or (binding.observed or {}).get("display_name")
             or desired.get("name")
             or desired.get("project_name")
         )
@@ -104,13 +105,20 @@ async def catalogue(db, actor, product, service_grant=None):
             home = product.delivery_home_repository
             if binding.provider == home.get("provider") and binding.native_id.isdecimal() and int(binding.native_id) == home.get("repository_id"):
                 label = home.get("repository")
+        github_repository = binding.kind == "repository" and binding.provider == "github"
+        if github_repository and numeric_label(label, binding.namespace, binding.native_id):
+            label = None
+        if resolve_names and github_repository and not qualified_name(label):
+            if actor.account_type == "service":
+                connection = await db.get(ChannelTenantMap, binding.installation_id) if binding.installation_id else None
+            unnamed.append((binding, connection))
         item = resources.setdefault(
             rid,
             {
                 "id": rid,
                 "kind": binding.kind,
                 "provider": binding.provider,
-                "label": label or f"{binding.namespace}/{binding.native_id}",
+                "label": label or ("Repository name unavailable" if github_repository else f"{binding.namespace}/{binding.native_id}"),
                 "namespace": binding.namespace,
                 "native_id": binding.native_id,
                 "bindings": [],
@@ -118,6 +126,8 @@ async def catalogue(db, actor, product, service_grant=None):
                 "environment_selections": [],
             },
         )
+        if github_repository and qualified_name(label) and not qualified_name(item["label"]):
+            item["label"] = label
         if desired.get("environment") and desired["environment"] not in item["environment_selections"]:
             item["environment_selections"].append(desired["environment"])
         item["bindings"].append(
@@ -131,6 +141,12 @@ async def catalogue(db, actor, product, service_grant=None):
                 "status": view["status"],
             }
         )
+    # Resolve each immutable source once; do not query GitHub while validating writes.
+    missing = [(binding, connection) for binding, connection in unnamed if not qualified_name(resources[resource_id(binding)]["label"])]
+    names = await repository_names(missing) if missing else {}
+    for binding, _ in missing:
+        if names.get(binding.id):
+            resources[resource_id(binding)]["label"] = names[binding.id]
     return list(resources.values())
 
 
@@ -219,14 +235,18 @@ def completion(product, resources, settings, named, knowledge_count=None):
 
 
 async def shared_profile(db, actor, product, *, service_grant=None, settings=None, knowledge_count=None):
-    resources = await catalogue(db, actor, product, service_grant)
+    from src.products.repository_names import numeric_label
+
+    resources = await catalogue(db, actor, product, service_grant, resolve_names=True)
     settings = product.profile_configuration or {} if settings is None else settings
     repositories = settings.get("repositories", {})
     for resource in resources:
         if resource["kind"] == "repository":
             config = repositories.get(resource["id"], {})
             resource.update(purpose=config.get("purpose", "product_code"), default=resource["id"] == settings.get("default_repository"))
-            resource["label"] = config.get("label") or resource["label"]
+            label = config.get("label")
+            if label and not (resource["provider"] == "github" and numeric_label(label, resource["namespace"], resource["native_id"])):
+                resource["label"] = label
     named = environments(settings, resources)
     # Completion measures saved configuration, not credential expiry or connection health.
     configured_resources = resources

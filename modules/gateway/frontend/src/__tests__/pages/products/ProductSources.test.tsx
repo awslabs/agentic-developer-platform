@@ -55,6 +55,19 @@ beforeEach(() => {
 const renderPicker = (section?: 'basic' | 'advanced') => render(<MemoryRouter><ProductSources productId="product-1" projectId="project-1" onSaved={vi.fn()} section={section} /></MemoryRouter>);
 
 describe('Product sources', () => {
+  it('shows and searches org/repo while saving the immutable repository IDs', async () => {
+    const source: ProductSource = { connection_ref: { kind: 'github_installation', id: 'github-1' }, provider: 'github', label: 'Example GitHub', health: 'healthy', coverage: 'complete', capabilities: ['repository'] };
+    vi.mocked(listProductSources).mockResolvedValue({ items: [source], next_cursor: null });
+    vi.mocked(inspectProductSource).mockResolvedValue({ items: [{ ...source, resources: [{ kind: 'repository', namespace: '27', native_id: '35', name: 'service', full_name: 'example/service', source_revision: 'version' }] }] });
+    renderPicker();
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse Example GitHub' }));
+    expect(await screen.findByText('example/service')).toBeVisible();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search sources' }), { target: { value: 'example/' } });
+    const repository = screen.getByRole('group', { name: 'repository: example/service' });
+    fireEvent.click(within(repository).getByRole('button', { name: 'Link repository to project' }));
+    await waitFor(() => expect(bindProductSource).toHaveBeenCalledWith('product-1', 'project-1', 1, expect.objectContaining({ namespace: '27', native_id: '35', display_name: 'example/service' }), expect.any(String)));
+  });
+
   it('lists Jira beside other connections without a separate context section or credential form', async () => {
     vi.mocked(jira.jiraConnections).mockResolvedValue({ connections: [{ id: 'jira-1', label: 'Team Jira', site_id: 'site' }] });
     renderPicker();
