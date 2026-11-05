@@ -108,7 +108,7 @@ def test_manager_recovery_never_mutates_before_paused_and_idle_proof(monkeypatch
     mutation.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["same_source", "new_source", "wrong_operation", "paused", "rollout_failed"])
+@pytest.mark.parametrize("case", ["same_source", "new_source", "wrong_operation", "paused", "paused_new_source", "rollout_failed"])
 def test_finished_registration_maintenance_preserves_pause_drain_and_identity(case):
     integration = runtime.InlineIntegration.__new__(runtime.InlineIntegration)
     integration.config, _ = fixture()
@@ -117,12 +117,12 @@ def test_finished_registration_maintenance_preserves_pause_drain_and_identity(ca
     async def request(method, path, **kwargs):
         assert path == "runners/7"
         if method == "GET":
-            return {"paused": case == "paused", "runner_type": "group_type"}
+            return {"paused": case in {"paused", "paused_new_source"}, "runner_type": "group_type"}
         assert method == "PUT"
         events.append(("pause", kwargs["json"]["paused"]))
 
     async def switch(runner_id):
-        assert runner_id == 7 and events[-1] == ("pause", True)
+        assert runner_id == 7 and (case == "paused_new_source" or events[-1] == ("pause", True))
         events.append(("switch", runner_id))
         if case == "rollout_failed":
             raise ValueError("runner_post_apply_drift")
@@ -135,7 +135,7 @@ def test_finished_registration_maintenance_preserves_pause_drain_and_identity(ca
     integration.manager_uses = verify
     integration.kube = Mock(return_value={"spec": {"template": {"metadata": {"annotations": {
         "adp.aws-e/runner-operation": "other" if case == "wrong_operation" else integration.config["product"]["operation_id"],
-        "adp.aws-e/source-revision": integration.config["source_revision"] if case == "same_source" else "f" * 40,
+        "adp.aws-e/source-revision": integration.config["source_revision"] if case in {"same_source", "paused"} else "f" * 40,
     }}}}})
     if case in {"wrong_operation", "paused", "rollout_failed"}:
         with pytest.raises(ValueError):
@@ -144,7 +144,8 @@ def test_finished_registration_maintenance_preserves_pause_drain_and_identity(ca
     else:
         asyncio.run(integration.refresh_finished_manager(7))
         assert events == ([("verify", 7)] if case == "same_source" else
-                          [("pause", True), ("switch", 7), ("verify", 7), ("pause", False)])
+                          ([("switch", 7), ("verify", 7), ("pause", False)] if case == "paused_new_source" else
+                           [("pause", True), ("switch", 7), ("verify", 7), ("pause", False)]))
 
 
 @pytest.mark.parametrize('already_terminating', [False, True])
