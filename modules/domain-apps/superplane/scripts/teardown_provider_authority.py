@@ -70,9 +70,15 @@ def table_identity(run, call, attrs):
 
 
 def prepare(run, state, shared):
+    source = (
+        Path(__file__).resolve().parents[1] / "infra/provider-authority/decommission"
+    )
+    override = {"module": {"superplane_provider_authority": {"source": str(source)}}}
     rows = [(a, k, v) for a, k, v in shared.instances(state) if a.startswith(PREFIX)]
     if not rows:
-        return {}
+        # A retry can have removed this child while other webhook resources remain.
+        # Keep its provisioning data sources disabled through the whole teardown.
+        return override
     require(
         all(a.removeprefix(PREFIX) in OWNED for a, _, _ in rows),
         "Unrecognized provider authority resource",
@@ -107,10 +113,7 @@ def prepare(run, state, shared):
         )
     else:
         shared.write_json(path, tables)
-    source = (
-        Path(__file__).resolve().parents[1] / "infra/provider-authority/decommission"
-    )
-    return {"module": {"superplane_provider_authority": {"source": str(source)}}}
+    return override
 
 
 def before_apply(run, rows, shared):

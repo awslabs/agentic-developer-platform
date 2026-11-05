@@ -79,6 +79,13 @@ def test_table_replacement_refused_before_protection_change(monkeypatch, tmp_pat
             'type': 'aws_dynamodb_table', 'change': {'actions': ['delete'], 'before': {}}}], shared)
 
 
+def test_partial_webhook_retry_keeps_decommission_root():
+    module = load('authority_retry_tests', APP / 'teardown_provider_authority.py')
+    shared = SimpleNamespace(instances=lambda state: iter(()))
+    result = module.prepare(SimpleNamespace(), {}, shared)
+    assert result['module']['superplane_provider_authority']['source'].endswith('/provider-authority/decommission')
+
+
 def test_fixture_refuses_unknown_state_and_recreated_role(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / 'platform/scripts'))
     module = load('fixture_teardown_tests', ROOT / 'platform/scripts/teardown_evaluator_fixtures.py')
